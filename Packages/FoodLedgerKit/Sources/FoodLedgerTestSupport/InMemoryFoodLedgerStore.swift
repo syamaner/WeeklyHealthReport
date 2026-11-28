@@ -13,7 +13,7 @@ public struct InMemoryFoodArchiveStaging: FoodArchiveStaging {
 }
 
 public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReading,
-    FoodConfirmationReading, FoodArchiveLedgerAccess, FavouriteReading, @unchecked Sendable
+    FoodConfirmationReading, FoodArchiveLedgerAccess, FavouriteReading, RecipeReading, @unchecked Sendable
 {
     private struct State {
         var evidence: [String: CaptureEvidence] = [:]
@@ -36,6 +36,9 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
         var favourites: [String: FavouriteEntry] = [:]
         var favouriteVersions: [String: FavouriteVersion] = [:]
         var arrangements: [String: FavouriteArrangement] = [:]
+        var recipes: [String: RecipeEntry] = [:]
+        var recipeVersions: [String: RecipeVersion] = [:]
+        var recipeLogBindings: [String: RecipeLogBinding] = [:]
         var operations: [String: LedgerOperation] = [:]
         var actorHeads: [String: ActorHead] = [:]
     }
@@ -47,7 +50,7 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
     public init(
         encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder(),
         digester: any Digesting = SHA256Digester(),
-        operationRegistry: LedgerOperationRegistry = .builtInV8
+        operationRegistry: LedgerOperationRegistry = .builtInV14
     ) {
         verifier = OperationVerifier(
             encoder: encoder,
@@ -102,7 +105,10 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                     candidateDecisions: Array(state.candidateDecisions.values),
                     conflicts: Array(state.conflicts.values),
                     sourceReleases: Array(state.sourceReleases.values),
-                    sourceInstallations: Array(state.sourceInstallations.values)
+                    sourceInstallations: Array(state.sourceInstallations.values),
+                    recipeLogBindings: state.recipeLogBindings.values.sorted {
+                        $0.mixtureLogItemVersionID.rawValue < $1.mixtureLogItemVersionID.rawValue
+                    }
                 ),
                 // The same order as the GRDB store (actor, actor sequence, operation ID): dictionary
                 // iteration order is randomised per process, so callers must never see it.
@@ -110,9 +116,20 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                     ($0.actorID.rawValue, $0.actorSequence, $0.operationID.rawValue)
                         < ($1.actorID.rawValue, $1.actorSequence, $1.operationID.rawValue)
                 },
-                favourites: favouriteMutation(state)
+                favourites: favouriteMutation(state),
+                recipes: recipeMutation(state)
             )
         }
+    }
+
+    public func recipeRecords() throws -> RecipeMutation {
+        withLock { recipeMutation(state) }
+    }
+
+    private func recipeMutation(_ state: State) -> RecipeMutation {
+        RecipeMutation(
+            recipes: state.recipes.values.sorted { $0.recipeID.rawValue < $1.recipeID.rawValue },
+            recipeVersions: state.recipeVersions.values.sorted { $0.recipeVersionID.rawValue < $1.recipeVersionID.rawValue })
     }
 
     public func favouriteRecords() throws -> FavouriteMutation {
@@ -237,9 +254,8 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                   case let .product(productVersionID) = logVersion.composition,
                   let productVersion = state.productVersions[productVersionID.rawValue],
                   let product = state.products[productVersion.productID.rawValue],
-                  let resolutionVersion = state.resolutionVersions[
-                    logVersion.effectiveResolutionVersionID.rawValue
-                  ],
+                  let resolutionID = logVersion.effectiveResolutionVersionID,
+                  let resolutionVersion = state.resolutionVersions[resolutionID.rawValue],
                   let resolution = state.resolutions[resolutionVersion.resolutionID.rawValue] else {
                 throw FoodLedgerStoreError.integrityFailure("incomplete food confirmation aggregate")
             }
@@ -315,6 +331,7 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
         switch transaction.payload {
         case let .ledger(mutation): try Self.apply(mutation, to: &state)
         case let .favourites(mutation): try Self.apply(mutation, to: &state)
+        case let .recipes(mutation): try Self.apply(mutation, to: &state)
         }
         state.operations[transaction.operation.operationID.rawValue] = transaction.operation
         state.actorHeads[transaction.operation.actorID.rawValue] = ActorHead(
@@ -538,14 +555,27 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
             )
         }
 
+        // The closed component rules (recipes v1 4.2), the same pure check the GRDB store runs.
+        let stored = state.logItemVersions
+        do {
+            // A component with two owning mixtures fails here, as the GRDB store's lookup does.
+            let owners = try RecipeComponentExclusion.owners(Array(stored.values))
+            try RecipeComponentRules.validate(mutation.logItemVersions, newLogItemIDs: Set(mutation.logItems.map(\.logItemID)),
+                                              boundMixtureVersionIDs: Set(mutation.recipeLogBindings.map(\.mixtureLogItemVersionID)),
+                                              storedVersion: { stored[$0.rawValue] }, owningMixture: { owners[$0] })
+        } catch let error as FoodLedgerValidationError {
+            throw FoodLedgerStoreError.integrityFailure("recipe component: \(error)")
+        }
         for version in mutation.logItemVersions {
             let plate = version.plateWeightVersionID.flatMap { id in
                 state.plateWeightVersions[id.rawValue] ?? mutation.plateWeightVersions.first { $0.plateWeightVersionID == id }
             }
             try version.validateWeightDeclaration(emptyPlate: plate)
+            // Both resolution versions must exist where the IDs are present (absent on a mixture).
             guard state.logItems[version.logItemID.rawValue] != nil,
-                  state.resolutionVersions[version.originalResolutionVersionID.rawValue] != nil,
-                  state.resolutionVersions[version.effectiveResolutionVersionID.rawValue] != nil else {
+                  [version.originalResolutionVersionID, version.effectiveResolutionVersionID].allSatisfy({ id in
+                      id.map { state.resolutionVersions[$0.rawValue] != nil } ?? true
+                  }) else {
                 throw FoodLedgerStoreError.missingReference(version.logItemVersionID.rawValue)
             }
             if let ancestor = version.supersedesLogItemVersionID {
@@ -650,6 +680,57 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
         }
         try validateConflicts(mutation.conflicts, state: state)
         try insert(mutation.conflicts, into: &state.conflicts, key: { $0.conflictID.rawValue })
+        for binding in mutation.recipeLogBindings {
+            // A binding is written with its mixture version, against a stored recipe version.
+            guard let mixture = mutation.logItemVersions.first(where: { $0.logItemVersionID == binding.mixtureLogItemVersionID }) else {
+                throw FoodLedgerStoreError.missingReference(binding.mixtureLogItemVersionID.rawValue)
+            }
+            guard let recipe = state.recipeVersions[binding.recipeVersionID.rawValue] else {
+                throw FoodLedgerStoreError.missingReference(binding.recipeVersionID.rawValue)
+            }
+            do { try binding.validate(mixture: mixture, recipe: recipe) } catch {
+                throw FoodLedgerStoreError.integrityFailure("recipe log binding")
+            }
+            try insert([binding], into: &state.recipeLogBindings, key: { $0.mixtureLogItemVersionID.rawValue })
+        }
+    }
+
+    /// Recipe definition records: append-only, lineage within one recipe, every pinned source record
+    /// stored (D6), the resolution version belonging to the line's product version.
+    private static func apply(_ mutation: RecipeMutation, to state: inout State) throws {
+        try insert(mutation.recipes, into: &state.recipes, key: { $0.recipeID.rawValue })
+        for version in mutation.recipeVersions {
+            guard state.recipes[version.recipeID.rawValue] != nil else {
+                throw FoodLedgerStoreError.missingReference(version.recipeID.rawValue)
+            }
+            if let ancestor = version.supersedesRecipeVersionID {
+                guard let predecessor = state.recipeVersions[ancestor.rawValue] else {
+                    throw FoodLedgerStoreError.missingReference(ancestor.rawValue)
+                }
+                guard predecessor.recipeID == version.recipeID, predecessor.ordinal.value < version.ordinal.value else {
+                    throw FoodLedgerStoreError.integrityFailure("invalid lineage recipe_version")
+                }
+            } else {
+                guard version.ordinal.value == 1,
+                      !state.recipeVersions.values.contains(where: { $0.recipeID == version.recipeID }) else {
+                    throw FoodLedgerStoreError.integrityFailure("invalid lineage recipe_version")
+                }
+            }
+            for line in version.lines {
+                let ingredient = line.ingredient
+                guard state.productVersions[ingredient.productVersionID.rawValue] != nil,
+                      let resolutionVersion = state.resolutionVersions[ingredient.resolutionVersionID.rawValue],
+                      ingredient.evidenceIDs.allSatisfy({ state.evidence[$0.rawValue] != nil }),
+                      ingredient.assertionIDs.allSatisfy({ state.assertions[$0.rawValue] != nil }),
+                      line.countConversionVersionID.map({ state.quantityConversions[$0.rawValue] != nil }) ?? true else {
+                    throw FoodLedgerStoreError.missingReference(line.lineID.rawValue)
+                }
+                guard state.resolutions[resolutionVersion.resolutionID.rawValue]?.productVersionID == ingredient.productVersionID else {
+                    throw FoodLedgerStoreError.integrityFailure("recipe line resolution belongs to another product")
+                }
+            }
+            try insert([version], into: &state.recipeVersions, key: { $0.recipeVersionID.rawValue })
+        }
     }
 
     /// Favourite records: append-only, lineage within one favourite (or the arrangement chain),
@@ -681,6 +762,10 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                 }
                 guard case .product = log.composition else {
                     throw FoodLedgerStoreError.integrityFailure("favourite binding is not a product entry")
+                }
+                // A recipe component is never a favourite on its own (recipes v1 4.2).
+                guard try RecipeComponentExclusion.owners(Array(state.logItemVersions.values))[log.logItemID] == nil else {
+                    throw FoodLedgerStoreError.integrityFailure("favourite binding is a recipe component")
                 }
             }
             try insert([version], into: &state.favouriteVersions, key: { $0.favouriteVersionID.rawValue })

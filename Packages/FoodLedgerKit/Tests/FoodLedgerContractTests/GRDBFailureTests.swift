@@ -122,6 +122,8 @@ final class GRDBFailureTests: XCTestCase {
             // schema with its unchanged payloads, triggers and migration records.
             do {
                 let queue = try DatabaseQueue(path: database.path)
+                // Schema 14 rebuilt log_item_version and added the recipe tables: undo it first (#572).
+                try RecipesMigrationFixture.revertToV13(queue)
                 try queue.write { db in
                     if oldVersion == 1 { try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v2_log_removal'") }
                     if oldVersion <= 2 { try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v3_weight_declaration'") }
@@ -154,7 +156,7 @@ final class GRDBFailureTests: XCTestCase {
             let queue = try DatabaseQueue(path: database.path)
             try queue.read { db in
                 XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), FoodLedgerGRDBStore.schemaVersion)
-                XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v13")
+                XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
         }
         }
     }
@@ -182,14 +184,14 @@ final class GRDBFailureTests: XCTestCase {
         _ = try FoodLedgerGRDBStore.temporary(directory: directory)
         let queue = try DatabaseQueue(path: database.path)
         try queue.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 13)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v13")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 14)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
         }
         // A schema-6 binary applies the same pre-migration rule (user_version > its schemaVersion),
         // so it throws unknownSchema(7) for this store: simulate it by presenting this build with the next schema.
-        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 14") }
+        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 15") }
         XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
-            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(14))
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(15))
         }
     }
 

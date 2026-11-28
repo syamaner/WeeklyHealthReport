@@ -18,9 +18,9 @@ public struct ProtectedDataAvailability: Sendable {
 }
 
 public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, FoodConfirmationReading,
-    EvidenceAttachmentStoring, FoodArchiveLedgerAccess, FavouriteReading, @unchecked Sendable
+    EvidenceAttachmentStoring, FoodArchiveLedgerAccess, FavouriteReading, RecipeReading, @unchecked Sendable
 {
-    public static let schemaVersion = 13
+    public static let schemaVersion = 14
     public static let applicationID = 0x5748_5246 // WHRF
 
     private let databaseQueue: DatabaseQueue
@@ -38,7 +38,7 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
         protectedData: ProtectedDataAvailability = .available,
         encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder(),
         digester: any Digesting = SHA256Digester(),
-        operationRegistry: LedgerOperationRegistry = .builtInV8
+        operationRegistry: LedgerOperationRegistry = .builtInV14
     ) throws {
         try protectedData.requireAvailable()
         self.encoder = encoder
@@ -89,7 +89,7 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
         protectedData: ProtectedDataAvailability = .available,
         encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder(),
         digester: any Digesting = SHA256Digester(),
-        operationRegistry: LedgerOperationRegistry = .builtInV8
+        operationRegistry: LedgerOperationRegistry = .builtInV14
     ) throws -> FoodLedgerGRDBStore {
         try FoodLedgerGRDBStore(
             databaseURL: directory.appendingPathComponent("food-ledger-v1.sqlite"),
@@ -173,14 +173,29 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                     candidateDecisions: try values(CandidateDecision.self, table: "candidate_decision"),
                     conflicts: try values(LedgerConflict.self, table: "conflict"),
                     sourceReleases: try values(SourceRelease.self, table: "source_release"),
-                    sourceInstallations: try values(SourceInstallation.self, table: "source_installation")
+                    sourceInstallations: try values(SourceInstallation.self, table: "source_installation"),
+                    recipeLogBindings: try values(RecipeLogBinding.self, table: "recipe_log_binding")
                 ),
                 operations: try operationRows.map {
                     try OperationRecord(row: $0).operation(registry: operationRegistry)
                 },
-                favourites: try favouriteMutation(db)
+                favourites: try favouriteMutation(db),
+                recipes: try recipeMutation(db)
             )
         }
+    }
+
+    public func recipeRecords() throws -> RecipeMutation {
+        try protectedData.requireAvailable()
+        return try databaseQueue.read { try recipeMutation($0) }
+    }
+
+    private func recipeMutation(_ db: Database) throws -> RecipeMutation {
+        func values<Value: Decodable>(_ type: Value.Type, table: String) throws -> [Value] {
+            try Row.fetchAll(db, sql: "SELECT payload FROM \(table) ORDER BY 1").map { try decoder.decode(type, from: $0["payload"]) }
+        }
+        return RecipeMutation(recipes: try values(RecipeEntry.self, table: "recipe"),
+                              recipeVersions: try values(RecipeVersion.self, table: "recipe_version"))
     }
 
     public func favouriteRecords() throws -> FavouriteMutation {
@@ -220,6 +235,7 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
         switch transaction.payload {
         case let .ledger(mutation): try insert(mutation, db: db)
         case let .favourites(mutation): try insert(mutation, db: db)
+        case let .recipes(mutation): try insert(mutation, db: db)
         }
         let record = try OperationRecord(operation: transaction.operation)
         try db.execute(
@@ -449,7 +465,8 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                   case let .product(productVersionID) = logVersion.composition,
                   let productVersion: ProductVersion = try decode(ProductVersion.self, table: "product_version", column: "version_id", id: productVersionID.rawValue),
                   let product: Product = try decode(Product.self, table: "product", column: "product_id", id: productVersion.productID.rawValue),
-                  let resolutionVersion: NutritionResolutionVersion = try decode(NutritionResolutionVersion.self, table: "resolution_version", column: "version_id", id: logVersion.effectiveResolutionVersionID.rawValue),
+                  let resolutionID = logVersion.effectiveResolutionVersionID,
+                  let resolutionVersion: NutritionResolutionVersion = try decode(NutritionResolutionVersion.self, table: "resolution_version", column: "version_id", id: resolutionID.rawValue),
                   let resolution: NutritionResolution = try decode(NutritionResolution.self, table: "resolution", column: "resolution_id", id: resolutionVersion.resolutionID.rawValue) else {
                 throw FoodLedgerStoreError.integrityFailure("incomplete food confirmation aggregate")
             }
@@ -623,6 +640,9 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
             try validatePayloads(FavouriteEntry.self, table: "favourite", db: db)
             try validatePayloads(FavouriteVersion.self, table: "favourite_version", db: db)
             try validatePayloads(FavouriteArrangement.self, table: "favourite_arrangement_version", db: db)
+            try validatePayloads(RecipeEntry.self, table: "recipe", db: db)
+            try validatePayloads(RecipeVersion.self, table: "recipe_version", db: db)
+            try validatePayloads(RecipeLogBinding.self, table: "recipe_log_binding", db: db)
             let records = try Row.fetchAll(
                 db,
                 sql: "SELECT * FROM ledger_operation ORDER BY actor_id, actor_sequence"
@@ -748,8 +768,13 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                 guard let data = try Data.fetchOne(db, sql: "SELECT payload FROM log_item_version WHERE version_id = ?", arguments: [id.rawValue]) else {
                     throw FoodLedgerStoreError.missingReference(id.rawValue)
                 }
-                guard case .product = try decoder.decode(LogItemVersion.self, from: data).composition else {
+                let log = try decoder.decode(LogItemVersion.self, from: data)
+                guard case .product = log.composition else {
                     throw FoodLedgerStoreError.integrityFailure("favourite binding is not a product entry")
+                }
+                // A recipe component is never a favourite on its own (recipes v1 4.2).
+                guard try owningMixture(log.logItemID, db: db) == nil else {
+                    throw FoodLedgerStoreError.integrityFailure("favourite binding is a recipe component")
                 }
                 logVersionID = id.rawValue
             case let .reference(reference):
@@ -771,6 +796,44 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                            arguments: [value.arrangementVersionID.rawValue, value.ordinal.value,
                                        value.supersedesArrangementVersionID?.rawValue, try encoder.encode(value)])
         }
+    }
+
+    /// Recipe definition records. Lineage and immutability are enforced by triggers; every pinned
+    /// source record must be stored (D6), the resolution version belonging to the line's product.
+    private func insert(_ mutation: RecipeMutation, db: Database) throws {
+        for value in mutation.recipes {
+            try db.execute(sql: "INSERT INTO recipe(recipe_id, payload) VALUES (?, ?)",
+                           arguments: [value.recipeID.rawValue, try encoder.encode(value)])
+        }
+        for value in mutation.recipeVersions {
+            for line in value.lines {
+                let ingredient = line.ingredient
+                try requireReference(table: "product_version", column: "version_id", id: ingredient.productVersionID.rawValue, db: db)
+                for id in ingredient.evidenceIDs { try requireReference(table: "capture_evidence", column: "evidence_id", id: id.rawValue, db: db) }
+                for id in ingredient.assertionIDs { try requireReference(table: "user_assertion", column: "assertion_id", id: id.rawValue, db: db) }
+                if let conversion = line.countConversionVersionID {
+                    try requireReference(table: "quantity_conversion_version", column: "version_id", id: conversion.rawValue, db: db)
+                }
+                guard let product = try String.fetchOne(db, sql: "SELECT r.product_version_id FROM resolution_version v JOIN resolution r ON r.resolution_id = v.resolution_id WHERE v.version_id = ?",
+                                                        arguments: [ingredient.resolutionVersionID.rawValue]) else {
+                    throw FoodLedgerStoreError.missingReference(line.lineID.rawValue)
+                }
+                guard product == ingredient.productVersionID.rawValue else {
+                    throw FoodLedgerStoreError.integrityFailure("recipe line resolution belongs to another product")
+                }
+            }
+            try db.execute(sql: "INSERT INTO recipe_version(version_id, recipe_id, ordinal, supersedes_id, payload) VALUES (?, ?, ?, ?, ?)",
+                           arguments: [value.recipeVersionID.rawValue, value.recipeID.rawValue, value.ordinal.value,
+                                       value.supersedesRecipeVersionID?.rawValue, try encoder.encode(value)])
+        }
+    }
+
+    /// The mixture log item a stored component log item belongs to, through `log_item_component`.
+    private func owningMixture(_ logItemID: LogItemID, db: Database) throws -> LogItemID? {
+        let owners = try String.fetchAll(db, sql: "SELECT DISTINCT m.log_item_id FROM log_item_component c JOIN log_item_version v ON v.version_id = c.component_version_id JOIN log_item_version m ON m.version_id = c.version_id WHERE v.log_item_id = ?",
+                                         arguments: [logItemID.rawValue])
+        guard owners.count <= 1 else { throw FoodLedgerValidationError.invalidMixtureComponent("shared component") }
+        return try owners.first.map { try LogItemID($0) }
     }
 
     private func insert(_ mutation: LedgerMutation, db: Database) throws {
@@ -930,6 +993,19 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
         try insertPayloads(mutation.logItems, table: "log_item", id: "log_item_id", db: db) {
             [$0.logItemID.rawValue]
         }
+        // The closed component rules (recipes v1 4.2), the same pure check the in-memory store runs.
+        do {
+            try RecipeComponentRules.validate(
+                mutation.logItemVersions, newLogItemIDs: Set(mutation.logItems.map(\.logItemID)),
+                boundMixtureVersionIDs: Set(mutation.recipeLogBindings.map(\.mixtureLogItemVersionID)),
+                storedVersion: { id in
+                    try Data.fetchOne(db, sql: "SELECT payload FROM log_item_version WHERE version_id = ?", arguments: [id.rawValue])
+                        .map { try decoder.decode(LogItemVersion.self, from: $0) }
+                },
+                owningMixture: { try owningMixture($0, db: db) })
+        } catch let error as FoodLedgerValidationError {
+            throw FoodLedgerStoreError.integrityFailure("recipe component: \(error)")
+        }
         for value in mutation.logItemVersions {
             let plate: PlateWeightVersion? = try value.plateWeightVersionID.flatMap { id in
                 if let fresh = mutation.plateWeightVersions.first(where: { $0.plateWeightVersionID == id }) { return fresh }
@@ -984,8 +1060,8 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                 sql: "INSERT INTO log_item_version(version_id, log_item_id, product_version_id, ordinal, supersedes_id, original_resolution_version_id, effective_resolution_version_id, quantity_conversion_version_id, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 arguments: [value.logItemVersionID.rawValue, value.logItemID.rawValue, productVersionID,
                             value.ordinal.value, value.supersedesLogItemVersionID?.rawValue,
-                            value.originalResolutionVersionID.rawValue,
-                            value.effectiveResolutionVersionID.rawValue,
+                            value.originalResolutionVersionID?.rawValue,
+                            value.effectiveResolutionVersionID?.rawValue,
                             value.quantityConversionVersionID?.rawValue, try encoder.encode(value)]
             )
             if case let .mixture(componentIDs) = value.composition {
@@ -1022,6 +1098,21 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
         try validateConflicts(mutation.conflicts, db: db)
         try insertPayloads(mutation.conflicts, table: "conflict", id: "conflict_id", db: db) {
             [$0.conflictID.rawValue]
+        }
+        for binding in mutation.recipeLogBindings {
+            // A binding is written with its mixture version, against a stored recipe version.
+            guard let mixture = mutation.logItemVersions.first(where: { $0.logItemVersionID == binding.mixtureLogItemVersionID }) else {
+                throw FoodLedgerStoreError.missingReference(binding.mixtureLogItemVersionID.rawValue)
+            }
+            guard let recipeBytes = try Data.fetchOne(db, sql: "SELECT payload FROM recipe_version WHERE version_id = ?",
+                                                      arguments: [binding.recipeVersionID.rawValue]) else {
+                throw FoodLedgerStoreError.missingReference(binding.recipeVersionID.rawValue)
+            }
+            do { try binding.validate(mixture: mixture, recipe: try decoder.decode(RecipeVersion.self, from: recipeBytes)) } catch {
+                throw FoodLedgerStoreError.integrityFailure("recipe log binding")
+            }
+            try db.execute(sql: "INSERT INTO recipe_log_binding(mixture_version_id, recipe_version_id, payload) VALUES (?, ?, ?)",
+                           arguments: [binding.mixtureLogItemVersionID.rawValue, binding.recipeVersionID.rawValue, try encoder.encode(binding)])
         }
         try insertPayloads(
             mutation.sourceInstallations,
@@ -1245,7 +1336,7 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                   synchronous == 2,
                   application == applicationID,
                   version == schemaVersion,
-                  metadata == "food-ledger-v13",
+                  metadata == "food-ledger-v14",
                   check == "ok",
                   foreignKeyFailures.isEmpty else {
                 throw FoodLedgerStoreError.integrityFailure("database open policy")

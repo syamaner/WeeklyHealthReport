@@ -15,7 +15,7 @@ public final class FoodLedgerService: SourceReleaseInstalling, @unchecked Sendab
         clock: any LedgerClock,
         encoder: any CanonicalEncoding,
         digester: any Digesting,
-        operationRegistry: LedgerOperationRegistry = .builtInV8
+        operationRegistry: LedgerOperationRegistry = .builtInV14
     ) {
         self.actorID = actorID
         self.committer = committer
@@ -71,6 +71,39 @@ public final class FoodLedgerService: SourceReleaseInstalling, @unchecked Sendab
             throw FoodLedgerStoreError.integrityFailure("confirmation retry has no unique log item")
         }
         return item.logItemID
+    }
+
+    /// Commits recipe definition records as their own operation (`save_recipe_v1`,
+    /// `revise_recipe_v1` or `remove_recipe_v1`), outside any log save.
+    public func commitRecipes(
+        _ mutation: RecipeMutation,
+        type: LedgerOperationType,
+        operationID: OperationID,
+        idempotencyKey: LedgerText? = nil
+    ) throws -> CommitOutcome {
+        try commit(.recipes(mutation), type: type, operationID: operationID, idempotencyKey: idempotencyKey)
+    }
+
+    /// The recipe retry rule (contract 4.3): an identical retry of `confirm_recipe_v1` or
+    /// `correct_recipe_v1` returns the existing mixture log item, found as the one mixture version in
+    /// the stored mutation, never by the one-version rule ordinary confirmation retries use.
+    public func confirmedRecipeLogItemID(
+        operationID: OperationID, type: LedgerOperationType, idempotencyKey: LedgerText?
+    ) throws -> LogItemID? {
+        guard let operation = try committer.operation(id: operationID) else { return nil }
+        guard operation.actorID == actorID, LedgerOperationType.recipeLogTypes.contains(type), operation.operationType == type,
+              operation.idempotencyKey == idempotencyKey else {
+            throw FoodLedgerStoreError.divergentDuplicateOperation
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let mutation = try decoder.decode(LedgerMutation.self, from: operation.payload)
+        let mixtures = mutation.logItemVersions.filter { if case .mixture = $0.composition { return true }; return false }
+        guard mixtures.count == 1, let mixture = mixtures.first,
+              mutation.recipeLogBindings.map(\.mixtureLogItemVersionID) == [mixture.logItemVersionID] else {
+            throw FoodLedgerStoreError.integrityFailure("recipe retry has no unique mixture")
+        }
+        return mixture.logItemID
     }
 
     /// A ledger commit whose evidence may reference only the attachments the caller has just

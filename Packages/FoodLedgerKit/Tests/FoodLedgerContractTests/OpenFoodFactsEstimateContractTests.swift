@@ -702,7 +702,7 @@ final class OpenFoodFactsEstimateContractTests: XCTestCase {
     }
 
     func testMigrationFromAPopulatedV8StoreChangesOnlyLedgerMetadata() throws {
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 13)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 14)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("off-estimate-v9-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -713,6 +713,8 @@ final class OpenFoodFactsEstimateContractTests: XCTestCase {
                 .save(Self.state(Self.input(.barcode)), operationID: LedgerFixtures.operationID(9_470))
         }
         let queue = try DatabaseQueue(path: database.path)
+        // Schema 14 rebuilt log_item_version and added the recipe tables: undo it first (#572).
+        try RecipesMigrationFixture.revertToV13(queue)
         try queue.write { db in
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v9_off_label_estimate'")
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v10_approved_estimate'")
@@ -722,25 +724,26 @@ final class OpenFoodFactsEstimateContractTests: XCTestCase {
             try db.execute(sql: "PRAGMA user_version = 8")
         }
         let before = try Self.tableRows(queue)
-        let schemaBefore = try queue.read { try String.fetchAll($0, sql: "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name") }
+        let schemaBefore = try queue.read { try RecipesMigrationFixture.schemaOutsideV14($0) }
         try queue.close()
         let migrated = try FoodLedgerGRDBStore.temporary(directory: directory)
         try migrated.verifyIntegrity()
         let check = try DatabaseQueue(path: database.path)
         let after = try Self.tableRows(check)
         XCTAssertEqual(Set(before.keys.filter { before[$0] != after[$0] }), ["ledger_metadata"], "Only ledger_metadata may change")
-        XCTAssertEqual(try check.read { try String.fetchAll($0, sql: "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name") },
+        XCTAssertEqual(try check.read { try RecipesMigrationFixture.schemaOutsideV14($0) },
                        schemaBefore, "No table, index or trigger definition changes")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 13)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v13")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(4),
-                           ["v9_off_label_estimate", "v10_approved_estimate", "v11_label_photo_estimate", "v13_confirm_enrichment"])
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 14)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(5),
+                           ["v9_off_label_estimate", "v10_approved_estimate", "v11_label_photo_estimate", "v13_confirm_enrichment",
+                            "v14_recipes"])
         }
         // A schema-8 binary declines this store before migrating (user_version above its schema).
-        try check.write { db in try db.execute(sql: "PRAGMA user_version = 14") }
+        try check.write { db in try db.execute(sql: "PRAGMA user_version = 15") }
         XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
-            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(14))
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(15))
         }
     }
 

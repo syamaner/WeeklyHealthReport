@@ -95,13 +95,15 @@ public struct PlainWaterReference: Sendable {
 }
 
 /// Plain water logged on one reporting date, aggregated daily-first in mL (Q8): current heads are
-/// summed within the date; removed and superseded versions contribute nothing. Nil means No data
+/// summed within the date; removed and superseded versions and recipe components contribute nothing. Nil means No data
 /// (no plain water logged), never 0 mL. A plain water entry whose amount cannot be scaled (for
 /// example edited to grams) makes the total a known minimum (`incompleteContributions > 0`).
 public enum PlainWaterDayTotal {
     public static func total(records: LedgerMutation, reportingDate: String) throws -> FoodIntakeTotal? {
         let superseded = Set(records.logItemVersions.compactMap(\.supersedesLogItemVersionID))
-        let current = records.logItemVersions.filter { !superseded.contains($0.logItemVersionID) }
+        // Recipe components (plain water among them, D11) are never counted on their own.
+        let components = RecipeComponentExclusion.componentLogItemIDs(records.logItemVersions)
+        let current = records.logItemVersions.filter { !superseded.contains($0.logItemVersionID) && !components.contains($0.logItemID) }
         let heads = current.filter { $0.reportingDate.value == reportingDate }
         let grouped = Dictionary(grouping: current, by: \.logItemID)
         guard heads.allSatisfy({ grouped[$0.logItemID]?.count == 1 }) else { throw FoodIntakeProjectionError.competingVersions }
@@ -109,7 +111,7 @@ public enum PlainWaterDayTotal {
         let bases = Dictionary(records.resolutions.map { ($0.resolutionID, $0.basis) }, uniquingKeysWith: { first, _ in first })
         let contributions: [FoodIntakeContribution] = heads.compactMap { head in
             guard case .product = head.composition,
-                  let resolution = resolutions[head.effectiveResolutionVersionID],
+                  let resolutionID = head.effectiveResolutionVersionID, let resolution = resolutions[resolutionID],
                   PlainWaterReference.isPlainWater(resolution) else { return nil }
             return FoodIntakeContribution(quantity: head.edibleQuantity, basis: bases[resolution.resolutionID] ?? .unknown,
                                           nutrients: resolution.nutrients)

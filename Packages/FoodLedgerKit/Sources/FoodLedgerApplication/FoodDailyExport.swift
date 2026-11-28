@@ -596,6 +596,11 @@ public enum FoodDailyExportBuilder {
         guard request.exportedAt >= request.dataAsOf else { throw FoodDailyExportError.exportedBeforeDataAsOf }
         guard !request.timeZone.identifier.isEmpty else { throw FoodDailyExportError.invalidTimeZone }
         let records = request.records
+        // Recipes v1 phase 1: a day holding a recipe entry (any mixture) is still blocked, as a
+        // mixture always was, until the recipe export version exists (phase 4). No bytes change.
+        guard !FoodIntakeProjection.holdsMixtureEntry(records: records, reportingDate: request.reportDate) else {
+            throw FoodIntakeProjectionError.unsupportedMixture
+        }
         let projection = try FoodIntakeProjection(records: records, reportingDate: request.reportDate)
         let water = try PlainWaterDayTotal.total(records: records, reportingDate: request.reportDate)
         let timestamp = FoodDailyExportTimestamp(timeZone: request.timeZone)

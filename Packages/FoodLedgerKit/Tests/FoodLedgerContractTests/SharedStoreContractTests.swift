@@ -408,9 +408,10 @@ final class SharedStoreContractTests: XCTestCase {
                 occurredAt: LedgerFixtures.date,
                 reportingDate: LedgerText("2026-09-20"),
                 composition: .mixture([LedgerFixtures.id(798, LogItemVersionTag.self)]),
-                edibleQuantity: PositiveQuantity(value: 100, unit: .grams),
-                originalResolutionVersionID: LedgerFixtures.id(5, ResolutionVersionTag.self),
-                effectiveResolutionVersionID: LedgerFixtures.id(5, ResolutionVersionTag.self),
+                // Recipes v1 (#572): a mixture carries the share as a count and no resolutions.
+                edibleQuantity: PositiveQuantity(value: 1, unit: .count),
+                originalResolutionVersionID: nil,
+                effectiveResolutionVersionID: nil,
                 createdAt: LedgerFixtures.date
             )
             XCTAssertThrowsError(try service.commit(

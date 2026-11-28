@@ -425,6 +425,7 @@ private struct CompetingHistory: FoodLogHistoryReading {
         try base.versions(for: logItemID) + extra.filter { $0.logItemID == logItemID }
     }
     func change(operationID: OperationID) throws -> LedgerOperation? { try base.change(operationID: operationID) }
+    func componentLogItemIDs() throws -> Set<LogItemID> { try base.componentLogItemIDs() }
 }
 
 private final class FoodLogContractIDs: LedgerIDGenerating, @unchecked Sendable {

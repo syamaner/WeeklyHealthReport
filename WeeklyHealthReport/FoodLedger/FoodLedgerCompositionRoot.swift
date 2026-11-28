@@ -575,9 +575,10 @@ final class FoodLedgerCompositionRoot {
             FoodLedgerSignposts.signposter.withIntervalSignpost("home.foodCard") {
                 let day: FoodHomeRead.Day
                 do {
-                    let records = try store.archiveState().records
+                    let state = try store.archiveState()
+                    let records = state.records
                     let reportingDate = FoodReportingDay.key(for: now, calendar: calendar)
-                    day = .read(try FoodIntakeProjection(records: records, reportingDate: reportingDate),
+                    day = .read(try FoodIntakeProjection(records: records, reportingDate: reportingDate, recipes: state.recipes),
                                 water: try PlainWaterDayTotal.total(records: records, reportingDate: reportingDate))
                 } catch {
                     day = .failed(FoodHomeCardContent.failureMessage(error))
@@ -741,15 +742,19 @@ final class FoodLedgerCompositionRoot {
     }
 
     func intakeProjection(for date: Date, calendar: Calendar = .current) throws -> FoodIntakeProjection {
-        try FoodIntakeProjection(records: store.archiveState().records,
-            reportingDate: FoodReportingDay.key(for: date, calendar: calendar))
+        let state = try store.archiveState()
+        return try FoodIntakeProjection(records: state.records,
+            reportingDate: FoodReportingDay.key(for: date, calendar: calendar), recipes: state.recipes)
     }
 
     /// Rows whose current saved version is a labelled estimate. An unreadable entry is not labelled.
+    /// Through the one composition switch (recipes v1 section 4.4): a recipe row is an estimate
+    /// when any component is.
     func estimateLogItemIDs(in rows: [FoodIntakeLogRow]) -> Set<LogItemID> {
-        Set(rows.compactMap { row in
-            guard let stored = try? store.foodConfirmation(logItemID: row.logItemID),
-                  (try? confirmations.isEstimate(stored)) == true else { return nil }
+        let entries = FoodLogEntryReader(reader: store, confirmations: confirmations,
+                                         recipes: ArchiveRecipeLogReader(archive: store, confirmations: store))
+        return Set(rows.compactMap { row in
+            guard let entry = try? entries.entry(row: row), (try? entries.isEstimate(entry)) == true else { return nil }
             return row.logItemID
         })
     }
@@ -829,7 +834,9 @@ final class FoodLedgerCompositionRoot {
     }
 
     func recentIntakeDays(before date: Date, calendar: Calendar = .current) throws -> [FoodIntakeDayPreview] {
-        FoodIntakeDayPreview.pastWeek(records: try store.archiveState().records, now: date, calendar: calendar)
+        // One archive read: the records and the recipe versions that name logged recipes (#572).
+        let state = try store.archiveState()
+        return FoodIntakeDayPreview.pastWeek(records: state.records, now: date, calendar: calendar, recipes: state.recipes)
     }
 
     private static func actorID(userDefaults: UserDefaults) throws -> ActorID {

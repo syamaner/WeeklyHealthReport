@@ -65,8 +65,8 @@ public struct FoodReresolutionView: View {
                     ForEach(audit.logVersions, id: \.logItemVersionID) { version in
                         DisclosureGroup("Log revision \(version.ordinal.value)") {
                             Text("Version: \(version.logItemVersionID.rawValue)")
-                            Text("Original resolution: \(version.originalResolutionVersionID.rawValue)")
-                            Text("Effective resolution: \(version.effectiveResolutionVersionID.rawValue)")
+                            Text("Original resolution: \(version.originalResolutionVersionID?.rawValue ?? "None")")
+                            Text("Effective resolution: \(version.effectiveResolutionVersionID?.rawValue ?? "None")")
                             Text(version.correctionReason?.value ?? "Original entry")
                         }.textSelection(.enabled)
                     }

@@ -38,13 +38,17 @@ public struct FoodReresolutionHistory: FoodReresolutionReading {
     private func currentRecordsFromOneSnapshot() throws -> [StoredFoodConfirmation] {
         let records = try archive.archiveState().records
         let versionsByItem = Dictionary(grouping: records.logItemVersions, by: \.logItemID)
+        let components = RecipeComponentExclusion.componentLogItemIDs(records.logItemVersions)
         return try records.logItems.sorted { $0.logItemID.rawValue < $1.logItemID.rawValue }
+            .filter { !components.contains($0.logItemID) }
             .compactMap { try foodConfirmation(logItemID: $0.logItemID, versions: versionsByItem[$0.logItemID] ?? []) }
     }
 
+    /// Nil for a recipe component: components are not re-resolved on their own (recipes v1 4.2).
     public func foodConfirmation(logItemID: LogItemID) throws -> StoredFoodConfirmation? {
-        let versions = try archive.archiveState().records.logItemVersions.filter { $0.logItemID == logItemID }
-        return try foodConfirmation(logItemID: logItemID, versions: versions)
+        let all = try archive.archiveState().records.logItemVersions
+        guard !RecipeComponentExclusion.componentLogItemIDs(all).contains(logItemID) else { return nil }
+        return try foodConfirmation(logItemID: logItemID, versions: all.filter { $0.logItemID == logItemID })
     }
 
     private func foodConfirmation(logItemID: LogItemID, versions: [LogItemVersion]) throws -> StoredFoodConfirmation? {
@@ -74,7 +78,7 @@ public struct FoodReresolutionHistory: FoodReresolutionReading {
     public func audit(_ id: LogItemID) throws -> FoodReresolutionAudit {
         let records = try archive.archiveState().records
         let logs = records.logItemVersions.filter { $0.logItemID == id }.sorted { $0.ordinal.value < $1.ordinal.value }
-        let resolutionIDs = Set(logs.flatMap { [$0.originalResolutionVersionID, $0.effectiveResolutionVersionID] })
+        let resolutionIDs = Set(logs.flatMap { [$0.originalResolutionVersionID, $0.effectiveResolutionVersionID].compactMap { $0 } })
         let resolutions = records.resolutionVersions.filter { resolutionIDs.contains($0.resolutionVersionID) }
             .sorted { $0.resolutionVersionID.rawValue < $1.resolutionVersionID.rawValue }
         let productIDs = Set(logs.compactMap { log -> ProductVersionID? in

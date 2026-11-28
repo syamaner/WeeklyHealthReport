@@ -297,8 +297,9 @@ final class FoodDailyExportContractTests: XCTestCase {
         mixture.logItemVersions.append(try LogItemVersion(logItemVersionID: Self.id(601_0, LogItemVersionTag.self),
             logItemID: Self.id(604, LogItemTag.self), ordinal: VersionOrdinal(1), occurredAt: LedgerFixtures.date,
             reportingDate: LedgerText(Self.day), composition: .mixture([Self.id(101_0, LogItemVersionTag.self)]),
-            edibleQuantity: Self.grams(10), originalResolutionVersionID: Self.id(103, ResolutionVersionTag.self),
-            effectiveResolutionVersionID: Self.id(103, ResolutionVersionTag.self), createdAt: LedgerFixtures.date))
+            // Recipes v1 (#572): a mixture carries the share as a count and no resolutions.
+            edibleQuantity: PositiveQuantity(value: 1, unit: .count), originalResolutionVersionID: nil,
+            effectiveResolutionVersionID: nil, createdAt: LedgerFixtures.date))
         // A missing product version.
         var missing = try Self.soupDay()
         missing.productVersions.removeAll()
