@@ -170,7 +170,11 @@ public struct FoodIntakeProjection: Sendable {
             }
             row = FoodIntakeLogRow(logItemID: row.logItemID, logItemVersionID: row.logItemVersionID, occurredAt: row.occurredAt,
                                    name: row.name, quantity: row.quantity, sourceIDs: row.sourceIDs,
-                                   totals: FoodIntakeSummary(contributions: [.recipe(components: [entry.contribution], share: share)]).totals,
+                                   // The single-entry rule, as on a plain water product row: a plain water
+                                   // ingredient's own row shows its exact zeros (D11). Only the recipe's sum
+                                   // leaves them out, as the day total does for plain water entries.
+                                   totals: FoodIntakeSummary(contributions: [.recipe(components: [Self.singleEntry(entry.contribution)],
+                                                                                     share: share)]).totals,
                                    removedAt: nil, energyUpperBound: bound, isPlainWater: row.isPlainWater, enteredAmount: row.enteredAmount,
                                    quantityMethod: row.quantityMethod, amountIsServings: row.amountIsServings)
             componentRows.append(row)
@@ -185,9 +189,15 @@ public struct FoodIntakeProjection: Sendable {
         return (row, contribution)
     }
 
+    /// The contribution without the day aggregation's plain water flag, for one entry's own totals.
+    static func singleEntry(_ contribution: FoodIntakeContribution) -> FoodIntakeContribution {
+        FoodIntakeContribution(quantity: contribution.quantity, basis: contribution.basis, nutrients: contribution.nutrients,
+                               quantityIsEstimate: contribution.quantityIsEstimate)
+    }
+
     /// The recipe's energy as an upper bound, the rule ordinary entries follow: when no component
     /// leaves energy unknown and at least one states only an upper bound, the bound is the known
-    /// energies plus the bounds (interval addition). Closed only when every bound is; calculated
+    /// energies plus the bounds (interval addition); a plain water ingredient's energy is its exact zero. Closed only when every bound is; calculated
     /// when any bound is. Nil otherwise, so a recipe never shows a bound it cannot support.
     static func recipeEnergyUpperBound(_ components: [FoodIntakeLogRow]) -> FoodEnergyUpperBound? {
         var kcal = 0.0, closed = true, calculated = false, bounded = false

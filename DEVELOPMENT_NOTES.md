@@ -5397,3 +5397,20 @@ Excluded: this ledger edit, the pull request, hosted checks and any later review
 Core rework (`Tools/CoreRework/core_rework.py` definitions on `42fbc262..c4da6e05`): 855 lines added in new files, 723 added and 98 removed in existing files, 80 of the removed lines settled, 4 settled files modified; extension share 54%, rework ratio 6%. Predicted against actual is in `docs/recipes-v1-phase-1.md`: 10 of 11 predicted files changed, and 4 files changed that were not predicted, all following from contract rules.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 28 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+### Phase 1 head review and fold, 28 November 2026
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PR, head review, fold and gates | 22,570,045 (21,202,621) | 1,367,244 | 64,703 | 22,634,748 | $12.45 |
+| **Phase 1 subtotal** | 96,336,667 (92,082,025) | 4,253,996 | 326,816 | 96,663,483 | **$46.47** |
+
+Method: `phase_usage.py --format claude --since 2026-11-28T22:25:11Z --until 2026-11-28T23:34:39Z --include-subagents`, from the end of the row above to just before this edit (exact USD 12.4514682; 1,340,596 5-minute and 26,648 1-hour cache writes). The window covers:
+- the first ledger edit;
+- opening the PR and posting its handover;
+- the Auto-fix and Codecov replies;
+- the owner-requested blind review at `5b2dac26` (PASS WITH CHANGES, two medium and three low findings);
+- the implementation agent's fold;
+- every gate re-run verbatim (package tests, boundary check, analyze with 0 warnings, app tests with 775 passed, 0 failed and 1 skipped).
+
+The subtotal adds the two recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the row above.

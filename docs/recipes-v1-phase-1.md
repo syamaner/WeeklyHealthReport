@@ -19,6 +19,8 @@ In scope (contract sections 4, 5 and 8, and the domain, application and store te
 
 Not in scope: any screen or view model (phases 2 and 3), the food daily export version 8 (phase 4). Until phase 4, the food daily export **keeps blocking a day that holds a recipe entry**, exactly as it blocks a mixture today, so no export bytes change. Nothing in the app can create a recipe until phase 2.
 
+**Release gate.** Once phase 2 lets the owner create recipes, Home and the Health screen will show a recipe day's totals while Copy all and the food daily export still refuse that day. Showing a metric in one place but not another breaks the rule that every metric is shown consistently, so no build that can create recipes goes to TestFlight or a device until phases 3 and 4 have landed, unless the owner decides otherwise.
+
 ## Dependency direction
 
 Domain → nothing. Application → Domain. GRDB and in-memory stores → application ports → Domain. No SwiftUI, UIKit, HealthKit or GRDB in domain or application code. The boundary script covers new files; no new package target is expected.

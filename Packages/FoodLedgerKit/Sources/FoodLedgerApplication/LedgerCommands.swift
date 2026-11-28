@@ -291,7 +291,7 @@ public struct LedgerOperationRegistry: Sendable {
             throw FoodLedgerStoreError.unsupportedOperation
         }
         if LedgerOperationType.recipeLogTypes.contains(type) {
-            try Self.requireRecipeLog(mutation)
+            try Self.requireRecipeLog(type, mutation)
             return
         }
         // A recipe log binding travels only with a recipe operation.
@@ -339,15 +339,21 @@ public struct LedgerOperationRegistry: Sendable {
         }
     }
 
-    /// `confirm_recipe_v1` and `correct_recipe_v1` (contract 4.3): exactly one mixture version with
+    /// `confirm_recipe_v1` and `correct_recipe_v1` (contract 4.3): exactly one mixture version, new
+    /// under confirm and superseding the entry's mixture under correct, with
     /// exactly one binding keyed on it, no removal, and the single-food registry rules applied per
     /// component. Every weight declaration, typed assertion, cocoa assertion and estimate decision
     /// belongs to one component, which must pass the rules of a single-food confirmation on its own.
-    static func requireRecipeLog(_ mutation: LedgerMutation) throws {
+    static func requireRecipeLog(_ type: LedgerOperationType, _ mutation: LedgerMutation) throws {
         let mixtures = mutation.logItemVersions.filter { if case .mixture = $0.composition { return true }; return false }
         guard mixtures.count == 1, let mixture = mixtures.first, mutation.recipeLogBindings.count == 1,
               mutation.recipeLogBindings[0].mixtureLogItemVersionID == mixture.logItemVersionID,
               !mutation.logItemVersions.contains(where: { if case .removed = $0.composition { return true }; return false }) else {
+            throw FoodLedgerStoreError.unsupportedOperation
+        }
+        // confirm_recipe_v1 starts a recipe entry; correct_recipe_v1 continues one (the stores check
+        // that the predecessor exists, belongs to the same item and is itself a mixture).
+        guard (type == .confirmRecipe) == (mixture.supersedesLogItemVersionID == nil) else {
             throw FoodLedgerStoreError.unsupportedOperation
         }
         let components = mutation.logItemVersions.filter { $0.logItemVersionID != mixture.logItemVersionID }

@@ -1,6 +1,7 @@
 import Foundation
 import FoodGenericSearch
 import FoodLedgerApplication
+import FoodLedgerArchive
 import FoodLedgerDomain
 @testable import FoodLedgerGRDB
 import FoodLedgerTestSupport
@@ -215,6 +216,12 @@ final class RecipesContractTests: XCTestCase {
             var day = try FoodIntakeProjection(records: state.records, reportingDate: Self.day, recipes: state.recipes)
             XCTAssertTrue(day.rows.isEmpty); XCTAssertEqual(day.removedRows.map(\.logItemID), [logItemID], harness.name)
             XCTAssertEqual(day.removedRows[0].name, "Green smoothie")
+            // A removed recipe's components still never become entries, recent foods or plain water.
+            let components = RecipeComponentExclusion.componentLogItemIDs(state.records.logItemVersions)
+            XCTAssertEqual(components.count, 2, harness.name)
+            XCTAssertTrue(FoodRecentItemsProjection.items(records: state.records, now: LedgerFixtures.date, calendar: F.calendar, limit: 50)
+                .allSatisfy { !components.contains($0.logItemID) }, harness.name)
+            XCTAssertNil(try PlainWaterDayTotal.total(records: state.records, reportingDate: Self.day), harness.name)
             let restore = try management.restore(logItemID: logItemID, expectedVersion: removal.logItemVersionID,
                                                  reason: LedgerText("Restored by user from Food Log"), operationID: LedgerFixtures.operationID(9_703))
             XCTAssertNil(restore.effectiveResolutionVersionID)
@@ -318,14 +325,95 @@ final class RecipesContractTests: XCTestCase {
         XCTAssertEqual(errors["memory"], errors["grdb"], "both stores reject identically")
     }
 
+    func testConfirmStartsARecipeEntryAndCorrectContinuesOneInBothStores() throws {
+        try F.forEachStore { harness, ledger, ids in
+            let (recipe, service) = try F.recipe(harness, ledger, ids)
+            let logItemID = try service.log(F.draft(recipe), operationID: LedgerFixtures.operationID(9_411_1))
+            let current = try XCTUnwrap(F.recipeLogs(harness).recipeLog(logItemID: logItemID))
+            let counts = try harness.reader.counts()
+            // A correction mutation (the mixture supersedes the entry's mixture) under confirm_recipe_v1.
+            let continuing = try LogItemVersion(logItemVersionID: LedgerFixtures.id(9_411_2, LogItemVersionTag.self), logItemID: logItemID,
+                ordinal: VersionOrdinal(2), supersedesLogItemVersionID: current.mixtureLogItemVersionID, occurredAt: LedgerFixtures.date,
+                reportingDate: LedgerText(Self.day), composition: .mixture(current.components.map(\.logItemVersion.logItemVersionID)),
+                edibleQuantity: PositiveQuantity(value: 1, unit: .count), originalResolutionVersionID: nil, effectiveResolutionVersionID: nil,
+                correctionReason: LedgerText("Corrected"), createdAt: LedgerFixtures.date)
+            let correction = try F.withBinding(LedgerMutation(logItemVersions: [continuing]), recipe: recipe)
+            XCTAssertThrowsError(try ledger.commit(correction, type: .confirmRecipe, operationID: LedgerFixtures.operationID(9_411_3))) {
+                XCTAssertEqual($0 as? FoodLedgerStoreError, .unsupportedOperation, harness.name)
+            }
+            // A new entry under correct_recipe_v1.
+            let fresh = try F.productLog(item: 9_411_4, version: 9_411_5)
+            let start = try F.mixture(item: 9_411_6, version: 9_411_7, components: [fresh.logItemVersionID])
+            let new = try F.withBinding(LedgerMutation(logItems: [LogItem(logItemID: fresh.logItemID, createdAt: LedgerFixtures.date),
+                                                                  LogItem(logItemID: start.logItemID, createdAt: LedgerFixtures.date)],
+                                                       logItemVersions: [fresh, start]), recipe: recipe)
+            XCTAssertThrowsError(try ledger.commit(new, type: .correctRecipe, operationID: LedgerFixtures.operationID(9_411_8))) {
+                XCTAssertEqual($0 as? FoodLedgerStoreError, .unsupportedOperation, harness.name)
+            }
+            XCTAssertEqual(try harness.reader.counts(), counts, harness.name)
+            // Each under its own type is admitted.
+            XCTAssertNoThrow(try ledger.commit(correction, type: .correctRecipe, operationID: LedgerFixtures.operationID(9_411_9)), harness.name)
+            XCTAssertNoThrow(try ledger.commit(new, type: .confirmRecipe, operationID: LedgerFixtures.operationID(9_412_0)), harness.name)
+        }
+    }
+
+    func testAPlainWaterIngredientRowShowsItsOwnValuesAndCountsAsZeroEnergyInTheBound() throws {
+        try F.forEachStore { harness, ledger, ids in
+            let confirmations = FoodConfirmationService(ledger: ledger, reader: harness.reader, clock: LedgerFixtures.clock, ids: ids,
+                                                        digester: SHA256Digester())
+            var water = try PlainWaterReference(digester: SHA256Digester()).state(millilitres: 250, occurredAt: LedgerFixtures.date)
+            FoodConfirmationReducer.reduce(state: &water, action: .accept)
+            let saved = try confirmations.save(water, operationID: LedgerFixtures.operationID(9_413_1))
+            let directRow = try XCTUnwrap(try FoodIntakeProjection(records: F.archive(harness).archiveState().records, reportingDate: Self.day)
+                .rows.first { $0.logItemID == saved.logItem.logItemID })
+            try F.installIngredients(ledger)
+            let unit = NutrientKey.energyConsumed.canonicalUnit
+            let (boundedProduct, boundedResolution) = try F.installIngredient(ledger, base: 8_500) { provenance in
+                .bounded(try NutrientBounds(lower: nil, upper: 100, lowerClosed: false, upperClosed: true, origin: .measured, unit: unit,
+                    sourceValue: .bounded(SourceBoundedNutrientValue(lower: nil, upper: 100, lowerClosed: false, upperClosed: true,
+                                                                     unit: LedgerText(unit.rawValue), basis: .per100Grams)),
+                    provenance: [provenance]))
+            }
+            let recipes = RecipeService(ledger: ledger, reader: try F.recipeReader(harness), clock: LedgerFixtures.clock, ids: ids)
+            let recipe = try recipes.save(name: LedgerText("Squash"), lines: [
+                RecipeLineDraft(ingredient: try RecipeIngredientBinding(productVersionID: boundedProduct, resolutionVersionID: boundedResolution),
+                                amount: try PositiveQuantity(value: 50, unit: .grams)),
+                RecipeLineDraft(ingredient: try RecipeIngredientBinding(productVersionID: saved.productVersion.productVersionID,
+                                                                        resolutionVersionID: saved.resolutionVersion.resolutionVersionID),
+                                amount: try PositiveQuantity(value: 250, unit: .millilitres))],
+                yield: .none, operationID: LedgerFixtures.operationID(9_413_2))
+            let service = RecipeLogService(ledger: ledger, reader: try F.recipeLogs(harness), clock: LedgerFixtures.clock, ids: ids)
+            let logItemID = try service.log(F.draft(recipe), operationID: LedgerFixtures.operationID(9_413_3))
+            let state = try F.archive(harness).archiveState()
+            let projection = try FoodIntakeProjection(records: state.records, reportingDate: Self.day, recipes: state.recipes)
+            let row = try XCTUnwrap(projection.rows.first { $0.logItemID == logItemID })
+            let waterRow = try XCTUnwrap(row.recipe?.components[1])
+            // The ingredient row follows the single-entry rule of a plain water product row.
+            XCTAssertEqual(waterRow.totals.map(\.knownAmount), directRow.totals.map(\.knownAmount), harness.name)
+            XCTAssertEqual(waterRow.totals.first { $0.key == .energyConsumed }?.knownAmount, 0)
+            // Its energy is a known zero in the recipe's bound: under 50 kcal plus 0 kcal.
+            let bound = try XCTUnwrap(row.energyUpperBound, harness.name)
+            XCTAssertEqual(bound.kcal, 50); XCTAssertTrue(bound.closed)
+            // The recipe adds the water to its water nutrient; the day keeps plain water as its own total.
+            XCTAssertEqual(row.totals.first { $0.key == .water }?.knownAmount, 250)
+            XCTAssertEqual(try PlainWaterDayTotal.millilitres(records: state.records, reportingDate: Self.day), 250, harness.name)
+            // The day's non-water totals still leave plain water's exact zeros out (summary v5, decision 10).
+            let sodium = try XCTUnwrap(projection.summary.totals.first { $0.key == .sodium })
+            XCTAssertNil(sodium.knownAmount, harness.name)
+        }
+    }
+
     func testTheRegistryAdmitsTwoWeighedOrLayeredIngredientsOnlyUnderTheRecipeOperations() throws {
         let weighed = try F.registryMutation(layered: false)
         let layered = try F.registryMutation(layered: true)
         let registry = LedgerOperationRegistry.builtInV14
-        for type in LedgerOperationType.recipeLogTypes {
-            XCTAssertNoThrow(try registry.requireSupported(type, mutation: weighed), type.rawValue)
-            XCTAssertNoThrow(try registry.requireSupported(type, mutation: layered), type.rawValue)
-        }
+        XCTAssertNoThrow(try registry.requireSupported(.confirmRecipe, mutation: weighed))
+        XCTAssertNoThrow(try registry.requireSupported(.confirmRecipe, mutation: layered))
+        XCTAssertNoThrow(try registry.requireSupported(.correctRecipe, mutation: F.superseding(weighed)))
+        XCTAssertNoThrow(try registry.requireSupported(.correctRecipe, mutation: F.superseding(layered)))
+        // confirm_recipe_v1 starts an entry and correct_recipe_v1 continues one, never the reverse.
+        XCTAssertThrowsError(try registry.requireSupported(.correctRecipe, mutation: weighed))
+        XCTAssertThrowsError(try registry.requireSupported(.confirmRecipe, mutation: F.superseding(weighed)))
         var withoutBinding = layered
         withoutBinding.recipeLogBindings = []
         for type in [LedgerOperationType.confirmFood, .confirmFoodV2, .confirmFoodV3, .confirmFoodV4, .recordLogItem, .composite] {
@@ -380,6 +468,28 @@ final class RecipesContractTests: XCTestCase {
             XCTAssertEqual(Set(content.entries.map(\.logItemID)), [logItemID, saved.logItem.logItemID], harness.name)
             XCTAssertEqual(content.plainWater?.knownAmount, 250)
             XCTAssertFalse(try log.isPlainWater(logItemID))
+            // A correction that drops the water component: the dropped item stays a component.
+            let current = try XCTUnwrap(F.recipeLogs(harness).recipeLog(logItemID: logItemID))
+            let full = try F.draft(recipe, continuing: current.components.map(\.logItem.logItemID), water: saved)
+            _ = try service.correct(logItemID: logItemID, expectedVersion: current.mixtureLogItemVersionID,
+                                    draft: RecipeLogDraft(recipeVersion: recipe, portion: full.portion, occurredAt: full.occurredAt,
+                                                          reportingDate: full.reportingDate, components: [full.components[0]]),
+                                    operationID: LedgerFixtures.operationID(9_903))
+            func assertExcluded(_ moment: String) throws {
+                let records = try archive.archiveState().records
+                let excluded = RecipeComponentExclusion.componentLogItemIDs(records.logItemVersions)
+                XCTAssertEqual(excluded, components, "\(harness.name) \(moment): every component item stays excluded")
+                XCTAssertEqual(try PlainWaterDayTotal.millilitres(records: records, reportingDate: Self.day), 250, "\(harness.name) \(moment)")
+                XCTAssertTrue(FoodRecentItemsProjection.items(records: records, now: LedgerFixtures.date, calendar: F.calendar, limit: 50)
+                    .allSatisfy { !excluded.contains($0.logItemID) }, "\(harness.name) \(moment)")
+            }
+            try assertExcluded("after dropping a component")
+            let management = FoodLogManagementService(ledger: ledger, reader: ArchiveFoodLogHistoryReader(archive: archive),
+                                                      clock: LedgerFixtures.clock, ids: ids)
+            let corrected = try XCTUnwrap(F.recipeLogs(harness).recipeLog(logItemID: logItemID))
+            _ = try management.remove(logItemID: logItemID, expectedVersion: corrected.mixtureLogItemVersionID,
+                                      reason: LedgerText("Removed by user from Food Log"), operationID: LedgerFixtures.operationID(9_904))
+            try assertExcluded("after removal")
         }
     }
 
@@ -715,7 +825,52 @@ final class RecipesContractTests: XCTestCase {
                 binding: .savedEntry(corrected.logItemVersionID), label: LedgerText("Fixture food"),
                 defaultAmount: FavouriteAmount(value: 80, unit: .grams), state: .active, createdAt: LedgerFixtures.date)]),
                 type: .saveFavourite, operationID: LedgerFixtures.operationID(10_001))
+            // A converted entry (a quantity conversion version) and a plated, weighed entry, each removed.
+            let conversion = try QuantityConversionVersion(quantityConversionVersionID: LedgerFixtures.id(10_010, QuantityConversionVersionTag.self),
+                ordinal: VersionOrdinal(1), sourceQuantity: PositiveQuantity(value: 2, unit: .count),
+                convertedQuantity: PositiveQuantity(value: 100, unit: .grams), methodVersion: LedgerText("fixture_count_v1"),
+                sourceReleaseID: ExternalIdentifier("package:fixture-v1"), createdAt: LedgerFixtures.date)
+            let converted = try LogItemVersion(logItemVersionID: LedgerFixtures.id(10_011, LogItemVersionTag.self),
+                logItemID: LedgerFixtures.id(10_012, LogItemTag.self), ordinal: VersionOrdinal(1), occurredAt: LedgerFixtures.date,
+                reportingDate: LedgerText(Self.day), composition: .product(F.productA), edibleQuantity: PositiveQuantity(value: 100, unit: .grams),
+                quantityConversionVersionID: conversion.quantityConversionVersionID,
+                originalResolutionVersionID: F.resolutionA, effectiveResolutionVersionID: F.resolutionA, createdAt: LedgerFixtures.date)
+            _ = try ledger.commit(LedgerMutation(logItems: [LogItem(logItemID: converted.logItemID, createdAt: LedgerFixtures.date)],
+                                                 logItemVersions: [converted], quantityConversions: [conversion]),
+                                  type: .recordLogItem, operationID: LedgerFixtures.operationID(10_013))
+            let plate = Plate(plateID: try LedgerFixtures.id(10_020, PlateTag.self), createdAt: LedgerFixtures.date)
+            let plateWeight = try PlateWeightVersion(plateWeightVersionID: LedgerFixtures.id(10_021, PlateWeightVersionTag.self), plateID: plate.plateID,
+                ordinal: VersionOrdinal(1), emptyWeight: PositiveQuantity(value: 200, unit: .grams), createdAt: LedgerFixtures.date)
+            let plated = try LogItemVersion(logItemVersionID: LedgerFixtures.id(10_022, LogItemVersionTag.self),
+                logItemID: LedgerFixtures.id(10_023, LogItemTag.self), ordinal: VersionOrdinal(1), occurredAt: LedgerFixtures.date,
+                reportingDate: LedgerText(Self.day), composition: .product(F.productB), edibleQuantity: PositiveQuantity(value: 150, unit: .grams),
+                weightDeclaration: EdibleWeightDeclaration(basis: .measured, total: PositiveQuantity(value: 350, unit: .grams), originalInput: nil),
+                plateWeightVersionID: plateWeight.plateWeightVersionID,
+                originalResolutionVersionID: F.resolutionB, effectiveResolutionVersionID: F.resolutionB, createdAt: LedgerFixtures.date)
+            _ = try ledger.commit(LedgerMutation(logItems: [LogItem(logItemID: plated.logItemID, createdAt: LedgerFixtures.date)],
+                                                 logItemVersions: [plated], plates: [plate], plateWeightVersions: [plateWeight]),
+                                  type: .recordLogItemV2, operationID: LedgerFixtures.operationID(10_024))
+            let management = FoodLogManagementService(ledger: ledger, reader: ArchiveFoodLogHistoryReader(archive: store),
+                                                      clock: LedgerFixtures.clock, ids: RecipeFixtures.SequenceIDs(start: 80_000))
+            let removed = try LedgerText("Removed by user from Food Log")
+            try management.remove(logItemID: converted.logItemID, expectedVersion: converted.logItemVersionID, reason: removed,
+                                  operationID: LedgerFixtures.operationID(10_025))
+            try management.remove(logItemID: plated.logItemID, expectedVersion: plated.logItemVersionID, reason: removed,
+                                  operationID: LedgerFixtures.operationID(10_026))
+            // A product entry removed and then restored.
+            let restored = try F.productLog(item: 10_030, version: 10_031)
+            _ = try ledger.commit(LedgerMutation(logItems: [LogItem(logItemID: restored.logItemID, createdAt: LedgerFixtures.date)],
+                                                 logItemVersions: [restored]), type: .recordLogItem, operationID: LedgerFixtures.operationID(10_032))
+            let removal2 = try management.remove(logItemID: restored.logItemID, expectedVersion: restored.logItemVersionID, reason: removed,
+                                                 operationID: LedgerFixtures.operationID(10_033))
+            try management.restore(logItemID: restored.logItemID, expectedVersion: removal2.logItemVersionID,
+                                   reason: LedgerText("Restored by user from Food Log"), operationID: LedgerFixtures.operationID(10_034))
+            // An entry with a label estimate layer (confirm_food_v4).
+            _ = try ledger.commit(F.layeredEntry(base: 10_040), type: .confirmFoodV4, operationID: LedgerFixtures.operationID(10_049))
             before = try store.archiveState()
+            XCTAssertTrue(before.records.logItemVersions.contains { $0.quantityConversionVersionID != nil })
+            XCTAssertTrue(before.records.logItemVersions.contains { $0.plateWeightVersionID != nil && $0.weightDeclaration != nil })
+            XCTAssertEqual(before.records.resolutionVersions.filter { $0.decisionIDs.count == 2 }.count, 1)
         }
         let queue = try DatabaseQueue(path: database.path)
         try RecipesMigrationFixture.revertToV13(queue)
@@ -747,6 +902,10 @@ final class RecipesContractTests: XCTestCase {
             // Foreign keys from other tables still name log_item_version.
             XCTAssertTrue(try String.fetchAll(db, sql: "SELECT \"table\" FROM pragma_foreign_key_list('favourite_version')").contains("log_item_version"))
             XCTAssertEqual(Set(try String.fetchAll(db, sql: "SELECT \"table\" FROM pragma_foreign_key_list('log_item_component')")), ["log_item_version"])
+            XCTAssertEqual(Set(try String.fetchAll(db, sql: "SELECT \"table\" FROM pragma_foreign_key_list('log_item_version')")),
+                           ["log_item", "product_version", "log_item_version", "resolution_version", "quantity_conversion_version"])
+            // The removals of the converted and plated entries keep their resolutions and conversion.
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM log_item_version WHERE product_version_id IS NULL AND quantity_conversion_version_id IS NOT NULL AND effective_resolution_version_id IS NOT NULL"), 1)
         }
         // The rebuilt table is still immutable, and its CHECK refuses a product without resolutions.
         try check.write { db in
@@ -1015,6 +1174,50 @@ enum RecipeFixtures {
         return ids
     }
 
+    /// A new product whose resolution version carries a label estimate layer (a rejected label
+    /// decision, then the estimate decision) and its cocoa assertion, with one log item, for
+    /// `confirm_food_v4`. The source release is already stored.
+    static func layeredEntry(base: Int) throws -> LedgerMutation {
+        var mutation = try ingredient(base: base, protein: 10)
+        let assertion = UserAssertion(assertionID: try LedgerFixtures.id(base + 7, AssertionTag.self), author: .user, createdAt: LedgerFixtures.date,
+                                      reason: try LedgerText("Synthetic"), claim: try LedgerText("Synthetic claim"), labelEstimate: try cocoa())
+        let nutrients = mutation.resolutionVersions[0].nutrients
+        let decisions = try [(8, CandidateOutcome.rejected), (9, .selectedForEstimate)].map { offset, outcome in
+            try CandidateDecision(candidateDecisionID: LedgerFixtures.id(base + offset, CandidateDecisionTag.self),
+                candidate: ProviderNeutralCandidate(sourceReleaseID: ExternalIdentifier("package:fixture-v1"), recordID: ExternalIdentifier("fixture:\(base + offset)"),
+                                                    identity: LedgerFixtures.identity(), edibleQuantity: .unknown, nutrients: nutrients,
+                                                    evidenceIDs: mutation.evidence.map(\.evidenceID)),
+                expectedIdentity: LedgerFixtures.identity(), expectedEdibleQuantity: .unknown, requestedOutcome: outcome, createdAt: LedgerFixtures.date)
+        }
+        let version = mutation.resolutionVersions[0]
+        mutation.assertions = [assertion]
+        mutation.candidateDecisions = decisions
+        mutation.resolutionVersions = [try NutritionResolutionVersion(resolutionVersionID: version.resolutionVersionID, resolutionID: version.resolutionID,
+            ordinal: version.ordinal, methodVersion: version.methodVersion, sourceReleaseIDs: version.sourceReleaseIDs, nutrients: nutrients,
+            decisionIDs: decisions.map(\.candidateDecisionID), assertionIDs: [assertion.assertionID], createdAt: version.createdAt)]
+        let log = try LogItemVersion(logItemVersionID: LedgerFixtures.id(base + 10, LogItemVersionTag.self), logItemID: LedgerFixtures.id(base + 11, LogItemTag.self),
+            ordinal: VersionOrdinal(1), occurredAt: LedgerFixtures.date, reportingDate: LedgerText("2023-11-14"),
+            composition: .product(mutation.productVersions[0].productVersionID), edibleQuantity: PositiveQuantity(value: 40, unit: .grams),
+            originalResolutionVersionID: version.resolutionVersionID, effectiveResolutionVersionID: version.resolutionVersionID, createdAt: LedgerFixtures.date)
+        mutation.logItems = [LogItem(logItemID: log.logItemID, createdAt: LedgerFixtures.date)]
+        mutation.logItemVersions = [log]
+        return mutation
+    }
+
+    /// The registry mutation with its mixture as a correction (ordinal 2, superseding a version).
+    static func superseding(_ mutation: LedgerMutation) throws -> LedgerMutation {
+        var result = mutation
+        result.logItemVersions = try mutation.logItemVersions.map { version in
+            guard case .mixture = version.composition else { return version }
+            return try LogItemVersion(logItemVersionID: version.logItemVersionID, logItemID: version.logItemID, ordinal: VersionOrdinal(2),
+                                      supersedesLogItemVersionID: LedgerFixtures.id(8_699, LogItemVersionTag.self), occurredAt: version.occurredAt,
+                                      reportingDate: version.reportingDate, composition: version.composition, edibleQuantity: version.edibleQuantity,
+                                      originalResolutionVersionID: nil, effectiveResolutionVersionID: nil,
+                                      correctionReason: LedgerText("Corrected"), createdAt: version.createdAt)
+        }
+        return result
+    }
+
     static func relabel(_ projection: Data, contract: Int) throws -> Data {
         var object = try JSONSerialization.jsonObject(with: projection) as? [String: Any] ?? [:]
         object["foodContractVersion"] = contract
@@ -1027,10 +1230,24 @@ enum RecipeFixtures {
                                                          creatingActorID: LedgerFixtures.id(900, ActorTag.self))
         let manifest = try decoder.decode(FoodArchiveManifest.self, from: bundle.manifest)
         XCTAssertEqual(manifest.foodContractVersion, contract, file: file, line: line)
-        let staged = try FoodArchiveImportService(live: InMemoryFoodLedgerStore(), staging: InMemoryFoodArchiveStaging()).dryRun(bundle)
-        XCTAssertEqual(staged.verified.document.projection.records.recipeLogBindings, state.records.recipeLogBindings.sorted {
-            $0.mixtureLogItemVersionID.rawValue < $1.mixtureLogItemVersionID.rawValue }, file: file, line: line)
-        XCTAssertEqual(staged.verified.document.projection.recipes.recordCount, state.recipes.recordCount, file: file, line: line)
+        let expected = try LedgerFixtures.encoder.encode(CanonicalFoodProjection(records: state.records, favourites: state.favourites,
+                                                                                  recipes: state.recipes))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("recipes-staging-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The in-memory staging and the app's import path, which replays into a temporary GRDB store.
+        let stagings: [(String, any FoodArchiveStaging)] = [("memory", InMemoryFoodArchiveStaging()),
+                                                            ("grdb", ProtectedGRDBFoodArchiveStaging(root: root))]
+        for (name, staging) in stagings {
+            let staged = try FoodArchiveImportService(live: InMemoryFoodLedgerStore(), staging: staging).dryRun(bundle)
+            XCTAssertEqual(staged.verified.document.projection.records.recipeLogBindings, state.records.recipeLogBindings.sorted {
+                $0.mixtureLogItemVersionID.rawValue < $1.mixtureLogItemVersionID.rawValue }, name, file: file, line: line)
+            XCTAssertEqual(staged.verified.document.projection.recipes.recordCount, state.recipes.recordCount, name, file: file, line: line)
+            let replayed = try staging.validate(staged.verified.transactions)
+            XCTAssertEqual(try LedgerFixtures.encoder.encode(CanonicalFoodProjection(records: replayed.records, favourites: replayed.favourites,
+                                                                                      recipes: replayed.recipes)),
+                           expected, "\(name): the staged records re-encode to the same bytes", file: file, line: line)
+        }
     }
 
     static func payloads(_ queue: DatabaseQueue) throws -> [String: Data] {
