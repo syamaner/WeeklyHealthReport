@@ -3,7 +3,7 @@
 
 Usage, from anywhere in the repository: python3 -I Tools/CoreRework/core_rework.py [N]
 N is the number of first-parent merges on origin/main to inspect (default 20).
-Read-only: it runs only git diff, log, show and blame.
+Read-only: it runs only git rev-parse, diff, log, show and blame.
 
 For each merge, diff merge^1..merge over the core sources (tests excluded), with
 rename detection off so a moved file reads as a removal plus an addition:
@@ -19,6 +19,7 @@ rework ratio    = removed from existing files / all added lines
 Line counts are a proxy and describe how a change landed, not whether it was good.
 """
 import datetime
+import os
 import re
 import subprocess
 import sys
@@ -89,8 +90,8 @@ def main():
         sys.exit("N must be a positive whole number")
     if count <= 0:
         sys.exit("N must be a positive whole number")
-    if not TOP:
-        sys.exit("Run this inside the repository")
+    if not TOP or not all(os.path.isdir(os.path.join(TOP, path)) for path in CORE):
+        sys.exit("Run this inside the WeeklyHealthReport repository")
     try:
         report(count)
     except subprocess.CalledProcessError as error:
@@ -98,8 +99,9 @@ def main():
 
 
 def report(count):
+    merges = git("log", "--first-parent", "--merges", "--format=%H", f"--max-count={count}", "origin/main").split()
     print("pr | added in new files | added in existing files | removed from existing files | of which settled | settled files modified | extension share | rework ratio")
-    for merge in git("log", "--first-parent", "--merges", "--format=%H", f"--max-count={count}", "origin/main").split():
+    for merge in merges:
         result = analyse(merge)
         if not result:
             continue

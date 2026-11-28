@@ -362,7 +362,7 @@ For each phase PR, measured on the merge against its first parent, over `FoodLed
 | Lines added in new files | Extension: new types and services |
 | Lines added in existing files | Wiring and changes to existing code |
 | Lines removed from existing files | Rewritten or deleted code |
-| ... of which settled | Removed lines whose author time is more than 30 days before the merge (author time survives rebases) (rework of settled code, not of code written days earlier) |
+| ... of which settled | Removed lines whose author time (which survives rebases) is more than 30 days before the merge: rework of settled code, not of code written days earlier |
 | Settled files modified | Core files untouched for more than 30 days that the phase had to change |
 | Extension share | Lines added in new files / all lines added |
 | Rework ratio | Lines removed from existing files / all lines added |
@@ -371,6 +371,6 @@ For each phase PR, measured on the merge against its first parent, over `FoodLed
 
 **Expected shape.** Phase 1 is expected to have a low extension share, because mixtures were deliberately closed (`unsupportedMixture`) until this contract; that is planned opening of a closed point, not accidental rework. Phases 2 and 3 should be mostly additive (new screens, Confirm modes through existing extension points), and phase 4 mostly additive inside the export builder.
 
-**Tool and baseline.** `Tools/CoreRework/core_rework.py [N]` reproduces the table for the last N first-parent merges on `origin/main` (run with `python3 -I` from anywhere in the repository). The baseline below is `core_rework.py 40` with `origin/main` at `5a8b6f84`: the 16 merges before this contract that touched core sources (PRs 519 to 569) gives a baseline: feature PRs that added new types landed 41% to 87% of their core lines in new files with rework ratios of 2% to 13%, while PRs that added no new core files had 0% extension share and rework ratios of 7% to 100%. Removed settled lines were 0 to 7 per PR. The whole-file "settled files modified" count was 0 in 15 of 16 PRs because the core hub files (for example `IdentityAndRecords.swift`) change almost weekly, so the line-level settled count is the more useful of the two.
+**Tool and baseline.** `Tools/CoreRework/core_rework.py [N]` reproduces the table for the last N first-parent merges on `origin/main` (run with `python3 -I` from anywhere in the repository). The baseline below is `core_rework.py 40` with `origin/main` at `5a8b6f84`, over the 16 merges before this contract that touched core sources (PRs 519 to 569): feature PRs that added new types landed 41% to 87% of their core lines in new files with rework ratios of 2% to 13%, while PRs that added no new core files had 0% extension share and rework ratios of 7% to 100%. Removed settled lines were 0 to 7 per PR. The whole-file "settled files modified" count was 0 in 15 of 16 PRs because the core hub files (for example `IdentityAndRecords.swift`) change almost weekly, so the line-level settled count is the more useful of the two.
 
 **Limits.** Line counts are a proxy. Small fix PRs naturally show a high rework ratio, a moved file reads as removal plus addition, and formatting changes inflate both columns. The figures describe how a change landed, not whether it was good.
