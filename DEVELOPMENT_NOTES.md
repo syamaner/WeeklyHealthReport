@@ -5364,7 +5364,7 @@ Claude Code (`claude-opus-5-5`, session `483a7925`) ran phase 0 of recipes v1:
 
 Method: `phase_usage.py --format claude --since 2026-11-28T17:35:48Z --until 2026-11-28T18:54:51Z --include-subagents`, from the session's first message (the owner's brainstorm request) to the owner's yes to delivery, before the issue, this ledger edit and the pull request (exact USD 7.378724; 176,383 5-minute and 166,080 1-hour cache writes; both gate review subagents included). The cache-write tokens are part of the input figure.
 
-The excluded window (`--since 2026-11-28T17:57:35Z --until 2026-11-28T18:02:14Z`, exact USD 2.0564464) holds the turn where the owner asked for these measurements. That turn also folded gate review 2 into revision 3, and the two cannot be split by message. Phase 0 without that window is therefore **USD 5.32 to 5.45**:
+The excluded window (`--since 2026-11-28T17:57:35Z --until 2026-11-28T18:02:14Z`, exact USD 2.0564464; 46,137 5-minute and 30,604 1-hour cache writes) holds the turn where the owner asked for these measurements. That turn also folded gate review 2 into revision 3, and the two cannot be split by message. Phase 0 without that window is therefore **USD 5.32 to 5.45**:
 - USD 5.32 is the whole window minus the excluded window;
 - USD 5.45 is the two remaining windows measured separately (USD 3.8453038 for 17:35:48Z to 17:57:35Z, and USD 1.600736 for 18:02:14Z to 18:54:51Z).
 
