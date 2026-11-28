@@ -5346,3 +5346,32 @@ Claude Code (`claude-opus-5-5`, session `caf41dcb`) fixed a bug found in the own
 Method: `phase_usage.py --format claude --since 2026-11-22T21:46:20Z --until 2026-11-22T22:33:58Z --include-subagents`, from the owner's yes to just before this ledger edit (exact USD 4.8680072; 110,612 5-minute and 140,801 1-hour cache writes; both review subagents included). The cache-write tokens are part of the input figure. Excluded: the pull request and hosted checks.
 
 Pricing: `claude-opus-5-5` at the Claude Opus 5.5 rates recorded in WHR-296-2026-10-23 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not re-checked today, so the figure is a comparison only. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-572-2026-11-28: Claude Code recipes v1, phase 0 contract (#572)
+
+Claude Code (`claude-opus-5-5`, session `483a7925`) ran phase 0 of recipes v1:
+- the brainstorm with the owner;
+- the source reading behind the contract;
+- three revisions of `docs/recipes-v1-contract.md`;
+- two blind architecture gate reviews (FAIL, then PASS WITH CHANGES) and their folds;
+- the owner's eight decisions;
+- the measurement plan, with the core rework prototype (`Tools/CoreRework/core_rework.py`).
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase 0, whole window | 15,767,798 (15,425,045) | 342,463 | 104,100 | 15,871,898 | $7.38 |
+| Excluded window: measurement design and revision 3 fold | 4,547,354 (4,470,527) | 76,741 | 34,324 | 4,581,678 | $2.06 |
+
+Method: `phase_usage.py --format claude --since 2026-11-28T17:35:48Z --until 2026-11-28T18:54:51Z --include-subagents`, from the session's first message (the owner's brainstorm request) to the owner's yes to delivery, before the issue, this ledger edit and the pull request (exact USD 7.378724; 176,383 5-minute and 166,080 1-hour cache writes; both gate review subagents included). The cache-write tokens are part of the input figure.
+
+The excluded window (`--since 2026-11-28T17:57:35Z --until 2026-11-28T18:02:14Z`, exact USD 2.0564464) holds the turn where the owner asked for these measurements. That turn also folded gate review 2 into revision 3, and the two cannot be split by message. Phase 0 without that window is therefore **USD 5.32 to 5.45**:
+- USD 5.32 is the whole window minus the excluded window;
+- USD 5.45 is the two remaining windows measured separately (USD 3.8453038 for 17:35:48Z to 17:57:35Z, and USD 1.600736 for 18:02:14Z to 18:54:51Z).
+
+Separate runs count a message that straddles a window boundary in each run, so the two-window sum is the upper figure. No figure is estimated.
+
+Excluded: the issue, this ledger edit, the pull request, hosted checks and any later review.
+
+Core rework: none. The phase changes only `docs/` and `Tools/`, and no domain or application source.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 28 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). These match the WHR-296-2026-10-23 rates. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

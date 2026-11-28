@@ -60,6 +60,7 @@ Start with [`../AGENTS.md`](../AGENTS.md) for working rules and [privacy and egr
 - [Assistant-pasted estimates v1](assistant-pasted-estimates-v1-proposal.md) (#424): contract for a copy-prompt and paste-reply route on Confirm, where the owner's own assistant suggests values for unknown nutrients and the owner ticks each one; a new `assistant_estimate` kind, capped at `medium`, below every label and catalogue value; accepted 16 November 2026, not implemented
 - [Storage and backup decision](food-library-storage-and-backup-decision.md)
 - [HealthKit food write plan](food-healthkit-write-plan.md) (planning; HealthKit stays read-only)
+- [Recipes v1](recipes-v1-contract.md) (#572): saved recipes logged as one mixture entry with frozen ingredient lines, changes per ingredient at log time, whole batch or servings, and every ingredient listed in the food daily export; decisions D1 to D13 settled 28 November 2026, two gate reviews folded in, draft revision 3, not implemented
 
 ## Food search and sources
 
