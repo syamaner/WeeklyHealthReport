@@ -1,6 +1,6 @@
 # Recipes v1 phase 1: domain, application and storage (#572)
 
-Status: **in progress, 28 November 2026.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 3, decisions D1 to D13). This page is the phase 1 architecture gate and its rework prediction; the contract stays the single source of the rules.
+Status: **implemented, 28 November 2026; PR open, not merged.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 3, decisions D1 to D13). This page is the phase 1 architecture gate and its rework prediction; the contract stays the single source of the rules.
 
 ## Scope
 
@@ -48,3 +48,29 @@ The PR compares this list with the files actually modified. A core file modified
 ## Tests first
 
 The contract tests in contract section 9.4 for domain, application, component exclusion, store and archive land before or with the production code, and run against both stores. Export golden tests are phase 4; phase 1 adds one test that a recipe day still blocks the food daily export and that a day without recipes is byte-identical.
+
+## Outcome: predicted against actual
+
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `42fbc262..c4da6e05` (core sources only, tests excluded):
+
+| Measure | Phase 1 |
+|---|---|
+| Lines added in new files | 855 |
+| Lines added in existing files | 723 |
+| Lines removed from existing files | 98 |
+| ... of which settled | 80 |
+| Settled files modified | 4 |
+| Extension share | 54% |
+| Rework ratio | 6% |
+
+- **Predicted and modified (10):** `IdentityAndRecords.swift`, `FoodIntakeProjection.swift`, `PlainWaterReference.swift`, `FoodRecentItems.swift`, `FoodReresolutionService.swift`, `FoodLogManagementService.swift`, `FoodLedgerService.swift`, `LedgerCommands.swift`, `CanonicalFoodArchive.swift`, `FoodDailyExport.swift`.
+- **Predicted, not modified (1):** `FoodDailyExportShape.swift`.
+- **Modified, not predicted (4):**
+  - `ValidatedDecoding.swift`: the validating `LogItemVersion` decoder lives with the other strict decoders.
+  - `DomainPrimitives.swift`: two new validation error cases.
+  - `FoodIntakeSummary.swift`: the summary version moved from one constant to a content-based choice.
+  - `FoodLogReadingService.swift`: the composition switch for estimate status, which the contract named (section 4.4) but the prediction list missed.
+
+  All four follow from contract rules rather than from code that resisted extension, but they are the honest misses of the prediction.
+
+The settled-line count (80) is far above the 0 to 7 baseline. That is the expected cost of opening the deliberately closed mixture point: the removal transition, the resolution columns, the projection guard and the retry rule were all written to refuse mixtures, and each refusal had to become a rule.

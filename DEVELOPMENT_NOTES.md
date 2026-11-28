@@ -5375,3 +5375,25 @@ Excluded: the issue, this ledger edit, the pull request, hosted checks and any l
 Core rework: none. The phase changes only `docs/` and `Tools/`, and no domain or application source.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 28 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). These match the WHR-296-2026-10-23 rates. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-572-2026-11-28-P1: Claude Code recipes v1, phase 1 domain, application and storage (#572)
+
+Claude Code (`claude-opus-5-5`, session `483a7925`) delivered phase 1 of recipes v1:
+- the phase gate and rework prediction (`docs/recipes-v1-phase-1.md`);
+- an implementation agent for the domain, application, GRDB and in-memory work, migration v14 and archive contract 14;
+- a blind invariant review (PASS WITH CHANGES, five findings) and the implementation agent's fold;
+- the AGENTS.md gates run verbatim, one app test pin updated to contract 14.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase 1 gate, implementation, review, fixes and gates | 73,766,622 (70,879,404) | 2,886,752 | 262,113 | 74,028,735 | $34.02 |
+
+Method: `phase_usage.py --format claude --since 2026-11-28T20:49:36Z --until 2026-11-28T22:25:11Z --include-subagents`, from the owner's message asking what was next to just before this ledger edit (exact USD 34.0155758; 2,832,815 5-minute and 53,937 1-hour cache writes). Every subagent is included: the implementation agent (most of the usage), the reviewer, and a validator run that stopped without running any gate because its shell could not reach the worktree. The cache-write tokens are part of the input figure.
+
+This phase ran in the same long session as phase 0. Each top-level turn re-read that history from cache, so the main-session share is higher than a fresh session would have needed.
+
+Excluded: this ledger edit, the pull request, hosted checks and any later review.
+
+Core rework (`Tools/CoreRework/core_rework.py` definitions on `42fbc262..c4da6e05`): 855 lines added in new files, 723 added and 98 removed in existing files, 80 of the removed lines settled, 4 settled files modified; extension share 54%, rework ratio 6%. Predicted against actual is in `docs/recipes-v1-phase-1.md`: 10 of 11 predicted files changed, and 4 files changed that were not predicted, all following from contract rules.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 28 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
