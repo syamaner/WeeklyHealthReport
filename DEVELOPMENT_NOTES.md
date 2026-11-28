@@ -5354,7 +5354,7 @@ Claude Code (`claude-opus-5-5`, session `483a7925`) ran phase 0 of recipes v1:
 - the source reading behind the contract;
 - three revisions of `docs/recipes-v1-contract.md`;
 - two blind architecture gate reviews (FAIL, then PASS WITH CHANGES) and their folds;
-- the owner's eight decisions;
+- the owner's answers to Q1 to Q8;
 - the measurement plan, with the core rework prototype (`Tools/CoreRework/core_rework.py`).
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |

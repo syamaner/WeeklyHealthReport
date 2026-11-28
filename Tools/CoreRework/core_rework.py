@@ -1,49 +1,101 @@
 #!/usr/bin/env python3
-"""Prototype: how much of a merged PR's core change extends vs reworks existing code.
+"""How much of each merged PR's core change extends the code and how much reworks it.
 
-For each first-parent merge on main, diff merge^1..merge restricted to core paths.
-- added_new_files: lines added in files that did not exist at merge^1
-- added_existing: lines added in files that already existed
-- removed_existing: lines removed from existing files (rewritten or deleted code)
-- removed_settled: removed lines whose blame at merge^1 is older than SETTLED_DAYS
-  (rework of settled code, as opposed to touching code written days before)
-extension_share = added_new_files / all added lines
-rework_ratio    = removed_existing / all added lines
+Usage, from the repository root: python3 -I Tools/CoreRework/core_rework.py [N]
+N is the number of first-parent merges on origin/main to inspect (default 20).
+Read-only: it runs only git diff, log, show and blame.
+
+For each merge, diff merge^1..merge over the core sources (tests excluded), with
+rename detection off so a moved file reads as a removal plus an addition:
+- added in new files: lines added in files that did not exist at merge^1
+- added in existing files: lines added in files that already existed
+- removed from existing files: lines removed from existing files
+- of which settled: removed lines whose author time is more than SETTLED_DAYS before
+  the merge (author time survives rebases; committer time does not)
+- settled files modified: existing files whose last change before the merge is more
+  than SETTLED_DAYS old
+extension share = added in new files / all added lines
+rework ratio    = removed from existing files / all added lines
+Line counts are a proxy and describe how a change landed, not whether it was good.
 """
-import subprocess, sys, re, datetime
+import datetime
+import re
+import subprocess
+import sys
+
 CORE = ["Packages/FoodLedgerKit/Sources/FoodLedgerDomain", "Packages/FoodLedgerKit/Sources/FoodLedgerApplication"]
 SETTLED_DAYS = 30
-def git(*a): return subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def numstat(base, head):
+    """Yield (added, removed, path) per text file, parsed from -z output so any path is safe."""
+    for field in git("diff", "--no-renames", "--numstat", "-z", base, head, "--", *CORE).split("\0"):
+        if not field:
+            continue
+        added, removed, path = field.split("\t", 2)
+        if added == "-":  # binary file
+            continue
+        yield int(added), int(removed), path
+
+
 def removed_ranges(base, head, path):
-    out = git("diff", "-U0", base, head, "--", path)
-    for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? ", out, re.M):
-        start, n = int(m.group(1)), int(m.group(2) or 1)
-        if n: yield start, n
+    out = git("diff", "--no-renames", "-U0", base, head, "--", path)
+    for match in re.finditer(r"^@@ -(\d+)(?:,(\d+))? ", out, re.M):
+        start, count = int(match.group(1)), int(match.group(2) or 1)
+        if count:
+            yield start, count
+
+
+def days_before(when, timestamp):
+    return (when - datetime.datetime.fromtimestamp(int(timestamp))).days
+
+
 def analyse(merge):
     base = merge + "^1"
     when = datetime.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", merge)))
     title = git("show", "-s", "--format=%s", merge).strip()
-    new_files = set(git("diff", "--name-only", "--diff-filter=A", base, merge, "--", *CORE).split())
-    a_new = a_old = r_old = r_settled = settled_files = 0
-    for line in git("diff", "--numstat", base, merge, "--", *CORE).splitlines():
-        add, rem, path = line.split("\t")
-        if add == "-": continue
-        add, rem = int(add), int(rem)
-        if path in new_files: a_new += add; continue
-        a_old += add; r_old += rem
-        last = int(git("log", "-1", "--format=%ct", base, "--", path).strip() or 0)
-        if last and (when - datetime.datetime.fromtimestamp(last)).days > SETTLED_DAYS: settled_files += 1
-        for start, n in removed_ranges(base, merge, path):
-            blame = git("blame", "--line-porcelain", "-L", f"{start},+{n}", base, "--", path)
-            for t in re.findall(r"^committer-time (\d+)", blame, re.M):
-                if (when - datetime.datetime.fromtimestamp(int(t))).days > SETTLED_DAYS: r_settled += 1
-    added = a_new + a_old
-    if added == 0 and r_old == 0: return None
-    return title, a_new, a_old, r_old, r_settled, added, settled_files
-print("pr | added new files | added existing | removed existing | of which settled (>30d) | settled files modified | extension share | rework ratio")
-for merge in git("log", "--first-parent", "--merges", "--format=%H", f"-{sys.argv[1] if len(sys.argv)>1 else 20}", "origin/main").split():
-    r = analyse(merge)
-    if not r: continue
-    title, a_new, a_old, r_old, r_set, added, sf = r
-    pr = re.search(r"#(\d+)", title); pr = pr.group(1) if pr else merge[:8]
-    print(f"{pr} | {a_new} | {a_old} | {r_old} | {r_set} | {sf} | {a_new/added:.0%} | {r_old/added:.0%}" if added else f"{pr} | 0 | 0 | {r_old} | {r_set} | {sf} | n/a | n/a")
+    new_files = set(git("diff", "--no-renames", "--name-only", "-z", "--diff-filter=A", base, merge, "--", *CORE).split("\0"))
+    added_new = added_old = removed_old = removed_settled = settled_files = 0
+    for added, removed, path in numstat(base, merge):
+        if path in new_files:
+            added_new += added
+            continue
+        added_old += added
+        removed_old += removed
+        last = git("log", "-1", "--format=%at", base, "--", path).strip()
+        if last and days_before(when, last) > SETTLED_DAYS:
+            settled_files += 1
+        for start, count in removed_ranges(base, merge, path):
+            blame = git("blame", "--line-porcelain", "-L", f"{start},+{count}", base, "--", path)
+            removed_settled += sum(1 for t in re.findall(r"^author-time (\d+)", blame, re.M) if days_before(when, t) > SETTLED_DAYS)
+    if added_new + added_old == 0 and removed_old == 0:
+        return None
+    return title, added_new, added_old, removed_old, removed_settled, settled_files
+
+
+def main():
+    try:
+        count = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+    except ValueError:
+        sys.exit("N must be a positive whole number")
+    if count <= 0:
+        sys.exit("N must be a positive whole number")
+    print("pr | added in new files | added in existing files | removed from existing files | of which settled | settled files modified | extension share | rework ratio")
+    for merge in git("log", "--first-parent", "--merges", "--format=%H", f"--max-count={count}", "origin/main").split():
+        result = analyse(merge)
+        if not result:
+            continue
+        title, added_new, added_old, removed_old, removed_settled, settled_files = result
+        found = re.search(r"#(\d+)", title)
+        pr = found.group(1) if found else merge[:8]
+        added = added_new + added_old
+        share = f"{added_new / added:.0%} | {removed_old / added:.0%}" if added else "n/a | n/a"
+        print(f"{pr} | {added_new} | {added_old} | {removed_old} | {removed_settled} | {settled_files} | {share}")
+
+
+if __name__ == "__main__":
+    main()

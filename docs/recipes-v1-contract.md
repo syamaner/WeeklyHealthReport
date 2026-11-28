@@ -20,7 +20,7 @@ The owner wants to save recipes, for example a smoothie or a cooked dish, as a n
 | D8 (Q3) | v1 creates recipes **by hand** (search, barcode, saved foods) and **from a pasted list**. Creating from a logged day and AI pre-fill are later, AI pre-fill under its own egress approval. |
 | D9 (Q4) | Portions **interpolate and extrapolate linearly**: any share greater than 0 is allowed, including more servings than the yield (for example 5 of a 4-serving batch gives share 1.25). A share above 1 is not blocked; Confirm shows a plain, non-blocking note that it is more than the recipe makes. |
 | D10 (Q5) | Recipes are **not on Home's quick-add chips in v1**; chips come later. |
-| D11 (Q6) | **Plain water may be an ingredient.** It counts towards the recipe's `water` nutrient but never towards the separate plain water total, because components are excluded from `PlainWaterDayTotal`. |
+| D11 (Q6) | **Plain water may be an ingredient.** It counts towards the recipe's `water` nutrient but never towards the separate plain water total, because components will be excluded from `PlainWaterDayTotal` (section 4.2). |
 | D12 (Q7) | Recipe days are written as **food daily export version 8**, only for a day holding a recipe entry; every other day is written exactly as today. |
 | D13 (Q8) | A recipe **cannot be logged while any line has an unresolved blocking rule.** The rule shows on that line and Log stays disabled; fixing the line or removing it for this log is the way through, as on Confirm today. |
 
@@ -303,7 +303,7 @@ Portion basis (weighed portion later), ingredient creation routes (from a logged
 | 4 | Food daily export version 8, Copy all, Developer tools | Golden files, parity test, device check through Developer tools |
 | Later | Weighed cooked portion, recipe chips, create from a logged day, AI pre-fill, nesting | Separate contracts |
 
-Each phase PR adds its ledger row to `DEVELOPMENT_NOTES.md`. Phase 0 started without a captured boundary, so its row is recorded as Unmeasured.
+Each phase PR adds its ledger row to `DEVELOPMENT_NOTES.md`. Phase 0 is measured from its captured start, 2026-11-28T17:35:48Z (section 13.1).
 
 ## 12. Gate review record
 
@@ -362,7 +362,7 @@ For each phase PR, measured on the merge against its first parent, over `FoodLed
 | Lines added in new files | Extension: new types and services |
 | Lines added in existing files | Wiring and changes to existing code |
 | Lines removed from existing files | Rewritten or deleted code |
-| ... of which settled | Removed lines whose last change is more than 30 days older than the merge (rework of settled code, not of code written days earlier) |
+| ... of which settled | Removed lines whose author time is more than 30 days before the merge (author time survives rebases) (rework of settled code, not of code written days earlier) |
 | Settled files modified | Core files untouched for more than 30 days that the phase had to change |
 | Extension share | Lines added in new files / all lines added |
 | Rework ratio | Lines removed from existing files / all lines added |
@@ -371,6 +371,6 @@ For each phase PR, measured on the merge against its first parent, over `FoodLed
 
 **Expected shape.** Phase 1 is expected to have a low extension share, because mixtures were deliberately closed (`unsupportedMixture`) until this contract; that is planned opening of a closed point, not accidental rework. Phases 2 and 3 should be mostly additive (new screens, Confirm modes through existing extension points), and phase 4 mostly additive inside the export builder.
 
-**Tool and baseline.** `Tools/CoreRework/core_rework.py [N]` reproduces the table for the last N first-parent merges on `origin/main` (run from the repository root with `python3 -I`). A first run over the 16 merges before this contract that touched core sources (PRs 519 to 569) gives a baseline: feature PRs that added new types landed 41% to 87% of their core lines in new files with rework ratios of 2% to 13%, while small fix PRs had 0% extension share and rework ratios of 7% to 100%. Removed settled lines were 0 to 7 per PR. The whole-file "settled files modified" count was 0 in 15 of 16 PRs because the core hub files (for example `IdentityAndRecords.swift`) change almost weekly, so the line-level settled count is the more useful of the two.
+**Tool and baseline.** `Tools/CoreRework/core_rework.py [N]` reproduces the table for the last N first-parent merges on `origin/main` (run from the repository root with `python3 -I`). A first run over the 16 merges before this contract that touched core sources (PRs 519 to 569) gives a baseline: feature PRs that added new types landed 41% to 87% of their core lines in new files with rework ratios of 2% to 13%, while PRs that added no new core files had 0% extension share and rework ratios of 7% to 100%. Removed settled lines were 0 to 7 per PR. The whole-file "settled files modified" count was 0 in 15 of 16 PRs because the core hub files (for example `IdentityAndRecords.swift`) change almost weekly, so the line-level settled count is the more useful of the two.
 
 **Limits.** Line counts are a proxy. Small fix PRs naturally show a high rework ratio, a moved file reads as removal plus addition, and formatting changes inflate both columns. The figures describe how a change landed, not whether it was good.
