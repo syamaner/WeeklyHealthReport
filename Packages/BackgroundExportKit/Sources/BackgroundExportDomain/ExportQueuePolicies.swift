@@ -1,0 +1,166 @@
+import Foundation
+
+/// Queue bounds (spec section 7). Enforced; nothing already queued is ever evicted.
+public enum QueueLimit: String, Codable, Sendable, Equatable {
+    case itemTooLarge
+    case totalBytes
+    case itemsPerDateKind
+    case totalItems
+    case intents
+}
+
+public enum ExportQueueLimits {
+    public static let maxItemBytes = 32 * 1_024 * 1_024
+    public static let maxTotalBytes = 96 * 1_024 * 1_024
+    public static let maxItemsPerDateKind = 2
+    public static let maxItems = 32
+    public static let maxIntents = 16
+
+    /// The first bound the queue would break if `items` became the queue, or nil. Held items past
+    /// the window count like any other.
+    public static func violation(items: [ExportQueueItem], intents: [ExportReadIntent] = []) -> QueueLimit? {
+        if items.contains(where: { $0.byteCount > maxItemBytes }) { return .itemTooLarge }
+        let perKey = Dictionary(grouping: items, by: \.trackKey)
+        if perKey.values.contains(where: { group in
+            group.count > maxItemsPerDateKind || Set(group.map(\.slot)).count != group.count
+        }) {
+            return .itemsPerDateKind
+        }
+        if items.count > maxItems { return .totalItems }
+        if items.reduce(0, { $0 + $1.byteCount }) > maxTotalBytes { return .totalBytes }
+        if intents.count > maxIntents { return .intents }
+        return nil
+    }
+}
+
+/// How a new capture enters the queue (spec 4.4).
+public enum ExportAdmission: Equatable, Sendable {
+    /// The new queue, and the items it removed (whose payloads the commit deletes).
+    case admitted(items: [ExportQueueItem], removed: [ExportQueueItem])
+    /// The capture is older than the replaceable item it would replace and is not queued.
+    case olderThanQueued
+    /// Admitting it would break a bound; nothing is evicted.
+    case refused(QueueLimit)
+}
+
+public enum ExportSupersession {
+    /// Puts `capture` in the replaceable slot of its (date, kind), replacing what is there. The
+    /// held slot is never touched. A provisional capture never replaces a complete-day item.
+    public static func admit(_ capture: ExportQueueItem, into items: [ExportQueueItem]) -> ExportAdmission {
+        let replaced = items.filter { $0.trackKey == capture.trackKey && $0.slot == .replaceable }
+        if replaced.contains(where: { $0.window == .completeDay && capture.window == .provisionalToday }) {
+            return .olderThanQueued
+        }
+        let replacedIDs = Set(replaced.map(\.itemID))
+        let next = items.filter { !replacedIDs.contains($0.itemID) } + [capture]
+        if let limit = ExportQueueLimits.violation(items: next) { return .refused(limit) }
+        return .admitted(items: next, removed: replaced)
+    }
+
+    /// Items to remove after a verified manual upload of (date, kind): every older unsent
+    /// automatic item in the replaceable slot (spec 3.5). Held items stay until resolved.
+    public static func removedByManualVerification(of key: ExportTrackKey, in items: [ExportQueueItem]) -> [ExportQueueItem] {
+        items.filter { $0.trackKey == key && $0.slot == .replaceable }
+    }
+}
+
+/// Upload order (spec 4.5).
+public enum ExportUploadOrder {
+    /// The items a run may hand to the lane, in order: `uncertain` resolution first (oldest
+    /// first), then complete days by date, then provisional files of other dates, then today.
+    /// Within a date, health before food. Blocked items, items whose track waits on backoff or
+    /// is blocked, and every item of a kind with a person-needed block are skipped.
+    public static func order(_ items: [ExportQueueItem], tracks: [ExportTrack], today: ReportDay, now: Date) -> [ExportQueueItem] {
+        let trackByKey = Dictionary(tracks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let stoppedKinds = ExportTrackPolicy.stoppedKinds(tracks)
+        let ready = items.filter { item in
+            guard item.state != .blocked, !stoppedKinds.contains(item.kind) else { return false }
+            guard let track = trackByKey[item.trackKey] else { return true }
+            // A retry limit stops new submissions; a held item still resolves on its own bound.
+            if track.block == .retryLimit, item.slot == .replaceable { return false }
+            if let next = track.nextAttemptAt, next > now { return false }
+            return true
+        }
+        return ready.sorted { lhs, rhs in
+            (rank(lhs, today: today), lhs.day.date, lhs.kind, lhs.capturedAt)
+                < (rank(rhs, today: today), rhs.day.date, rhs.kind, rhs.capturedAt)
+        }
+    }
+
+    private static func rank(_ item: ExportQueueItem, today: ReportDay) -> Int {
+        if item.state == .uncertain || item.state == .submitting { return 0 }
+        if item.window == .completeDay { return 1 }
+        if item.day != today { return 2 }
+        return 3
+    }
+}
+
+/// The skip rule (spec 4.3, BE5).
+public enum ExportSkipRule {
+    /// True when the capture need not be uploaded: its fingerprint equals the queue's last
+    /// verified fingerprint for the same (date, zone, kind, window) and that record's transport
+    /// hash equals the Drive registry's verified hash for the identity.
+    public static func skips(
+        fingerprint: String,
+        day: ReportDay,
+        kind: ExportFileKind,
+        window: ExportWindowKind,
+        lastVerified: [ExportLastVerified],
+        registryVerifiedSHA256: String?
+    ) -> Bool {
+        guard let registryVerifiedSHA256,
+              let record = lastVerified.last(where: { $0.day == day && $0.kind == kind && $0.window == window }),
+              let recorded = record.fingerprint else {
+            return false
+        }
+        return recorded == fingerprint && record.transportSHA256 == registryVerifiedSHA256
+    }
+}
+
+/// Finalisation rules that depend on ordering tokens (spec 4.2 and 4.4).
+public enum ExportFinalisationPolicy {
+    /// Complete-day captures that carried a labelled `failed` state and may still be retried
+    /// before the next one is finalised as it is.
+    public static let failedStateRetries = 3
+
+    /// Whether a verified complete-day capture finalises its (date, kind): always, unless it
+    /// carried a labelled `failed` state and fewer than 3 such captures were uploaded before.
+    public static func finalises(carriesFailedState: Bool, earlierFailedStateCaptures: Int) -> Bool {
+        !carriesFailedState || earlierFailedStateCaptures >= failedStateRetries
+    }
+
+    /// Whether a registry token is a complete-day token for `day`: health `historical-v2|...`;
+    /// food `food-v1|data_as_of|exported_at` whose `data_as_of` is the next local midnight after
+    /// the report date, in the day's zone.
+    public static func isCompleteDayToken(_ token: String, kind: ExportFileKind, day: ReportDay) -> Bool {
+        let parts = token.components(separatedBy: "|")
+        switch kind {
+        case .health:
+            return parts.count == 3 && parts[0] == "historical-v2"
+        case .food:
+            guard parts.count == 3, parts[0] == "food-v1",
+                  let dataAsOf = parseInstant(parts[1]),
+                  let zone = TimeZone(identifier: day.timeZoneID) else {
+                return false
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let date = day.date.split(separator: "-").compactMap { Int($0) }
+            guard date.count == 3,
+                  let start = calendar.date(from: DateComponents(year: date[0], month: date[1], day: date[2])),
+                  let next = calendar.date(byAdding: .day, value: 1, to: start) else {
+                return false
+            }
+            return dataAsOf == next
+        }
+    }
+
+    private static func parseInstant(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: text) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: text)
+    }
+}
