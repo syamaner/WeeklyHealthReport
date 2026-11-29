@@ -130,6 +130,8 @@
 		P00000000000000000000008 /* FoodLedgerCompositionRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000054 /* FoodLedgerCompositionRoot.swift */; };
 		F60000000000000000000010 /* FoodHomeCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6000000000000000000000F /* FoodHomeCards.swift */; };
 		A96000000000000000000001 /* FoodVoiceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B96000000000000000000001 /* FoodVoiceCapture.swift */; };
+		F57200000000000000000002 /* RecipesFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57200000000000000000001 /* RecipesFlow.swift */; };
+		F57200000000000000000004 /* RecipesRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57200000000000000000003 /* RecipesRouteTests.swift */; };
 		A96000000000000000000002 /* FoodVoiceInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B96000000000000000000002 /* FoodVoiceInputView.swift */; };
 		P00000000000000000000009 /* FoodLedgerDomain in Frameworks */ = {isa = PBXBuildFile; productRef = X00000000000000000000009 /* FoodLedgerDomain */; };
 		P0000000000000000000000A /* FoodLedgerApplication in Frameworks */ = {isa = PBXBuildFile; productRef = X0000000000000000000000A /* FoodLedgerApplication */; };
@@ -297,6 +299,8 @@
 		B00000000000000000000054 /* FoodLedgerCompositionRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodLedgerCompositionRoot.swift; sourceTree = "<group>"; };
 		F6000000000000000000000F /* FoodHomeCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodHomeCards.swift; sourceTree = "<group>"; };
 		B96000000000000000000001 /* FoodVoiceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodVoiceCapture.swift; sourceTree = "<group>"; };
+		F57200000000000000000001 /* RecipesFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecipesFlow.swift; sourceTree = "<group>"; };
+		F57200000000000000000003 /* RecipesRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecipesRouteTests.swift; sourceTree = "<group>"; };
 		B96000000000000000000002 /* FoodVoiceInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodVoiceInputView.swift; sourceTree = "<group>"; };
 		B00000000000000000000071 /* LocalHealthStorageDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Utilities/LocalHealthStorageDirectory.swift"; sourceTree = "<group>"; };
 		B00000000000000000000072 /* PrivacyPolicyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/PrivacyPolicyView.swift"; sourceTree = "<group>"; };
@@ -501,6 +505,7 @@
 				F19700000000000000000006 /* FoodLogAppTests.swift */,
 				F31600000000000000000001 /* LabelPhotoCompositionTests.swift */,
 				F09300000000000000000401 /* PastedLabelRouteTests.swift */,
+				F57200000000000000000003 /* RecipesRouteTests.swift */,
 				F20000000000000000000009 /* DailyExportPhaseTests.swift */,
 				F21700000000000000000003 /* DailyExportIncludedSummaryTests.swift */,
 				F60000000000000000000013 /* HomeCardsTests.swift */,
@@ -602,6 +607,7 @@
 				F55100000000000000000001 /* OpenRouterConsent.swift */,
 				F54900000000000000000001 /* ConfirmEnrichmentPreference.swift */,
 				B96000000000000000000001 /* FoodVoiceCapture.swift */,
+				F57200000000000000000001 /* RecipesFlow.swift */,
 				B96000000000000000000002 /* FoodVoiceInputView.swift */,
 			);
 			path = FoodLedger;
@@ -820,6 +826,7 @@
 				F55100000000000000000002 /* OpenRouterConsent.swift in Sources */,
 				F54900000000000000000002 /* ConfirmEnrichmentPreference.swift in Sources */,
 				A96000000000000000000001 /* FoodVoiceCapture.swift in Sources */,
+				F57200000000000000000002 /* RecipesFlow.swift in Sources */,
 				A96000000000000000000002 /* FoodVoiceInputView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -861,6 +868,7 @@
 				F19700000000000000000007 /* FoodLogAppTests.swift in Sources */,
 				F31600000000000000000002 /* LabelPhotoCompositionTests.swift in Sources */,
 				F09300000000000000000402 /* PastedLabelRouteTests.swift in Sources */,
+				F57200000000000000000004 /* RecipesRouteTests.swift in Sources */,
 				F2000000000000000000000A /* DailyExportPhaseTests.swift in Sources */,
 				F21700000000000000000004 /* DailyExportIncludedSummaryTests.swift in Sources */,
 				F60000000000000000000014 /* HomeCardsTests.swift in Sources */,
