@@ -1,6 +1,6 @@
 # Recipes v1 phase 2: Recipes list, editor, ingredient-mode Confirm and pasted list (#572)
 
-Status: **gate PASS WITH CHANGES folded, 29 November 2026; contract revision 4 awaits owner acceptance; no code yet.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 3, decisions D1 to D13). This page is the phase 2 architecture gate and its rework prediction; the contract stays the single source of the rules. Phase 1 is [recipes-v1-phase-1.md](recipes-v1-phase-1.md).
+Status: **gate PASS WITH CHANGES folded, 29 November 2026; contract revision 4 accepted by the owner the same day; implementation in progress.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 3, decisions D1 to D13). This page is the phase 2 architecture gate and its rework prediction; the contract stays the single source of the rules. Phase 1 is [recipes-v1-phase-1.md](recipes-v1-phase-1.md).
 
 ## Scope
 
