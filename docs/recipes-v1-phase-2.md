@@ -1,6 +1,6 @@
 # Recipes v1 phase 2: Recipes list, editor, ingredient-mode Confirm and pasted list (#572)
 
-Status: **gate PASS WITH CHANGES folded, 29 November 2026; contract revision 4 accepted by the owner the same day; implementation in progress.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 4, decisions D1 to D14). This page is the phase 2 architecture gate and its rework prediction; the contract stays the single source of the rules. Phase 1 is [recipes-v1-phase-1.md](recipes-v1-phase-1.md).
+Status: **implemented, 29 November 2026; PR open, not merged.** Gate PASS WITH CHANGES folded; contract revision 4 accepted by the owner the same day. Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 4, decisions D1 to D14). This page is the phase 2 architecture gate and its rework prediction; the contract stays the single source of the rules. Phase 1 is [recipes-v1-phase-1.md](recipes-v1-phase-1.md).
 
 ## Scope
 
@@ -148,7 +148,7 @@ Blind architecture-gate review, 29 November 2026, on the first draft of this pag
 
 ## Outcome: predicted against actual
 
-Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..83a257eb` (merge base to head, core sources only, tests excluded):
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..8dc557ff` (merge base to head, core sources only, tests excluded):
 
 | Measure | Phase 2 |
 |---|---|

@@ -5414,3 +5414,23 @@ Method: `phase_usage.py --format claude --since 2026-11-28T22:25:11Z --until 202
 - every gate re-run verbatim (package tests, boundary check, analyze with 0 warnings, app tests with 775 passed, 0 failed and 1 skipped).
 
 The subtotal adds the two recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the row above.
+
+## WHR-572-2026-11-29-P2: Claude Code recipes v1, phase 2 Recipes list, editor, ingredient-mode Confirm and pasted list (#572)
+
+Claude Code (`claude-opus-5-5`, session `1641c029`) delivered phase 2 of recipes v1:
+- the phase gate (`docs/recipes-v1-phase-2.md`), a blind architecture-gate review (PASS WITH CHANGES, 21 findings, all folded) and contract revision 4, which the owner accepted, with decision D14;
+- an implementation agent for the characterisation goldens, the prepare and commit split, ingredient captures, `record_recipe_ingredients_v1`, the recipe editing service, the Recipes list and editor, ingredient-mode Confirm, the pasted list and the Debug-only routes;
+- two rounds of blind invariant and defect reviews (four reviews, all folded) and two journey QA runs in the simulator, with their fixes;
+- the AGENTS.md gates run verbatim at `8dc557ff`, and a Release build checked to hold no recipe screens.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase 2 gate, implementation, reviews, journey QA, fixes and gates | 210,189,751 (203,849,033) | 6,339,178 | 533,316 | 210,723,067 | $83.79 |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T00:08:34Z --until 2026-11-29T03:22:46Z --include-subagents`, from the first message of the phase to just before this ledger edit (exact USD 83.7910216; 6,121,563 5-minute and 217,615 1-hour cache writes). Every subagent is included: the gate reviewer, the implementation agent (most of the usage), four blind reviewers, two journey QA runs and a pricing lookup. The cache-write tokens are part of the input figure.
+
+Excluded: this ledger edit, the pull request, hosted checks, the review at the pull request head and the merge.
+
+Core rework (`Tools/CoreRework/core_rework.py` definitions on `9ca20c56..8dc557ff`): 698 lines added in new files, 213 added and 45 removed in existing files, 13 of the removed lines settled, 0 settled files modified; extension share 77%, rework ratio 5%. Predicted against actual is in `docs/recipes-v1-phase-2.md`: 5 of the 5 files predicted to change did, 3 files listed to check needed no change, and no file changed that was not predicted.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
