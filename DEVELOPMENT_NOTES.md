@@ -5500,7 +5500,7 @@ Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P0 of background daily e
 
 Method: `phase_usage.py --format claude --since 2026-11-29T00:22:54Z --until 2026-11-29T10:43:39Z --include-subagents`, from the session's first message (the owner's P0 request) to just before this ledger edit (exact USD 25.4169004; 823,798 5-minute and 777,083 1-hour cache writes). All eight review subagents are included. The cache-write tokens are part of the input figure. The wall-clock window includes idle time waiting for the owner's answers, which uses no tokens.
 
-Excluded: this ledger edit, the review at the final head, CI, the merge, the issue comments and the worktree clean-up.
+Excluded: this ledger edit and everything after it (the invariant reviews at `b6b21270` and later, their folds in revisions 8 onwards, the `origin/main` merge, CI, the merge, the issue comments and the worktree clean-up).
 
 Core rework: none. The phase changes only `docs/` and this ledger, with no source.
 
