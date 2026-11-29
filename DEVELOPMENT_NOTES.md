@@ -5414,3 +5414,25 @@ Method: `phase_usage.py --format claude --since 2026-11-28T22:25:11Z --until 202
 - every gate re-run verbatim (package tests, boundary check, analyze with 0 warnings, app tests with 775 passed, 0 failed and 1 skipped).
 
 The subtotal adds the two recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the row above.
+
+## WHR-560-2026-11-29-P0: Claude Code background daily export v1, P0 specification (#560)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P0 of background daily export in its own worktree:
+- the source reading behind the specification (contracts, the Drive transport, identity and ordering, the Keychain store and the unlock handler);
+- synthetic payload measurements from the repository's goldens and fixtures;
+- four owner questions, P0-Q1 to P0-Q4, asked one at a time;
+- seven revisions of `docs/background-export-v1.md` and the accepted, not-in-force amendments to the daily, food, Drive plan and egress documents;
+- four blind architecture gate reviews (FAIL, FAIL, FAIL, then PASS WITH CHANGES) and four blind invariant reviews (each PASS WITH CHANGES), with every finding folded;
+- the pull request.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P0, specification, reviews and folds | 43,717,689 (42,116,212) | 1,600,881 | 332,781 | 44,050,470 | $25.42 |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T00:22:54Z --until 2026-11-29T10:43:39Z --include-subagents`, from the session's first message (the owner's P0 request) to just before this ledger edit (exact USD 25.4169004; 823,798 5-minute and 777,083 1-hour cache writes). All eight review subagents are included. The cache-write tokens are part of the input figure. The wall-clock window includes idle time waiting for the owner's answers, which uses no tokens.
+
+Excluded: this ledger edit, the review at the final head, CI, the merge, the issue comments and the worktree clean-up.
+
+Core rework: none. The phase changes only `docs/` and this ledger, with no source.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the WHR-572-2026-11-28 rows. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
