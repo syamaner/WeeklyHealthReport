@@ -44,16 +44,27 @@ final class RecipesPhase2ContractTests: XCTestCase {
 
     /// Delegates to the store; `failAfter` makes the next commit of that type durable and then throw,
     /// as a crash or a lost reply after the write would.
+    /// With `blind` (the default) the store also cannot be read once right after that failure, so the
+    /// outcome stays unknown to the save; without it the save can see the commit landed (review V).
     final class FlakyCommitter: LedgerCommandCommitting, @unchecked Sendable {
         let store: any LedgerCommandCommitting
         var failAfter: LedgerOperationType?
+        var blind = true
+        private var blindReads = 0
         init(_ store: any LedgerCommandCommitting) { self.store = store }
         func actorHead(for actorID: ActorID) throws -> ActorHead { try store.actorHead(for: actorID) }
-        func operation(id: OperationID) throws -> LedgerOperation? { try store.operation(id: id) }
+        func operation(id: OperationID) throws -> LedgerOperation? {
+            if blindReads > 0 {
+                blindReads -= 1
+                throw FoodLedgerStoreError.protectedDataUnavailable
+            }
+            return try store.operation(id: id)
+        }
         func commit(_ transaction: LedgerTransaction) throws -> CommitOutcome {
             let outcome = try store.commit(transaction)
             if transaction.operation.operationType == failAfter {
                 failAfter = nil
+                if blind { blindReads = 1 }
                 throw FoodLedgerStoreError.integrityFailure("synthetic failure after a durable commit")
             }
             return outcome
@@ -731,6 +742,47 @@ final class RecipesPhase2ContractTests: XCTestCase {
             guard case .captured = edit.lines[0].source else { return XCTFail("\(context.harness.name): the line is replaced") }
             XCTAssertEqual(edit.lines[0].lineID, saved.lines[0].lineID)
             XCTAssertTrue(edit.hasChanges)
+        }
+    }
+
+    // MARK: PR head review (2752d426)
+
+    /// Review V: a commit that lands but reports failure, where the store can still be read, is saved:
+    /// the stored version is returned and the session continues from it, for save, revise and remove.
+    func testACommitThatLandsButReportsFailureIsReportedSaved() throws {
+        try Self.forEachStore { context in
+            context.committer.blind = false
+            var session = Self.session("Landed", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(311)))])
+            context.committer.failAfter = .recordRecipeIngredients
+            let first = try context.editing.save(&session)
+            XCTAssertEqual(first.ordinal.value, 1, context.harness.name)
+            context.committer.failAfter = .saveRecipe
+            var again = Self.session("Landed too", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(312)))])
+            let saved = try context.editing.save(&again)
+            XCTAssertEqual(again.base, saved, "\(context.harness.name): the session continues from the stored version")
+            XCTAssertNil(again.pending)
+            XCTAssertFalse(again.hasChanges, "review X: the unchanged draft reports no changes")
+            guard case .saved = again.lines[0].source else { return XCTFail("\(context.harness.name): the line is now saved") }
+            context.committer.failAfter = .removeRecipe
+            XCTAssertEqual(try context.editing.remove(&again).state, .removed, context.harness.name)
+            XCTAssertEqual(try context.editing.projection().active.map(\.recipeVersionID), [first.recipeVersionID])
+        }
+    }
+
+    /// Review X: after a durable save whose outcome was unknown, retrying the same draft recovers the
+    /// stored version and the draft then reports no changes; an edit after that does.
+    func testARebasedDraftEqualToTheStoredVersionHasNoChanges() throws {
+        try Self.forEachStore { context in
+            var session = Self.session("Rebased", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(321)))])
+            context.committer.failAfter = .saveRecipe
+            XCTAssertThrowsError(try context.editing.save(&session), "the outcome is unknown")
+            let stored = try context.editing.save(&session)
+            XCTAssertEqual(session.base, stored, context.harness.name)
+            XCTAssertFalse(session.hasChanges, "\(context.harness.name): equal to the stored version")
+            guard case .saved = session.lines[0].source else { return XCTFail(context.harness.name) }
+            session.name = "Rebased, edited"
+            XCTAssertTrue(session.hasChanges)
+            XCTAssertEqual(try context.editing.save(&session).ordinal.value, 2)
         }
     }
 }

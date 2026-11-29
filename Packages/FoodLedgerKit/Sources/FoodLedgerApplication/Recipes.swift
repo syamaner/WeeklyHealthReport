@@ -205,9 +205,11 @@ public final class RecipeLogService: @unchecked Sendable {
     private let reader: any RecipeLogReading
     private let clock: any LedgerClock
     private let ids: any LedgerIDGenerating
+    private let encoder: any CanonicalEncoding
 
-    public init(ledger: FoodLedgerService, reader: any RecipeLogReading, clock: any LedgerClock, ids: any LedgerIDGenerating) {
-        self.ledger = ledger; self.reader = reader; self.clock = clock; self.ids = ids
+    public init(ledger: FoodLedgerService, reader: any RecipeLogReading, clock: any LedgerClock, ids: any LedgerIDGenerating,
+                encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder()) {
+        self.ledger = ledger; self.reader = reader; self.clock = clock; self.ids = ids; self.encoder = encoder
     }
 
     /// `confirm_recipe_v1`. An identical retry returns the existing mixture log item.
@@ -219,7 +221,7 @@ public final class RecipeLogService: @unchecked Sendable {
         var mutation = LedgerMutation()
         var components: [(LogItemVersion, RecipeComponentDraft)] = []
         for component in draft.components {
-            try Self.merge(component.records, into: &mutation)
+            try Self.merge(component.records, into: &mutation, encoder: encoder)
             let item = LogItem(logItemID: try ids.makeID(LogItemTag.self), createdAt: now)
             mutation.logItems.append(item)
             components.append((try version(component, item: item.logItemID, ordinal: 1, supersedes: nil, draft: draft, at: now), component))
@@ -246,7 +248,7 @@ public final class RecipeLogService: @unchecked Sendable {
         var mutation = LedgerMutation()
         var components: [(LogItemVersion, RecipeComponentDraft)] = []
         for component in draft.components {
-            try Self.merge(component.records, into: &mutation)
+            try Self.merge(component.records, into: &mutation, encoder: encoder)
             guard let itemID = component.componentLogItemID else {
                 let item = LogItem(logItemID: try ids.makeID(LogItemTag.self), createdAt: now)
                 mutation.logItems.append(item)
@@ -311,12 +313,12 @@ public final class RecipeLogService: @unchecked Sendable {
 
     /// The merge rule of Save recipe (phase 2 point 4): a repeated record is dropped only when its
     /// canonical bytes are equal; differing bytes under one ID fail.
-    private static func merge(_ records: LedgerMutation, into mutation: inout LedgerMutation) throws {
+    private static func merge(_ records: LedgerMutation, into mutation: inout LedgerMutation, encoder: any CanonicalEncoding) throws {
         let sources = LedgerMutation(evidence: records.evidence, assertions: records.assertions, products: records.products,
             productVersions: records.productVersions, resolutions: records.resolutions, resolutionVersions: records.resolutionVersions,
             quantityConversions: records.quantityConversions, plates: records.plates, plateWeightVersions: records.plateWeightVersions,
             candidateDecisions: records.candidateDecisions, sourceReleases: records.sourceReleases)
-        mutation = try RecipeRecordMerge.merge([mutation, sources], encoder: FoundationCanonicalJSONEncoder())
+        mutation = try RecipeRecordMerge.merge([mutation, sources], encoder: encoder)
     }
 }
 

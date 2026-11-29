@@ -148,9 +148,17 @@ public struct RecipeEditorSession: Equatable, Sendable {
         pendingRemoval = nil
         // By key, so a line reopened and replaced since the durable save keeps the ID it was given (K).
         lines = lines.map { line in
-            guard line.lineID == nil, let index = pending.draft.lines.firstIndex(where: { $0.key == line.key }),
+            guard let index = pending.draft.lines.firstIndex(where: { $0.key == line.key }),
                   recovered.lines.indices.contains(index) else { return line }
-            return RecipeEditorLine(line.source, lineID: recovered.lines[index].lineID, key: line.key)
+            let stored = recovered.lines[index]
+            // A line unchanged since the durable save is now that saved line (review X), so a draft
+            // equal to the stored version reports no changes.
+            if pending.draft.lines[index] == line, line.binding == stored.ingredient, line.amount == stored.amount,
+               line.conversionVersionID == stored.countConversionVersionID {
+                return RecipeEditorLine(.saved(stored), lineID: stored.lineID, key: line.key)
+            }
+            guard line.lineID == nil else { return line }
+            return RecipeEditorLine(line.source, lineID: stored.lineID, key: line.key)
         }
     }
 
@@ -207,12 +215,29 @@ public final class RecipeEditingService: @unchecked Sendable {
         guard let pending = session.pending else { throw RecipeEditingError.notSaved }
         if !pending.ingredients.isEmpty {
             if try !ledger.hasOperation(pending.ingredientsOperationID) {
-                _ = try ledger.commit(pending.ingredients, type: .recordRecipeIngredients, operationID: pending.ingredientsOperationID,
-                                      idempotencyKey: pending.ingredientsKey)
+                do {
+                    _ = try ledger.commit(pending.ingredients, type: .recordRecipeIngredients, operationID: pending.ingredientsOperationID,
+                                          idempotencyKey: pending.ingredientsKey)
+                } catch {
+                    // A commit that landed but reported failure is carried on from (review V).
+                    guard try ledger.hasOperation(pending.ingredientsOperationID) else { throw error }
+                }
             }
             session.committedRecordIDs.formUnion(pending.ingredients.affectedIDs)
         }
-        return try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
+        do {
+            let version = try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
+            // Saved, or a retry recovered: the session continues from the stored version (review X).
+            session.rebase(on: version, from: pending)
+            return version
+        } catch {
+            // The recipe operation landed but the commit reported failure (review V): it is saved, so
+            // the stored version is recovered and the session continues from it.
+            guard try ledger.hasOperation(pending.recipeOperationID) else { throw error }
+            let recovered = try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
+            session.rebase(on: recovered, from: pending)
+            return recovered
+        }
     }
 
     /// Recovers what an earlier Save attempt of this session made durable although it reported
@@ -243,7 +268,13 @@ public final class RecipeEditingService: @unchecked Sendable {
                 operationID: operationID, key: try LedgerText("\(LedgerOperationType.removeRecipe.rawValue):\(operationID.rawValue)"))
         }
         guard let removal = session.pendingRemoval else { throw RecipeEditingError.notSaved }
-        return try recipes.commit(removal.recipe, operationID: removal.operationID, idempotencyKey: removal.key)
+        do {
+            return try recipes.commit(removal.recipe, operationID: removal.operationID, idempotencyKey: removal.key)
+        } catch {
+            // A removal that landed but reported failure is recovered (review V).
+            guard try ledger.hasOperation(removal.operationID) else { throw error }
+            return try recipes.commit(removal.recipe, operationID: removal.operationID, idempotencyKey: removal.key)
+        }
     }
 
     /// Only captures the final lines reference are merged (a replaced capture is discarded), with

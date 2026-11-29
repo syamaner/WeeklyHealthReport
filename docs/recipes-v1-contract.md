@@ -1,4 +1,4 @@
-# Recipes v1: contract and architecture gate (draft)
+# Recipes v1: contract and architecture gate
 
 Status: **revision 4, accepted by the owner on 29 November 2026** ([#572](https://github.com/syamaner/WeeklyHealthReport/issues/572)). Revision 3 was accepted on 28 November 2026 and phases 0 and 1 are merged (PRs #573 and #574). Revision 4 amends sections 4.3 and 8 only, to say where an ingredient-mode Confirm writes its records (phase 2 gate, [recipes-v1-phase-2.md](recipes-v1-phase-2.md)), and adds D14. Owner decisions D1 to D14 are settled. Gate reviews 1 and 2 are recorded in section 12, with the phase 2 gate summarised there.
 
