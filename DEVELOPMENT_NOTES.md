@@ -5431,6 +5431,22 @@ Method: `phase_usage.py --format claude --since 2026-11-29T00:08:34Z --until 202
 
 Excluded: this ledger edit, the pull request, hosted checks, the review at the pull request head and the merge.
 
-Core rework (`Tools/CoreRework/core_rework.py` definitions on `9ca20c56..8dc557ff`): 698 lines added in new files, 213 added and 45 removed in existing files, 13 of the removed lines settled, 0 settled files modified; extension share 77%, rework ratio 5%. Predicted against actual is in `docs/recipes-v1-phase-2.md`: 5 of the 5 files predicted to change did, 3 files listed to check needed no change, and no file changed that was not predicted.
+Core rework (`Tools/CoreRework/core_rework.py` definitions on `9ca20c56..fc49eddf`, after the head review fold below): 729 lines added in new files, 217 added and 47 removed in existing files, 13 of the removed lines settled, 0 settled files modified; extension share 77%, rework ratio 5%. Predicted against actual is in `docs/recipes-v1-phase-2.md`: 5 of the 5 files predicted to change did, 3 files listed to check needed no change, and no file changed that was not predicted.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+### Phase 2 PR, head review and fold, 29 November 2026
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PR, head review, fold and gates | 37,236,292 (35,437,352) | 1,798,668 | 79,441 | 37,315,733 | $17.80 |
+| **Phase 2 subtotal** | 247,426,043 (239,286,385) | 8,137,846 | 612,757 | 248,038,800 | **$101.59** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T03:23:24Z --until 2026-11-29T04:02:03Z --include-subagents`, from the commit of the row above to just before this edit (exact USD 17.7964094; 1,756,771 5-minute and 41,897 1-hour cache writes). The window covers:
+- opening PR #576 and binding it;
+- the Classify changes fix (the phase page added to `CODE_READ_DOCS`);
+- the blind invariant review at `2752d426` (PASS, four nits) and the blind defect review at the same head (two medium and three low findings);
+- the implementation agent's fold of all seven items, with tests;
+- every gate re-run verbatim at `fc49eddf` (package tests, boundary check, analyze with no new warnings, app tests with 783 passed, 0 failed and 1 skipped).
+
+The accounting turn between the two rows (2026-11-29T03:22:46Z to 03:23:24Z) is excluded. The subtotal adds the two recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the row above.

@@ -148,13 +148,13 @@ Blind architecture-gate review, 29 November 2026, on the first draft of this pag
 
 ## Outcome: predicted against actual
 
-Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..8dc557ff` (merge base to head, core sources only, tests excluded):
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..fc49eddf` (merge base to head, core sources only, tests excluded):
 
 | Measure | Phase 2 |
 |---|---|
-| Lines added in new files | 698 |
-| Lines added in existing files | 213 |
-| Lines removed from existing files | 45 |
+| Lines added in new files | 729 |
+| Lines added in existing files | 217 |
+| Lines removed from existing files | 47 |
 | ... of which settled | 13 |
 | Settled files modified | 0 |
 | Extension share | 77% |
