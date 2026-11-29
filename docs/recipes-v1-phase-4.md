@@ -108,3 +108,15 @@ Architecture gate, 29 November 2026, blind, on the first draft of this page at `
 | G9 entry coder and estimate meaning | Low | Points 3, revision 5 section 7 |
 | G10 error mapping | Low | `recipeTotalsMismatch` (point 8) |
 | G11 egress clause | Nit | Point 11 |
+
+## Open after phase 4
+
+Low findings from the final defect review at `5d29be53`, none reachable from data the app writes today or all failing closed; carried as follow-ups:
+
+- **Plain water skip in parity** (`FoodDailyExportRecipeParity.swift:52-53`): an unscalable plain water ingredient's `unknown` `missing_conversion` values are skipped. That matches the summary only because the plain water reference holds measured values and `unknown(not_declared)` alone (`PlainWaterReference.swift:56`); pin it with a test or a comment.
+- **Multiplication order** (`FoodDailyExport.swift:768` against `FoodIntakeSummary.swift:180`): when amount × scale overflows but amount × (scale × share) does not, the domain marks the total overflowed while the file shows a finite value; parity refuses the day. Fails closed; add a test, or match the domain's order (check the goldens' bytes if so).
+- **"No amount entered"** (`RecipeLogView.swift:500-512`) also shows for "0" or a negative amount; show it only for an empty field, and work the estimate label out from the current amount.
+- **Block test depth** (`DailyFoodDriveExportTests.swift:400-406`): `recipeTotalsMismatch` is thrown by the reader, not by the builder; drive `prepare(reportDate:...)` with a snapshot the builder refuses.
+- **`basis_origin` on ingredients** (`FoodDailyExportRecipe.swift:158-163`): an ingredient with a pasted-label basis choice does not carry `chosen_by_you`, which an ordinary entry does. Carry it in a later schema or record the omission in contract section 7.
+- The Google Drive row of `privacy-and-egress.md` still does not name schema 7, a gap from before this phase.
+- **Device check (owner):** export a recipe day and compare Developer tools ("Recipe entries", "Recipe parity", "View exact JSON") with the food log, once a build that includes this phase is installed. The simulator cannot prepare a food file without a Drive session.
