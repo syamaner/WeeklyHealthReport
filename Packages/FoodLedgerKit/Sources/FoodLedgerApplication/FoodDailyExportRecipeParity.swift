@@ -53,7 +53,9 @@ public enum FoodDailyExportRecipeParity {
                storesKnownAmount(value, scalable: ingredient.scaleFactor != nil) {
                 // A plain water ingredient adds only its water to a recipe that is a food item (D11). The
                 // summary decides from the stored value, scaled or not, so an unscalable known zero is
-                // skipped too (the file shows it as unknown for want of a conversion).
+                // skipped too (the file shows it as unknown for want of a conversion). A scalable plain water
+                // value that overflows when scaled is not skipped here, so such a day would be refused; that
+                // needs an amount near 1e306 and cannot come from real data.
                 continue
             }
             // Unscalable, or no value: incomplete, and (as in the summary) no estimate flag.
