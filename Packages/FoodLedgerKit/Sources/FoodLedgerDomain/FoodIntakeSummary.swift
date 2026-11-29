@@ -31,6 +31,24 @@ public struct FoodIntakeContribution: Sendable {
         self.recipe = recipe
     }
 
+    /// Counts as a food item (D14, recipes v1): false for plain water and for a recipe whose components
+    /// are all plain water. The one predicate behind the summary's `foodItemCount`, Home's incomplete
+    /// entries and the Health period facts. A recipe is never itself plain water: that flag also drives
+    /// the plain water total and its totals rule, which a recipe's water never reaches (D11).
+    public var countsAsFoodItem: Bool {
+        Self.countsAsFoodItem(isPlainWater: isPlainWater, recipeComponentsPlainWater: recipe?.components.map(\.isPlainWater))
+    }
+
+    /// The D14 predicate over its inputs, for the readers that hold rows or stored entries rather than
+    /// contributions: an entry's plain water flag, or for a recipe each component's.
+    public static func countsAsFoodItem(isPlainWater: Bool, recipeComponentsPlainWater: [Bool]?) -> Bool {
+        guard let components = recipeComponentsPlainWater else { return !isPlainWater }
+        // The domain already refuses an empty mixture (`RecipeLogBinding` needs components); an empty
+        // list still counts as a food item, so it is never hidden as water.
+        guard !components.isEmpty else { return true }
+        return !components.allSatisfy { $0 }
+    }
+
     /// Whether the quantity can be scaled against the basis: the same predicate the summary
     /// applies, exposed so callers never keep a second scaling rule. A recipe is scalable when
     /// every component is.
@@ -84,13 +102,13 @@ public struct FoodIntakeSummary: Equatable, Sendable {
     public let summaryVersion: String
     /// Every current entry, plain water included.
     public let itemCount: Int
-    /// Current entries that are not plain water (v5).
+    /// Current entries that count as food items (v5; D14: a recipe of plain water only does not).
     public let foodItemCount: Int
     public let totals: [FoodIntakeTotal]
 
     public init(contributions: [FoodIntakeContribution]) {
         itemCount = contributions.count
-        foodItemCount = contributions.filter { !$0.isPlainWater }.count
+        foodItemCount = contributions.filter(\.countsAsFoodItem).count
         summaryVersion = contributions.contains { $0.recipe != nil } ? Self.recipeVersion : Self.version
         totals = NutrientKey.allCases.map { key in
             var sum = 0.0, known = 0, missing = 0

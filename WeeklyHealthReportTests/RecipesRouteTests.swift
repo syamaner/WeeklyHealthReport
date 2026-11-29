@@ -181,3 +181,180 @@ final class RecipesRouteTests: XCTestCase {
         window.isHidden = true
     }
 }
+
+/// Recipes v1 phase 3 at app level (docs/recipes-v1-phase-3.md, app-hosted route tests): log a recipe
+/// from the Recipes list with one changed line and reopen it from the food log (contract 9.4), log from
+/// Add food on a past day, a blocking line rule, a correction, and Home and the Health food section
+/// counting a recipe day once (with D14 for a water-only recipe). Synthetic data only.
+extension RecipesRouteTests {
+    #if DEBUG
+    func testCreateLogWithOneChangedLineAndReopenFromTheFoodLog() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic porridge", yield: 2, millilitres: [250, 100])
+        let log = root.recipeLogModel(logging: recipe)
+        XCTAssertEqual(log.actionTitle, "Log")
+        XCTAssertFalse(log.alsoUpdateRecipe)
+        // One changed line, through the line's ingredient-mode Confirm.
+        let line = root.recipeLineModel(state: try log.lineState(1), purpose: .update) { log.replace(1, with: $0, state: $1) }
+        XCTAssertEqual(line.logButtonTitle, "Update ingredient")
+        XCTAssertNil(line.enrichment, "no Confirm enrichment: no new egress")
+        line.send(.setQuantity(150, .millilitres))
+        line.log()
+        XCTAssertEqual(log.rows.map(\.mark), [nil, "Changed for this log"])
+        log.setPortionBasis(.servings)
+        render(NavigationStack { RecipeLogView(model: log, openLine: { _ in }, addIngredient: {}, finished: { _ in }) }, "Recipes - log")
+        XCTAssertTrue(log.canLog, log.blockedReason ?? "")
+        log.log()
+        guard case let .logged(outcome) = log.phase else { return XCTFail("\(log.phase)") }
+        // The food log shows one row with its portion; tapping it opens the recipe entry.
+        let day = try root.foodLogService.day(reportingDate: try XCTUnwrap(log.reportingDay))
+        let row = try XCTUnwrap(day.entries.first { $0.logItemID == outcome.logItemID })
+        XCTAssertEqual(day.entries.count, 1, "components are never day entries")
+        XCTAssertEqual(FoodLogText.entryAmount(row), "1 of 2 servings")
+        XCTAssertEqual(row.name, "Synthetic porridge")
+        let entry = root.savedRecipeEntryModel(outcome.logItemID)
+        entry.load()
+        XCTAssertEqual(entry.phase, .loaded)
+        XCTAssertEqual(entry.componentRows.map(\.mark), [nil, "Changed for this log"])
+        XCTAssertEqual(entry.componentRows.map(\.amount), ["250 mL", "150 mL"])
+        render(NavigationStack { SavedRecipeEntryView(model: entry, edit: {}, when: { $0.formatted() }) }, "Recipes - logged entry")
+    }
+
+    func testLogFromAddFoodOnAPastFoodLogDay() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic jug", millilitres: [300])
+        let yesterday = FoodReportingDay.key(for: root.confirmationNow.addingTimeInterval(-86_400), calendar: root.confirmationDayCalendar)
+        let log = root.recipeLogModel(logging: recipe, entryDay: yesterday)
+        XCTAssertFalse(log.occursNow, "When starts on the Food Log day Add food was opened from")
+        log.log()
+        XCTAssertEqual(log.reportingDay, yesterday)
+        XCTAssertEqual(try root.foodLogService.day(reportingDate: yesterday).entries.count, 1)
+    }
+
+    func testABlockingRuleOnAnIngredientLineKeepsLogDisabled() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic blocked", millilitres: [200, 50])
+        let log = root.recipeLogModel(logging: recipe)
+        var blocked = try log.lineState(0)
+        FoodConfirmationReducer.reduce(state: &blocked, action: .setQuantity(nil, .millilitres))
+        let capture = try XCTUnwrap(try phase3Capture(root, millilitres: 75))
+        log.replace(0, with: capture, state: blocked)
+        XCTAssertFalse(log.canLog)
+        XCTAssertEqual(log.rows[0].problem, FoodLogRequirementText.text(.amountMissing))
+        render(NavigationStack { RecipeLogView(model: log, openLine: { _ in }, addIngredient: {}, finished: { _ in }) }
+            .environment(\.dynamicTypeSize, .accessibility3), "Recipes - log blocked line accessibility3")
+        log.log()
+        XCTAssertEqual(log.phase, .editing)
+        log.remove(0)
+        XCTAssertTrue(log.canLog)
+    }
+
+    func testCorrectALoggedRecipe() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic soup", millilitres: [400])
+        let log = root.recipeLogModel(logging: recipe)
+        log.log()
+        guard case let .logged(outcome) = log.phase else { return XCTFail("\(log.phase)") }
+        let edit = try XCTUnwrap(try root.recipeCorrectionModel(outcome.logItemID))
+        XCTAssertEqual(edit.actionTitle, "Save changes")
+        XCTAssertFalse(edit.showsAlsoUpdate)
+        edit.setAmountText(0, "350", locale: Locale(identifier: "en_GB"))
+        edit.log()
+        XCTAssertEqual(edit.outcomeMessage, RecipeLogText.saved)
+        let entry = root.savedRecipeEntryModel(outcome.logItemID)
+        entry.load()
+        XCTAssertEqual(entry.componentRows.map(\.amount), ["350 mL"])
+        XCTAssertEqual(entry.componentRows.map(\.mark), ["Changed for this log"])
+    }
+
+    /// Home's today-so-far card and the Health food section count a recipe day once; a recipe of plain
+    /// water only is not a food item on either (D14), like plain water itself.
+    func testHomeAndTheHealthFoodSectionCountARecipeDayOnce() async throws {
+        let root = try makeRoot()
+        let food = try phase3Recipe(root, name: "Synthetic rice bowl", grams: 150)
+        let water = try phase3Recipe(root, name: "Synthetic water jug", millilitres: [250])
+        let yesterday = FoodReportingDay.key(for: root.confirmationNow.addingTimeInterval(-86_400), calendar: root.confirmationDayCalendar)
+        let twoDaysAgo = FoodReportingDay.key(for: root.confirmationNow.addingTimeInterval(-2 * 86_400), calendar: root.confirmationDayCalendar)
+        let foodLog = root.recipeLogModel(logging: food, entryDay: yesterday)
+        foodLog.log()
+        let waterLog = root.recipeLogModel(logging: water, entryDay: twoDaysAgo)
+        waterLog.log()
+        let facts = try await root.foodLogPeriodReader.dayFacts(for: [twoDaysAgo, yesterday])
+        XCTAssertEqual(facts.map(\.entryCount), [1, 1])
+        XCTAssertEqual(facts.map(\.foodEntryCount), [0, 1], "a water-only recipe is not a food item (D14)")
+        XCTAssertNil(facts[0].energy, "never a known 0")
+        XCTAssertNil(facts[0].plainWater, "its water is not the plain water total")
+        let day = try root.foodLogService.day(reportingDate: yesterday)
+        XCTAssertEqual(facts[1].energy?.knownAmount, day.totals?.first { $0.key == .energyConsumed }?.knownAmount)
+        // Home, for each day as the card would build it.
+        let calendar = root.confirmationDayCalendar
+        let foodProjection = try root.intakeProjection(for: root.confirmationNow.addingTimeInterval(-86_400), calendar: calendar)
+        XCTAssertEqual(foodProjection.summary.foodItemCount, 1, "counted once")
+        guard case let .logged(card) = FoodHomeCardContent.make(projection: foodProjection, plainWater: nil) else {
+            return XCTFail("a recipe day is a logged food day")
+        }
+        XCTAssertEqual(card.entryCount, "1 entry")
+        let waterProjection = try root.intakeProjection(for: root.confirmationNow.addingTimeInterval(-2 * 86_400), calendar: calendar)
+        guard case .noFood = FoodHomeCardContent.make(projection: waterProjection, plainWater: nil) else {
+            return XCTFail("a water-only recipe day shows the no-food card, as plain water does")
+        }
+    }
+
+    /// Review round 2, item 5 (QA-B): a water-only recipe's row reads as a plain water row does,
+    /// "0 kcal" with no unknown nutrients; Home and Health still count it as no food (D14).
+    func testAWaterOnlyRecipeRowReadsAsAPlainWaterRow() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic water glass", millilitres: [250])
+        let log = root.recipeLogModel(logging: recipe)
+        log.log()
+        let water = root.quickAddSheetModel(try root.quickAddPreparation(.builtInWater))
+        water.log()
+        let day = try root.foodLogService.day(reportingDate: try XCTUnwrap(log.reportingDay))
+        let recipeRow = try XCTUnwrap(day.entries.first { $0.recipePortion != nil })
+        let waterRow = try XCTUnwrap(day.entries.first { $0.recipePortion == nil })
+        XCTAssertEqual(FoodLogText.entryEnergy(recipeRow), FoodLogText.entryEnergy(waterRow))
+        XCTAssertEqual(FoodLogText.entryEnergy(recipeRow), "0 kcal")
+        XCTAssertEqual(FoodLogText.flags(recipeRow), FoodLogText.flags(waterRow))
+        XCTAssertFalse(day.showsFoodTotals, "still no food on the day")
+        let entry = root.savedRecipeEntryModel(recipeRow.logItemID)
+        entry.load()
+        XCTAssertEqual(entry.energy, "0 kcal")
+        XCTAssertEqual(entry.flags, "")
+    }
+
+    // MARK: Helpers
+
+    /// A recipe of plain water lines (the built-in water favourite) or one generic gram line.
+    private func phase3Recipe(_ root: FoodLedgerCompositionRoot, name: String, yield: Double? = nil, millilitres: [Double] = [],
+                            grams: Double? = nil) throws -> RecipeVersion {
+        let editor = root.recipeEditorModel(editing: nil)
+        editor.setName(name)
+        if let yield { editor.setYieldText(FoodDisplayNumber.amount(yield), locale: Locale(identifier: "en_GB")) }
+        for amount in millilitres { editor.add(try XCTUnwrap(try phase3Capture(root, millilitres: amount))) }
+        if let grams {
+            let list = try root.ingredientListModel(added: { editor.add($0) }, locale: Locale(identifier: "en_GB"))
+            list.input = "\(FoodDisplayNumber.amount(grams)) g white rice, boiled"
+            list.prepare()
+            list.search()
+            list.review(candidate: 0)
+            let confirm = try XCTUnwrap(list.confirmation)
+            for facet in FoodLogPolicy.pendingDifferences(confirm.state) {
+                if let choice = confirm.offeredChoices(facet).first { confirm.send(.decideDifference(facet, choice)) }
+            }
+            confirm.log()
+            list.finishReview()
+        }
+        editor.save()
+        guard case let .saved(version) = editor.phase else { throw RecipeEditingError.notSaved }
+        return version
+    }
+
+    private func phase3Capture(_ root: FoodLedgerCompositionRoot, millilitres: Double) throws -> RecipeIngredientCapture? {
+        var captured: RecipeIngredientCapture?
+        let confirm = try root.ingredientModel(favourite: .builtInWater) { captured = $0 }
+        confirm.send(.setQuantity(millilitres, .millilitres))
+        confirm.log()
+        return captured
+    }
+    #endif
+}

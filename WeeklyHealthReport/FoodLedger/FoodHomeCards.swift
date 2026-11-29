@@ -70,10 +70,11 @@ struct FoodHomeCardContent: Equatable {
         locale: Locale = .autoupdatingCurrent
     ) -> State {
         // Plain water is not a food entry and adds nothing to the nutrient totals
-        // (`food-intake-summary-v6`, #304), so only food rows count here.
+        // (`food-intake-summary-v6`, #304), so only food rows count here; nor is a recipe of plain
+        // water only (D14, recipes v1 phase 3).
         make(itemCount: projection.summary.itemCount, foodItemCount: projection.summary.foodItemCount,
              totals: projection.summary.totals, plainWater: plainWater, locale: locale,
-             incompleteEntries: incompleteEntries(projection.rows.filter { !$0.isPlainWater }.map(\.totals),
+             incompleteEntries: incompleteEntries(projection.rows.filter(\.countsAsFoodItem).map(\.totals),
                                                   dayTotals: projection.summary.totals, plainWater: plainWater))
     }
 

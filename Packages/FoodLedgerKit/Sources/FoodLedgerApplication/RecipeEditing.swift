@@ -114,6 +114,16 @@ public struct RecipeEditorSession: Equatable, Sendable {
         nextKey = lines.count
     }
 
+    /// A revision of `base` holding these lines (recipes v1 phase 3, Also update the recipe): the base's
+    /// name and yield, the lines as logged.
+    init(revising base: RecipeVersion, lines: [(source: RecipeEditorLine.Source, lineID: RecipeLineID?)]) {
+        self.base = base
+        name = base.name.value
+        yieldServings = base.yield.servings
+        self.lines = lines.enumerated().map { RecipeEditorLine($1.source, lineID: $1.lineID, key: $0) }
+        nextKey = lines.count
+    }
+
     public mutating func add(_ capture: RecipeIngredientCapture) {
         lines.append(RecipeEditorLine(.captured(capture), lineID: nil, key: nextKey))
         nextKey += 1
@@ -217,12 +227,20 @@ public final class RecipeEditingService: @unchecked Sendable {
         guard let pending = session.pending else { throw RecipeEditingError.notSaved }
         if !pending.ingredients.isEmpty {
             if try !ledger.hasOperation(pending.ingredientsOperationID) {
-                do {
-                    _ = try ledger.commit(pending.ingredients, type: .recordRecipeIngredients, operationID: pending.ingredientsOperationID,
-                                          idempotencyKey: pending.ingredientsKey)
-                } catch {
-                    // A commit that landed but reported failure is carried on from (review V).
-                    guard try ledger.hasOperation(pending.ingredientsOperationID) else { throw error }
+                // Re-filtered before every attempt (recipes v1 phase 3, follow-up 1): a record another
+                // route stored since this mutation was built is left out when its bytes are equal, and
+                // a byte-different record under one ID still fails. Nothing is committed when nothing
+                // is left; the operation is not stored, so its ID and key stay free for the next attempt.
+                let ingredients = try RecipeRecordMerge.leavingOutStored(pending.ingredients, reader: confirmations.reader,
+                                                                         storedIDs: session.committedRecordIDs, encoder: encoder)
+                if !ingredients.isEmpty {
+                    do {
+                        _ = try ledger.commit(ingredients, type: .recordRecipeIngredients, operationID: pending.ingredientsOperationID,
+                                              idempotencyKey: pending.ingredientsKey)
+                    } catch {
+                        // A commit that landed but reported failure is carried on from (review V).
+                        guard try ledger.hasOperation(pending.ingredientsOperationID) else { throw error }
+                    }
                 }
             }
             session.committedRecordIDs.formUnion(pending.ingredients.affectedIDs)

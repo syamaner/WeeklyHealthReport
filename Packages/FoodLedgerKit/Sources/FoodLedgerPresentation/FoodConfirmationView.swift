@@ -215,6 +215,11 @@ public final class FoodConfirmationViewModel: ObservableObject {
         case RecipeIngredientError.sourceRecipeServing: ingredientSourceRecipeReason
         case RecipeIngredientError.plate: "A plate weight cannot be added to a recipe. Enter the amount of food."
         case RecipeIngredientError.amountDisagreesWithConversion: "The amount and its weight do not agree. Enter them again."
+        // Deterministic refusals (recipes v1 phase 3 follow-up): their own message, never "try again".
+        case RecipeIngredientError.unadmittedQuantity:
+            "This amount cannot be kept in a recipe. Enter grams or millilitres, or a count with its weight."
+        case RecipeIngredientError.reopenedLog: "A logged entry cannot be added to a recipe. Search for the food instead."
+        case RecipeIngredientError.divergentRecord: "This food's saved source does not match. Search for it again."
         case FoodConfirmationSaveError.unmetRequirements, FoodConfirmationSaveError.invalidQuantity,
              FoodConfirmationSaveError.invalidLabelEstimate, FoodQuantityValidationError.missingConversion:
             message(for: error)
