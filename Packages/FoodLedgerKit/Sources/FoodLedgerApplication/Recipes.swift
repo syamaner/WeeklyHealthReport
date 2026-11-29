@@ -25,6 +25,17 @@ public struct RecipeLineDraft: Equatable, Sendable {
 public enum RecipeServiceError: Error, Equatable, Sendable {
     case unknownRecipe
     case removedRecipe
+    /// The recipe changed after the editor opened it: its current version is not the expected one (G12).
+    case staleVersion
+}
+
+/// A recipe definition operation built but not committed (recipes v1 phase 2 point 5): the records,
+/// the operation type and the version it writes. Built once per Save attempt, so a retry commits the
+/// same bytes under the same operation ID.
+public struct PreparedRecipeOperation: Equatable, Sendable {
+    public let mutation: RecipeMutation
+    public let type: LedgerOperationType
+    public let version: RecipeVersion
 }
 
 /// Recipe definition records. Editing writes a new version; a log never changes when its recipe does.
@@ -44,41 +55,80 @@ public final class RecipeService: @unchecked Sendable {
     @discardableResult
     public func save(name: LedgerText, lines: [RecipeLineDraft], yield: RecipeYield, operationID: OperationID,
                      idempotencyKey: LedgerText? = nil) throws -> RecipeVersion {
+        if let stored = try ledger.storedRecipeVersion(operationID: operationID, type: .saveRecipe, idempotencyKey: idempotencyKey) {
+            return stored
+        }
+        return try commit(prepareSave(name: name, lines: lines, yield: yield), operationID: operationID, idempotencyKey: idempotencyKey)
+    }
+
+    /// Writes exactly one new active version ("Also update the recipe" writes through here). With an
+    /// expected version, a recipe whose current version is another is refused as stale.
+    @discardableResult
+    public func revise(_ recipeID: RecipeID, name: LedgerText, lines: [RecipeLineDraft], yield: RecipeYield,
+                       operationID: OperationID, expectedVersion: RecipeVersionID? = nil,
+                       idempotencyKey: LedgerText? = nil) throws -> RecipeVersion {
+        if let stored = try ledger.storedRecipeVersion(operationID: operationID, type: .reviseRecipe, idempotencyKey: idempotencyKey) {
+            return stored
+        }
+        return try commit(prepareRevise(recipeID, expectedVersion: expectedVersion, name: name, lines: lines, yield: yield),
+                          operationID: operationID, idempotencyKey: idempotencyKey)
+    }
+
+    /// Writes a removed version (a tombstone). Earlier logs keep their frozen copy.
+    @discardableResult
+    public func remove(_ recipeID: RecipeID, operationID: OperationID, expectedVersion: RecipeVersionID? = nil,
+                       idempotencyKey: LedgerText? = nil) throws -> RecipeVersion {
+        if let stored = try ledger.storedRecipeVersion(operationID: operationID, type: .removeRecipe, idempotencyKey: idempotencyKey) {
+            return stored
+        }
+        return try commit(prepareRemove(recipeID, expectedVersion: expectedVersion), operationID: operationID,
+                          idempotencyKey: idempotencyKey)
+    }
+
+    public func prepareSave(name: LedgerText, lines: [RecipeLineDraft], yield: RecipeYield) throws -> PreparedRecipeOperation {
         let now = clock.now()
         let entry = RecipeEntry(recipeID: try ids.makeID(RecipeTag.self), createdAt: now)
         let version = try RecipeVersion(recipeVersionID: ids.makeID(RecipeVersionTag.self), recipeID: entry.recipeID,
                                         ordinal: VersionOrdinal(1), name: name, lines: makeLines(lines), yield: yield,
                                         state: .active, createdAt: now)
-        _ = try ledger.commitRecipes(RecipeMutation(recipes: [entry], recipeVersions: [version]), type: .saveRecipe,
-                                     operationID: operationID, idempotencyKey: idempotencyKey)
-        return version
+        return PreparedRecipeOperation(mutation: RecipeMutation(recipes: [entry], recipeVersions: [version]), type: .saveRecipe,
+                                       version: version)
     }
 
-    /// Writes exactly one new active version ("Also update the recipe" writes through here).
-    @discardableResult
-    public func revise(_ recipeID: RecipeID, name: LedgerText, lines: [RecipeLineDraft], yield: RecipeYield,
-                       operationID: OperationID) throws -> RecipeVersion {
-        let head = try activeHead(recipeID)
+    public func prepareRevise(_ recipeID: RecipeID, expectedVersion: RecipeVersionID?, name: LedgerText, lines: [RecipeLineDraft],
+                              yield: RecipeYield) throws -> PreparedRecipeOperation {
+        let head = try activeHead(recipeID, expected: expectedVersion)
         let version = try RecipeVersion(recipeVersionID: ids.makeID(RecipeVersionTag.self), recipeID: recipeID,
                                         ordinal: VersionOrdinal(head.ordinal.value + 1), supersedesRecipeVersionID: head.recipeVersionID,
                                         name: name, lines: makeLines(lines), yield: yield, state: .active, createdAt: clock.now())
-        _ = try ledger.commitRecipes(RecipeMutation(recipeVersions: [version]), type: .reviseRecipe, operationID: operationID)
-        return version
+        return PreparedRecipeOperation(mutation: RecipeMutation(recipeVersions: [version]), type: .reviseRecipe, version: version)
     }
 
-    /// Writes a removed version (a tombstone). Earlier logs keep their frozen copy.
-    @discardableResult
-    public func remove(_ recipeID: RecipeID, operationID: OperationID) throws -> RecipeVersion {
-        let head = try activeHead(recipeID)
+    public func prepareRemove(_ recipeID: RecipeID, expectedVersion: RecipeVersionID?) throws -> PreparedRecipeOperation {
+        let head = try activeHead(recipeID, expected: expectedVersion)
         let version = try RecipeVersion(recipeVersionID: ids.makeID(RecipeVersionTag.self), recipeID: recipeID,
                                         ordinal: VersionOrdinal(head.ordinal.value + 1), supersedesRecipeVersionID: head.recipeVersionID,
                                         name: head.name, lines: head.lines, yield: head.yield, state: .removed, createdAt: clock.now())
-        _ = try ledger.commitRecipes(RecipeMutation(recipeVersions: [version]), type: .removeRecipe, operationID: operationID)
-        return version
+        return PreparedRecipeOperation(mutation: RecipeMutation(recipeVersions: [version]), type: .removeRecipe, version: version)
     }
 
-    private func activeHead(_ recipeID: RecipeID) throws -> RecipeVersion {
+    /// Commits a prepared operation. A stored operation with this ID is recovered, never rebuilt; a
+    /// revision or removal whose predecessor is no longer the current version is refused as stale.
+    @discardableResult
+    public func commit(_ prepared: PreparedRecipeOperation, operationID: OperationID, idempotencyKey: LedgerText?) throws -> RecipeVersion {
+        if let stored = try ledger.storedRecipeVersion(operationID: operationID, type: prepared.type, idempotencyKey: idempotencyKey) {
+            return stored
+        }
+        if let predecessor = prepared.version.supersedesRecipeVersionID {
+            _ = try activeHead(prepared.version.recipeID, expected: predecessor)
+        }
+        _ = try ledger.commitRecipes(prepared.mutation, type: prepared.type, operationID: operationID, idempotencyKey: idempotencyKey)
+        return prepared.version
+    }
+
+    private func activeHead(_ recipeID: RecipeID, expected: RecipeVersionID? = nil) throws -> RecipeVersion {
         guard let head = try projection().heads[recipeID] else { throw RecipeServiceError.unknownRecipe }
+        if let expected, head.recipeVersionID != expected { throw RecipeServiceError.staleVersion }
         guard head.state == .active else { throw RecipeServiceError.removedRecipe }
         return head
     }
@@ -169,7 +219,7 @@ public final class RecipeLogService: @unchecked Sendable {
         var mutation = LedgerMutation()
         var components: [(LogItemVersion, RecipeComponentDraft)] = []
         for component in draft.components {
-            Self.merge(component.records, into: &mutation)
+            try Self.merge(component.records, into: &mutation)
             let item = LogItem(logItemID: try ids.makeID(LogItemTag.self), createdAt: now)
             mutation.logItems.append(item)
             components.append((try version(component, item: item.logItemID, ordinal: 1, supersedes: nil, draft: draft, at: now), component))
@@ -196,7 +246,7 @@ public final class RecipeLogService: @unchecked Sendable {
         var mutation = LedgerMutation()
         var components: [(LogItemVersion, RecipeComponentDraft)] = []
         for component in draft.components {
-            Self.merge(component.records, into: &mutation)
+            try Self.merge(component.records, into: &mutation)
             guard let itemID = component.componentLogItemID else {
                 let item = LogItem(logItemID: try ids.makeID(LogItemTag.self), createdAt: now)
                 mutation.logItems.append(item)
@@ -259,13 +309,14 @@ public final class RecipeLogService: @unchecked Sendable {
             && stored.occurredAt == candidate.occurredAt && stored.reportingDate == candidate.reportingDate
     }
 
-    private static func merge(_ records: LedgerMutation, into mutation: inout LedgerMutation) {
-        mutation.evidence += records.evidence; mutation.assertions += records.assertions
-        mutation.products += records.products; mutation.productVersions += records.productVersions
-        mutation.resolutions += records.resolutions; mutation.resolutionVersions += records.resolutionVersions
-        mutation.quantityConversions += records.quantityConversions; mutation.plates += records.plates
-        mutation.plateWeightVersions += records.plateWeightVersions; mutation.candidateDecisions += records.candidateDecisions
-        mutation.sourceReleases += records.sourceReleases
+    /// The merge rule of Save recipe (phase 2 point 4): a repeated record is dropped only when its
+    /// canonical bytes are equal; differing bytes under one ID fail.
+    private static func merge(_ records: LedgerMutation, into mutation: inout LedgerMutation) throws {
+        let sources = LedgerMutation(evidence: records.evidence, assertions: records.assertions, products: records.products,
+            productVersions: records.productVersions, resolutions: records.resolutions, resolutionVersions: records.resolutionVersions,
+            quantityConversions: records.quantityConversions, plates: records.plates, plateWeightVersions: records.plateWeightVersions,
+            candidateDecisions: records.candidateDecisions, sourceReleases: records.sourceReleases)
+        mutation = try RecipeRecordMerge.merge([mutation, sources], encoder: FoundationCanonicalJSONEncoder())
     }
 }
 

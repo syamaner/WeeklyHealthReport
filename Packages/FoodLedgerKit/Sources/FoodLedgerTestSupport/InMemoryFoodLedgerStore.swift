@@ -252,12 +252,60 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
             if case .removed = logVersion.composition { return nil }
             guard let logItem = state.logItems[logItemID.rawValue],
                   case let .product(productVersionID) = logVersion.composition,
-                  let productVersion = state.productVersions[productVersionID.rawValue],
-                  let product = state.products[productVersion.productID.rawValue],
                   let resolutionID = logVersion.effectiveResolutionVersionID,
-                  let resolutionVersion = state.resolutionVersions[resolutionID.rawValue],
-                  let resolution = state.resolutions[resolutionVersion.resolutionID.rawValue] else {
+                  let records = try ingredientRecords(productVersionID: productVersionID, resolutionVersionID: resolutionID,
+                                                      conversionVersionID: logVersion.quantityConversionVersionID) else {
                 throw FoodLedgerStoreError.integrityFailure("incomplete food confirmation aggregate")
+            }
+            let plateVersion = logVersion.plateWeightVersionID.flatMap {
+                state.plateWeightVersions[$0.rawValue]
+            }
+            let plate = plateVersion.flatMap { state.plates[$0.plateID.rawValue] }
+            return StoredFoodConfirmation(
+                evidence: records.evidence,
+                sourceReleases: records.sourceReleases,
+                product: records.product,
+                productVersion: records.productVersion,
+                resolution: records.resolution,
+                resolutionVersion: records.resolutionVersion,
+                logItem: logItem,
+                logItemVersion: logVersion,
+                quantityConversion: records.quantityConversion,
+                plate: plate,
+                plateWeightVersion: plateVersion,
+                candidateDecision: records.candidateDecision,
+                assertions: records.assertions,
+                estimate: records.estimate
+            )
+    }
+
+    /// The pinned records of a recipe line (recipes v1 phase 2, G18): the same reading as a saved
+    /// entry's aggregate, without a log item or plate. Nil when the product version does not exist.
+    public func recipeIngredient(_ binding: RecipeIngredientBinding,
+                                 conversionVersionID: QuantityConversionVersionID?) throws -> RecipeIngredientRecords? {
+        try withLock {
+            guard state.productVersions[binding.productVersionID.rawValue] != nil else { return nil }
+            guard binding.evidenceIDs.allSatisfy({ state.evidence[$0.rawValue] != nil }),
+                  binding.assertionIDs.allSatisfy({ state.assertions[$0.rawValue] != nil }),
+                  let records = try ingredientRecords(productVersionID: binding.productVersionID,
+                                                      resolutionVersionID: binding.resolutionVersionID,
+                                                      conversionVersionID: conversionVersionID),
+                  records.resolution.productVersionID == binding.productVersionID,
+                  conversionVersionID == nil || records.quantityConversion != nil else {
+                throw FoodLedgerStoreError.integrityFailure("incomplete recipe ingredient")
+            }
+            return records
+        }
+    }
+
+    /// The source records behind a product version and its resolution: nil when either is missing.
+    private func ingredientRecords(productVersionID: ProductVersionID, resolutionVersionID: ResolutionVersionID,
+                                   conversionVersionID: QuantityConversionVersionID?) throws -> RecipeIngredientRecords? {
+            guard let productVersion = state.productVersions[productVersionID.rawValue],
+                  let product = state.products[productVersion.productID.rawValue],
+                  let resolutionVersion = state.resolutionVersions[resolutionVersionID.rawValue],
+                  let resolution = state.resolutions[resolutionVersion.resolutionID.rawValue] else {
+                return nil
             }
             let decisions = resolutionVersion.decisionIDs.compactMap { state.candidateDecisions[$0.rawValue] }
             let decisionEvidence = decisions.map { $0.candidate.evidenceIDs.compactMap { state.evidence[$0.rawValue] } }
@@ -274,7 +322,7 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                 throw FoodLedgerStoreError.integrityFailure("incomplete food confirmation provenance")
             }
             let estimate = try StoredLabelEstimate.assembled(decisions: decisions, evidence: decisionEvidence, releases: &releases)
-            let conversion = logVersion.quantityConversionVersionID.flatMap {
+            let conversion = conversionVersionID.flatMap {
                 state.quantityConversions[$0.rawValue]
             }
             if let sourceID = conversion?.sourceReleaseID,
@@ -284,26 +332,10 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                 }
                 releases.append(source)
             }
-            let plateVersion = logVersion.plateWeightVersionID.flatMap {
-                state.plateWeightVersions[$0.rawValue]
-            }
-            let plate = plateVersion.flatMap { state.plates[$0.plateID.rawValue] }
-            return StoredFoodConfirmation(
-                evidence: evidence,
-                sourceReleases: releases,
-                product: product,
-                productVersion: productVersion,
-                resolution: resolution,
-                resolutionVersion: resolutionVersion,
-                logItem: logItem,
-                logItemVersion: logVersion,
-                quantityConversion: conversion,
-                plate: plate,
-                plateWeightVersion: plateVersion,
-                candidateDecision: decision,
-                assertions: assertions.sorted { $0.createdAt < $1.createdAt },
-                estimate: estimate
-            )
+            return RecipeIngredientRecords(evidence: evidence, sourceReleases: releases, product: product, productVersion: productVersion,
+                                           resolution: resolution, resolutionVersion: resolutionVersion, candidateDecision: decision,
+                                           assertions: assertions.sorted { $0.createdAt < $1.createdAt }, estimate: estimate,
+                                           quantityConversion: conversion)
     }
 
     private func withLock<T>(_ body: () throws -> T) rethrows -> T {
@@ -725,9 +757,15 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
                       line.countConversionVersionID.map({ state.quantityConversions[$0.rawValue] != nil }) ?? true else {
                     throw FoodLedgerStoreError.missingReference(line.lineID.rawValue)
                 }
-                guard state.resolutions[resolutionVersion.resolutionID.rawValue]?.productVersionID == ingredient.productVersionID else {
+                guard let resolution = state.resolutions[resolutionVersion.resolutionID.rawValue],
+                      resolution.productVersionID == ingredient.productVersionID else {
                     throw FoodLedgerStoreError.integrityFailure("recipe line resolution belongs to another product")
                 }
+                // The amount and conversion agreement (phase 2, G10), the same pure rule the GRDB store applies.
+                do {
+                    try RecipeLineQuantityRule.validate(line, conversion: line.countConversionVersionID.flatMap { state.quantityConversions[$0.rawValue] },
+                                                        resolutionBasis: resolution.basis)
+                } catch { throw FoodLedgerStoreError.integrityFailure("recipe line amount: \(error)") }
             }
             try insert([version], into: &state.recipeVersions, key: { $0.recipeVersionID.rawValue })
         }

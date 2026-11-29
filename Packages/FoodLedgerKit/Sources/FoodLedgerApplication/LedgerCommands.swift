@@ -248,6 +248,10 @@ public struct LedgerOperationType: RawRepresentable, Codable, Hashable, Sendable
     public static let reviseRecipe = Self(rawValue: "revise_recipe_v1")!
     public static let removeRecipe = Self(rawValue: "remove_recipe_v1")!
     public static let recipeDefinitionTypes: Set<Self> = [.saveRecipe, .reviseRecipe, .removeRecipe]
+    /// The source records of ingredients an ingredient-mode Confirm captured (contract revision 4,
+    /// section 4.3), committed at Save recipe before the recipe definition. A ledger mutation with no
+    /// log item, binding, library entry, plate, conflict or source installation.
+    public static let recordRecipeIngredients = Self(rawValue: "record_recipe_ingredients_v1")!
     /// The single-food operations whose rules a recipe component must meet (contract 4.3).
     static let singleFoodConfirmTypes: [Self] = [.confirmFood, .confirmFoodV2, .confirmFoodV3, .confirmFoodV4]
 
@@ -292,6 +296,10 @@ public struct LedgerOperationRegistry: Sendable {
         }
         if LedgerOperationType.recipeLogTypes.contains(type) {
             try Self.requireRecipeLog(type, mutation)
+            return
+        }
+        if type == .recordRecipeIngredients {
+            try Self.requireRecipeIngredients(mutation)
             return
         }
         // A recipe log binding travels only with a recipe operation.
@@ -385,6 +393,39 @@ public struct LedgerOperationRegistry: Sendable {
         guard !looseAssertion, !looseResolution, !looseDecision else { throw FoodLedgerStoreError.unsupportedOperation }
     }
 
+    /// `record_recipe_ingredients_v1` (contract revision 4, section 4.3, G14): source records only. They
+    /// are grouped by resolution version, then that resolution's product version, then the product
+    /// version's assertions; each group must pass the rules of one single-food confirmation type, and
+    /// nothing the rules restrict may sit outside a group.
+    static func requireRecipeIngredients(_ mutation: LedgerMutation) throws {
+        guard mutation.logItems.isEmpty, mutation.logItemVersions.isEmpty, mutation.recipeLogBindings.isEmpty,
+              mutation.libraryEntries.isEmpty, mutation.libraryEntryVersions.isEmpty, mutation.plates.isEmpty,
+              mutation.plateWeightVersions.isEmpty, mutation.conflicts.isEmpty, mutation.sourceInstallations.isEmpty else {
+            throw FoodLedgerStoreError.unsupportedOperation
+        }
+        var claimedResolutions: Set<ResolutionVersionID> = [], claimedAssertions: Set<AssertionID> = []
+        var claimedDecisions: Set<CandidateDecisionID> = []
+        for version in mutation.resolutionVersions {
+            let productID = mutation.resolutions.first { $0.resolutionID == version.resolutionID }?.productVersionID
+            let productAssertions = mutation.productVersions.filter { $0.productVersionID == productID }.flatMap(\.assertionIDs)
+            let assertionIDs = Set(productAssertions + version.assertionIDs)
+            let decisionIDs = Set(version.decisionIDs)
+            let group = LedgerMutation(assertions: mutation.assertions.filter { assertionIDs.contains($0.assertionID) },
+                                       resolutionVersions: [version],
+                                       candidateDecisions: mutation.candidateDecisions.filter { decisionIDs.contains($0.candidateDecisionID) })
+            guard LedgerOperationType.singleFoodConfirmTypes.contains(where: { (try? requireSingleFoodRules($0, mutation: group)) != nil }) else {
+                throw FoodLedgerStoreError.unsupportedOperation
+            }
+            claimedResolutions.insert(version.resolutionVersionID); claimedAssertions.formUnion(assertionIDs)
+            claimedDecisions.formUnion(decisionIDs)
+        }
+        let looseAssertion = mutation.assertions.contains {
+            ($0.confirmation != nil || $0.labelEstimate != nil) && !claimedAssertions.contains($0.assertionID)
+        }
+        let looseDecision = mutation.candidateDecisions.contains { $0.outcome == .selectedForEstimate && !claimedDecisions.contains($0.candidateDecisionID) }
+        guard !looseAssertion, !looseDecision else { throw FoodLedgerStoreError.unsupportedOperation }
+    }
+
     /// Save writes a recipe entry and its first active version; revise writes one active version of
     /// an existing recipe; remove writes one removed version.
     static func requireRecipeDefinition(_ type: LedgerOperationType, mutation: RecipeMutation) throws {
@@ -410,7 +451,8 @@ public struct LedgerOperationRegistry: Sendable {
             .union(LedgerOperationType.declaredQuantityTypes)
             .union(LedgerOperationType.favouriteTypes)
             .union(LedgerOperationType.recipeLogTypes)
-            .union(LedgerOperationType.recipeDefinitionTypes))
+            .union(LedgerOperationType.recipeDefinitionTypes)
+            .union([.recordRecipeIngredients]))
 
     /// Adds `confirm_food_v4` (label estimate layer, food contract 8, schema food-ledger-v8).
     public static let builtInV8 = LedgerOperationRegistry(supported:
@@ -755,6 +797,7 @@ public struct OperationVerifier: Sendable {
         // operation types retain their opaque payload/hash contract on store reopen.
         let mutationTypes = LedgerOperationType.builtInV1.union([.removeLogItem, .restoreLogItem])
             .union(LedgerOperationType.declaredQuantityTypes).union(LedgerOperationType.recipeLogTypes)
+            .union([.recordRecipeIngredients])
         if mutationTypes.contains(operation.operationType) || LedgerOperationType.favouriteTypes.contains(operation.operationType)
             || LedgerOperationType.recipeDefinitionTypes.contains(operation.operationType) {
             let payload = try LedgerPayload.decode(operation.payload, type: operation.operationType)

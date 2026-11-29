@@ -9,6 +9,10 @@ public protocol FoodConfirmationReading: Sendable {
     func foodConfirmation(logItemVersionID: LogItemVersionID) throws -> StoredFoodConfirmation?
     /// A stored evidence member, for the retained-evidence existence check (Q11).
     func evidence(id: EvidenceID) throws -> CaptureEvidence?
+    /// The source records a recipe line pins (recipes v1 phase 2, G18), with the line's conversion.
+    /// Nil when the product version does not exist.
+    func recipeIngredient(_ binding: RecipeIngredientBinding, conversionVersionID: QuantityConversionVersionID?) throws
+        -> RecipeIngredientRecords?
 }
 
 public enum FoodConfirmationDecision: Codable, Equatable, Sendable {
@@ -585,10 +589,10 @@ enum FoodConfirmationPreparation: Sendable {
 
 public final class FoodConfirmationService: @unchecked Sendable {
     private let ledger: FoodLedgerService
-    private let reader: any FoodConfirmationReading
+    let reader: any FoodConfirmationReading
     private let clock: any LedgerClock
     private let ids: any LedgerIDGenerating
-    private let digester: any Digesting
+    let digester: any Digesting
     private let encoder: any CanonicalEncoding
     private let calendar: Calendar
     private let pastedLabelConversions: (any PastedLabelConversionChecking)?
