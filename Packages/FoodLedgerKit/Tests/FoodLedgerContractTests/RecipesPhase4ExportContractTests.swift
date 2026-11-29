@@ -344,25 +344,34 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
                                appContext: FoodDailyExportAppContext(appVersion: "0.1.1", appBuild: "42"), recipes: state.recipes)
     }
 
-    func testAnOverflowGivesAnUnknownEntryValueAndAnUnavailableSummary() throws {
-        try F.forEachStore { harness, ledger, ids in
-            try F.installIngredients(ledger)
-            let unit = NutrientKey.energyConsumed.canonicalUnit
-            let (product, resolution) = try F.installIngredient(ledger, base: 8_600) { provenance in
+    /// Logs a recipe whose lines are, in grams, ingredients with 1e308 kcal per 100 g, and exports it.
+    static func hugeEnergyExport(_ grams: [Double], _ harness: TestHarness, _ ledger: FoodLedgerService,
+                                 _ ids: RecipeFixtures.SequenceIDs) throws -> FoodDailyExportDocument {
+        try F.installIngredients(ledger)
+        let unit = NutrientKey.energyConsumed.canonicalUnit
+        let lines = try grams.enumerated().map { index, amount -> RecipeLineDraft in
+            let (product, resolution) = try F.installIngredient(ledger, base: 8_600 + 100 * index) { provenance in
                 .measured(try ExactNutrientValue(amount: 1e308, unit: unit,
                     sourceValue: .exact(try SourceExactNutrientValue(amount: 1e308, unit: LedgerText(unit.rawValue), basis: .per100Grams)),
                     provenance: [provenance]))
             }
-            let recipes = RecipeService(ledger: ledger, reader: try F.recipeReader(harness), clock: LedgerFixtures.clock, ids: ids)
-            let recipe = try recipes.save(name: LedgerText("Huge"), lines: [
-                try F.lines()[0],
-                RecipeLineDraft(ingredient: try RecipeIngredientBinding(productVersionID: product, resolutionVersionID: resolution),
-                                amount: try PositiveQuantity(value: 200, unit: .grams))
-            ], yield: .none, operationID: ids.makeID(OperationTag.self))
-            let service = RecipeLogService(ledger: ledger, reader: try F.recipeLogs(harness), clock: LedgerFixtures.clock, ids: ids)
-            _ = try service.log(F.draft(recipe), operationID: LedgerFixtures.operationID(9_671))
-            let document = try FoodDailyExportBuilder.make(Self.fixtureRequest(try F.archive(harness).archiveState()))
+            return RecipeLineDraft(ingredient: try RecipeIngredientBinding(productVersionID: product, resolutionVersionID: resolution),
+                                   amount: try PositiveQuantity(value: amount, unit: .grams))
+        }
+        let recipes = RecipeService(ledger: ledger, reader: try F.recipeReader(harness), clock: LedgerFixtures.clock, ids: ids)
+        let recipe = try recipes.save(name: LedgerText("Huge"), lines: lines, yield: .none, operationID: ids.makeID(OperationTag.self))
+        let service = RecipeLogService(ledger: ledger, reader: try F.recipeLogs(harness), clock: LedgerFixtures.clock, ids: ids)
+        _ = try service.log(F.draft(recipe), operationID: LedgerFixtures.operationID(9_671))
+        return try FoodDailyExportBuilder.make(Self.fixtureRequest(try F.archive(harness).archiveState()))
+    }
+
+    /// Two finite ingredient values whose sum overflows: the entry is unknown and the summary unavailable,
+    /// and parity sees the overflow from the file.
+    func testAnOverflowGivesAnUnknownEntryValueAndAnUnavailableSummary() throws {
+        try F.forEachStore { harness, ledger, ids in
+            let document = try Self.hugeEnergyExport([100, 100], harness, ledger, ids)
             let entry = try Self.recipeEntry(document)
+            XCTAssertEqual(try Self.ingredientValue(entry, 0, .energyConsumed).amount, 1e308, "each part is finite")
             let energy = try Self.value(entry, .energyConsumed)
             XCTAssertEqual(energy.state, "unknown", harness.name); XCTAssertEqual(energy.reason, "missing_conversion")
             XCTAssertEqual(document.summary.first { $0.key == NutrientKey.energyConsumed.rawValue }?.state, "unavailable")
@@ -371,18 +380,48 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
     }
 
     func testAHandAlteredValueFailsParityAndTheBuilderRefusesADocumentThatWouldFailIt() throws {
-        let altered = try Self.edited("whole-batch") { root in
-            try Self.editRecipeEntry(&root) { entry in
-                try Self.editValue(&entry, .protein) { $0["amount"] = (($0["amount"] as? Double) ?? 0) + 1 }
+        let alterations: [(String, (inout [String: Any]) -> Void)] = [
+            ("amount", { $0["amount"] = (($0["amount"] as? Double) ?? 0) + 1 }),
+            ("unknown for want of a conversion", { value in
+                for key in ["amount", "unit"] { value[key] = nil }
+                value["state"] = "unknown"; value["reason"] = "missing_conversion"
+            }),
+            ("unit", { $0["unit"] = "mg" })
+        ]
+        for (name, alter) in alterations {
+            let altered = try Self.edited("whole-batch") { root in
+                try Self.editRecipeEntry(&root) { try Self.editValue(&$0, .protein, alter) }
+            }
+            XCTAssertNoThrow(try FoodDailyExportShape.validate(altered), "\(name): the shape alone cannot see it")
+            XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(altered), name) {
+                XCTAssertEqual(($0 as? FoodDailyExportRecipeParityMismatch)?.key, NutrientKey.protein.rawValue, name)
+            }
+            XCTAssertFalse(FoodDailyExportRecipeParity.holds(altered), name)
+        }
+        // The bound ends of a known minimum: closed below, nothing above.
+        let bounds: [(String, (inout [String: Any]) -> Void)] = [
+            ("lower open", { $0["lower_closed"] = false }),
+            ("upper closed", { $0["upper_closed"] = true }),
+            ("unit", { $0["unit"] = "g" })
+        ]
+        for (name, alter) in bounds {
+            let altered = try Self.edited("unknown-nutrient") { root in
+                try Self.editRecipeEntry(&root) { try Self.editValue(&$0, .energyConsumed, alter) }
+            }
+            XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(altered), name)
+        }
+        // One ingredient value that overflows when scaled is unknown in the file, so the entry's
+        // overflow cannot be recomputed from it: the builder refuses the day.
+        try F.forEachStore { harness, ledger, ids in
+            XCTAssertThrowsError(try Self.hugeEnergyExport([200], harness, ledger, ids)) {
+                XCTAssertEqual($0 as? FoodDailyExportError, .recipeTotalsMismatch, harness.name)
             }
         }
-        XCTAssertNoThrow(try FoodDailyExportShape.validate(altered), "the shape alone cannot see it")
-        XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(altered)) {
-            XCTAssertEqual(($0 as? FoodDailyExportRecipeParityMismatch)?.key, NutrientKey.protein.rawValue)
-        }
-        XCTAssertFalse(FoodDailyExportRecipeParity.holds(altered))
-        // A plain water ingredient whose basis became unknown: the summary leaves its known zeros out,
-        // the file shows them unscalable, so the totals cannot be recomputed from the file. No file.
+    }
+
+    /// The summary leaves a plain water ingredient's known zeros out even when its amount does not scale;
+    /// parity reads those zeros from the file as unknown for want of a conversion and skips them too.
+    func testAnUnscalablePlainWaterLineInAMixedRecipeStillExports() throws {
         try Self.forEachStore { context, _ in
             try Self.logRecipe(context, "Squash", [try context.capture(681), try Self.waterCapture(context)])
             var records = try context.records()
@@ -392,9 +431,13 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
                     ? NutritionResolution(resolutionID: $0.resolutionID, productVersionID: $0.productVersionID, basis: .unknown, createdAt: $0.createdAt)
                     : $0
             }
-            XCTAssertThrowsError(try FoodDailyExportBuilder.make(Self.request(context, records: records))) {
-                XCTAssertEqual($0 as? FoodDailyExportError, .recipeTotalsMismatch, context.harness.name)
-            }
+            let document = try FoodDailyExportBuilder.make(Self.request(context, records: records))
+            let entry = try Self.recipeEntry(document)
+            XCTAssertNil(entry.recipe?.ingredients[1].scaleFactor, context.harness.name)
+            XCTAssertEqual(try Self.ingredientValue(entry, 1, .energyConsumed).reason, "missing_conversion")
+            XCTAssertEqual(try Self.value(entry, .energyConsumed).state, "measured", "the water's zero is left out, as in the summary")
+            XCTAssertNotEqual(try Self.value(entry, .water).state, "measured", "its unscalable water leaves water incomplete")
+            XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(document))
         }
     }
 
@@ -438,6 +481,32 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
             XCTAssertNil(removed.notes.recipeIngredients)
             XCTAssertThrowsError(try FoodDailyExportBuilder.make(Self.request(context, recipes: RecipeMutation()))) {
                 XCTAssertEqual($0 as? FoodIntakeProjectionError, .missingReference, "the recipe version is still needed")
+            }
+        }
+    }
+
+    // MARK: Recipe log session (design point 12)
+
+    /// The log path itself (no screen block passed): a stored attempt with Also update on is recovered
+    /// while the service's own review blocks, so the update is held, not written, and still offered.
+    func testTheLogPathHoldsAlsoUpdateWhenTheServiceReviewBlocksAtRecovery() throws {
+        try P3.forEachStore { context in
+            let recipe = try context.recipe("Held", [721])
+            var session = context.logging.session(logging: recipe)
+            try context.logging.setAmount(&session, key: 0, value: 210)
+            session.alsoUpdateRecipe = true
+            context.committer.failAfter = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session))
+            session.remove(key: 0)
+            XCTAssertEqual(context.logging.review(session).block, .noLines, "the screen itself is not blocked; the review is")
+            let revisions = { try context.operations().filter { $0.operationType == .reviseRecipe }.count }
+            let before = try revisions()
+            let outcome = try context.logging.log(&session)
+            XCTAssertTrue(outcome.fromEarlierAttempt, context.harness.name)
+            XCTAssertEqual(outcome.recipeUpdate, .heldWhileBlocked, context.harness.name)
+            XCTAssertEqual(try revisions(), before, "\(context.harness.name): nothing written while blocked")
+            guard case .updated = try context.logging.updateRecipeFromLoggedLines(&session) else {
+                return XCTFail("\(context.harness.name): offered from the logged lines")
             }
         }
     }
@@ -496,6 +565,18 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
             }),
             ("value with provenance", .invalidRecipe, { root in
                 try Self.editRecipeEntry(&root) { try Self.editValue(&$0, .protein) { $0["provenance"] = [Any]() } }
+            }),
+            ("weight basis", .invalidRecipe, { root in
+                try Self.editRecipeEntry(&root) { entry in
+                    var quantity = entry["quantity"] as! [String: Any]; quantity["weight_basis"] = "declared"; entry["quantity"] = quantity
+                }
+            }),
+            ("amount method", .invalidRecipe, { root in
+                try Self.editRecipeEntry(&root) { entry in
+                    var quantity = entry["quantity"] as! [String: Any]
+                    var method = quantity["amount_method"] as! [String: Any]; method["code"] = "weighed"
+                    quantity["amount_method"] = method; entry["quantity"] = quantity
+                }
             }),
             ("summary v6", .summaryVersionNotAccepted(schema: 8, summaryVersion: FoodIntakeSummary.version), { root in
                 root["summary_version"] = FoodIntakeSummary.version

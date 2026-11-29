@@ -527,7 +527,7 @@ public struct FoodListImportView: View {
         } else if row.isSaved {
             Section("Saved") { Text("This line has already been saved. It will not be saved again from this queue.") }
         } else if row.status == .captured {
-            Section("Added to recipe") { Text("This line is in the recipe. It is not added again from this list.") }
+            Section("Added to recipe") { Text("In the recipe. Not added again from this list.") }
         } else {
             Section("Review line \(row.draft.parsed.lineNumber)") {
                 Text(row.draft.parsed.original).textSelection(.enabled)

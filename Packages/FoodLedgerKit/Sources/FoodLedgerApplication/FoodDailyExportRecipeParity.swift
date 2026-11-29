@@ -33,62 +33,69 @@ public enum FoodDailyExportRecipeParity {
             throw FoodDailyExportRecipeParityMismatch(logItemID: entry.logItemID, key: nil)
         }
         for value in entry.nutrients {
-            guard let key = value.key else { throw FoodDailyExportRecipeParityMismatch(logItemID: entry.logItemID, key: nil) }
-            let result = recompute(recipe, key: key)
-            // An ingredient value that is unknown for want of a conversion although its quantity scales
-            // is either a stored unknown or a value that overflowed when scaled; the file cannot tell
-            // them apart, so an overflowed entry value is admitted exactly when one is present.
-            if result.mayOverflow, value.state == "unknown", value.reason == UnknownReason.missingConversion.rawValue { continue }
-            guard matches(value, result.expected) else {
-                throw FoodDailyExportRecipeParityMismatch(logItemID: entry.logItemID, key: key)
+            guard let key = value.key, matches(value, expected(recipe, key: key)) else {
+                throw FoodDailyExportRecipeParityMismatch(logItemID: entry.logItemID, key: value.key)
             }
         }
     }
 
-    /// The value the entry must carry for one key, recomputed from the ingredients: an ingredient
-    /// value that is unknown for want of a conversion counts as incomplete here (see `check`).
+    /// The value the entry must carry for one key, recomputed from the ingredients. An overflowed
+    /// value is expected only when the recomputed sum is not finite; a single ingredient value that
+    /// overflowed when scaled is not visible in the file, so such a day is refused by the builder.
     public static func expected(_ recipe: FoodDailyExportRecipe, key: String) -> FoodDailyExportNutrientValue {
-        recompute(recipe, key: key).expected
-    }
-
-    private static func recompute(_ recipe: FoodDailyExportRecipe, key: String)
-        -> (expected: FoodDailyExportNutrientValue, mayOverflow: Bool) {
+        let unit = NutrientKey(rawValue: key)?.canonicalUnit.rawValue ?? ""
         // D14: when no ingredient counts as a food item, nothing is skipped (the single-entry rule).
         let countsAsFoodItem = recipe.ingredients.contains { !$0.plainWater }
-        var sum = 0.0, known = false, incomplete = false, estimated = false, mayOverflow = false
-        var unit: String?
+        var sum = 0.0, known = false, incomplete = false, estimated = false
         for ingredient in recipe.ingredients {
             let value = ingredient.nutrients.first { $0.key == key }
-            let isKnown = value?.state == "measured" || value?.state == "estimated"
-            // A plain water ingredient adds only its water to a recipe that is a food item (D11).
-            if countsAsFoodItem, ingredient.plainWater, key != "water", isKnown { continue }
+            if countsAsFoodItem, ingredient.plainWater, key != NutrientKey.water.rawValue, let value,
+               storesKnownAmount(value, scalable: ingredient.scaleFactor != nil) {
+                // A plain water ingredient adds only its water to a recipe that is a food item (D11). The
+                // summary decides from the stored value, scaled or not, so an unscalable known zero is
+                // skipped too (the file shows it as unknown for want of a conversion).
+                continue
+            }
             // Unscalable, or no value: incomplete, and (as in the summary) no estimate flag.
             guard ingredient.scaleFactor != nil, let value else { incomplete = true; continue }
             estimated = estimated || ingredient.batchQuantity.amountMethod?.isEstimate == true
-            guard isKnown, let amount = value.amount else {
-                if value.state == "unknown", value.reason == UnknownReason.missingConversion.rawValue { mayOverflow = true }
+            guard value.state == "measured" || value.state == "estimated", let amount = value.amount else {
                 incomplete = true; continue
             }
             estimated = estimated || value.state == "estimated" || value.calculated == true
-            guard (sum + amount).isFinite else { return (overflow(key), true) }
-            sum += amount; known = true; unit = unit ?? value.unit
+            guard (sum + amount).isFinite else { return overflow(key) }
+            sum += amount; known = true
         }
-        let expected = FoodDailyExportBuilder.recipeValue(key: key, unit: unit ?? "", known: known ? sum : nil,
-                                                          incomplete: incomplete, estimated: estimated, overflowed: false)
-        return (expected, mayOverflow)
+        return FoodDailyExportBuilder.recipeValue(key: key, unit: unit, known: known ? sum : nil,
+                                                  incomplete: incomplete, estimated: estimated, overflowed: false)
+    }
+
+    /// Whether the exported value shows a stored known amount: measured or estimated when the amount
+    /// scales; when it does not, a value the builder could not scale (`unknown`, `missing_conversion`),
+    /// as a stored unknown keeps its own reason.
+    static func storesKnownAmount(_ value: FoodDailyExportNutrientValue, scalable: Bool) -> Bool {
+        if scalable { return value.state == "measured" || value.state == "estimated" }
+        return value.state == "unknown" && value.reason == UnknownReason.missingConversion.rawValue
     }
 
     private static func overflow(_ key: String) -> FoodDailyExportNutrientValue {
         FoodDailyExportBuilder.recipeValue(key: key, unit: "", known: nil, incomplete: true, estimated: false, overflowed: true)
     }
 
-    /// State, amount or lower bound (relative tolerance), the estimate flag and the reason agree.
+    /// State, amount or lower bound (relative tolerance), unit, bound ends, the estimate flag and the
+    /// reason agree.
     static func matches(_ value: FoodDailyExportNutrientValue, _ expected: FoodDailyExportNutrientValue) -> Bool {
         func close(_ a: Double?, _ b: Double?) -> Bool {
             guard let a, let b else { return a == nil && b == nil }
             return a == b || abs(a - b) <= relativeTolerance * max(abs(a), abs(b))
         }
+        // A value with an amount or a bound states the key's unit; an unknown states none. A bound is a
+        // closed lower end with no upper end.
+        let unit = value.amount != nil || value.lower != nil ? value.unit == expected.unit && value.unit?.isEmpty == false
+            : value.unit == nil
+        let bounds = value.state == "bounded" ? value.lowerClosed == true && value.upperClosed != true
+            : value.lowerClosed == nil && value.upperClosed == nil
         return value.state == expected.state && close(value.amount, expected.amount) && close(value.lower, expected.lower)
-            && value.upper == nil && value.estimated == expected.estimated && value.reason == expected.reason
+            && value.upper == nil && unit && bounds && value.estimated == expected.estimated && value.reason == expected.reason
     }
 }

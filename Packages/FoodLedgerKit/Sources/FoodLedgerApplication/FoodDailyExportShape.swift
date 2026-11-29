@@ -304,7 +304,8 @@ public enum FoodDailyExportShape {
         let fail = FoodDailyExportShapeError.invalidRecipe
         let portion = recipe.portion
         guard entry.itemClass == Tokens.itemClass, entry.basis == FoodDailyExportBasis(kind: Tokens.basisKind, name: nil, portion: nil),
-              entry.basisOrigin == nil else { throw fail }
+              entry.basisOrigin == nil, entry.quantity.weightBasis == "unknown",
+              entry.quantity.amountMethod == FoodDailyExportBuilder.recipeAmountMethod else { throw fail }
         switch portion.basis {
         case RecipePortionBasis.wholeBatch.rawValue:
             guard portion.servingsEaten == nil, portion.yieldServings == nil, portion.share == 1,

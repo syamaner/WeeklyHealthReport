@@ -38,6 +38,8 @@ public enum RecipeLogText {
     public static let estimateUnknown = "Estimate status not available"
     public static let amountField = "Amount"
     public static let amountInvalid = "Enter an amount greater than zero."
+    /// The line subtitle while its amount field is empty or not a number: never the earlier amount.
+    public static let amountNotEntered = "No amount entered"
     public static let unreadableLine = "This ingredient's saved source could not be read. Remove it for this log to log the rest."
     public static let lineRefused = "This ingredient could not be checked. Open it to confirm it again, or remove it for this log."
     public static let noLines = "Every ingredient was removed. Put one back or add one to log."
@@ -493,7 +495,10 @@ public final class RecipeLogViewModel: ObservableObject {
             case .some(false): nil
             case .none: summary == nil ? nil : RecipeLogText.estimateUnknown
             }
-            let mark: String? = line.isRemoved || !review.changedLines.contains(line.key) ? nil
+            // While the field is empty or not a number, the subtitle says so rather than showing the amount
+            // the line still holds, or a mark measured against it; the block shows on the line.
+            let amountPending = !line.isRemoved && invalidAmounts.contains(line.key)
+            let mark: String? = line.isRemoved || amountPending || !review.changedLines.contains(line.key) ? nil
                 : (line.lineID == nil ? RecipeLogText.addedForThisLog : RecipeLogText.changedForThisLog)
             var problem: String?
             if !line.isRemoved {
@@ -504,7 +509,8 @@ public final class RecipeLogViewModel: ObservableObject {
             }
             let title = summary.map { [$0.name, $0.brand].compactMap { $0 }.joined(separator: " · ") } ?? "Ingredient \(positions[line.key] ?? line.key + 1)"
             return RecipeLogLineRow(id: line.key, title: title,
-                                    amount: RecipesText.amount(line.amount, converted: line.conversion?.convertedQuantity),
+                                    amount: amountPending ? RecipeLogText.amountNotEntered
+                                        : RecipesText.amount(line.amount, converted: line.conversion?.convertedQuantity),
                                     inlineUnit: line.offersInlineAmount ? (line.amount.unit == .millilitres ? "mL" : "g") : nil,
                                     estimateLabel: estimate, mark: mark, problem: problem, isRemoved: line.isRemoved)
         }

@@ -121,6 +121,14 @@ final class RecipeLogPresentationTests: XCTestCase {
         model.setAmountText(0, "lots")
         XCTAssertFalse(model.canLog)
         XCTAssertEqual(model.rows[0].problem, RecipeLogText.amountInvalid)
+        // The subtitle never keeps the earlier amount or its mark while the field is not a number.
+        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered)
+        XCTAssertNil(model.rows[0].mark)
+        model.setAmountText(0, "")
+        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered, "a cleared field")
+        XCTAssertNil(model.rows[0].mark)
+        XCTAssertEqual(model.rows[0].problem, RecipeLogText.amountInvalid)
+        XCTAssertFalse(model.rows[0].accessibilityLabel.contains("200 g"))
         model.setAmountText(0, "200")
         XCTAssertTrue(model.canLog)
         // A line whose state blocks Log shows its rule on that line and keeps Log disabled.

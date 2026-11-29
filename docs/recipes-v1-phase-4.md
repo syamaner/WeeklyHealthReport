@@ -1,6 +1,6 @@
 # Recipes v1 phase 4: food daily export version 8, Copy all and Developer tools (#572)
 
-Status: **gate PASS WITH CHANGES, 29 November 2026, findings G1 to G11 folded.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 5 with this phase, decisions D1 to D14). This page is the phase 4 architecture gate and its rework prediction; the contract stays the single source of the rules. Earlier phases: [phase 1](recipes-v1-phase-1.md), [phase 2](recipes-v1-phase-2.md), [phase 3](recipes-v1-phase-3.md).
+Status: **implemented, 29 November 2026 (PR to be opened); gate PASS WITH CHANGES, findings G1 to G11 folded.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 5 with this phase, decisions D1 to D14). This page is the phase 4 architecture gate and its rework prediction; the contract stays the single source of the rules. Earlier phases: [phase 1](recipes-v1-phase-1.md), [phase 2](recipes-v1-phase-2.md), [phase 3](recipes-v1-phase-3.md).
 
 Code citations are to `main` at `65fba439`, before the change.
 
@@ -63,6 +63,27 @@ From contract section 9.4, export and the added list, with the gate's additions:
 - Summary: `log_item_version_ids` names the mixture, never a component; the recipe counts once; a water-only recipe contributes to `water` only.
 - A mixture without a binding still blocks the day as `unsupportedMixture`; a day whose only recipe was removed exports as schema 2 / v6, and fails `missingReference` without its recipe version.
 - App: export preparation for a recipe day is prepared, not blocked; Developer tools fields for a recipe day, including "Does not match" on a hand-altered document; Copy all for a period holding a recipe counts it once and lists no ingredients; the updated release-switch tests; `rg` finds no recipe `#if DEBUG`, `G21` or "until phase 4" left; and a Release-configuration build compiles.
+
+## Implementation notes
+
+Where the implementation departs from, or settles, the design above:
+
+- **Basis without nulls.** A recipe entry's basis is written `{"kind": "recipe_share"}`, without `name` and `portion` nulls, because the existing basis encoder leaves absent values out; the shape rule compares the decoded basis. The portion's `servings_eaten` and `yield_servings` and an ingredient's `scale_factor` are explicit nulls, as point 3 says.
+- **Overflow in parity.** An entry value `unknown` with reason `missing_conversion` is expected only when the sum recomputed from the file is not finite. A single ingredient value that overflows when scaled is exported as `unknown` `missing_conversion`, which the file cannot tell from a stored unknown, so such a day produces no file (`recipeTotalsMismatch`). A hand edit of an entry value to that state fails parity.
+- **Error mapping.** Only the schema 8 recipe shape errors (`unexpectedRecipe`, `missingRecipe`, `invalidRecipe`) and a parity mismatch map to `recipeTotalsMismatch`. An amount or estimate failure in a schema 8 file keeps its existing error, so its blocked message stays accurate.
+- **`recipeTotalsMismatch` in practice.** From stored data it is reachable only through the single-value overflow above; otherwise only an altered document fails parity, which the Drive identity policy then refuses to reconcile.
+- **Internal prepare seam.** `DailyFoodExportService.prepare(reportDate:timeZone:dataAsOf:exportedAt:)` is internal; the envelope path calls it, and tests call it with a fixed date, zone and instants.
+- **Held update while blocked.** Point 12's recovered path returns `RecipeUpdate.heldWhileBlocked` when the stored attempt asked for Also update, the toggle is still on, and the screen or the service's own review shows a block: nothing is written, the screen says so, and the update is offered from the logged lines.
+
+Fold round 1 (review findings, 29 November 2026):
+
+- Parity skips a plain water ingredient's known non-water values in a food-item recipe even when its amount does not scale (read from the file as `unknown` `missing_conversion`), as the summary decides from the stored value; such a day now exports.
+- The overflow rule above replaces an earlier, looser one that admitted an overflowed entry value whenever an ingredient value was unknown for want of a conversion.
+- Parity also compares the unit (the key's canonical unit when an amount or bound is stated) and, for a bound, a closed lower end and no upper end.
+- The shape rule pins a recipe entry's `weight_basis` (`unknown`) and `amount_method` (`direct`, not an estimate, `entered` and `source` null).
+- A log-path test covers a stored attempt recovered while the service's review blocks (`heldWhileBlocked`).
+- The recipe-mode Confirm line no longer shows the earlier amount or its "Changed for this log" mark while the amount field is empty or not a number; it says "No amount entered" and shows the line's block.
+- The pasted-list line already in the recipe reads "In the recipe. Not added again from this list."
 
 ## Rework prediction
 

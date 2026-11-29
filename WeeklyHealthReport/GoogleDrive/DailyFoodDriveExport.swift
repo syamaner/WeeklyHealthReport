@@ -21,11 +21,13 @@ struct DailyFoodExportIdentityPolicy: DrivePayloadIdentityPolicy {
     let orderingPropertyKey = "whrDataAsOf"
 
     /// Files already on Drive must still pass reconcile and recovery, as the health policy
-    /// accepts earlier schemas: `FoodDailyExportShape` admits schema 1 (summary v4, v5, v6) and
+    /// accepts earlier schemas: `FoodDailyExportShape` admits schema 1 (summary v4, v5, v6),
     /// schema 2 (summary v6, with `amount_method` on every entry; contract v2 section 5, #312),
     /// schema 3 (schema 2's shape plus the estimate fields, only with an approved estimate;
-    /// estimates on catalogue v2), schema 8 (a day holding a recipe entry, summary v7; recipes v1
-    /// phase 4), and rejects any other schema number and any mixed file. The exact-byte re-encode below
+    /// estimates on catalogue v2), schema 5 (schema 3's shape plus a label photo estimate),
+    /// schema 7 (schema 5's shape plus an OpenRouter estimate; Confirm enrichment v1) and schema 8
+    /// (a day holding a recipe entry, summary v7 only; recipes v1 phase 4), each with summary v6
+    /// unless stated, and rejects any other schema number and any mixed file. The exact-byte re-encode below
     /// completes that rule: it rejects a null where a key must be absent (so `"recipe": null` on
     /// schema 7) and any unknown key. Every recipe ingredient's nutrients keep catalogue order, and a
     /// schema 8 file must pass the recipe parity check, so a hand-altered file is not reconciled as ours.
@@ -223,6 +225,8 @@ struct DailyFoodExportService {
     }
 
     /// The food file for one report date and the refresh's two instants (the envelope's, above).
+    /// Internal seam: the envelope path above calls it, and tests call it directly with a fixed date,
+    /// zone and instants; no other production caller.
     @MainActor
     func prepare(reportDate: String, timeZone zone: TimeZone, dataAsOf: Date, exportedAt: Date) -> DailyFoodExportPreparation {
         guard let reader else { return .unavailable }
