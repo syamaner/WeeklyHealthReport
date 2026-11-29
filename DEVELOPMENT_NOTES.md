@@ -5431,7 +5431,7 @@ Method: `phase_usage.py --format claude --since 2026-11-29T00:08:34Z --until 202
 
 Excluded: this ledger edit, the pull request, hosted checks, the review at the pull request head and the merge.
 
-Core rework (`Tools/CoreRework/core_rework.py` definitions on `9ca20c56..a03c6f5c`, after the head review folds below): 729 lines added in new files, 229 added and 47 removed in existing files, 13 of the removed lines settled, 0 settled files modified; extension share 76%, rework ratio 5%. Predicted against actual is in `docs/recipes-v1-phase-2.md`: 5 of the 5 files predicted to change did, 3 files listed to check needed no change, and no file changed that was not predicted.
+Core rework (`Tools/CoreRework/core_rework.py` definitions on `9ca20c56..f9368fad`, after the head review folds below): 729 lines added in new files, 234 added and 47 removed in existing files, 13 of the removed lines settled, 0 settled files modified; extension share 76%, rework ratio 5%. Predicted against actual is in `docs/recipes-v1-phase-2.md`: 5 of the 5 files predicted to change did, 3 files listed to check needed no change, and no file changed that was not predicted.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
 
@@ -5467,8 +5467,19 @@ The accounting turn between the rows (2026-11-29T04:02:03Z to 04:02:18Z) is excl
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Third head review, fold and gates | 19,765,867 (19,351,718) | 413,947 | 74,395 | 19,840,262 | $7.52 |
-| **Phase 2 subtotal** | 298,446,525 (288,025,455) | 10,418,808 | 768,980 | 299,215,505 | **$126.04** |
+| **Phase 2 subtotal (four rows; superseded below)** | 298,446,525 (288,025,455) | 10,418,808 | 768,980 | 299,215,505 | $126.04 |
 
 Method: `phase_usage.py --format claude --since 2026-11-29T04:39:59Z --until 2026-11-29T05:02:27Z --include-subagents`, from the commit of the row above to just before this edit (exact USD 7.5172746; 384,451 5-minute and 29,496 1-hour cache writes). The window covers the blind invariant review at `4154b550` (PASS, one question and two nits carried to phase 3), the blind defect review at the same head (one medium and six low findings), the fold of five of them with tests (the two hardening notes: the registry now refuses incomplete groups, and the plain amount rule stays as the contract words it), and every gate re-run verbatim at `a03c6f5c` (package tests, boundary check, analyze with no warnings, app tests with 783 passed, 0 failed and 1 skipped).
 
 The accounting turn between the rows (2026-11-29T04:39:37Z to 04:39:59Z) is excluded. The subtotal adds the four recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the first phase 2 row.
+
+### Phase 2 fourth head review and fold, 29 November 2026
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fourth head review, fold and gates | 20,113,573 (19,713,628) | 399,741 | 67,555 | 20,181,128 | $7.37 |
+| **Phase 2 subtotal** | 318,560,098 (307,739,083) | 10,818,549 | 836,535 | 319,396,633 | **$133.41** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T05:02:54Z --until 2026-11-29T05:24:31Z --include-subagents`, from the commit of the row above to just before this edit (exact USD 7.3748536; 372,572 5-minute and 27,169 1-hour cache writes). The window covers the blind invariant review at `c1d68a0d` (PASS, one hardening note and two questions, the egress question checked and closed: the estimate pool searches bundled and personal records only), the blind defect review at the same head (four low findings), the fold of three of them with tests (a Release build step in CI is left as a follow-up), and every gate re-run verbatim at `f9368fad` (package tests, boundary check, analyze with only the warning older than this branch, app tests with 783 passed, 0 failed and 1 skipped).
+
+The accounting turn between the rows (2026-11-29T05:02:27Z to 05:02:54Z) is excluded. The subtotal adds the five recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the first phase 2 row.

@@ -153,15 +153,16 @@ Blind architecture-gate review, 29 November 2026, on the first draft of this pag
 - If another route stores one of a pending Save's shared source records between two attempts, an unchanged retry re-sends the cached ingredient operation and keeps failing as an immutable record until the draft changes. Nothing is duplicated or lost; phase 3 adds a second writer (recipe logging), so it re-filters stored records before a retry.
 - The store's plain amount rule admits grams or millilitres on any basis, as the contract words it; Confirm is stricter. Phase 3 decides whether the store should match Confirm.
 - The editor's "Recipes are logged in a later version" copy changes when recipe logging lands.
+- CI builds and tests Debug only, so the `#if DEBUG` switch is checked in Release by hand (a local Release build at `f9368fad` succeeded and its binary holds none of the recipe flow screens). A Release build step in CI would catch a stray reference; it is a separate change.
 
 ## Outcome: predicted against actual
 
-Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..a03c6f5c` (merge base to head, core sources only, tests excluded):
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..f9368fad` (merge base to head, core sources only, tests excluded):
 
 | Measure | Phase 2 |
 |---|---|
 | Lines added in new files | 729 |
-| Lines added in existing files | 229 |
+| Lines added in existing files | 234 |
 | Lines removed from existing files | 47 |
 | ... of which settled | 13 |
 | Settled files modified | 0 |
