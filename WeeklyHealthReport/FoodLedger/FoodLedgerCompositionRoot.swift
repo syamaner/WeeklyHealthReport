@@ -860,7 +860,7 @@ extension FoodLedgerCompositionRoot: DailyFoodLedgerSnapshotReading {
 /// entries only, never water in foods). Energy, and fibre (contract v1.2, #288), is the day's total under
 /// `food-intake-summary-v6` over its food entries (v6, #307: a typical-weight or whole-milk volume
 /// estimate marks the day as including estimates): plain water entries are identified by the saved
-/// entry's `isPlainWater` rule (`FoodLogReadingService.isPlainWater`) and do not make a logged food day
+/// entry's food item rule (`FoodLogReadingService.countsAsFoodItem`, D14) and do not make a logged food day
 /// (contract v1.1). Under v5 (contract v1.3, #304) the day totals already leave plain water out of
 /// energy and fibre, scaled or not, so it neither adds a known 0 nor an incomplete contribution.
 /// Competing current versions throw, so the section reports a read failure. The whole period
@@ -879,12 +879,16 @@ struct FoodLogPeriodReader: FoodLogPeriodReading {
     func dayFacts(for reportingDates: [String]) async throws -> [FoodLogDayFacts] {
         try FoodLedgerSignposts.signposter.withIntervalSignpost("healthReport.foodLogDayFacts") {
             try service.days(reportingDates: reportingDates).map { content in
-                try Self.facts(content) { id in try service.isPlainWater(id) }
+                // D14 (recipes v1 phase 3): the food item predicate, so a recipe of plain water only
+                // does not make a logged food day, exactly as plain water does not.
+                try Self.facts(content) { id in try !service.countsAsFoodItem(id) }
             }
         }
     }
 
     static func facts(_ content: FoodLogDayContent, isPlainWater: (LogItemID) throws -> Bool) rethrows -> FoodLogDayFacts {
+        // `isPlainWater` is true for an entry that is not a food item (plain water, or D14's recipe of
+        // plain water only).
         let water = try content.entries.filter { try isPlainWater($0.logItemID) }
         let foodEntryCount = content.entries.count - water.count
         let energy = content.totals?.first { $0.key == .energyConsumed }
@@ -2445,6 +2449,55 @@ extension FoodLedgerCompositionRoot {
     /// A favourite as an ingredient: always through Confirm, never the one-step quick add sheet.
     func ingredientModel(favourite item: QuickAddItem, add: @escaping @MainActor (RecipeIngredientCapture) -> Void) throws -> FoodConfirmationViewModel {
         ingredientModel(state: try favourites.prepare(item).state, add: add)
+    }
+
+    // MARK: Recipes v1 phase 3 (docs/recipes-v1-phase-3.md): logging, correcting and reading a recipe
+
+    /// The recipe log reader over the store (contract 4.4).
+    var recipeLogReader: any RecipeLogReading { ArchiveRecipeLogReader(archive: store, confirmations: store) }
+
+    /// `RecipeLogService` with the store's `RecipeLogReading`, under the recipe log session (point 10).
+    var recipeLogging: RecipeLoggingService {
+        let logs = RecipeLogService(ledger: ledger, reader: recipeLogReader, clock: confirmationClock, ids: ids)
+        return RecipeLoggingService(ledger: ledger, logs: logs, logReader: recipeLogReader, editing: recipeEditing,
+                                    confirmations: confirmations, clock: confirmationClock, ids: ids, calendar: confirmationCalendar)
+    }
+
+    /// Confirm in recipe mode for logging a recipe version. `entryDay` is the Food Log day Add food was
+    /// opened from: When starts on it as a single-food Confirm's does (owner decision D).
+    func recipeLogModel(logging version: RecipeVersion, entryDay: String? = nil) -> RecipeLogViewModel {
+        let service = recipeLogging
+        return RecipeLogViewModel(service: service, session: service.session(logging: version, occurredAt: entryWhen(day: entryDay).occurredAt))
+    }
+
+    /// Edit of a logged recipe: Save changes writes `correct_recipe_v1`. Nil when it is not a recipe.
+    func recipeCorrectionModel(_ logItemID: LogItemID) throws -> RecipeLogViewModel? {
+        let service = recipeLogging
+        guard let session = try service.session(correcting: logItemID) else { return nil }
+        return RecipeLogViewModel(service: service, session: session)
+    }
+
+    /// A logged recipe's entry, with remove through the Food Log's removal.
+    func savedRecipeEntryModel(_ logItemID: LogItemID) -> SavedRecipeEntryViewModel {
+        let service = foodLogService
+        return SavedRecipeEntryViewModel(read: { try service.savedRecipeEntry(logItemID) },
+                                         remove: { id, expected in service.remove(id, expected: expected) })
+    }
+
+    /// Ingredient-mode Confirm for a recipe log line: the same preparation as the editor's, with the
+    /// confirmed state handed back with the capture for the line's requirements (point 2).
+    func recipeLineModel(state: FoodConfirmationState, purpose: FoodConfirmationIngredientMode.Purpose,
+                         confirmed: @escaping @MainActor (RecipeIngredientCapture, FoodConfirmationState) -> Void) -> FoodConfirmationViewModel {
+        let enriched = withMilkVolumeSource(state)
+        let clock = confirmationClock
+        return FoodConfirmationViewModel(state: enriched.state, volumeConversionOffering: enriched.offering, portionGuides: countPortionGuides,
+                                         now: { clock.now() }, calendar: confirmationCalendar,
+                                         labelEstimate: labelEstimateModel(), estimateBinder: estimateBinder,
+                                         ingredientMode: FoodConfirmationIngredientMode(purpose: purpose) { [confirmations] state, estimate in
+                                             let capture = try confirmations.prepareIngredient(state, estimate: estimate)
+                                             confirmed(capture, state)
+                                             return capture
+                                         }) { _ in throw RecipeIngredientError.reopenedLog }
     }
 
     /// The editor's pasted list: the food list import's parser and search, no checkpoint (G11).
