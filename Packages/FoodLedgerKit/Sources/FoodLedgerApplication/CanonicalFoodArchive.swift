@@ -63,6 +63,16 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
         max(exportFloorContractVersion, minimumContractVersion(for: records, favourites: favourites, recipes: recipes))
     }
 
+    /// The contract an export of these records and operations carries (contract revision 4, section
+    /// 8, G1): any `record_recipe_ingredients_v1` operation raises it to 14, so orphaned ingredient
+    /// records still export as 14. A store without one exports exactly what it did before.
+    public static func exportContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation(),
+                                             recipes: RecipeMutation = RecipeMutation(),
+                                             operationTypes: Set<LedgerOperationType>) -> Int {
+        let base = exportContractVersion(for: records, favourites: favourites, recipes: recipes)
+        return operationTypes.contains(.recordRecipeIngredients) ? max(14, base) : base
+    }
+
     public let foodContractVersion: Int
     public let dailySchemaVersion: Int
     public let records: LedgerMutation
@@ -451,15 +461,25 @@ public struct FoodArchiveGenerator: Sendable {
             summaries: state.summaries,
             favourites: state.favourites,
             recipes: state.recipes,
+            foodContractVersion: CanonicalFoodProjection.exportContractVersion(
+                for: state.records, favourites: state.favourites, recipes: state.recipes,
+                operationTypes: Set(state.operations.map(\.operationType))),
             encoder: encoder
         )
+        return try bundle(projection: projection, operations: state.operations, ledgerID: ledgerID, createdAt: createdAt,
+                          creatingActorID: creatingActorID)
+    }
+
+    /// The archive of one projection and its operations, labelled with the projection's contract.
+    func bundle(projection: CanonicalFoodProjection, operations stateOperations: [LedgerOperation], ledgerID: LedgerText,
+                createdAt: Date, creatingActorID: ActorID) throws -> FoodArchiveBundle {
         let document = try CanonicalFoodDocument(
             projection: projection,
             encoder: encoder,
             digester: digester
         )
         let snapshot = try encoder.encode(document)
-        let sortedOperations = state.operations.sorted {
+        let sortedOperations = stateOperations.sorted {
             ($0.actorID.rawValue, $0.actorSequence, $0.operationID.rawValue)
                 < ($1.actorID.rawValue, $1.actorSequence, $1.operationID.rawValue)
         }
@@ -622,7 +642,8 @@ public struct FoodArchiveVerifier: Sendable {
         }
         if transactions.contains(where: { transaction in
             let type = transaction.operation.operationType
-            let required = LedgerOperationType.recipeLogTypes.union(LedgerOperationType.recipeDefinitionTypes).contains(type) ? 14
+            let required = LedgerOperationType.recipeLogTypes.union(LedgerOperationType.recipeDefinitionTypes)
+                .union([.recordRecipeIngredients]).contains(type) ? 14
                 : LedgerOperationType.favouriteTypes.contains(type) ? 6
                 : type == .confirmFoodV4 ? 8
                 : type == .confirmFoodV3 ? 4

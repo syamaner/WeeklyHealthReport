@@ -9,6 +9,14 @@ public protocol FoodConfirmationReading: Sendable {
     func foodConfirmation(logItemVersionID: LogItemVersionID) throws -> StoredFoodConfirmation?
     /// A stored evidence member, for the retained-evidence existence check (Q11).
     func evidence(id: EvidenceID) throws -> CaptureEvidence?
+    /// The source records a recipe line pins (recipes v1 phase 2, G18), with the line's conversion.
+    /// Nil when the product version does not exist.
+    func recipeIngredient(_ binding: RecipeIngredientBinding, conversionVersionID: QuantityConversionVersionID?) throws
+        -> RecipeIngredientRecords?
+    /// The stored source records (evidence, assertions, products and versions, resolutions and
+    /// versions, conversions, decisions, releases) whose IDs appear in `mutation`, for leaving
+    /// already stored records out of Save recipe (recipes v1 phase 2 point 4).
+    func storedSourceRecords(matching mutation: LedgerMutation) throws -> LedgerMutation
 }
 
 public enum FoodConfirmationDecision: Codable, Equatable, Sendable {
@@ -569,12 +577,26 @@ public enum FoodConfirmationSaveError: Error, Equatable, Sendable {
     case approvedEstimateNeedsConfirm
 }
 
+/// A Confirm save built but not committed (recipes v1 phase 2 point 1): the mutation, its operation
+/// type and the confirmation the store reads back once it is committed.
+struct PreparedFoodConfirmation: Sendable {
+    let mutation: LedgerMutation
+    let type: LedgerOperationType
+    let stored: StoredFoodConfirmation
+}
+
+enum FoodConfirmationPreparation: Sendable {
+    /// An idempotent retry of an operation already stored.
+    case recovered(StoredFoodConfirmation)
+    case prepared(PreparedFoodConfirmation)
+}
+
 public final class FoodConfirmationService: @unchecked Sendable {
     private let ledger: FoodLedgerService
-    private let reader: any FoodConfirmationReading
+    let reader: any FoodConfirmationReading
     private let clock: any LedgerClock
     private let ids: any LedgerIDGenerating
-    private let digester: any Digesting
+    let digester: any Digesting
     private let encoder: any CanonicalEncoding
     private let calendar: Calendar
     private let pastedLabelConversions: (any PastedLabelConversionChecking)?
@@ -735,6 +757,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
         return linked
     }
 
+    /// Log's save: prepare, then commit exactly what was prepared (recipes v1 phase 2 point 1).
     private func save(
         _ submitted: FoodConfirmationState,
         operationID: OperationID,
@@ -742,6 +765,25 @@ public final class FoodConfirmationService: @unchecked Sendable {
         persistedAttachments: Set<AttachmentDescriptor>,
         estimate: LabelEstimateChoice? = nil
     ) throws -> StoredFoodConfirmation {
+        switch try prepare(submitted, operationID: operationID, idempotencyKey: idempotencyKey, estimate: estimate) {
+        case let .recovered(stored):
+            return stored
+        case let .prepared(prepared):
+            _ = try ledger.commit(prepared.mutation, type: prepared.type, operationID: operationID,
+                                  idempotencyKey: idempotencyKey, persistedAttachments: persistedAttachments)
+            return prepared.stored
+        }
+    }
+
+    /// Builds the mutation, the operation type and the stored confirmation of a save, exactly as Log
+    /// writes them, and commits nothing. With an idempotency key and an operation ID already stored,
+    /// the stored confirmation is recovered instead.
+    func prepare(
+        _ submitted: FoodConfirmationState,
+        operationID: OperationID?,
+        idempotencyKey: LedgerText?,
+        estimate: LabelEstimateChoice? = nil
+    ) throws -> FoodConfirmationPreparation {
         // Approved estimates: the service never trusts the state's copy of what was bound. For a new
         // log, a corrected reopened log and an undo it verifies the manifest and reads the records
         // itself; a reopened log that only gains a leave-out reads no record.
@@ -753,14 +795,14 @@ public final class FoodConfirmationService: @unchecked Sendable {
             let undoes = !state.estimateSeed.leftOut.isSubset(of: state.leftOutEstimates)
             bindEstimates(&state, readingRecords: state.reopened == nil || state.correction != nil || undoes)
         }
-        if let idempotencyKey,
+        if let idempotencyKey, let operationID,
            let logItemID = try ledger.confirmedLogItemID(operationID: operationID, idempotencyKey: idempotencyKey) {
             guard let stored = try reader.foodConfirmation(logItemID: logItemID) else {
                 throw FoodLedgerStoreError.integrityFailure("committed confirmation could not be recovered")
             }
             try stored.logItemVersion.validateWeightDeclaration(emptyPlate: stored.plateWeightVersion)
             _ = try restoredConfirmationInput(stored)
-            return stored
+            return .recovered(stored)
         }
         guard state.decision == .accepted else { throw FoodConfirmationSaveError.noAcceptedCandidate }
 
@@ -1180,16 +1222,10 @@ public final class FoodConfirmationService: @unchecked Sendable {
             candidateDecisions: changesProduct ? [decision] + (estimateDecision.map { [$0] } ?? []) : [],
             sourceReleases: missingReleases
         )
-        _ = try ledger.commit(
-            mutation,
-            // confirm_food_v4 carries a new estimate layer, or an edit that keeps one; anything
-            // else writes exactly the type it wrote before contract 8.
-            type: layer != nil || (!changesProduct && previous?.estimate != nil) || carriesLayer ? .confirmFoodV4
-                : assertion?.confirmation != nil ? .confirmFoodV3 : (declaration == nil ? .confirmFood : .confirmFoodV2),
-            operationID: operationID,
-            idempotencyKey: idempotencyKey,
-            persistedAttachments: persistedAttachments
-        )
+        // confirm_food_v4 carries a new estimate layer, or an edit that keeps one; anything
+        // else writes exactly the type it wrote before contract 8.
+        let type: LedgerOperationType = layer != nil || (!changesProduct && previous?.estimate != nil) || carriesLayer ? .confirmFoodV4
+            : assertion?.confirmation != nil ? .confirmFoodV3 : (declaration == nil ? .confirmFood : .confirmFoodV2)
         let keptEstimate: StoredLabelEstimate?
         if carriesLayer, let kept = previous?.estimate, let decision = estimateDecision {
             keptEstimate = StoredLabelEstimate(candidateDecision: decision, evidence: kept.evidence, sourceRelease: kept.sourceRelease)
@@ -1202,7 +1238,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
         if let release = enrichmentRelease, !returnedReleases.contains(where: { $0.sourceReleaseID == release.sourceReleaseID }) {
             returnedReleases.append(release)
         }
-        return StoredFoodConfirmation(
+        return .prepared(PreparedFoodConfirmation(mutation: mutation, type: type, stored: StoredFoodConfirmation(
             // What the store reads back: without another candidate's manifest, with a new leave-out item.
             evidence: (previous?.evidence ?? inputEvidence) + (leftOutEvidence.map { [$0] } ?? []) + enrichmentEvidence,
             sourceReleases: returnedReleases,
@@ -1221,7 +1257,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
             estimate: keptEstimate ?? estimateDecision.flatMap { decision in
                 layer.map { StoredLabelEstimate(candidateDecision: decision, evidence: $0.choice.evidence, sourceRelease: $0.choice.sourceRelease) }
             }
-        )
+        )))
     }
 
     /// The A capture a saved version cites (gate section 2.4a): the shown fill's, or on reopen the bound
