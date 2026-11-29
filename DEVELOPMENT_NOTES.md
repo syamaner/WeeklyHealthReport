@@ -5505,3 +5505,18 @@ Excluded: this ledger edit and everything after it (the invariant reviews at `b6
 Core rework: none. The phase changes only `docs/` and this ledger, with no source.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the WHR-572-2026-11-28 rows. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+### P0 review rounds after the first row, 29 November 2026
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Invariant reviews at `b6b21270` to `602a8c5e` and folds (revisions 8 to 17) | 64,448,888 (63,233,727) | 1,214,413 | 265,702 | 64,714,590 | $24.35 |
+| **P0 subtotal** | 108,166,577 (105,349,939) | 2,815,294 | 598,483 | 108,765,060 | **$49.76** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T10:43:39Z --until 2026-11-29T11:34:47Z --include-subagents`, from the end of the row above to just before this edit (exact USD 24.3472214; 1,110,620 5-minute and 103,793 1-hour cache writes). The window covers:
+- the merge of `origin/main` with both sides' ledger rows kept;
+- ten blind invariant reviews, each PASS WITH CHANGES with no blocking finding, and their folds;
+- the owner's answer to P0-Q4;
+- CI watching.
+
+All review subagents are included. The subtotal adds the two recorded rows. Excluded: this edit, the review at the final head, the merge, the issue comments and the worktree clean-up. Pricing and labelling are as in the row above.
