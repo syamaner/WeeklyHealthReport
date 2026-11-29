@@ -3,15 +3,26 @@
 
 Usage, from anywhere in the repository: python3 -I Tools/CoreRework/core_rework.py [N]
 N is the number of first-parent merges on origin/main to inspect (default 20).
-Read-only: it runs only git rev-parse, diff, log, show, cat-file and blame.
+Read-only: it runs only git rev-parse, diff, log, show and blame.
 
 Feature reviews (docs: .agents/skills/agent-phase-accounting/SKILL.md, "Feature review"):
-  --merge SHA      inspect this merge instead of the last N (repeat for several)
-  --path PATH      inspect PATH instead of the core sources (repeat for several)
+  --merge SHA      inspect this merge instead of the last N (repeat for several; not
+                   with N). The commit must be a merge.
+  --path PATH      inspect PATH, from the repository root, instead of the core sources
+                   (repeat for several)
   --categories     whole repository (or the --path list), tests included, one row per
-                   category: production, tests, config, ci_tools, docs, other
+                   category. Rules, in this order: anything under Tests/ or
+                   WeeklyHealthReportTests/ is tests; anything under a package's Sources/
+                   or the app folder WeeklyHealthReport/ is production (resources such as
+                   prompts and schemas included), except its .plist and .entitlements
+                   files, which are config; .github/, Tools/, .agents/ and .claude/ files
+                   other than Markdown, and .sh files, are ci_tools; .md files and docs/ are
+                   docs; .pbxproj, .plist, .entitlements, .xcconfig(.example), .xcscheme,
+                   Package.swift and Package.resolved are config; any other .swift is
+                   production; the rest is other.
   --details        with --categories: list each existing file changed and the largest
                    new files, per category
+In --merge and --categories modes a merge with nothing in scope says so.
 Without these options the output is exactly the core table below.
 
 For each merge, diff merge^1..merge over the core sources (tests excluded), with
@@ -69,15 +80,22 @@ def days_before(when, timestamp):
     return (when - datetime.datetime.fromtimestamp(int(timestamp))).days
 
 
+CONFIG_SUFFIXES = (".pbxproj", ".plist", ".entitlements", ".xcconfig", ".xcconfig.example", ".xcscheme",
+                   "Package.swift", "Package.resolved")
+
+
 def category(path):
-    """The review category of a changed path (feature reviews only)."""
-    if path.endswith((".md", ".txt")):
-        return "docs"
-    if path.startswith("WeeklyHealthReportTests/") or "/Tests/" in path:
+    """The review category of a changed path (feature reviews only); rules in the docstring."""
+    if path.startswith("WeeklyHealthReportTests/") or path.startswith("Tests/") or "/Tests/" in path:
         return "tests"
-    if path.startswith(".github/") or path.startswith("Tools/") or path.endswith(".sh"):
+    if "/Sources/" in path or path.startswith("WeeklyHealthReport/"):
+        return "config" if path.endswith((".plist", ".entitlements")) else "production"
+    tooling = path.startswith((".github/", "Tools/", ".agents/", ".claude/"))
+    if (tooling and not path.endswith(".md")) or path.endswith(".sh"):
         return "ci_tools"
-    if path.endswith((".pbxproj", ".plist", ".entitlements", ".xcconfig")) or path.endswith("Package.swift"):
+    if path.endswith(".md") or path.startswith("docs/"):
+        return "docs"
+    if path.endswith(CONFIG_SUFFIXES):
         return "config"
     if path.endswith(".swift"):
         return "production"
@@ -131,7 +149,7 @@ def parse(argv):
     while args:
         arg = args.pop(0)
         if arg in ("--merge", "--path"):
-            if not args:
+            if not args or args[0].startswith("--"):
                 sys.exit(f"{arg} needs a value")
             options["merges" if arg == "--merge" else "paths"].append(args.pop(0))
         elif arg == "--categories":
@@ -151,6 +169,8 @@ def parse(argv):
             sys.exit("N must be a positive whole number")
     if options["count"] <= 0:
         sys.exit("N must be a positive whole number")
+    if positional and options["merges"]:
+        sys.exit("give either N or --merge, not both")
     if options["details"] and not options["categories"]:
         sys.exit("--details needs --categories")
     return options
@@ -161,14 +181,22 @@ def main():
     if not TOP or not all(os.path.isdir(os.path.join(TOP, path)) for path in CORE):
         sys.exit("Run this inside the WeeklyHealthReport repository")
     try:
-        merges = [git("rev-parse", "--verify", f"{m}^{{commit}}").strip() for m in options["merges"]] or \
+        merges = [merge_commit(m) for m in options["merges"]] or \
             git("log", "--first-parent", "--merges", "--format=%H", f"--max-count={options['count']}", "origin/main").split()
         if options["categories"]:
             report_categories(merges, options["paths"] or ["."], options["details"])
         else:
-            report(merges, options["paths"] or None)
+            report(merges, options["paths"] or None, say_empty=bool(options["merges"]))
     except subprocess.CalledProcessError as error:
         sys.exit(f"git failed: {' '.join(error.cmd[4:6])}: {error.stderr.strip().splitlines()[-1] if error.stderr.strip() else 'no message'}")
+
+
+def merge_commit(name):
+    """The full SHA of a merge commit; anything else stops with a clear message."""
+    sha = git("rev-parse", "--verify", f"{name}^{{commit}}").strip()
+    if len(git("show", "-s", "--format=%P", sha).split()) < 2:
+        sys.exit(f"{name} is not a merge commit")
+    return sha
 
 
 def label(merge):
@@ -186,6 +214,9 @@ def report_categories(merges, paths, details):
     print("pr | category | new files | added in new files | existing files | added in existing files | removed from existing files | of which settled | settled files modified | extension share | rework ratio")
     for merge in merges:
         records = list(file_changes(merge, paths))
+        if not records:
+            print(f"{label(merge)} | no changes in scope")
+            continue
         for name in CATEGORIES:
             rows = [r for r in records if category(r["path"]) == name]
             if not rows:
@@ -204,11 +235,13 @@ def report_categories(merges, paths, details):
                     print(f"  {name} new: {r['path']} +{r['added']}")
 
 
-def report(merges, paths=None):
+def report(merges, paths=None, say_empty=False):
     print("pr | added in new files | added in existing files | removed from existing files | of which settled | settled files modified | extension share | rework ratio")
     for merge in merges:
         result = analyse(merge, paths)
         if not result:
+            if say_empty:
+                print(f"{label(merge)} | no changes in scope")
             continue
         title, added_new, added_old, removed_old, removed_settled, settled_files = result
         found = re.search(r"#(\d+)", title)
