@@ -16,8 +16,9 @@ module_imports() {
 check_imports() {
   local target="$1"
   local allowed="$2"
+  local root="${3:-$package_root}"
   local unexpected
-  unexpected="$(module_imports "$package_root"/Sources/"$target"/*.swift \
+  unexpected="$(module_imports "$root"/Sources/"$target"/*.swift \
     | sort -u \
     | grep -Ev "$allowed" || true)"
   if [[ -n "$unexpected" ]]; then
@@ -880,6 +881,87 @@ check_imports FoodBarcodeCapture '^(AVFoundation|FoodLedgerApplication|FoodLedge
 check_imports FoodLedgerArchive '^(Foundation|FoodLedgerApplication|FoodLedgerGRDB)$'
 check_imports FoodLedgerTestSupport '^(Foundation|FoodLedgerApplication|FoodLedgerDomain)$'
 check_imports FoodLedgerGRDB '^(Foundation|FoodLedgerApplication|FoodLedgerDomain|GRDB)$'
+
+# Background daily export (#560, docs/background-export-v1.md section 2): the pure domain imports
+# Foundation only, and the package declares exactly its known targets, each with only allowed
+# dependencies. Later phases add BackgroundExportApplication and BackgroundExportFileQueue here.
+background_export_root="$app_root/Packages/BackgroundExportKit"
+background_export_violations() {
+  local pkg="$1" violations="" declarations line name
+  declarations="$(package_targets "$pkg/Package.swift")"
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    name="$(sed -nE 's/^[^"]*name:[[:space:]]*"([^"]+)".*$/\1/p' <<<"$line")"
+    case "$name" in
+      BackgroundExportDomain)
+        if grep -qE 'dependencies:' <<<"$line"; then violations+="BackgroundExportDomain declares dependencies"$'\n'; fi ;;
+      BackgroundExportDomainTests)
+        if grep -oE '"[A-Za-z]+"' <<<"$line" | tr -d '"' | grep -vxE 'BackgroundExportDomainTests|BackgroundExportDomain' | grep -q .; then
+          violations+="BackgroundExportDomainTests depends on more than BackgroundExportDomain"$'\n'
+        fi ;;
+      *) violations+="unexpected BackgroundExportKit target: ${name:-unparsed}"$'\n' ;;
+    esac
+  done <<<"$declarations"
+  if grep -qE '\.package\(' "$pkg/Package.swift"; then violations+="BackgroundExportKit declares a package dependency"$'\n'; fi
+  if grep -qE '\.(binaryTarget|plugin)\(|plugins:' "$pkg/Package.swift"; then violations+="BackgroundExportKit declares a binary target or plugin"$'\n'; fi
+  # Every source file, at any depth, imports Foundation only (P1 has one pure target).
+  local swift module
+  while IFS= read -r -d '' swift; do
+    for module in $(module_imports "$swift"); do
+      [[ "$module" == "Foundation" ]] || violations+="$swift imports $module"$'\n'
+    done
+  done < <(find "$pkg/Sources" -name '*.swift' -print0)
+  local file
+  for file in $(files_importing '(SwiftUI|UIKit|HealthKit|BackgroundTasks|Network|GRDB|Security|CryptoKit|DriveExportKit|FoodLedgerDomain|FoodLedgerApplication)' "$pkg/Sources"); do
+    violations+="$file imports a forbidden module"$'\n'
+  done
+  printf '%s' "$violations"
+}
+self_test_background_export() {
+  local scratch status=0 fixture
+  scratch="$(mktemp -d)"
+  mkdir -p "$scratch/base/Sources/BackgroundExportDomain"
+  cat > "$scratch/base/Package.swift" <<'SWIFT'
+let package = Package(
+    name: "BackgroundExportKit",
+    targets: [
+        .target(name: "BackgroundExportDomain"),
+        .testTarget(name: "BackgroundExportDomainTests", dependencies: ["BackgroundExportDomain"])
+    ]
+)
+SWIFT
+  echo 'import Foundation' > "$scratch/base/Sources/BackgroundExportDomain/Policy.swift"
+  if [[ -n "$(background_export_violations "$scratch/base")" ]]; then
+    echo "check-boundaries self-test: the BackgroundExportKit baseline must pass" >&2; status=1
+  fi
+  for fixture in healthkit_import uikit_import extra_target domain_dependency package_dependency subfolder_import binary_target plugin; do
+    rm -rf "$scratch/$fixture"; cp -R "$scratch/base" "$scratch/$fixture"
+    case "$fixture" in
+      healthkit_import) echo 'import HealthKit' >> "$scratch/$fixture/Sources/BackgroundExportDomain/Policy.swift" ;;
+      uikit_import) echo '@preconcurrency import UIKit' >> "$scratch/$fixture/Sources/BackgroundExportDomain/Policy.swift" ;;
+      extra_target) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain"), .target(name: "Extra"),|' "$scratch/$fixture/Package.swift" ;;
+      domain_dependency) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain", dependencies: ["GRDB"]),|' "$scratch/$fixture/Package.swift" ;;
+      package_dependency) perl -pi -e 's|name: "BackgroundExportKit",|name: "BackgroundExportKit", dependencies: [.package(path: "../X")],|' "$scratch/$fixture/Package.swift" ;;
+      subfolder_import) mkdir -p "$scratch/$fixture/Sources/BackgroundExportDomain/Deep"
+        echo 'import Combine' > "$scratch/$fixture/Sources/BackgroundExportDomain/Deep/Nested.swift" ;;
+      binary_target) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain"), .binaryTarget(name: "Blob", path: "b.xcframework"),|' "$scratch/$fixture/Package.swift" ;;
+      plugin) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain", plugins: ["Lint"]),|' "$scratch/$fixture/Package.swift" ;;
+    esac
+    if [[ -z "$(background_export_violations "$scratch/$fixture")" ]]; then
+      echo "check-boundaries self-test: the BackgroundExportKit $fixture fixture must fail" >&2; status=1
+    fi
+  done
+  rm -rf "$scratch"
+  return "$status"
+}
+self_test_background_export
+check_imports BackgroundExportDomain '^(Foundation)$' "$background_export_root"
+background_export_unexpected="$(background_export_violations "$background_export_root")"
+if [[ -n "$background_export_unexpected" ]]; then
+  echo "Packages/BackgroundExportKit breaks its boundary rules:" >&2
+  echo "$background_export_unexpected" >&2
+  exit 1
+fi
 
 # Pasted label AI text evaluation core (#416 A1, docs/pasted-label-ai-text-v1.md 5): the case
 # format, converters and bar tooling outside the package import Foundation and CryptoKit only.

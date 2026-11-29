@@ -210,30 +210,40 @@ struct InventoryBackupView: View {
 /// phone is unlocked within the grace period after "will become unavailable": the data never goes
 /// away, so "did become available" is never posted. Becoming active with protected data readable
 /// therefore also clears it. This assumes an app only becomes active on an unlocked phone.
+///
+/// `lockEvents` is a monotonic count of every "will become unavailable" and every unavailable
+/// observation. The background export diagnostic compares it before and after a read, so a lock
+/// followed by an unlock inside one read is still caught (docs/background-export-v1-p1.md D10).
 struct ProtectedDataLockState: Equatable {
     private(set) var available = false
     private(set) var lockPending = false
+    private(set) var lockEvents = 0
 
     var isReadable: Bool { available && !lockPending }
 
     /// A live read of `isProtectedDataAvailable`; it never clears a pending lock.
-    mutating func observe(_ live: Bool) { available = live }
+    mutating func observe(_ live: Bool) {
+        available = live
+        if !live { lockEvents += 1 }
+    }
 
     mutating func willBecomeUnavailable(live: Bool) {
         available = live
         lockPending = true
+        lockEvents += 1
     }
 
     mutating func didBecomeAvailable(live: Bool) {
         available = live
         lockPending = false
+        if !live { lockEvents += 1 }
     }
 
     /// The app became active. An active app runs on an unlocked phone, so a readable live value
     /// means any pending lock has passed even if its "did become available" was never delivered.
     mutating func becameActive(live: Bool) {
         available = live
-        if live { lockPending = false }
+        if live { lockPending = false } else { lockEvents += 1 }
     }
 }
 
@@ -275,6 +285,17 @@ enum ProtectedDataAvailability {
     /// which notification observers run. Idempotent.
     @MainActor static func becameActive() {
         update { $0.becameActive(live: UIApplication.shared.isProtectedDataAvailable) }
+    }
+
+    /// The monotonic lock-event count (D10). Read on the main thread, it first observes the live
+    /// value, so an unavailable state seen now counts.
+    static var lockEvents: Int {
+        if Thread.isMainThread {
+            let live = MainActor.assumeIsolated { UIApplication.shared.isProtectedDataAvailable }
+            update { $0.observe(live) }
+        }
+        lock.lock(); defer { lock.unlock() }
+        return state.lockEvents
     }
 
     @Sendable static func isAvailable() -> Bool {

@@ -5,9 +5,17 @@
 #   `@preconcurrency import Foundation` and trailing comments are allowed.
 # - WeeklyHealthReport/Models holds pure domain rules, so it never imports
 #   HealthKit, SwiftUI or UIKit (#199, today-so-far contract section 7).
+# - Background export diagnostic (#560 P1, docs/background-export-v1-p1.md section 4):
+#   WeeklyHealthReport/BackgroundExport (including any subfolder) never imports Network,
+#   DriveExportKit, DriveExportOAuth or AppAuth and never names a transport or provider type;
+#   the diagnostics screen has no share, copy or Full Page action; and the coordinator imports
+#   only Foundation, Combine and BackgroundExportDomain.
+# Every rule has fixture self-tests, run before the real tree (set
+# CHECK_APP_BOUNDARIES_ROOT to check another tree; the self-tests use it).
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+repo_root="${CHECK_APP_BOUNDARIES_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 presentation="$repo_root/WeeklyHealthReport/Presentation"
 models="$repo_root/WeeklyHealthReport/Models"
 
@@ -18,6 +26,71 @@ swift_files() {
 import_lines() {
   grep -nE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]' "$1" || true
 }
+
+# Fixture self-tests for the background export rules: a clean baseline must pass and each
+# fixture must fail. They run once, against scratch trees, before the real tree is checked.
+self_test_background_export() {
+  local scratch base fixture status=0
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-app-boundaries.XXXXXX")"
+  base="$scratch/base"
+  mkdir -p "$base/WeeklyHealthReport/Presentation" "$base/WeeklyHealthReport/Models" \
+    "$base/WeeklyHealthReport/BackgroundExport/Nested" "$base/WeeklyHealthReport/Views"
+  printf 'import Foundation\n' > "$base/WeeklyHealthReport/Presentation/Summary.swift"
+  printf 'import Foundation\n' > "$base/WeeklyHealthReport/Models/Model.swift"
+  printf 'import BackgroundExportDomain\nimport Combine\nimport Foundation // the coordinator\nstruct Coordinator {}\n' \
+    > "$base/WeeklyHealthReport/BackgroundExport/BackgroundExportDiagnostic.swift"
+  printf 'import BackgroundTasks\nimport HealthKit\nimport UIKit\nstruct Platform { let session = "no transport" }\n' \
+    > "$base/WeeklyHealthReport/BackgroundExport/BackgroundExportPlatform.swift"
+  printf 'import Foundation\nstruct Helper {}\n' > "$base/WeeklyHealthReport/BackgroundExport/Nested/Helper.swift"
+  printf 'import SwiftUI\nstruct BackgroundExportDiagnosticsView: View { var body: some View { Text("Shared nothing") } }\n' \
+    > "$base/WeeklyHealthReport/Views/BackgroundExportDiagnosticsView.swift"
+  if ! CHECK_APP_BOUNDARIES_ROOT="$base" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
+    echo "check-app-boundaries self-test: the baseline fixture must pass" >&2; status=1
+  fi
+  for fixture in network_import drive_import oauth_import appauth_testable nested_import url_session url_request \
+    drive_api session_controller export_coordinator appauth_session open_food_facts open_router \
+    share_link pasteboard activity_controller full_page coordinator_healthkit coordinator_uikit \
+    coordinator_background_tasks coordinator_attribute; do
+    cp -R "$base" "$scratch/$fixture"
+    local app="$scratch/$fixture/WeeklyHealthReport"
+    local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
+    local view="$app/Views/BackgroundExportDiagnosticsView.swift"
+    local coord="$app/BackgroundExport/BackgroundExportDiagnostic.swift"
+    case "$fixture" in
+      network_import) printf 'import Network\n' >> "$platform" ;;
+      drive_import) printf 'import DriveExportKit\n' >> "$platform" ;;
+      oauth_import) printf '@_implementationOnly import DriveExportOAuth\n' >> "$platform" ;;
+      appauth_testable) printf '@testable import class AppAuth.OIDAuthState\n' >> "$platform" ;;
+      nested_import) printf 'import Network\n' >> "$app/BackgroundExport/Nested/Helper.swift" ;;
+      url_session) printf 'let session = URLSession.shared\n' >> "$platform" ;;
+      url_request) printf 'let request: URLRequest? = nil\n' >> "$platform" ;;
+      drive_api) printf 'let api = DailyDriveAPI()\n' >> "$platform" ;;
+      session_controller) printf 'weak var controller: DailyDriveSessionController?\n' >> "$platform" ;;
+      export_coordinator) printf 'let coordinator: DailyDriveExportCoordinator? = nil\n' >> "$platform" ;;
+      appauth_session) printf 'let session: AppAuthDriveSession? = nil\n' >> "$platform" ;;
+      open_food_facts) printf 'let lookup: OpenFoodFactsLookup? = nil\n' >> "$platform" ;;
+      open_router) printf 'let provider: OpenRouterFoodProvider? = nil\n' >> "$platform" ;;
+      share_link) printf 'let share = ShareLink(item: "x")\n' >> "$view" ;;
+      pasteboard) printf 'func copy() { UIPasteboard.general.string = "x" }\n' >> "$view" ;;
+      activity_controller) printf 'let sheet = UIActivityViewController(activityItems: [], applicationActivities: nil)\n' >> "$view" ;;
+      full_page) printf 'func register() { FullPageSceneRegistry.shared.refresh() }\n' >> "$view" ;;
+      coordinator_healthkit) printf 'import HealthKit\n' >> "$coord" ;;
+      coordinator_uikit) printf 'import UIKit\n' >> "$coord" ;;
+      coordinator_background_tasks) printf 'import BackgroundTasks\n' >> "$coord" ;;
+      coordinator_attribute) printf '@preconcurrency import SwiftUI\n' >> "$coord" ;;
+    esac
+    if CHECK_APP_BOUNDARIES_ROOT="$scratch/$fixture" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
+      echo "check-app-boundaries self-test: the $fixture fixture must fail" >&2; status=1
+    fi
+  done
+  rm -rf "$scratch"
+  return "$status"
+}
+
+if [[ -z "${CHECK_APP_BOUNDARIES_SKIP_SELF_TEST:-}" ]]; then
+  self_test_background_export || exit 1
+  echo "Background export boundary self-tests: baseline passes, 21 fixtures fail"
+fi
 
 files=()
 while IFS= read -r -d '' file; do
@@ -73,5 +146,63 @@ if [[ -n "$forbidden" ]]; then
   exit 1
 fi
 
+background_export="$repo_root/WeeklyHealthReport/BackgroundExport"
+diagnostics_view="$repo_root/WeeklyHealthReport/Views/BackgroundExportDiagnosticsView.swift"
+coordinator="$background_export/BackgroundExportDiagnostic.swift"
+
+export_files=()
+while IFS= read -r -d '' file; do
+  export_files+=("$file")
+done < <(swift_files "$background_export")
+
+if [[ ${#export_files[@]} -eq 0 || ! -f "$coordinator" || ! -f "$diagnostics_view" ]]; then
+  echo "Background export sources missing under $repo_root/WeeklyHealthReport" >&2
+  exit 1
+fi
+
+transport_import='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(Network|DriveExportKit|DriveExportOAuth|AppAuth)([.[:space:]]|$)'
+transport_names='(^|[^A-Za-z0-9_])(URLSession|URLRequest|DailyDriveAPI|DailyDriveSessionController|DailyDriveExportCoordinator|AppAuthDriveSession|OpenFoodFacts[A-Za-z0-9_]*|OpenRouter[A-Za-z0-9_]*)([^A-Za-z0-9_]|$)'
+egress=""
+for file in "${export_files[@]}"; do
+  while IFS= read -r line; do
+    text="${line#*:}"
+    if [[ "$text" =~ $transport_import ]]; then
+      egress+="$file:$line"$'\n'
+    fi
+  done < <(import_lines "$file")
+  while IFS= read -r line; do
+    egress+="$file:$line"$'\n'
+  done < <(grep -nE "$transport_names" "$file" || true)
+done
+
+if [[ -n "$egress" ]]; then
+  echo "WeeklyHealthReport/BackgroundExport may not import or name a transport, Drive or provider type:" >&2
+  printf '%s' "$egress" >&2
+  exit 1
+fi
+
+sharing="$(grep -nE '(^|[^A-Za-z0-9_])(ShareLink|UIPasteboard|UIActivityViewController|FullPageSceneRegistry)([^A-Za-z0-9_]|$)' "$diagnostics_view" || true)"
+if [[ -n "$sharing" ]]; then
+  echo "BackgroundExportDiagnosticsView may not share, copy or register a Full Page:" >&2
+  printf '%s\n' "$sharing" >&2
+  exit 1
+fi
+
+coordinator_allowed='^[[:space:]]*import[[:space:]]+(Foundation|Combine|BackgroundExportDomain)[[:space:]]*(//.*)?$'
+coordinator_unexpected=""
+while IFS= read -r line; do
+  text="${line#*:}"
+  if [[ ! "$text" =~ $coordinator_allowed ]]; then
+    coordinator_unexpected+="$coordinator:$line"$'\n'
+  fi
+done < <(import_lines "$coordinator")
+
+if [[ -n "$coordinator_unexpected" ]]; then
+  echo "BackgroundExportDiagnostic.swift may import only Foundation, Combine and BackgroundExportDomain:" >&2
+  printf '%s' "$coordinator_unexpected" >&2
+  exit 1
+fi
+
 echo "App presentation boundary: ${#files[@]} files import Foundation only"
 echo "App model boundary: ${#model_files[@]} files import no HealthKit, SwiftUI or UIKit"
+echo "Background export boundary: ${#export_files[@]} files name no transport; the diagnostics screen shares nothing; the coordinator imports Foundation, Combine and BackgroundExportDomain only"

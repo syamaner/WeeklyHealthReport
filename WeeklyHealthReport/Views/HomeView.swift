@@ -81,6 +81,10 @@ struct HomeView: View {
     /// Reports the day of each refresh, so Today's Full Page dates its
     /// document with the same day as the header and the cards it renders.
     var dayRefreshed: @MainActor (Date) -> Void = { _ in }
+    /// Waited on before every appear refresh. The launch latch (#560 D9) returns at once after the
+    /// app first became active, so only the first appear in a scene connected in the background
+    /// waits, and Home's one read-authorisation request is never spent while inactive.
+    var appearGate: @MainActor () async -> Void = {}
     @State private var today: Date?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -98,7 +102,9 @@ struct HomeView: View {
         }
         .accessibilityIdentifier("homeForm")
         .refreshable { await refresh(.pullToRefresh) }
-        .onAppear { Task { await refresh(.appeared) } }
+        .onAppear {
+            Task { await Self.appeared(gate: appearGate) { await refresh($0) } }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refresh(.becameActive) } }
         }
@@ -109,6 +115,12 @@ struct HomeView: View {
             Task { await refresh(.calendarDayChanged) }
         }
         features.reduce(AnyView(form)) { view, feature in feature.decorate(view) }
+    }
+
+    /// An appear refresh, after the gate (#560 D9).
+    static func appeared(gate: @MainActor () async -> Void, refresh: @MainActor (HomeRefreshTrigger) async -> Void) async {
+        await gate()
+        await refresh(.appeared)
     }
 
     static func orderedCards(_ features: [HomeFeature]) -> [HomeCard] {

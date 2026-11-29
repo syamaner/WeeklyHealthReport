@@ -227,7 +227,8 @@ final class WeeklyReportScreenshotTests: XCTestCase {
             settings: WeeklyHealthReportApp.makeSettings(
                 foodLedger: nil, defaults: UserDefaults(suiteName: "shell-construction-" + UUID().uuidString)!,
                 medicationAccessAvailable: false
-            )
+            ),
+            launchLatch: LaunchActivationLatch()
         )
 
         XCTAssertTrue(view.viewModel === viewModel)

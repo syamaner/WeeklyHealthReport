@@ -7,6 +7,23 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BE0560B00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */; };
+		BE0560B00000000000000025 /* BackgroundExportPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */; };
+		BE0560B00000000000000024 /* AppRootTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000024 /* AppRootTests.swift */; };
+		BE0560B00000000000000023 /* BackgroundExportCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000023 /* BackgroundExportCaptureTests.swift */; };
+		BE0560B00000000000000022 /* BackgroundExportDiagnosticLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000022 /* BackgroundExportDiagnosticLogTests.swift */; };
+		BE0560B00000000000000021 /* BackgroundExportDiagnosticTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000021 /* BackgroundExportDiagnosticTests.swift */; };
+		BE0560B00000000000000020 /* BackgroundExportTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000020 /* BackgroundExportTestSupport.swift */; };
+		BE0560B00000000000000008 /* BackgroundExportDiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000008 /* BackgroundExportDiagnosticsView.swift */; };
+		BE0560B00000000000000007 /* BackgroundExportDiagnosticSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000007 /* BackgroundExportDiagnosticSummary.swift */; };
+		BE0560B00000000000000006 /* BackgroundExportDiagnosticLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000006 /* BackgroundExportDiagnosticLog.swift */; };
+		BE0560B00000000000000005 /* BackgroundExportDiagnosticCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000005 /* BackgroundExportDiagnosticCapture.swift */; };
+		BE0560B00000000000000004 /* BackgroundExportPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000004 /* BackgroundExportPlatform.swift */; };
+		BE0560B00000000000000003 /* BackgroundExportDiagnostic.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000003 /* BackgroundExportDiagnostic.swift */; };
+		BE0560B00000000000000002 /* BackgroundExportDiagnosticSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000002 /* BackgroundExportDiagnosticSettings.swift */; };
+		BE0560B00000000000000001 /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000001 /* AppRoot.swift */; };
+		BE0560F00000000000000001 /* BackgroundExportDomain in Frameworks */ = {isa = PBXBuildFile; productRef = BE0560X00000000000000001 /* BackgroundExportDomain */; };
+		BE0560F00000000000000002 /* BackgroundExportDomain in Frameworks */ = {isa = PBXBuildFile; productRef = BE0560X00000000000000002 /* BackgroundExportDomain */; };
 		F04900000000000000000006 /* DailyBucketPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F04900000000000000000005 /* DailyBucketPlanTests.swift */; };
 		F04900000000000000000004 /* DailyBucketReadLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F04900000000000000000003 /* DailyBucketReadLog.swift */; };
 		F04900000000000000000002 /* DailyBucketPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F04900000000000000000001 /* DailyBucketPlan.swift */; };
@@ -175,6 +192,21 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticSummaryTests.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportPlatformTests.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000024 /* AppRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRootTests.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000023 /* BackgroundExportCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportCaptureTests.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000022 /* BackgroundExportDiagnosticLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticLogTests.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000021 /* BackgroundExportDiagnosticTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticTests.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000020 /* BackgroundExportTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportTestSupport.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000008 /* BackgroundExportDiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticsView.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000007 /* BackgroundExportDiagnosticSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticSummary.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000006 /* BackgroundExportDiagnosticLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticLog.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000005 /* BackgroundExportDiagnosticCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticCapture.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000004 /* BackgroundExportPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportPlatform.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000003 /* BackgroundExportDiagnostic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnostic.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000002 /* BackgroundExportDiagnosticSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticSettings.swift; sourceTree = "<group>"; };
+		BE0560A00000000000000001 /* AppRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRoot.swift; sourceTree = "<group>"; };
 		F04900000000000000000005 /* DailyBucketPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyBucketPlanTests.swift; sourceTree = "<group>"; };
 		F04900000000000000000003 /* DailyBucketReadLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyBucketReadLog.swift; sourceTree = "<group>"; };
 		F04900000000000000000001 /* DailyBucketPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyBucketPlan.swift; sourceTree = "<group>"; };
@@ -343,6 +375,7 @@
 				P00000000000000000000012 /* FoodLabelPhotoUI in Frameworks */,
 				P00000000000000000000013 /* FoodLedgerPersonalDatabase in Frameworks */,
 				P00000000000000000000014 /* FoodConfirmEnrichment in Frameworks */,
+				BE0560F00000000000000001 /* BackgroundExportDomain in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -353,12 +386,25 @@
 				A0000000000000000000004B /* AppAuth in Frameworks */,
 				P00000000000000000000002 /* DriveExportKit in Frameworks */,
 				P00000000000000000000004 /* DriveExportOAuth in Frameworks */,
+				BE0560F00000000000000002 /* BackgroundExportDomain in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		BE0560G00000000000000001 /* BackgroundExport */ = {
+			isa = PBXGroup;
+			children = (
+				BE0560A00000000000000006 /* BackgroundExportDiagnosticLog.swift */,
+				BE0560A00000000000000005 /* BackgroundExportDiagnosticCapture.swift */,
+				BE0560A00000000000000004 /* BackgroundExportPlatform.swift */,
+				BE0560A00000000000000003 /* BackgroundExportDiagnostic.swift */,
+				BE0560A00000000000000002 /* BackgroundExportDiagnosticSettings.swift */,
+			);
+			path = BackgroundExport;
+			sourceTree = "<group>";
+		};
 		G00000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
@@ -375,6 +421,7 @@
 		G00000000000000000000002 /* WeeklyHealthReport */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560A00000000000000001 /* AppRoot.swift */,
 				B00000000000000000000001 /* WeeklyHealthReportApp.swift */,
 				B00000000000000000000073 /* privacy-policy.txt */,
 				B00000000000000000000072 /* PrivacyPolicyView.swift */,
@@ -385,6 +432,7 @@
 				G0000000000000000000000A /* GoogleDrive */,
 				G0000000000000000000000B /* Notes */,
 				G0000000000000000000000E /* FoodLedger */,
+				BE0560G00000000000000001 /* BackgroundExport */,
 				G0000000000000000000000D /* Presentation */,
 				G00000000000000000000005 /* Views */,
 				G00000000000000000000009 /* Utilities */,
@@ -438,6 +486,7 @@
 		G00000000000000000000005 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560A00000000000000008 /* BackgroundExportDiagnosticsView.swift */,
 				B00000000000000000000006 /* WeeklyReportViewModel.swift */,
 				F19400000000000000000013 /* DeveloperToolsSettingsView.swift */,
 				F19400000000000000000011 /* SettingsContributions.swift */,
@@ -472,6 +521,13 @@
 		G00000000000000000000006 /* WeeklyHealthReportTests */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */,
+				BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */,
+				BE0560A00000000000000024 /* AppRootTests.swift */,
+				BE0560A00000000000000023 /* BackgroundExportCaptureTests.swift */,
+				BE0560A00000000000000022 /* BackgroundExportDiagnosticLogTests.swift */,
+				BE0560A00000000000000021 /* BackgroundExportDiagnosticTests.swift */,
+				BE0560A00000000000000020 /* BackgroundExportTestSupport.swift */,
 				G0000000000000000000000C /* TestSupport */,
 				B00000000000000000000009 /* ReportPeriodTests.swift */,
 				F04900000000000000000005 /* DailyBucketPlanTests.swift */,
@@ -582,6 +638,7 @@
 		G0000000000000000000000D /* Presentation */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560A00000000000000007 /* BackgroundExportDiagnosticSummary.swift */,
 				B0000000000000000000004B /* MetricState.swift */,
 				B0000000000000000000004C /* ReportPresentationSnapshot.swift */,
 				F20000000000000000000003 /* DailyExportPhase.swift */,
@@ -645,6 +702,7 @@
 				X00000000000000000000012 /* FoodLabelPhotoUI */,
 				X00000000000000000000013 /* FoodLedgerPersonalDatabase */,
 				X00000000000000000000014 /* FoodConfirmEnrichment */,
+				BE0560X00000000000000001 /* BackgroundExportDomain */,
 			);
 			productName = WeeklyHealthReport;
 			productReference = B0000000000000000000000C /* WeeklyHealthReport.app */;
@@ -668,6 +726,7 @@
 				X00000000000000000000002 /* AppAuth */,
 				X00000000000000000000005 /* DriveExportKit */,
 				X00000000000000000000007 /* DriveExportOAuth */,
+				BE0560X00000000000000002 /* BackgroundExportDomain */,
 			);
 			productName = WeeklyHealthReportTests;
 			productReference = B0000000000000000000000D /* WeeklyHealthReportTests.xctest */;
@@ -705,6 +764,7 @@
 				X00000000000000000000001 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */,
 				X00000000000000000000003 /* XCLocalSwiftPackageReference "Packages/DriveExportKit" */,
 				X00000000000000000000008 /* XCLocalSwiftPackageReference "Packages/FoodLedgerKit" */,
+				BE0560P00000000000000001 /* XCLocalSwiftPackageReference "Packages/BackgroundExportKit" */,
 			);
 			productRefGroup = G00000000000000000000008 /* Products */;
 			projectDirPath = "";
@@ -740,6 +800,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0560B00000000000000008 /* BackgroundExportDiagnosticsView.swift in Sources */,
+				BE0560B00000000000000007 /* BackgroundExportDiagnosticSummary.swift in Sources */,
+				BE0560B00000000000000006 /* BackgroundExportDiagnosticLog.swift in Sources */,
+				BE0560B00000000000000005 /* BackgroundExportDiagnosticCapture.swift in Sources */,
+				BE0560B00000000000000004 /* BackgroundExportPlatform.swift in Sources */,
+				BE0560B00000000000000003 /* BackgroundExportDiagnostic.swift in Sources */,
+				BE0560B00000000000000002 /* BackgroundExportDiagnosticSettings.swift in Sources */,
+				BE0560B00000000000000001 /* AppRoot.swift in Sources */,
 				A00000000000000000000001 /* WeeklyHealthReportApp.swift in Sources */,
 				A00000000000000000000072 /* PrivacyPolicyView.swift in Sources */,
 				A00000000000000000000071 /* LocalHealthStorageDirectory.swift in Sources */,
@@ -835,6 +903,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0560B00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift in Sources */,
+				BE0560B00000000000000025 /* BackgroundExportPlatformTests.swift in Sources */,
+				BE0560B00000000000000024 /* AppRootTests.swift in Sources */,
+				BE0560B00000000000000023 /* BackgroundExportCaptureTests.swift in Sources */,
+				BE0560B00000000000000022 /* BackgroundExportDiagnosticLogTests.swift in Sources */,
+				BE0560B00000000000000021 /* BackgroundExportDiagnosticTests.swift in Sources */,
+				BE0560B00000000000000020 /* BackgroundExportTestSupport.swift in Sources */,
 				A00000000000000000000009 /* ReportPeriodTests.swift in Sources */,
 				A0000000000000000000000A /* StepSummaryTests.swift in Sources */,
 				A0000000000000000000000D /* WeightMeasurementTests.swift in Sources */,
@@ -1042,6 +1117,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		BE0560P00000000000000001 /* XCLocalSwiftPackageReference "Packages/BackgroundExportKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/BackgroundExportKit;
+		};
 		X00000000000000000000003 /* XCLocalSwiftPackageReference "Packages/DriveExportKit" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/DriveExportKit;
@@ -1064,6 +1143,16 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		BE0560X00000000000000001 /* BackgroundExportDomain */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BE0560P00000000000000001 /* XCLocalSwiftPackageReference "Packages/BackgroundExportKit" */;
+			productName = BackgroundExportDomain;
+		};
+		BE0560X00000000000000002 /* BackgroundExportDomain */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BE0560P00000000000000001 /* XCLocalSwiftPackageReference "Packages/BackgroundExportKit" */;
+			productName = BackgroundExportDomain;
+		};
 		X00000000000000000000002 /* AppAuth */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = X00000000000000000000001 /* XCRemoteSwiftPackageReference "AppAuth-iOS" */;
