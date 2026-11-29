@@ -1,6 +1,6 @@
 # Background daily export v1: specification and architecture gate (#560)
 
-Status: **P0 specification, revision 2** (29 November 2026), within owner decisions BE1 to BE5. Documentation only: no production code, background mechanism, Info.plist key, entitlement, queue, device run or Drive write exists. Revision 2 folds the blind architecture gate of revision 1 (FAIL, 20 findings; section 14). The amendments in section 12 are accepted but **not in force**: the on-device HealthKit background delivery amendment comes into force with the P1 pull request (internal builds only), and the automatic Drive upload amendment with the P3 pull request that wires it. The bundled privacy policy changes in that P3 PR, as [food daily export v1](food-daily-export-contract-v1.md) established for wording that describes shipped behaviour.
+Status: **P0 specification, revision 3** (29 November 2026), within owner decisions BE1 to BE5. Documentation only: no production code, background mechanism, Info.plist key, entitlement, queue, device run or Drive write exists. Revisions 2 and 3 fold the blind architecture gates of revisions 1 and 2 (both FAIL; section 14). The amendments in section 12 are accepted but **not in force**: the on-device HealthKit background delivery amendment comes into force with the P1 pull request (internal builds only), and the automatic Drive upload amendment with the P3 pull request that wires it. The bundled privacy policy changes in that P3 PR, as [food daily export v1](food-daily-export-contract-v1.md) established for wording that describes shipped behaviour.
 
 Owner decisions taken during P0 (29 November 2026, decided, not provisional):
 
@@ -30,7 +30,7 @@ A new Swift package, `Packages/BackgroundExportKit`, holds the pure and testable
 |---|---|---|
 | Due work, eligibility, day finalisation, content fingerprint rules, supersession, upload order, retry and backoff, queue limits, consent revision comparison | `BackgroundExportDomain` (new target): pure value types and functions | Foundation value types only; calendar, clock and randomness passed in |
 | Run orchestration: take an opportunity, decide work, call the reader, commit to the queue, hand uploads to the lane, record outcomes | `BackgroundExportApplication` (new target): the `BackgroundExportCoordinator` actor and the consumer-owned ports in section 3 | `BackgroundExportDomain` |
-| Durable queue: atomic commits, payload files and their hashes, orphan cleanup, file protection on every write | `BackgroundExportFileQueue` (new target): file-system adapter conforming to `ExportQueueStoring`, given its directory URL by the composition root | `BackgroundExportApplication`, Foundation |
+| Durable queue: atomic commits, payload files and their hashes, orphan cleanup, file protection on every write | `BackgroundExportFileQueue` (new target): file-system adapter conforming to `ExportQueueStoring`, given its directory URL, an `ExportHashing` and a file-protection applier (as `FilePersonalFoodDatabaseStore` does) by the composition root | `BackgroundExportApplication`, Foundation |
 | The single serialisation point for every daily Drive registry writer, manual and automatic | App target, `DailyExportLane` actor (section 6), created once at the composition root | the two Drive coordinators |
 | HealthKit observer registration, `BGTaskScheduler` handlers, protected-data, foreground and network-path observation | App target, `WeeklyHealthReport/BackgroundExport/` | HealthKit, BackgroundTasks, UIKit, Network, `BackgroundExportApplication` |
 | Health snapshot reading and building | App target adapter over the existing `DailyHealthExportService` and `DailyHealthExportSerializer` | existing app types |
@@ -42,17 +42,20 @@ Dependency direction: domain ← application ← (file queue, app adapters, pres
 
 **Composition root ownership.** Today both `DailyDriveExportCoordinator` instances are built privately inside `DailyDriveSessionController.init` (`WeeklyHealthReport/GoogleDrive/DailyDriveSessionController.swift`, around line 445). Each instance has its own `busy` guard, and `persist` rewrites the whole registry it read at the start of an operation, so two instances over one Keychain registry would lose each other's updates; the OAuth refresh state also lives in that controller's `AppAuthDriveSession`. P2 therefore moves construction to the composition root: exactly **one** health coordinator, **one** food coordinator and **one** `AppAuthDriveSession`, injected into both `DailyDriveSessionController` and `DriveExportTransferAdapter`, and reached only through `DailyExportLane`. A test pins that the root builds one instance of each.
 
-**DriveExportKit additions (P2, each with DriveExportKit tests; existing tests pass unchanged):**
+**Locked cold launch (P1 onwards).** Background launches can start the process while the phone is locked, which the app has not had to handle: `WeeklyHealthReportApp` builds `try? FoodLedgerCompositionRoot()` once per process, and that opens the protected GRDB store, so it stays nil after a locked launch; `DailyDriveSessionController` restores its local state once at init; `AppAuthDriveSession.restoreWithoutNetwork` leaves `authState` nil; and `DailyDestinationCoordinator.restoreWithoutNetwork` sets `destinationPartitionsAvailable = false` with nothing setting it back. Rule: every root or controller that reads protected data at construction (food ledger, Drive session controller and destination coordinator, notes) is either built lazily on first use while protected data is available, or re-attempts construction and restore on `protectedDataDidBecomeAvailable` and on returning to the foreground. Background handlers never construct them while locked; on a locked launch they record nothing and return. The P1 PR carries this rule and its tests (section 11, tests 23 and 24), because P1 is the first phase that can launch the app in the background.
 
-1. `reconcilePending(reportDate:accountID:folderID:expectedPayload:tokenProvider:)`: reads the remote file for an identity with a `submitted` or `uncertain` pending operation and returns `committed`, `notCommitted` or `unknown`. It never submits. On `committed` it finalises the identity exactly as `export` does today.
-2. `releasePending(reportDate:accountID:folderID:)`: clears a pending operation after `reconcilePending` returned `notCommitted`, so other bytes are no longer blocked by `unresolvedRequest`.
-3. A distinct locked outcome: `errSecInteractionNotAllowed` from `DailyDriveKeychainStore`, today folded into `persistenceFailure` by `loadOrCreateRegistry`, becomes `DailyDriveExportFailure.protectedDataUnavailable`.
-4. `Retry-After`: `DailyDriveAPI.Failure.httpStatus` carries the parsed `Retry-After` delay for 429 and 403 rate-limit responses, and `rateLimited` carries it out of the coordinator.
-5. A read-only accessor for an identity's `lastVerified` and `pending` (no secrets, values only).
+**DriveExportKit additions (P2, each with tests in a new `DriveExportKitTests` target with a mock transport; the existing `DriveExportOAuthTests`, app tests and `Tools/SyntheticDriveExport` keep compiling and passing unchanged):**
+
+1. `reconcilePending(reportDate:accountID:folderID:tokenProvider:)`: for an identity with a `submitted` or `uncertain` pending operation, reads the remote file's metadata and content and compares the content's SHA-256 and the ordering token with the pending record's `payloadSHA256` and `dataAsOf`, so it needs no local bytes (manual export may not have the automatic payload). It returns `committed`, `notCommitted` (the remote holds the previous verified content, or no file for a create) or `unknown`. It never submits. On `committed` it finalises the identity exactly as `export` does today.
+2. `releasePending(reportDate:accountID:folderID:)`, only after `notCommitted`: resets the pending operation to `.reserved` with its `kind` kept (as `export` already does after a cancelled or mismatched create), so a later `export` of other bytes proceeds and a never-created file is still created under its reserved ID. It never leaves an identity with neither `lastVerified` nor `pending`.
+3. A distinct locked outcome, `DailyDriveExportFailure.protectedDataUnavailable`, for `errSecInteractionNotAllowed` from every store call: `loadOrCreateRegistry`, `persist` (including inside `finalize`), `installationMarker`, the `abandon*` and `recover` paths, and `DailyDestinationCoordinator`'s loads and saves. Today these fold into `persistenceFailure` or `identityRecoveryAmbiguous`. `AppAuthDriveSession.didChange` saves a refreshed token with `try?`; P2 reports that failure to the session's owner, and because transfers only start while protected data is available (6.1 pre-checks), a lost save means only that the next transfer restores from the Keychain and refreshes again.
+4. `Retry-After`: a new failure case `rateLimited(retryAfter: Duration?)` alongside the existing `rateLimited`, filled from a side value parsed in `DailyDriveAPI`; `DailyDriveAPI.Failure.httpStatus(Int, String?)` keeps its shape, so existing patterns and constructors compile unchanged. A rate limit on the upload itself stays on today's uncertain path (`isDefinitiveRejection` treats it as not definitive); its delay is kept for the backoff after reconciliation.
+5. A read-only accessor for an identity's `lastVerified` and `pending` (values only, no secrets).
+6. Operation ownership: `export` and `reconcilePending` take an `operationToken`, and `requestCancellation(operationToken:)` cancels only the operation started with that token, so cancelling an automatic run can never cancel a manual export on the shared coordinator.
 
 **Boundary enforcement (P2):** `Packages/FoodLedgerKit/Scripts/check-boundaries.sh` hard-codes `package_root` to FoodLedgerKit and `check_imports` reads `$package_root/Sources/$target`. P2 gives `check_imports` a package-root parameter and adds a `Packages/BackgroundExportKit` section with fixture self-tests, as FoodLedgerKit has: `BackgroundExportDomain` may import only Foundation; `BackgroundExportApplication` only Foundation and `BackgroundExportDomain`; `BackgroundExportFileQueue` only Foundation and those two. None may import SwiftUI, UIKit, HealthKit, BackgroundTasks, Network, GRDB, Security, CryptoKit, DriveExportKit, FoodLedgerKit or a provider SDK (hashing is injected). The script also checks the package's declared targets and dependencies. CI gains `swift test --package-path Packages/BackgroundExportKit`, and the AGENTS.md gate list gains that line, in the P2 PR.
 
-**Directory preparation.** `LocalHealthStorageDirectory` is in the app target and sets backup exclusion only. The composition root prepares `background-export-v1/` through it and passes the URL to the file queue adapter, which requests `.completeFileProtection` on every write and `FileProtectionType.complete` on the directory.
+**Directory preparation.** `LocalHealthStorageDirectory` is in the app target and sets backup exclusion only. The composition root prepares `background-export-v1/` through it and passes the URL to the file queue adapter, which requests `.completeFileProtection` on every write and `FileProtectionType.complete` on the directory and its `retained/` subfolder (5.4) through the injected applier; macOS `swift test` asserts the request, not the enforcement.
 
 ## 3. Ports (consumer-owned, in `BackgroundExportApplication`)
 
@@ -126,7 +129,7 @@ protocol DailySnapshotReading: Sendable {
 }
 ```
 
-The health adapter runs the existing daily export queries for the frozen request with the request's inclusions and validates the bytes through `DailyHealthExportIdentityPolicy.validate`; notes are always part of schema 3 and later, so there is no notes inclusion. The food adapter builds through `FoodDailyExportBuilder` and validates through `DailyFoodExportIdentityPolicy.validate`. Each kind succeeds or fails on its own (food contract D3). `CaptureBlock` and `CaptureFailureCategory` are closed categories; never a value or a message.
+The health adapter calls the existing `DailyHealthExportService.refresh` with `selectedDay = reportDate`, the request's inclusions, `includeWorkoutEnrichment: true` as manual export does, and the real clock: that service takes its cutoff and `exported_at` from its own `now()` and the complete-day window from `DailyExportWindow.capture`. The adapter then checks that the snapshot's date, zone and window kind match the request; a mismatch (a midnight crossing between decision and read) returns `failed(.windowChanged)`, which does not count against the throttle, and the run decides again. `DailyHealthExportError.notesUnavailable` and HealthKit's database-inaccessible error map to `inaccessible`. Bytes are validated through `DailyHealthExportIdentityPolicy.validate`; notes are always part of schema 3 and later, so there is no notes inclusion. `CaptureRequest.cutoff` is the expected cutoff used for that check and for eligibility, not an input the service takes. The food adapter builds through `FoodDailyExportBuilder` and validates through `DailyFoodExportIdentityPolicy.validate`. Each kind succeeds or fails on its own (food contract D3). `CaptureBlock` and `CaptureFailureCategory` are closed categories; never a value or a message.
 
 ### 3.3 Durable queue
 
@@ -169,13 +172,32 @@ protocol ExportTransferring: Sendable {
                        accountID: String, folderID: String) async -> ReconcileOutcome
     func lastVerified(kind: ExportFileKind, reportDate: String,
                       accountID: String, folderID: String) async -> RemoteVerifiedRecord?
-    func requestCancellation(kind: ExportFileKind) async
+    func requestCancellation(kind: ExportFileKind, operationToken: String) async
 }
 ```
 
-`submit` may resubmit the same bytes for an uncertain item of the current consent revision, which is what the existing coordinator's same-byte reconciliation does. `reconcileOnly` maps to the new `reconcilePending` and, on `notCommitted`, `releasePending`; it never submits. The adapter checks protected-data availability and the network path (3.5) before any coordinator call and returns `waiting` when either says no. It never builds bytes and never reads HealthKit (BE4).
+`submit` may resubmit the same bytes for an uncertain item of the current consent revision, which is what the existing coordinator's same-byte reconciliation does. One `submit` is one coordinator `export` call, which may internally resend the same bytes up to twice (the 401 refresh and one resend after an uncertain response). `reconcileOnly` maps to the new `reconcilePending` and, on `notCommitted`, `releasePending`; it never submits. `requestCancellation` carries the operation token of the automatic operation (addition 6). The adapter checks protected-data availability and the network path (3.6) before any coordinator call and returns `waiting` when either says no. It never builds bytes and never reads HealthKit (BE4).
 
-### 3.5 Other injected dependencies
+### 3.5 Manual export observation
+
+```swift
+struct ManualExportRecord: Sendable {
+    let kind: ExportFileKind
+    let reportDate: String
+    let timeZoneID: String
+    let window: ExportWindowKind
+    let transportSHA256: String
+    let orderingToken: String
+}
+
+protocol ManualExportObserving: Sendable {
+    func manualExportVerified(_ record: ManualExportRecord) async
+}
+```
+
+The lane calls this after a verified manual upload. `BackgroundExportCoordinator` is the only writer of the queue: it records `last_verified` for that identity with **no fingerprint**, so the skip rule can never match it and the next due automatic capture uploads, and removes older unsent automatic items for that (date, kind). A failure to record (queue locked, corrupt or off) is ignored by manual export.
+
+### 3.6 Other injected dependencies
 
 - `ExportClock` (`now()`), the reporting `Calendar` and time zone provider.
 - `ExportRandomness` (jitter, item and event identifiers).
@@ -211,15 +233,21 @@ Work order within a run: finalisations first, oldest date first, then today. Wit
 - **Content fingerprint (`content-fp-v1`):** SHA-256 over a domain-separated input: the fingerprint version, the kind, the window kind, `report_date`, `time_zone`, the schema version, and the canonical bytes of the same document re-encoded with its **generation fields** set to a fixed sentinel. Generation fields are listed per kind and schema version as explicit JSON paths, written once in the builder adapter and pinned by a test. Health: `exported_at`, `data_as_of`, `day_window.end` and each context window path that ends at the refresh cutoff (for example the VO2 max windows and the last glucose hourly bin's `end`), listed by path in P2 after reading each schema's builder. Food: `exported_at` and `data_as_of`.
 - A path not in the list is content. A schema version with no list yet has a fingerprint equal to its transport hash, so it is never skipped. Because fields are masked by path, not by value, an omission causes an extra upload and never a skipped change.
 - **Skip rule (BE5):** a captured file is not uploaded when its fingerprint equals the queue's `last_verified` fingerprint for the same (date, zone, kind, window kind) **and** that record's transport hash equals the Drive registry's `lastVerified.payloadSHA256` for the identity (`lastVerified` port). If the registry holds a different hash (for example a manual export whose record the queue could not write), the file is uploaded. The item is then removed and status records "checked, unchanged" with the capture time. The remote file keeps its earlier `data_as_of`; a local check never changes what the remote file advertises.
-- The lane records `last_verified` after every verified upload of either path when the queue is writable. Manual export never depends on that write succeeding.
+- The coordinator records `last_verified` after its own verified uploads, and after manual ones through `ManualExportObserving` without a fingerprint (3.5). Manual export never depends on that record.
+- An automatic upload replaces the day's file in Drive, including one the person exported by hand with other choices (for example with Glucose readings on while automatic export has them off). This is disclosed on the consent screen and in the privacy policy wording (12.4), and the Export screen's Drive status names the path that wrote the current file.
 - Because the window kind is in the fingerprint, a complete-day capture never matches a provisional upload, and finalisation uploads a complete-day file at least once.
 
 ### 4.4 Supersession
 
-For one (date, kind) the queue holds at most one item in `captured` or `blocked`, and at most one in `submitting` or `uncertain`.
+For one (date, kind) the queue holds at most two items, in two slots:
 
-- A new capture replaces an older item in `captured` or `blocked` for the same (date, kind) (BE5: the newest pending file wins), in the same commit.
-- An item in `submitting` or `uncertain` is never replaced or discarded. The new capture waits behind it; the uncertain item is resolved first.
+- the **replaceable** slot: `captured`, or `blocked` without any earlier submission;
+- the **held** slot: `submitting`, `uncertain`, or `blocked` after a submission (whose bytes may be on Drive).
+
+A held item is never replaced or discarded until resolved.
+
+- A new capture replaces the item in the replaceable slot for the same (date, kind) (BE5: the newest pending file wins), in the same commit.
+- An item in the held slot is never replaced or discarded. The new capture waits in the replaceable slot; the held item is resolved first.
 - A complete-day capture replaces a provisional unsent item for the same date and kind.
 - An item whose transfer reports `superseded` is removed without retrying.
 
@@ -234,7 +262,7 @@ Within one date, health before food. Items waiting on backoff and items in `bloc
 
 ### 4.6 Retry and backoff (P0-Q3)
 
-- At most **8** counted failed attempts per item. A counted attempt is a `retryable` outcome, or an `uncertain` outcome that reconciliation later shows did not commit.
+- At most **8** counted failed attempts per item. An attempt is one `submit` (one coordinator `export` call, which may itself resend the same bytes up to twice). A counted attempt is a `retryable` outcome, or an `uncertain` outcome that reconciliation later shows did not commit.
 - Backoff before attempt n (n from 2): 1 minute × 2^(n−2), capped at 6 hours, with ±20% jitter from the injected randomness. A `Retry-After` delay (DriveExportKit addition 4) replaces the computed delay when longer, capped at 24 hours.
 - `waiting` and `notSubmitted` outcomes are not attempts. The item waits for the next opportunity.
 - A 401 gets the existing single forced token refresh inside the coordinator; a second rejection is `blocked(.signInNeeded)`.
@@ -285,14 +313,14 @@ The queue's version is its own line, independent of every export schema. Every t
       "account_id": "...", "folder_id": "...",
       "transport_sha256": "...", "content_fingerprint": "...", "fingerprint_version": "content-fp-v1",
       "ordering_token": "...", "byte_count": 43438,
-      "state": "captured", "attempts": 0, "next_attempt_at": null, "block": null,
+      "state": "captured", "slot": "replaceable", "attempts": 0,
       "captured_at": "...", "updated_at": "..."
     }
   ]
 }
 ```
 
-Keys are sorted on write; decoding and re-encoding reproduces the document byte for byte, under any default time zone. `reads`, `intents`, `finalised` and `last_verified` keep only dates in the current window plus the day before it.
+Keys are sorted on write and absent optional values are omitted, never written as `null` (here `next_attempt_at`, `block` and `submitted_once` are absent); decoding and re-encoding reproduces the document byte for byte, under any default time zone. `reads`, `intents`, `finalised` and `last_verified` keep only dates in the current window plus the day before it.
 
 ### 5.3 States and transitions
 
@@ -300,10 +328,10 @@ Keys are sorted on write; decoding and re-encoding reproduces the document byte 
 |---|---|---|
 | `pendingIntent` (in `intents`) | A due read started for (date, zone, window, kinds) and has not finished; written just before the HealthKit queries when storage is writable | capture commit → items in `captured`; `inaccessible`, failure or expiration → intent removed with the read recorded; date leaves the window → removed |
 | `captured` | Validated bytes and metadata committed; not yet sent | skip rule → removed; supersession → removed; handed to the lane → `submitting`; consent revision change → removed |
-| `submitting` | Submission intent persisted before any network work | `verified`; `uncertain`; `notSubmitted` or `retryable` → `captured` (backoff when counted); `blocked` |
+| `submitting` | Submission intent persisted before any network work; held slot | `verified`; `uncertain`; `notSubmitted` or `retryable` → `captured` in the replaceable slot (backoff when counted) unless a newer capture is there, in which case it is dropped; `blocked` stays held |
 | `uncertain` | May have committed; bytes kept | current revision: `submit` with the same bytes reconciles or resubmits; older revision or automatic export off: `reconcileOnly` → `committed` → `verified`, `notCommittedReleased` → removed, `unknown` → stays |
 | `verified` | Remote metadata and bytes verified | the same commit records `last_verified` (and `finalised` for a complete day), removes the item and then its payload |
-| `blocked` | Cannot continue without the person or a newer capture | explicit Retry or a fixed cause → `captured`; newer capture → replaced (never if it was `uncertain` before blocking) |
+| `blocked` | Cannot continue without the person or a newer capture | explicit Retry or a fixed cause → `captured`; in the replaceable slot a newer capture replaces it; in the held slot only resolution removes it |
 
 The `intents` record is read by status ("waiting for the phone to be unlocked" or "read interrupted"), by the P1 and later diagnostics (`recovered`), and by the coordinator to avoid starting a second read of the same work in one run. It is not a source of due-ness: due work is recomputed from the clock and the persisted records at every opportunity, so intent that could not be persisted while locked is never lost (#560 plan, step 1). `intents` holds at most one entry per (date, window), so at most 16.
 
@@ -318,7 +346,7 @@ Rules:
 
 - A state document that fails to decode, fails the byte-for-byte check, or carries an unknown `queue_version` stops all automatic captures and uploads. Status reads "Automatic export stopped: its local queue needs attention". The file is never silently replaced, migrated by guess or treated as empty. Manual export is unaffected, because the lane does not depend on the queue.
 - Turning automatic export off still works in this state: the UserDefaults mirror is cleared and tasks and observers are unregistered.
-- Developer tools offers "Reset automatic export queue". After confirmation it keeps every payload file that still decodes and passes its stored hash in a `retained/` subfolder, runs `reconcileOnly` for each Drive identity with a pending operation when the person next asks (a user-initiated, read-only check), releases those that did not commit, and removes the rest. The feature returns to off with a new consent revision. Uncertain payloads are therefore never discarded unresolved (BE5).
+- Developer tools offers "Reset automatic export queue". After confirmation it keeps every payload file that still decodes and passes its stored hash in a `retained/` subfolder (same complete protection, inside the backup-excluded directory), runs `reconcileOnly` for each Drive identity with a pending operation when the person next asks (a user-initiated, read-only check), releases those that did not commit, and removes the rest. The feature returns to off with a new consent revision. Uncertain payloads are therefore never discarded unresolved (BE5).
 - A missing queue directory while the mirror says enabled (for example after restoring a backup to a new phone, since the directory is excluded from backups) is treated as off, and the mirror is cleared.
 
 ### 5.5 Representative sizes (measured 29 November 2026, synthetic data only)
@@ -340,10 +368,14 @@ A typical day is 20 to 200 KB per file. A workout day with heart-rate readings i
 - `DailyExportLane` is an actor created once at the composition root, separate from `BackgroundExportCoordinator`. Every writer of the two daily Drive registries goes through it, one operation at a time: manual export, automatic upload and reconciliation, `recover`, `abandonDestination`, `abandonFileIdentity` and the missing or trashed file replacement override. It waits for the running operation instead of returning `busy`, and manual operations go before queued automatic work.
 - Manual export is otherwise unchanged: same preview, review, bytes and results. It does not depend on the background queue: it runs even when the queue is locked, corrupt or off.
 - After a verified manual upload, the lane tells the background coordinator, which (when the queue is writable) records `last_verified` and removes older unsent automatic items for that (date, kind).
-- If a manual export meets a Drive pending operation left by an automatic upload with different bytes (today `unresolvedRequest`), the lane first runs `reconcilePending` for it as part of that user action: `committed` finalises the automatic item, `notCommitted` releases it, and the manual export then proceeds; `unknown` keeps today's blocked message. Manual export is therefore never stuck behind an automatic item.
+- If a manual export meets a Drive pending operation left by an automatic upload with different bytes (today `unresolvedRequest`), the lane first runs `reconcilePending` for it as part of that user action, by hash and without needing the automatic bytes: `committed` finalises the identity, `notCommitted` releases it to `.reserved`, and the manual export then proceeds; `unknown` keeps today's blocked message. Manual export is therefore never stuck behind an automatic item. The background coordinator learns the result at its next load from the registry (`lastVerified`, `pending` accessor) and resolves its held item to match.
+- Cancellation: the lane forwards a background expiration only to the automatic operation it started (addition 6); a manual export in progress is never cancelled by a background run.
+- `onAuthorizationError` on the shared `AppAuthDriveSession` is owned by the composition root, which fans it out to the session controller (presentation) and the transfer adapter. Labels that today say "No background retry was queued" (`DailyDriveUserFacingLabels.swift`) get per-route wording in P3.
 - Ordering stays with the existing policies: an older snapshot can never overwrite a newer one, whichever path produced it.
 
 ### 6.1 Mapping existing Drive outcomes
+
+**Classification by the registry.** After any thrown failure, the adapter reads the identity's `pending` through addition 5. If its phase is `submitted` or `uncertain` and its hash is this payload's hash, the outcome is `uncertain`, whatever the error (this covers `persistenceFailure` or `staleCompletion` from `finalize` after the remote commit, `remoteMissing` or `remoteContentMismatch` after a submit, `transportFailure` from reconciling an earlier operation, and a lock mid-upload). If the registry cannot be read (locked), the item stays `submitting`, which the next load treats as `uncertain`. Only otherwise does the table below apply.
 
 The adapter's pre-checks come first: protected data unavailable → `waiting(.locked)`; network unsatisfied → `waiting(.offline)`; constrained path → `waiting(.lowDataMode)`. No coordinator call is made in those cases. After a `protectedDataDidBecomeAvailable` notification, the shared `AppAuthDriveSession` is restored again (`restoreWithoutNetwork`) before the next transfer, because a cold launch while locked leaves its `authState` nil.
 
@@ -353,9 +385,9 @@ The adapter's pre-checks come first: protected data unavailable → `waiting(.lo
 | `unchangedVerified` | `unchangedVerified` |
 | `cancelledBeforeSubmission` | `notSubmitted` |
 | `staleSnapshot` | `superseded` |
-| `unresolvedRequest`, `transportFailure` after submission | `uncertain` |
-| `transportFailure` before submission | `retryable(after: nil)` |
-| `rateLimited` (with its `Retry-After`) | `retryable(after:)` |
+| `unresolvedRequest` | `uncertain` |
+| `transportFailure` with no matching submitted pending operation | `retryable(after: nil)` |
+| `rateLimited`, `rateLimited(retryAfter:)` from the account check or file-ID generation | `retryable(after:)` |
 | `protectedDataUnavailable` (new), or `credentials(.missing)` while the session restore is pending after unlock | `waiting(.locked)` |
 | `credentials(expired, denied, revoked)`, `credentials(.missing)` after a successful restore, `credentialsRejected` | `blocked(.signInNeeded)` |
 | `credentials(.indeterminate)` | `retryable(after: nil)` |
@@ -378,8 +410,8 @@ The remote-file recovery paths (Picker recovery, replacement override) stay manu
 | Backoff | 1 minute doubling to a 6-hour cap, ±20% jitter; `Retry-After` honoured up to 24 hours |
 | Attempts per item per run | 2 |
 | Items per (date, kind) | 2 (one `captured` or `blocked`, one `submitting` or `uncertain`) |
-| Items in total | 32 (8 dates × 2 kinds × 2); intents at most 16 |
-| Bytes per item | 32 MiB; a larger capture is not queued and shows "too large for automatic export; use Export" |
+| Items in total | 32 (8 dates × 2 kinds × 2 slots); intents at most 16 |
+| Bytes per item | 32 MiB; a larger capture is not queued and shows "too large for automatic export; use Export". The shared `DailyDriveAPI` session has a 60-second resource timeout, which a large upload over mobile data may exceed; P2 measures 1, 8 and 32 MiB synthetic uploads against the synthetic destination (section 10.4) and may lower this bound by amendment. The manual session stays as it is |
 | Bytes in total | 96 MiB; a capture that would exceed it is not queued, nothing already queued is evicted, and status shows it |
 | Age | a non-uncertain item expires when its date leaves the window; an `uncertain` item never expires and blocks its identity until resolved, with status "needs attention" |
 | Stage start margin | no new stage with under 5 seconds of budget left |
@@ -389,7 +421,7 @@ The remote-file recovery paths (Picker recovery, replacement override) stay manu
 ### 8.1 Consent
 
 - Off by default. Turning it on is an explicit action in Settings › Export, available only while a Google account and folder are already bound for manual export.
-- The consent screen names the destination account and folder; the files chosen (Health file and Food file, each off until chosen; P0-Q1); what each contains (the health file always includes that day's notes and selected-source nutrition, and individual glucose readings only if that choice is on; the inclusions are copied from the Export screen at the moment of consent and shown); the interval; that uploads may use mobile data unless Low Data Mode is on (P0-Q2); that only days from today onwards are sent automatically; that iOS decides when the app runs so nothing is guaranteed; and that the phone must be unlocked.
+- The consent screen names the destination account and folder; the files chosen (Health file and Food file, each off until chosen; P0-Q1); what each contains (the health file always includes that day's notes and selected-source nutrition, and individual glucose readings only if that choice is on; the inclusions are copied from the Export screen at the moment of consent and shown); the interval; that uploads may use mobile data unless Low Data Mode is on (P0-Q2); that only days from today onwards are sent automatically; that an automatic upload replaces the day's file in Drive, including one exported by hand with other choices; that iOS decides when the app runs so nothing is guaranteed; and that the phone must be unlocked.
 - The consent record (section 5.2) is stored in the protected queue state. A non-sensitive mirror (`enabled` and the interval only) is kept in UserDefaults so that launch-time registration of observers and tasks can be skipped while the feature is off, even before the protected state is readable. The protected record is the authority; a mirror that says enabled while the protected record says off, or cannot be read, never authorises a read or a Drive request.
 
 ### 8.2 Revision
@@ -409,7 +441,7 @@ Turning automatic export off writes `enabled: false` with a new revision, clears
 
 - A change of account or folder is a revision change. Old items are never retargeted to the new destination.
 - Disconnecting Google turns automatic export off (8.3); uncertain items are kept as there. A revoked or expired session leaves it on with uploads `blocked(.signInNeeded)` and the status saying so.
-- Forgetting a trashed or missing folder goes through the lane and abandons the identities as manual export does today; queued items for that destination are removed except `uncertain` ones, which become `blocked(.destination)` and are resolved through "Check pending uploads".
+- Forgetting a trashed or missing folder goes through the lane. Because `abandonDestination` deletes the identities with their pending operations, the lane first runs `reconcileOnly` for every held item of that destination as part of the same user action: a missing or trashed remote file resolves as not committed and is released and removed; a committed one is recorded. If any result is `unknown` (for example offline), forgetting is refused with "Check again when online", so an uncertain payload is never discarded unresolved. Then the identities are abandoned as today and the remaining queued items for that destination are removed.
 
 ### 8.5 Cancellation semantics
 
@@ -425,6 +457,10 @@ Cancellation is best effort. Before submission it is complete: nothing is sent. 
 ## 10. P1 diagnostic protocol
 
 P1 measures how often unlocked background runs happen, as evidence for best effort. There is no freshness bar and no pass or fail (BE1). It reports a distribution.
+
+### 10.0 What P1 lands
+
+P1 lands the first slice of `BackgroundExportDomain`: eligibility, the today throttle and finalisation due-ness (section 4.1 and 4.2), with tests 1 to 3, plus the locked cold launch rule (section 2) with tests 23 and 24, and the diagnostic below with test 25. Everything else in sections 3 to 8 lands in P2 and P3.
 
 ### 10.1 Build
 
@@ -457,6 +493,10 @@ No health values, note text, bytes, fingerprints, tokens, account or folder iden
 - The owner reviews the screen and shares a screenshot or a summary in their own words if they choose; the diagnostic has no copy, share or upload action.
 - Foreground events are listed separately and never counted as unattended runs.
 - The P1 record in the repository holds the sanitised summary only. It states the conditions tested and claims no iOS scheduling guarantee.
+
+### 10.4 P2 synthetic transfer step
+
+Before any personal transfer, P2 exercises the queue and the transfer adapter with synthetic bytes only, through the existing `Tools/SyntheticDriveExport` harness, against a synthetic test destination the owner explicitly authorises for that run (the egress rule that a new transport is proven with synthetic data first). It records upload timing for 1, 8 and 32 MiB payloads, lost-response reconciliation, `reconcilePending` and `releasePending`, cancellation by token and the lock pre-check. Personal automatic upload starts only in P4 under separate approval.
 
 P1 needs from the owner: a device to run the internal build for seven days, the go-ahead for the HealthKit background-delivery entitlement and background modes in that build (the section 12.3 part A amendment comes into force with that PR), and a start date. P1 makes no upload and needs no Drive approval.
 
@@ -499,7 +539,16 @@ App target:
 21. Manual export through the lane: goes first, records `last_verified`, removes older unsent items, cannot race an automatic write, resolves an automatic pending operation with different bytes through `reconcilePending` and is not left on `unresolvedRequest` after automatic export is turned off; it still works with the queue locked or corrupt.
 22. Changing the manual Glucose readings choice does not change automatic bytes.
 
-DriveExportKit (`swift test --package-path Packages/DriveExportKit`): `reconcilePending` for committed, not committed and unknown never submits; `releasePending`; the locked outcome; `Retry-After` parsing. Boundary script: fixture self-tests for the new package section.
+23. Locked cold launch, then unlock: manual health and food export, the food home, the destination label and the OAuth session all work without relaunching; the background handler on a locked launch commits and sends nothing.
+24. Every failure that can follow a submission (`persistenceFailure` and `staleCompletion` from `finalize`, `remoteMissing` or `remoteContentMismatch` after a submit, a lock mid-upload, a reconcile `transportFailure`) maps to `uncertain`, never `retryable` or `blocked`; the payload survives a newer capture in the held slot.
+25. P1 diagnostic: the log holds no values or identifiers, the 5,000-event and 2 MB caps hold, it is deleted when the diagnostic is turned off, and the diagnostic makes no network request.
+26. Expiration during a manual export through the lane does not cancel it.
+27. A manual verification notice records `last_verified` through the coordinator only, without a fingerprint; the lane never writes the queue.
+28. Forgetting a folder with held items: resolved items removed, an `unknown` refuses the forget.
+29. A midnight crossing between decision and read returns `failed(.windowChanged)` and does not count; notes locked returns `inaccessible`.
+30. Slot invariant: a held blocked item plus a newer capture fit with no eviction.
+
+DriveExportKit (new `DriveExportKitTests` target, `swift test --package-path Packages/DriveExportKit`): `reconcilePending` by hash with no local bytes, for committed, not committed and unknown, never submits; `releasePending` on an update and on a create without `lastVerified`, after which `export` creates the file under its reserved ID; the locked outcome at every store call; `rateLimited(retryAfter:)` from the account call, and a 429 or 403 rate limit on create or update staying uncertain with its delay kept; cancellation by operation token; existing `httpStatus` patterns still compile. Boundary script: fixture self-tests for the new package section.
 
 ## 12. Contract amendments (accepted; not yet in force)
 
@@ -516,13 +565,13 @@ Recorded as an amendment note at the top of [food-daily-export-contract-v1.md](f
 Recorded in [privacy-and-egress.md](privacy-and-egress.md) under "Accepted, not yet in force", in two parts:
 
 - **Part A, HealthKit background delivery (in force from the P1 PR, internal builds only).** The sentence "No analytics, tracking, crash SDK, backend, account system or background delivery." gains: "HealthKit background delivery is used only to wake the app for the opt-in background export diagnostic and, from P3, automatic export; it reads on the device, sends nothing by itself, and is off unless one of them is on." No data leaves the device under part A.
-- **Part B, automatic Drive upload (in force from the P3 PR).** The Google Drive row's "When" becomes "When the user chooses Export, or automatically under the standing consent of [background-export-v1.md](background-export-v1.md) while it is on". The first rule for every egress path names automatic daily export as an exception, like Confirm suggestions, with its bounded retries (8 attempts, backoff to 6 hours, `Retry-After` honoured). The destination, the payloads and the scope are unchanged.
+- **Part B, automatic Drive upload (in force from the P3 PR).** The Google Drive row's "What is sent" adds that for automatic export the food file and the glucose readings follow the choices confirmed at consent rather than the Export screen's rows; the Google OAuth row's "When" adds token refresh during automatic uploads. The Google Drive row's "When" becomes "When the user chooses Export, or automatically under the standing consent of [background-export-v1.md](background-export-v1.md) while it is on". The first rule for every egress path names automatic daily export as an exception, like Confirm suggestions, with its bounded retries (8 attempts per file, each of which may resend the same bytes up to twice inside one call, backoff to 6 hours, `Retry-After` honoured). The destination, the payloads and the scope are unchanged.
 
 ### 12.4 Privacy policy (approved wording, applied in the P3 PR)
 
 `privacy-policy.txt` is bundled and served from `main`, so it changes when the feature ships. Effective date: the P3 merge date. In "Sharing and Google Drive", the sentence "No automatic export, background sync or offline upload queue runs." is replaced by:
 
-> If you turn on Automatic export in Settings, the app also sends the files you chose (the health file, the food file or both) to the same Google Drive folder by itself, for the days from when you turned it on, when iOS lets it run and your iPhone is unlocked. It is off by default. It sends the same kind of files as Export, with the same contents and the choices you confirmed when turning it on, and uses mobile data if Wi-Fi is not available, unless Low Data Mode is on. Files waiting to be sent are kept on your iPhone with iOS file protection, excluded from backups, and removed once Drive confirms them. iOS decides when the app may run, so there is no fixed time. Turning it off stops further automatic reads and uploads; files already sent stay in Drive until you delete them.
+> If you turn on Automatic export in Settings, the app also sends the files you chose (the health file, the food file or both) to the same Google Drive folder by itself, for the days from when you turned it on, when iOS lets it run and your iPhone is unlocked. It is off by default. It sends the same kind of files as Export, with the same contents and the choices you confirmed when turning it on, and replaces that day's file in Drive, including one you exported by hand, and uses mobile data if Wi-Fi is not available, unless Low Data Mode is on. Files waiting to be sent are kept on your iPhone with iOS file protection, excluded from backups, and removed once Drive confirms them. iOS decides when the app may run, so there is no fixed time. Turning it off stops further automatic reads and uploads; files already sent stay in Drive until you delete them.
 
 The P1 diagnostic, which sends nothing, needs no policy wording; an internal build carrying it is described in its release notes. No new destination, scope or data category is introduced, so the Apple Health and other sections are unchanged.
 
@@ -540,7 +589,7 @@ The P1 diagnostic, which sends nothing, needs no policy wording; an internal bui
 | # | Finding | Fold |
 |---|---|---|
 | 1 | No reconcile-only Drive operation; `export` resubmits and a pending operation blocks other bytes | DriveExportKit additions 1 and 2; `reconcileOnly`; sections 5.3, 6, 8.2, 8.3 |
-| 2 | Locked Keychain, cold launch and offline mapped to failures | Pre-checks, ports in 3.5, addition 3, session restore after unlock, section 6.1 |
+| 2 | Locked Keychain, cold launch and offline mapped to failures | Pre-checks, ports in 3.6, addition 3, session restore after unlock, section 6.1 |
 | 3 | Coordinators and OAuth session private to the session controller | Composition root ownership, `DailyExportLane` for every registry writer, test 19 |
 | 4 | P1 background delivery conflicts with an in-force sentence; amendment conflated it with Drive egress | Section 12.3 split into parts A (P1) and B (P3) |
 | 5 | Throttle reset at midnight | Section 4.1, test 1 |
@@ -552,10 +601,32 @@ The P1 diagnostic, which sends nothing, needs no policy wording; an internal bui
 | 11 | Byte check fragile across time zone changes | UTC timestamps, round-trip test |
 | 12 | Commit order and payload integrity | Section 5.1, hash-checked reads, queue suite |
 | 13 | Reset discarded uncertain payloads | Section 5.4 |
-| 14 | Missing `cancelledBeforeSubmission`, `Retry-After` source, Low Data Mode mechanism | Section 6.1, addition 4, 3.5 |
+| 14 | Missing `cancelledBeforeSubmission`, `Retry-After` source, Low Data Mode mechanism | Section 6.1, addition 4, 3.6 |
 | 15 | Boundary script not drop-in; directory helper in the app target | Section 2 |
-| 16 | Randomness and status ports not listed | Section 3.5 |
+| 16 | Randomness and status ports not listed | Section 3.6 |
 | 17 | Daily contract passages not named | Section 12.1 and the contract amendment |
 | 18 | Alternate implementation tests not shared | Port contract suites in section 11 |
 | 19 | Generation fields masked by value | Masked by path |
 | 20 | `pendingIntent` had no consumer | Consumers named in 5.3 |
+
+**Architecture gate, revision 2 (780ea8d8), blind: FAIL**, four blocking findings and thirteen others, all accepted and folded in revision 3. It found that folds 2, 3 and 14 above were incomplete.
+
+| # | Finding | Fold |
+|---|---|---|
+| 1 | A locked background cold launch leaves the food ledger nil and the Drive session and destination unrestored | Locked cold launch rule in section 2, in P1; test 23 |
+| 2 | 6.1 could not tell before from after submission; post-submission failures mapped to retryable or blocked | Classification by the registry pending phase in 6.1; test 24 |
+| 3 | `reconcilePending` needed bytes manual export lacks; `releasePending` on a create corrupted the identity; forgetting a folder orphaned uncertain items | Reconcile by hash, release to `.reserved`, reconcile before forget; tests 28 and DriveExportKit tests |
+| 4 | Cancelling a background run could cancel a manual export | Operation tokens, addition 6; test 26 |
+| 5 | `Retry-After` missed the upload path; reshaping `httpStatus` broke callers | New `rateLimited(retryAfter:)` case; upload rate limits stay uncertain |
+| 6 | "8 attempts" understated resends | Attempt defined as one `export` call with up to two internal resends |
+| 7 | Egress rows 51 and 52 left stale | Part B amends both |
+| 8 | Locked Keychain sites incomplete; refresh save under lock | Addition 3 lists every site and the refresh case |
+| 9 | Queue slot invariant contradicted itself | Replaceable and held slots |
+| 10 | The lane wrote the queue | `ManualExportObserving`, coordinator is the only writer; test 27 |
+| 11 | Automatic upload can replace a manual file with other inclusions | Disclosed in consent, status and policy wording |
+| 12 | The capture adapter could not take a frozen cutoff | Section 3.2 adapter rules; test 29 |
+| 13 | Named test target did not exist | New `DriveExportKitTests` target |
+| 14 | Phase order; P2 synthetic destination step; P1 tests | Sections 10.0 and 10.4; test 25 |
+| 15 | 32 MiB against the 60-second resource timeout | Section 7 note, measured in P2 |
+| 16 | Route labels and `onAuthorizationError` ownership | Section 6 |
+| 17 | Nulls, protection applier, hashing injection, `retained/` | Sections 2 and 5.2 |
