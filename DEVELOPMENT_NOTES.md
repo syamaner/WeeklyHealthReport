@@ -5540,3 +5540,25 @@ Excluded: this ledger edit, the final review of this docs-only commit (none: it 
 Core rework (`Tools/CoreRework/core_rework.py` definitions on `origin/main..e577bf2b`): 736 lines added in new files, 140 added and 12 removed in existing files, 2 of the removed lines settled, 0 settled files modified; extension share 84%, rework ratio 1%. Predicted against actual is in `docs/recipes-v1-phase-3.md`: 7 of the 8 files predicted to change did (the eighth became a new file), 6 files listed to check needed no change, and no file changed that was not predicted.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the phase 2 rows. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-560-2026-11-29-P1: Claude Code background daily export v1, P1 capture diagnostic (#560)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P1 of background daily export in its own worktree. The work covered:
+- the P1 phase gate (`docs/background-export-v1-p1.md`, five revisions), with four blind architecture gate reviews: FAIL, FAIL, FAIL, then PASS WITH CHANGES;
+- the pure `BackgroundExportKit` due policy and its boundary checks and CI job;
+- an implementation agent for the lock-aware app root, the opt-in diagnostic, platform registration, the project wiring and the part A egress edits;
+- three rounds of blind invariant and defect reviews, the last invariant review a PASS;
+- a `journey-qa` simulator walk;
+- every gate run by the implementation agent.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P1 gate, implementation, reviews and folds | 150,571,403 (146,099,519) | 4,470,510 | 701,113 | 151,272,516 | $66.13 |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T12:57:03Z --until 2026-11-29T15:38:50Z --include-subagents`, from the owner's go-ahead for P1 to just before this edit (exact USD 66.1251828; 4,295,519 5-minute and 174,991 1-hour cache writes). Every subagent is included; the implementation agent accounts for most of the usage. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit, the pull request, the merge of main, its reviews at the PR head and the folds of their findings, hosted checks and the owner's device run.
+
+Core rework: not measured for this phase.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

@@ -3,82 +3,68 @@ import HealthKit
 
 @main
 struct WeeklyHealthReportApp: App {
-    private let healthStore: HKHealthStore
-    @StateObject private var viewModel: WeeklyReportViewModel
-    @StateObject private var dailyExport: DailyDriveSessionController
+    /// The lock-aware app graph (#560 P1, D6): made here, once, and observed by the root view. The
+    /// graph is built only while protected data is readable, so a background launch on a locked
+    /// phone opens no protected store.
+    private let appRoot: AppRoot<AppGraph>
     @StateObject private var navigation = AppNavigationCoordinator()
-    /// Home's today-so-far health card (#199); one per app session.
-    @StateObject private var todaySoFar: TodaySoFarHealthModel
-    private let foodLedger: FoodLedgerCompositionRoot?
-    @StateObject private var foodHome: FoodHomeModel
-    private let settings: AppSettings
 
     init() {
-        let store = HealthStoreProvider.shared
-        healthStore = store
-        let foodLedger = try? FoodLedgerCompositionRoot()
-        self.foodLedger = foodLedger
-        // Export prepares the food file from the same ledger (#287).
-        _dailyExport = StateObject(wrappedValue: DailyDriveSessionController(foodLedger: foodLedger))
-        _foodHome = StateObject(wrappedValue: FoodHomeModel(root: foodLedger))
-        settings = Self.makeSettings(
-            foodLedger: foodLedger,
-            defaults: .standard,
-            medicationAccessAvailable: Self.medicationAccessAvailable,
-            driveExportAvailable: DailyDriveSessionController.bundleHasOAuthConfiguration
+        let status = LiveExportProtectedDataStatus()
+        let platform = BackgroundExportPlatform()
+        appRoot = AppRoot(
+            factory: { latch in AppGraph(launchLatch: latch) },
+            status: status,
+            startProtectedData: { ProtectedDataAvailability.start() },
+            becameActive: { ProtectedDataAvailability.becameActive() },
+            isActive: { UIApplication.shared.applicationState == .active },
+            makeDiagnostic: { root in
+                let capture = BackgroundExportDiagnosticCapture(
+                    status: status,
+                    prepareGraph: { [weak root] in
+                        guard case let .built(milliseconds) = root?.prepareGraph() else {
+                            return DiagnosticPreparation(graphBuildMilliseconds: nil)
+                        }
+                        return DiagnosticPreparation(graphBuildMilliseconds: milliseconds)
+                    },
+                    foodLedger: { [weak root] in root?.graph?.dailyFoodLedger }
+                )
+                let diagnostic = BackgroundExportDiagnostic(
+                    settings: BackgroundExportDiagnosticSettings(),
+                    capture: capture,
+                    store: BackgroundExportDiagnosticLog(),
+                    platform: platform,
+                    status: status,
+                    isHostedTest: BackgroundExportHostEnvironment.isHostedUnitTest
+                )
+                platform.diagnostic = diagnostic
+                return diagnostic
+            }
         )
-        let healthClient = HealthKitClient(store: store)
-        // One shared request: the report and Home both ask on launch (#199).
-        let readAuthorization = SingleFlightReadAuthorization(base: healthClient)
-        _viewModel = StateObject(
-            wrappedValue: WeeklyReportViewModel(
-                healthData: healthClient,
-                readAuthorization: readAuthorization,
-                foodLog: foodLedger?.foodLogPeriodReader
-            )
-        )
-        // Home uses the food ledger's injected clock and calendar, so the food
-        // card and the health window agree on "today".
-        _todaySoFar = StateObject(
-            wrappedValue: TodaySoFarHealthModel(
-                reader: healthClient,
-                authorizer: readAuthorization,
-                now: { foodLedger?.confirmationNow ?? Date() },
-                calendar: { foodLedger?.confirmationDayCalendar ?? .autoupdatingCurrent }
-            )
-        )
+        // Before launch finishes, whatever the setting (D2). Hosted unit tests skip it.
+        platform.registerHandlers()
     }
 
     var body: some Scene {
         WindowGroup {
-            AppShellView(
-                viewModel: viewModel,
-                dailyExport: dailyExport,
-                navigation: navigation,
-                todaySoFar: todaySoFar,
-                foodHome: foodHome,
-                medicationAccess: MedicationAccessRequest(store: healthStore),
-                foodLedger: foodLedger,
-                settings: settings
-            )
-                .onOpenURL { dailyExport.resumeOAuthRedirect($0) }
+            AppRootView(root: appRoot, navigation: navigation)
+                .onOpenURL { appRoot.forwardOpenURL($0) }
                 .onReceive(NotificationCenter.default.publisher(
                     for: UIApplication.protectedDataWillBecomeUnavailableNotification
                 )) { _ in
-                    dailyExport.notes.protectedDataWillBecomeUnavailable()
+                    appRoot.forwardProtectedDataWillBecomeUnavailable()
                 }
                 .onReceive(NotificationCenter.default.publisher(
                     for: UIApplication.protectedDataDidBecomeAvailableNotification
                 )) { _ in
-                    dailyExport.notes.retryStorageAccess()
-                    foodLedger?.recheckSavedKeys()
+                    appRoot.forwardProtectedDataDidBecomeAvailable()
                 }
                 // A saved key the Keychain could not return at launch is read again on return to
                 // the foreground as well as on unlock (#493).
                 .onReceive(NotificationCenter.default.publisher(
                     for: UIApplication.willEnterForegroundNotification
                 )) { _ in
-                    foodLedger?.recheckSavedKeys()
+                    appRoot.forwardWillEnterForeground()
                 }
         }
     }
@@ -109,7 +95,35 @@ struct WeeklyHealthReportApp: App {
         )
     }
 
-    private static var medicationAccessAvailable: Bool {
+    static var medicationAccessAvailable: Bool {
         if #available(iOS 26.0, *) { true } else { false }
+    }
+}
+
+/// Shows the app once its graph exists. Until then (a launch while protected data was not
+/// readable) a plain placeholder whose `.task` is one of the graph's build triggers (D6).
+struct AppRootView: View {
+    @ObservedObject var root: AppRoot<AppGraph>
+    @ObservedObject var navigation: AppNavigationCoordinator
+
+    var body: some View {
+        if let graph = root.graph {
+            AppShellView(
+                viewModel: graph.viewModel,
+                dailyExport: graph.dailyExport,
+                navigation: navigation,
+                todaySoFar: graph.todaySoFar,
+                foodHome: graph.foodHome,
+                medicationAccess: MedicationAccessRequest(store: graph.healthStore),
+                foodLedger: graph.foodLedger,
+                settings: graph.settings,
+                launchLatch: graph.launchLatch,
+                backgroundExport: root.diagnostic
+            )
+        } else {
+            ProgressView()
+                .accessibilityLabel("Waiting for the iPhone to unlock")
+                .task { root.placeholderAppeared() }
+        }
     }
 }
