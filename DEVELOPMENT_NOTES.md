@@ -5540,3 +5540,23 @@ Excluded: this ledger edit, the final review of this docs-only commit (none: it 
 Core rework (`Tools/CoreRework/core_rework.py` definitions on `origin/main..e577bf2b`): 736 lines added in new files, 140 added and 12 removed in existing files, 2 of the removed lines settled, 0 settled files modified; extension share 84%, rework ratio 1%. Predicted against actual is in `docs/recipes-v1-phase-3.md`: 7 of the 8 files predicted to change did (the eighth became a new file), 6 files listed to check needed no change, and no file changed that was not predicted.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the phase 2 rows. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-572-2026-11-29-P4: Claude Code recipes v1, phase 4 food daily export version 8, Copy all and Developer tools (#572)
+
+Claude Code (`claude-opus-5-5`, session `1641c029`) delivered phase 4 of recipes v1:
+- the phase gate (`docs/recipes-v1-phase-4.md`), one owner question (Copy all, answered: amend the contract) and a blind architecture-gate review (PASS WITH CHANGES, 11 findings, all folded before code);
+- two implementation agents, one for the package (schema 8 writer, shape rule, parity check, goldens, contract revision 5) and one for the app (export reader, Drive identity policy, Developer tools fields, release switch removal, the phase 3 Low items), and one fold round;
+- two rounds of blind invariant and defect reviews (four reviews, the last at `5d29be53` with no High or Medium finding) and one journey QA run in the simulator;
+- the AGENTS.md gates run verbatim at `4d24a687`, and the core rework measure.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase 4 gate, implementation, reviews, journey QA, fold and gates | 75,291,433 (72,177,919) | 3,112,610 | 304,179 | 75,595,612 | **$36.76** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T16:38:33Z --until 2026-11-29T18:55:59Z --include-subagents`, from the first message of the phase to just before this ledger edit (exact USD 36.7644418; 2,886,406 5-minute and 226,204 1-hour cache writes). Every subagent is included: the gate reviewer, two implementation agents (one resumed for the fold), four blind reviewers and one journey QA run. The cache-write tokens are part of the input figure.
+
+Excluded: this ledger edit and the rework measure, hosted checks, the merge, the issue comment and the worktree clean-up.
+
+Core rework (`Tools/CoreRework/core_rework.py` definitions on `origin/main..5d29be53`): 319 lines added in new files, 240 added and 64 removed in existing files, 21 of the removed lines settled, 0 settled files modified; extension share 57%, rework ratio 11%. Predicted against actual is in `docs/recipes-v1-phase-4.md`: the 4 existing files predicted to change did and the 2 predicted new files were added, the files listed to check needed no change, and no file changed that was not predicted.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the phase 3 row. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

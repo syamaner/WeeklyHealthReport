@@ -109,6 +109,21 @@ Architecture gate, 29 November 2026, blind, on the first draft of this page at `
 | G10 error mapping | Low | `recipeTotalsMismatch` (point 8) |
 | G11 egress clause | Nit | Point 11 |
 
+## Outcome
+
+Core rework on `origin/main..5d29be53` (contract section 13.2):
+
+| Measure | Value |
+|---|---|
+| Lines added in new files | 319 |
+| Lines added in existing files | 240 |
+| Lines removed from existing files | 64 (21 settled) |
+| Settled files modified | 0 |
+| Extension share | 57% |
+| Rework ratio | 11% |
+
+Predicted against actual: the four existing core files predicted to change (`FoodDailyExport.swift`, `FoodDailyExportShape.swift`, `FoodIntakeProjection.swift`, `RecipeLogSession.swift`) changed, the two predicted new files were added, the files listed to check needed no change, and no core file changed that was not predicted. The removed lines are mostly the builder's entry function split so ingredients share its value path, and the shape rule's presence switch. The ledger row is WHR-572-2026-11-29-P4.
+
 ## Open after phase 4
 
 Low findings from the final defect review at `5d29be53`, none reachable from data the app writes today or all failing closed; carried as follow-ups:
