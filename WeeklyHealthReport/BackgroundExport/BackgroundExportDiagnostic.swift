@@ -159,6 +159,8 @@ enum DiagnosticKindOutcome: String, Codable, Sendable, CaseIterable {
     case partialFoodMissingReference = "partial.food_missing_reference"
     case partialFoodUnsupportedSource = "partial.food_unsupported_source"
     case partialFoodUnsupportedAmount = "partial.food_unsupported_amount"
+    /// A recipe day whose totals failed the food file's parity check (recipes v1 phase 4).
+    case partialFoodRecipeTotalsMismatch = "partial.food_recipe_totals_mismatch"
     case partialFoodUnreadable = "partial.food_unreadable"
     case inaccessibleBeforeQuery = "inaccessible.before_query"
     case inaccessibleAfterQuery = "inaccessible.after_query"
@@ -180,7 +182,7 @@ enum DiagnosticKindOutcome: String, Codable, Sendable, CaseIterable {
         case .captured: .captured
         case .partialNutritionSourceMissing, .partialFoodCompetingVersions, .partialFoodUnsupportedMixture,
              .partialFoodMissingReference, .partialFoodUnsupportedSource, .partialFoodUnsupportedAmount,
-             .partialFoodUnreadable: .partial
+             .partialFoodRecipeTotalsMismatch, .partialFoodUnreadable: .partial
         case .inaccessibleBeforeQuery: .inaccessibleBeforeQuery
         case .inaccessibleAfterQuery: .inaccessibleAfterQuery
         case .failedQuery, .failedNotesChanged, .failedInvalidPayload: .failed

@@ -142,6 +142,7 @@ final class BackgroundExportDiagnosticCapture: DiagnosticCapturing {
             case .missingReference: .partialFoodMissingReference
             case .unsupportedSource: .partialFoodUnsupportedSource
             case .unsupportedAmount: .partialFoodUnsupportedAmount
+            case .recipeTotalsMismatch: .partialFoodRecipeTotalsMismatch
             case .unreadable: .partialFoodUnreadable
             }
         case .unavailable, .notPrepared, .off:
