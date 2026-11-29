@@ -39,6 +39,11 @@ public struct RecipeIngredientRecords: Equatable, Sendable {
 }
 
 extension FoodConfirmationReading {
+    /// Stores that do not implement it fail closed.
+    public func storedSourceRecords(matching mutation: LedgerMutation) throws -> LedgerMutation {
+        throw FoodLedgerStoreError.unsupportedOperation
+    }
+
     /// Stores that do not implement the pinned-records read fail closed.
     public func recipeIngredient(_ binding: RecipeIngredientBinding,
                                  conversionVersionID: QuantityConversionVersionID?) throws -> RecipeIngredientRecords? {
@@ -66,6 +71,31 @@ public struct RecipeIngredientCapture: Equatable, Sendable {
         self.records = records; self.binding = binding; self.amount = amount
         self.conversion = conversion; self.ingredient = ingredient
     }
+
+    /// Whether this capture states what a saved line's records already pin: the same food, details,
+    /// values, source candidate and estimate layer, and the same amount and conversion. Record IDs
+    /// and the times they were made are not compared.
+    public func writesSame(as records: RecipeIngredientRecords, amount stored: PositiveQuantity) -> Bool {
+        let mine = ingredient.productVersion, theirs = records.productVersion
+        func sameCandidate(_ a: ProviderNeutralCandidate, _ b: ProviderNeutralCandidate) -> Bool {
+            a.sourceReleaseID == b.sourceReleaseID && a.recordID == b.recordID && a.identity == b.identity
+                && a.edibleQuantity == b.edibleQuantity && a.nutrients == b.nutrients
+        }
+        func sameConversion(_ a: QuantityConversionVersion?, _ b: QuantityConversionVersion?) -> Bool {
+            guard let a, let b else { return a == nil && b == nil }
+            return a.sourceQuantity == b.sourceQuantity && a.convertedQuantity == b.convertedQuantity
+                && a.methodVersion == b.methodVersion && a.sourceReleaseID == b.sourceReleaseID && a.evidenceID == b.evidenceID
+        }
+        return amount == stored && mine.name == theirs.name && mine.brand == theirs.brand && mine.variant == theirs.variant
+            && mine.barcode == theirs.barcode && mine.itemClass == theirs.itemClass && mine.packFacts == theirs.packFacts
+            && mine.identity == theirs.identity
+            && ingredient.resolution.basis == records.resolution.basis
+            && ingredient.resolutionVersion.nutrients == records.resolutionVersion.nutrients
+            && sameCandidate(ingredient.candidateDecision.candidate, records.candidateDecision.candidate)
+            && (ingredient.estimate == nil) == (records.estimate == nil)
+            && (ingredient.estimate.map { sameCandidate($0.candidateDecision.candidate, records.estimate!.candidateDecision.candidate) } ?? true)
+            && sameConversion(conversion, records.quantityConversion)
+    }
 }
 
 public enum RecipeIngredientError: Error, Equatable, Sendable {
@@ -77,6 +107,9 @@ public enum RecipeIngredientError: Error, Equatable, Sendable {
     case sourceRecipeServing
     /// A line's amount does not equal its conversion's source quantity.
     case amountDisagreesWithConversion
+    /// A quantity a recipe line does not admit: only plain grams or millilitres, a count, volume or
+    /// pasted-label serving conversion, or a named serving.
+    case unadmittedQuantity
     /// Two captures carry one record ID with different bytes.
     case divergentRecord(String)
 }
@@ -84,13 +117,41 @@ public enum RecipeIngredientError: Error, Equatable, Sendable {
 /// The amount and conversion agreement rule of a recipe line (contract 4.3, G10), applied by both
 /// stores on save and revise and by `prepareIngredient`.
 public enum RecipeLineQuantityRule {
+    /// The admitted kinds of a recipe line's quantity (contract 4.3).
+    public enum Kind: Equatable, Sendable {
+        /// Grams or millilitres as entered, with no conversion.
+        case plain
+        /// A count with its measured, typed or typical weight or volume.
+        case count
+        /// Millilitres with their weight.
+        case volume
+        /// Servings of a named or per-serving basis, with no conversion of their own.
+        case namedServing
+        /// Servings of a pasted label or label photo, through that method's conversion.
+        case labelServing
+    }
+
+    /// The kind of a line's quantity. The amount must equal the conversion's source quantity; a
+    /// source-recipe serving (D5) and every other shape are refused.
+    @discardableResult
     public static func validate(amount: PositiveQuantity, conversion: QuantityConversionVersion?,
-                                resolutionBasis: ResolutionBasis) throws {
-        if let conversion, conversion.sourceQuantity != amount {
-            throw RecipeIngredientError.amountDisagreesWithConversion
-        }
+                                resolutionBasis: ResolutionBasis) throws -> Kind {
         // A source-recipe serving writes no conversion; its resolution carries the recipe basis.
         if resolutionBasis == FoodSourceRecipeProfile.basis { throw RecipeIngredientError.sourceRecipeServing }
+        if let conversion {
+            guard conversion.sourceQuantity == amount else { throw RecipeIngredientError.amountDisagreesWithConversion }
+            let converted = conversion.convertedQuantity.unit
+            if amount.unit == .count, LabelServingPolicy.admittedVersions.contains(conversion.methodVersion.value),
+               converted != .count { return .labelServing }
+            if amount.unit == .count, converted == .grams || converted == .millilitres { return .count }
+            if amount.unit == .millilitres, converted == .grams { return .volume }
+            throw RecipeIngredientError.unadmittedQuantity
+        }
+        guard amount.unit == .count else { return .plain }
+        switch resolutionBasis {
+        case .named, .perServing, .perUnit: return .namedServing
+        default: throw RecipeIngredientError.unadmittedQuantity
+        }
     }
 
     public static func validate(_ line: RecipeLine, conversion: QuantityConversionVersion?, resolutionBasis: ResolutionBasis) throws {
@@ -146,28 +207,34 @@ public enum RecipeRecordMerge {
         return merged
     }
 
-    /// Leaves out evidence and source releases already stored with canonically identical bytes, and
-    /// every record whose ID `stored` names (written by an earlier durable commit of this session).
-    /// A stored ID with different bytes is kept, so the store refuses it as an immutable record.
+    /// Leaves out every record the store already holds with canonically identical bytes, of any kind
+    /// (review B), and every record whose ID `stored` names (written by an earlier durable commit of
+    /// this session). A stored ID with different bytes fails.
     public static func leavingOutStored(_ mutation: LedgerMutation, reader: any FoodConfirmationReading,
                                         storedIDs: Set<String>, encoder: any CanonicalEncoding) throws -> LedgerMutation {
+        let stored = try reader.storedSourceRecords(matching: mutation)
+        func keep<Record: Encodable & Sendable>(_ records: [Record], _ held: [Record], id: (Record) -> String) throws -> [Record] {
+            let byID = Dictionary(held.map { (id($0), $0) }, uniquingKeysWith: { first, _ in first })
+            return try records.filter { record in
+                if let existing = byID[id(record)] {
+                    guard try encoder.encode(existing) == encoder.encode(record) else {
+                        throw RecipeIngredientError.divergentRecord(id(record))
+                    }
+                    return false
+                }
+                return !storedIDs.contains(id(record))
+            }
+        }
         var result = mutation
-        result.evidence = try mutation.evidence.filter { member in
-            if storedIDs.contains(member.evidenceID.rawValue) { return false }
-            guard let stored = try reader.evidence(id: member.evidenceID) else { return true }
-            return try encoder.encode(stored) != encoder.encode(member)
-        }
-        result.sourceReleases = try mutation.sourceReleases.filter { release in
-            guard let stored = try reader.sourceRelease(id: release.sourceReleaseID) else { return true }
-            return try encoder.encode(stored) != encoder.encode(release)
-        }
-        result.assertions.removeAll { storedIDs.contains($0.assertionID.rawValue) }
-        result.products.removeAll { storedIDs.contains($0.productID.rawValue) }
-        result.productVersions.removeAll { storedIDs.contains($0.productVersionID.rawValue) }
-        result.resolutions.removeAll { storedIDs.contains($0.resolutionID.rawValue) }
-        result.resolutionVersions.removeAll { storedIDs.contains($0.resolutionVersionID.rawValue) }
-        result.quantityConversions.removeAll { storedIDs.contains($0.quantityConversionVersionID.rawValue) }
-        result.candidateDecisions.removeAll { storedIDs.contains($0.candidateDecisionID.rawValue) }
+        result.evidence = try keep(mutation.evidence, stored.evidence, id: \.evidenceID.rawValue)
+        result.assertions = try keep(mutation.assertions, stored.assertions, id: \.assertionID.rawValue)
+        result.products = try keep(mutation.products, stored.products, id: \.productID.rawValue)
+        result.productVersions = try keep(mutation.productVersions, stored.productVersions, id: \.productVersionID.rawValue)
+        result.resolutions = try keep(mutation.resolutions, stored.resolutions, id: \.resolutionID.rawValue)
+        result.resolutionVersions = try keep(mutation.resolutionVersions, stored.resolutionVersions, id: \.resolutionVersionID.rawValue)
+        result.quantityConversions = try keep(mutation.quantityConversions, stored.quantityConversions, id: \.quantityConversionVersionID.rawValue)
+        result.candidateDecisions = try keep(mutation.candidateDecisions, stored.candidateDecisions, id: \.candidateDecisionID.rawValue)
+        result.sourceReleases = try keep(mutation.sourceReleases, stored.sourceReleases, id: \.sourceReleaseID.value)
         return result
     }
 }
@@ -195,8 +262,16 @@ extension FoodConfirmationService {
                                                   resolutionVersionID: stored.resolutionVersion.resolutionVersionID,
                                                   evidenceIDs: stored.productVersion.evidenceIDs + layerEvidence,
                                                   assertionIDs: stored.productVersion.assertionIDs)
-        let amount = stored.quantityConversion?.sourceQuantity ?? stored.logItemVersion.edibleQuantity
+        // Defence in depth (review C): whatever the input draft said, the prepared log writes neither.
+        guard stored.logItemVersion.weightDeclaration == nil else { throw RecipeIngredientError.weightDeclaration }
+        guard stored.plateWeightVersion == nil, stored.plate == nil else { throw RecipeIngredientError.plate }
+        // The amount as entered (review G), independent of the conversion the save built, so the
+        // agreement check means something; without a conversion it is also what the log scales.
+        let amount = try state.labelPolicyQuantity().calculationInput()
         try RecipeLineQuantityRule.validate(amount: amount, conversion: stored.quantityConversion, resolutionBasis: stored.resolution.basis)
+        if stored.quantityConversion == nil, amount != stored.logItemVersion.edibleQuantity {
+            throw RecipeIngredientError.amountDisagreesWithConversion
+        }
         return RecipeIngredientCapture(records: records, binding: binding, amount: amount, conversion: stored.quantityConversion,
                                        ingredient: RecipeIngredientRecords(stored))
     }

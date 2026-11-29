@@ -298,6 +298,22 @@ public final class InMemoryFoodLedgerStore: LedgerCommandCommitting, LedgerReadi
         }
     }
 
+    /// The stored source records whose IDs appear in `mutation` (recipes v1 phase 2 point 4).
+    public func storedSourceRecords(matching mutation: LedgerMutation) throws -> LedgerMutation {
+        withLock {
+            LedgerMutation(
+                evidence: mutation.evidence.compactMap { state.evidence[$0.evidenceID.rawValue] },
+                assertions: mutation.assertions.compactMap { state.assertions[$0.assertionID.rawValue] },
+                products: mutation.products.compactMap { state.products[$0.productID.rawValue] },
+                productVersions: mutation.productVersions.compactMap { state.productVersions[$0.productVersionID.rawValue] },
+                resolutions: mutation.resolutions.compactMap { state.resolutions[$0.resolutionID.rawValue] },
+                resolutionVersions: mutation.resolutionVersions.compactMap { state.resolutionVersions[$0.resolutionVersionID.rawValue] },
+                quantityConversions: mutation.quantityConversions.compactMap { state.quantityConversions[$0.quantityConversionVersionID.rawValue] },
+                candidateDecisions: mutation.candidateDecisions.compactMap { state.candidateDecisions[$0.candidateDecisionID.rawValue] },
+                sourceReleases: mutation.sourceReleases.compactMap { state.sourceReleases[$0.sourceReleaseID.value] })
+        }
+    }
+
     /// The source records behind a product version and its resolution: nil when either is missing.
     private func ingredientRecords(productVersionID: ProductVersionID, resolutionVersionID: ResolutionVersionID,
                                    conversionVersionID: QuantityConversionVersionID?) throws -> RecipeIngredientRecords? {

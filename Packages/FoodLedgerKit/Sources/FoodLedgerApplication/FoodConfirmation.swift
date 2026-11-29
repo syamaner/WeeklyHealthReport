@@ -13,6 +13,10 @@ public protocol FoodConfirmationReading: Sendable {
     /// Nil when the product version does not exist.
     func recipeIngredient(_ binding: RecipeIngredientBinding, conversionVersionID: QuantityConversionVersionID?) throws
         -> RecipeIngredientRecords?
+    /// The stored source records (evidence, assertions, products and versions, resolutions and
+    /// versions, conversions, decisions, releases) whose IDs appear in `mutation`, for leaving
+    /// already stored records out of Save recipe (recipes v1 phase 2 point 4).
+    func storedSourceRecords(matching mutation: LedgerMutation) throws -> LedgerMutation
 }
 
 public enum FoodConfirmationDecision: Codable, Equatable, Sendable {

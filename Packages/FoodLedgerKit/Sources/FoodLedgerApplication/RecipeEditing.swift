@@ -41,6 +41,11 @@ public struct RecipeEditorLine: Equatable, Sendable {
         }
     }
 
+    var capturedValue: RecipeIngredientCapture? {
+        if case let .captured(capture) = source { return capture }
+        return nil
+    }
+
     var draft: RecipeLineDraft {
         RecipeLineDraft(lineID: lineID, ingredient: binding, amount: amount, countConversionVersionID: conversionVersionID)
     }
@@ -80,8 +85,8 @@ public struct PendingRecipeSave: Equatable, Sendable {
 
 /// The editor's draft: in memory only.
 public struct RecipeEditorSession: Equatable, Sendable {
-    /// The saved version being edited; nil for a new recipe.
-    public let base: RecipeVersion?
+    /// The saved version being edited; nil for a new recipe. A recovered durable save rebases it.
+    public private(set) var base: RecipeVersion?
     public var name: String
     /// "Makes N servings", or nil for no yield.
     public var yieldServings: Double?
@@ -119,6 +124,28 @@ public struct RecipeEditorSession: Equatable, Sendable {
     }
 
     var draft: PendingRecipeSave.Draft { .init(name: name, yieldServings: yieldServings, lines: lines) }
+
+    /// A save that reported failure was durable (review A): the session continues from the stored
+    /// version, so the current draft is written as a revision of it. Lines that the stored version
+    /// wrote from a capture take that version's line IDs.
+    mutating func rebase(on recovered: RecipeVersion, from pending: PendingRecipeSave) {
+        base = recovered
+        self.pending = nil
+        lines = lines.map { line in
+            guard line.lineID == nil, case .captured = line.source,
+                  let index = pending.draft.lines.firstIndex(of: line), recovered.lines.indices.contains(index) else { return line }
+            return RecipeEditorLine(captured: line.capturedValue!, lineID: recovered.lines[index].lineID)
+        }
+    }
+
+    /// Whether the draft writes exactly what this version holds: the same name, yield and lines.
+    func matches(_ version: RecipeVersion) -> Bool {
+        guard let name = try? LedgerText(name), name == version.name, yieldServings == version.yield.servings,
+              lines.count == version.lines.count else { return false }
+        return zip(lines, version.lines).allSatisfy { line, stored in
+            line.binding == stored.ingredient && line.amount == stored.amount && line.conversionVersionID == stored.countConversionVersionID
+        }
+    }
 }
 
 public struct PendingRecipeRemoval: Equatable, Sendable {
@@ -157,9 +184,16 @@ public final class RecipeEditingService: @unchecked Sendable {
     public func save(_ session: inout RecipeEditorSession) throws -> RecipeVersion {
         if let block = Self.block(session) { throw RecipeEditingError.blocked(block) }
         if let pending = session.pending, pending.draft != session.draft {
-            // A durable recipe commit finished the session: it is recovered, never built over.
+            // A durable first commit that reported failure: its records are stored (review B).
+            if !pending.ingredients.isEmpty, try ledger.hasOperation(pending.ingredientsOperationID) {
+                session.committedRecordIDs.formUnion(pending.ingredients.affectedIDs)
+            }
             if try ledger.hasOperation(pending.recipeOperationID) {
-                return try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
+                // A durable recipe commit that reported failure (review A): recover it, rebase on it and
+                // write the edited draft as a revision; nothing the user changed since is lost.
+                let recovered = try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
+                session.rebase(on: recovered, from: pending)
+                if session.matches(recovered) { return recovered }
             }
             session.pending = nil
         }
@@ -199,6 +233,7 @@ public final class RecipeEditingService: @unchecked Sendable {
         let merged = try RecipeRecordMerge.merge(captures.map(\.records), encoder: encoder)
         let ingredients = try RecipeRecordMerge.leavingOutStored(merged, reader: confirmations.reader,
                                                                  storedIDs: session.committedRecordIDs, encoder: encoder)
+        // An edit that leaves every line as stored writes no ingredient operation.
         let name = try LedgerText(session.name)
         let yield: RecipeYield = try session.yieldServings.map { .servings(try PositiveQuantity(value: $0, unit: .count)) } ?? .none
         let drafts = session.lines.map(\.draft)
@@ -224,6 +259,18 @@ public final class RecipeEditingService: @unchecked Sendable {
             guard let records = try confirmations.pinnedIngredient(saved) else { throw RecipeEditingError.unreadableLine }
             return records
         }
+    }
+
+    /// Update ingredient (review H): a reopened saved line whose capture writes the same food, values,
+    /// amount and conversion as its pinned records stays saved, so no source records or version are
+    /// written. Any other capture replaces the line, keeping its line ID.
+    public func update(_ session: inout RecipeEditorSession, at index: Int, with capture: RecipeIngredientCapture) {
+        guard session.lines.indices.contains(index) else { return }
+        if case let .saved(line) = session.lines[index].source,
+           let records = try? confirmations.pinnedIngredient(line), capture.writesSame(as: records, amount: line.amount) {
+            return
+        }
+        session.replace(at: index, with: capture)
     }
 
     /// Reopens a line in ingredient mode, from its capture or from its pinned records.

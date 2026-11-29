@@ -517,6 +517,35 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
         }
     }
 
+    /// The stored source records whose IDs appear in `mutation` (recipes v1 phase 2 point 4).
+    public func storedSourceRecords(matching mutation: LedgerMutation) throws -> LedgerMutation {
+        try protectedData.requireAvailable()
+        return try databaseQueue.read { db in
+            func stored<Value: Decodable>(_ ids: [String], _ type: Value.Type, table: String, column: String) throws -> [Value] {
+                try ids.compactMap { id in
+                    try Data.fetchOne(db, sql: "SELECT payload FROM \(table) WHERE \(column) = ?", arguments: [id])
+                        .map { try decoder.decode(type, from: $0) }
+                }
+            }
+            return LedgerMutation(
+                evidence: try stored(mutation.evidence.map(\.evidenceID.rawValue), CaptureEvidence.self, table: "capture_evidence", column: "evidence_id"),
+                assertions: try stored(mutation.assertions.map(\.assertionID.rawValue), UserAssertion.self, table: "user_assertion", column: "assertion_id"),
+                products: try stored(mutation.products.map(\.productID.rawValue), Product.self, table: "product", column: "product_id"),
+                productVersions: try stored(mutation.productVersions.map(\.productVersionID.rawValue), ProductVersion.self,
+                                            table: "product_version", column: "version_id"),
+                resolutions: try stored(mutation.resolutions.map(\.resolutionID.rawValue), NutritionResolution.self,
+                                        table: "resolution", column: "resolution_id"),
+                resolutionVersions: try stored(mutation.resolutionVersions.map(\.resolutionVersionID.rawValue), NutritionResolutionVersion.self,
+                                               table: "resolution_version", column: "version_id"),
+                quantityConversions: try stored(mutation.quantityConversions.map(\.quantityConversionVersionID.rawValue),
+                                                QuantityConversionVersion.self, table: "quantity_conversion_version", column: "version_id"),
+                candidateDecisions: try stored(mutation.candidateDecisions.map(\.candidateDecisionID.rawValue), CandidateDecision.self,
+                                               table: "candidate_decision", column: "decision_id"),
+                sourceReleases: try stored(mutation.sourceReleases.map(\.sourceReleaseID.value), SourceRelease.self,
+                                           table: "source_release", column: "source_release_id"))
+        }
+    }
+
     /// The source records behind a product version and its resolution: nil when either is missing.
     private func ingredientRecords(productVersionID: ProductVersionID, resolutionVersionID: ResolutionVersionID,
                                    conversionVersionID: QuantityConversionVersionID?, db: Database) throws -> RecipeIngredientRecords? {

@@ -398,7 +398,7 @@ public struct LedgerOperationRegistry: Sendable {
     /// version's assertions; each group must pass the rules of one single-food confirmation type, and
     /// nothing the rules restrict may sit outside a group.
     static func requireRecipeIngredients(_ mutation: LedgerMutation) throws {
-        guard mutation.logItems.isEmpty, mutation.logItemVersions.isEmpty, mutation.recipeLogBindings.isEmpty,
+        guard !mutation.isEmpty, mutation.logItems.isEmpty, mutation.logItemVersions.isEmpty, mutation.recipeLogBindings.isEmpty,
               mutation.libraryEntries.isEmpty, mutation.libraryEntryVersions.isEmpty, mutation.plates.isEmpty,
               mutation.plateWeightVersions.isEmpty, mutation.conflicts.isEmpty, mutation.sourceInstallations.isEmpty else {
             throw FoodLedgerStoreError.unsupportedOperation

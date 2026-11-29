@@ -532,4 +532,143 @@ final class RecipesPhase2ContractTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Review fixes (two blind reviews at 337ee14a)
+
+    /// Review A: a durable save that reported failure, then an edit, then Save writes a new version
+    /// holding the edit; the edit is never lost behind the recovered version.
+    func testADurableSecondCommitThenAnEditWritesANewVersionHoldingTheEdit() throws {
+        try Self.forEachStore { context in
+            let capture = try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(241)))
+            var session = Self.session("Draft name", [capture])
+            context.committer.failAfter = .saveRecipe
+            XCTAssertThrowsError(try context.editing.save(&session))
+            session.name = "Edited name"
+            session.add(try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(242))))
+            let saved = try context.editing.save(&session)
+            XCTAssertEqual(saved.ordinal.value, 2, "\(context.harness.name): a revision of the recovered version")
+            XCTAssertEqual(saved.name.value, "Edited name")
+            XCTAssertEqual(saved.lines.count, 2)
+            let first = try XCTUnwrap(context.editing.projection().heads[saved.recipeID])
+            XCTAssertEqual(first, saved)
+            XCTAssertEqual(try context.operations().map(\.operationType),
+                           [.recordRecipeIngredients, .saveRecipe, .recordRecipeIngredients, .reviseRecipe], context.harness.name)
+            XCTAssertEqual(saved.lines[0].lineID, try XCTUnwrap(context.editing.projection().heads[saved.recipeID]).lines[0].lineID)
+            // A retry of the same draft after a durable save is reported saved, writing nothing.
+            var unchanged = Self.session("Same", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(243)))])
+            context.committer.failAfter = .saveRecipe
+            XCTAssertThrowsError(try context.editing.save(&unchanged))
+            let count = try context.operations().count
+            XCTAssertEqual(try context.editing.save(&unchanged).ordinal.value, 1)
+            XCTAssertEqual(try context.operations().count, count)
+        }
+    }
+
+    /// Review B: a durable first commit that reported failure, then a draft change, then Save writes
+    /// only what is not stored, in both stores.
+    func testADurableFirstCommitThenADraftChangeSaves() throws {
+        try Self.forEachStore { context in
+            let first = try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(251)))
+            var session = Self.session("Changed draft", [first])
+            context.committer.failAfter = .recordRecipeIngredients
+            XCTAssertThrowsError(try context.editing.save(&session))
+            session.add(try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(252))))
+            let saved = try context.editing.save(&session)
+            XCTAssertEqual(saved.lines.count, 2, context.harness.name)
+            let ingredientOps = try context.operations().filter { $0.operationType == .recordRecipeIngredients }
+            XCTAssertEqual(ingredientOps.count, 2)
+            let second = try RecipeFixtures.decoder.decode(LedgerMutation.self, from: ingredientOps[1].payload)
+            XCTAssertFalse(second.productVersions.contains { $0.productVersionID == first.binding.productVersionID },
+                           "\(context.harness.name): stored records are not written again")
+            // Any kind of record already stored with equal bytes is left out without the session's IDs,
+            // and the same ID with other bytes fails.
+            let third = try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(253)))
+            _ = try context.ledger.commit(third.records, type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(2_530))
+            XCTAssertTrue(try RecipeRecordMerge.leavingOutStored(third.records, reader: context.harness.reader, storedIDs: [],
+                                                                 encoder: LedgerFixtures.encoder).isEmpty, context.harness.name)
+            var altered = third.records
+            let product = altered.productVersions[0]
+            altered.productVersions = [try ProductVersion(productVersionID: product.productVersionID, productID: product.productID,
+                ordinal: product.ordinal, name: LedgerText("Other bytes"), itemClass: product.itemClass, packFacts: product.packFacts,
+                identity: product.identity, evidenceIDs: product.evidenceIDs, assertionIDs: product.assertionIDs, createdAt: product.createdAt)]
+            XCTAssertThrowsError(try RecipeRecordMerge.leavingOutStored(altered, reader: context.harness.reader, storedIDs: [],
+                                                                        encoder: LedgerFixtures.encoder)) {
+                XCTAssertEqual($0 as? RecipeIngredientError, .divergentRecord(product.productVersionID.rawValue))
+            }
+        }
+    }
+
+    /// Review G: the amount is the quantity as entered, the agreement check compares it with the
+    /// conversion the save built, and only the admitted kinds pass, in the rule both stores call.
+    func testTheLineQuantityRuleAdmitsOnlyItsKindsAndChecksTheAmountAsEntered() throws {
+        func q(_ value: Double, _ unit: QuantityUnit) throws -> PositiveQuantity { try PositiveQuantity(value: value, unit: unit) }
+        func conversion(_ source: PositiveQuantity, _ converted: PositiveQuantity, method: String = "user_count_conversion_v1:kitchen_scale")
+            throws -> QuantityConversionVersion {
+            try QuantityConversionVersion(quantityConversionVersionID: LedgerFixtures.id(2_601, QuantityConversionVersionTag.self),
+                ordinal: VersionOrdinal(1), sourceQuantity: source, convertedQuantity: converted, methodVersion: LedgerText(method),
+                createdAt: LedgerFixtures.date)
+        }
+        typealias R = RecipeLineQuantityRule
+        XCTAssertEqual(try R.validate(amount: q(150, .grams), conversion: nil, resolutionBasis: .per100Grams), .plain)
+        XCTAssertEqual(try R.validate(amount: q(250, .millilitres), conversion: nil, resolutionBasis: .per100Millilitres), .plain)
+        XCTAssertEqual(try R.validate(amount: q(2, .count), conversion: conversion(q(2, .count), q(240, .grams)), resolutionBasis: .per100Grams), .count)
+        XCTAssertEqual(try R.validate(amount: q(100, .millilitres), conversion: conversion(q(100, .millilitres), q(103, .grams), method: "volume"),
+                                      resolutionBasis: .per100Grams), .volume)
+        XCTAssertEqual(try R.validate(amount: q(1, .count), conversion: conversion(q(1, .count), q(30, .grams),
+                                      method: try XCTUnwrap(LabelServingPolicy.admittedVersions.first)), resolutionBasis: .per100Grams), .labelServing)
+        XCTAssertEqual(try R.validate(amount: q(1, .count), conversion: nil,
+                                      resolutionBasis: .named(LedgerText("1 slice"), q(1, .count))), .namedServing)
+        let refused: [(PositiveQuantity, QuantityConversionVersion?, ResolutionBasis, RecipeIngredientError)] = [
+            (try q(2, .count), nil, .per100Grams, .unadmittedQuantity),
+            (try q(150, .grams), try conversion(q(150, .grams), q(1, .count)), .per100Grams, .unadmittedQuantity),
+            (try q(3, .count), try conversion(q(2, .count), q(240, .grams)), .per100Grams, .amountDisagreesWithConversion),
+            (try q(1, .count), nil, FoodSourceRecipeProfile.basis, .sourceRecipeServing),
+        ]
+        for (amount, conversion, basis, error) in refused {
+            XCTAssertThrowsError(try R.validate(amount: amount, conversion: conversion, resolutionBasis: basis)) {
+                XCTAssertEqual($0 as? RecipeIngredientError, error, "\(amount) \(String(describing: conversion))")
+            }
+        }
+        try Self.forEachStore { context in
+            // prepareIngredient: the amount is the count as entered, the conversion its own.
+            let capture = try context.confirmations.prepareIngredient(try Self.countState(261))
+            XCTAssertEqual(capture.amount, try q(2, .count))
+            XCTAssertEqual(capture.conversion?.convertedQuantity, try q(240, .grams))
+            var session = Self.session("Pieces", [capture])
+            _ = try context.editing.save(&session)
+            // Both stores refuse a count line with no conversion on a per 100 g resolution.
+            let bare = RecipeLineDraft(ingredient: capture.binding, amount: try q(2, .count))
+            XCTAssertThrowsError(try context.recipes.save(name: LedgerText("Bare count"), lines: [bare], yield: .none,
+                                                          operationID: LedgerFixtures.operationID(2_602)), context.harness.name) { error in
+                guard case .integrityFailure = error as? FoodLedgerStoreError else { return XCTFail("\(context.harness.name): \(error)") }
+            }
+        }
+    }
+
+    /// Review H: an empty mutation is refused, and Update ingredient with no edits leaves a saved line
+    /// saved, writing no source records or version.
+    func testAnEmptyIngredientOperationIsRefusedAndAnUnchangedUpdateKeepsTheSavedLine() throws {
+        XCTAssertThrowsError(try LedgerOperationRegistry.requireRecipeIngredients(LedgerMutation()))
+        XCTAssertThrowsError(try LedgerOperationRegistry.builtInV14.requireSupported(.recordRecipeIngredients, mutation: LedgerMutation()))
+        try Self.forEachStore { context in
+            let capture = try context.confirmations.prepareIngredient(try Self.countState(271))
+            var session = Self.session("Kept", [capture])
+            let saved = try context.editing.save(&session)
+            var edit = RecipeEditorSession(editing: saved)
+            var reopened = try context.editing.ingredientState(edit.lines[0])
+            FoodConfirmationReducer.reduce(state: &reopened, action: .accept)
+            let again = try context.confirmations.prepareIngredient(reopened)
+            context.editing.update(&edit, at: 0, with: again)
+            XCTAssertEqual(edit.lines[0], RecipeEditorLine(saved: saved.lines[0]), "\(context.harness.name): the saved line stays saved")
+            XCTAssertFalse(edit.hasChanges)
+            // A changed amount replaces the line and keeps its ID.
+            FoodConfirmationReducer.reduce(state: &reopened, action: .setQuantity(3, .count))
+            FoodConfirmationReducer.reduce(state: &reopened, action: .setConversion(QuantityConversionDraft(
+                convertedQuantity: try PositiveQuantity(value: 360, unit: .grams), methodVersion: try XCTUnwrap(CountConversionMethod.kitchenScale.storedCode))))
+            FoodConfirmationReducer.reduce(state: &reopened, action: .accept)
+            context.editing.update(&edit, at: 0, with: try context.confirmations.prepareIngredient(reopened))
+            XCTAssertEqual(edit.lines[0].lineID, saved.lines[0].lineID)
+            XCTAssertTrue(edit.hasChanges)
+        }
+    }
 }
