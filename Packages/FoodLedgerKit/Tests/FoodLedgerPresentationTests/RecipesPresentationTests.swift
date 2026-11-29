@@ -311,6 +311,11 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(ingredient.nutritionReviewTitle, "Nutrition for this amount")
         XCTAssertEqual(ingredient.consumedNutritionTitle, "Nutrition for this amount")
         XCTAssertEqual(ingredient.sourceReferenceNote, "Source reference values, not this amount. Provenance and bounds are preserved.")
+        XCTAssertEqual(ingredient.nutritionReviewBasis, "For 100 g")
+        XCTAssertFalse(ingredient.nutritionReviewBasis.contains("eaten"))
+        XCTAssertEqual(ingredient.sourceFooter, "Need to correct the food itself? Choose a different match.")
+        XCTAssertEqual(AddFoodView.searchFooter(ingredientMode: true),
+                       "Type the ingredient in your own words. Amounts and raw or cooked are picked up from the text.")
         var state = FoodConfirmationState(input: try Self.input(27), prefillSourceQuantity: false)
         state.quantity = FoodQuantityDraft(value: 100, unit: .grams)
         let log = FoodConfirmationViewModel(state: state) { _ in throw FoodLedgerValidationError.invalidRecipe("not saved") }
@@ -320,6 +325,11 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(log.nutritionReviewTitle, "Nutrition for amount eaten")
         XCTAssertEqual(log.consumedNutritionTitle, "Consumed nutrition for the amount eaten")
         XCTAssertEqual(log.sourceReferenceNote, "Source reference values, not the amount eaten. Provenance and bounds are preserved.")
+        XCTAssertEqual(log.nutritionReviewBasis, log.nutritionReview.basis)
+        XCTAssertEqual(log.nutritionReviewBasis, "For 100 g eaten")
+        XCTAssertEqual(log.sourceFooter, "Need to correct the food itself? Choose a different match, or edit the details from the entry after logging.")
+        XCTAssertEqual(AddFoodView.searchFooter(ingredientMode: false),
+                       "Type what you ate in your own words. Amounts and raw or cooked are picked up from the text.")
     }
 
     /// Journey QA T: the pasted list's ingredient target uses recipe wording; the food list import's

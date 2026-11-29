@@ -111,6 +111,12 @@ public struct AddFoodView: View {
         _text = State(initialValue: initialText)
     }
 
+    /// The search field's footer: what was eaten on Add food, the ingredient in ingredient mode.
+    public static func searchFooter(ingredientMode: Bool) -> String {
+        ingredientMode ? "Type the ingredient in your own words. Amounts and raw or cooked are picked up from the text."
+            : "Type what you ate in your own words. Amounts and raw or cooked are picked up from the text."
+    }
+
     public var body: some View {
         Form {
             Section {
@@ -127,7 +133,7 @@ public struct AddFoodView: View {
                     }
                 }
             } footer: {
-                Text("Type what you ate in your own words. Amounts and raw or cooked are picked up from the text.")
+                Text(Self.searchFooter(ingredientMode: ingredientMode))
             }
             Section {
                 if let scanBarcode { routeRow("Scan barcode", systemImage: "barcode.viewfinder", action: scanBarcode) }

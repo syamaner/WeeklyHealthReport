@@ -840,6 +840,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
         }
         let pasted = PastedLabelFortificationPolicy.isPastedLabel(state.input, candidate: state.selectedCandidate)
         guard pasted else {
+            if ingredientMode != nil { return Self.ingredientSourceFooter }
             return "Need to correct the food itself? Choose a different match, or edit the details from the entry after logging."
         }
         return state.answersLabelFortification ? PastedLabelText.sourceFooter : PastedLabelText.sourceFooterStored
@@ -932,6 +933,15 @@ public final class FoodConfirmationViewModel: ObservableObject {
         guard ingredientMode != nil, title == "Nutrition for amount eaten" else { return title }
         return "Nutrition for this amount"
     }
+    /// The compact nutrition section's basis line ("For 50 g eaten" on Log). Ingredient mode drops
+    /// "eaten", since nothing is logged; it is also read on each nutrient row by VoiceOver.
+    public var nutritionReviewBasis: String {
+        let review = nutritionReview
+        guard ingredientMode != nil, review.isConsumed, review.basis.hasSuffix(" eaten") else { return review.basis }
+        return String(review.basis.dropLast(" eaten".count))
+    }
+    /// The source footer in ingredient mode: the entry is never logged, so it never points to one.
+    public static let ingredientSourceFooter = "Need to correct the food itself? Choose a different match."
     public var consumedNutritionTitle: String {
         ingredientMode == nil ? "Consumed nutrition for the amount eaten" : "Nutrition for this amount"
     }
@@ -2275,12 +2285,12 @@ public struct FoodConfirmationView: View {
     private var compactNutritionSection: some View {
         let review = model.nutritionReview
         return Section(model.nutritionReviewTitle) {
-            Text(review.basis).font(.subheadline).foregroundStyle(.secondary)
+            Text(model.nutritionReviewBasis).font(.subheadline).foregroundStyle(.secondary)
             ForEach(review.mainRows, id: \.key.rawValue) { row in
                 let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed)
                 let estimated = model.isOpenRouterEstimate(row.key)
                 LabeledContent(row.title, value: estimated ? "\(value) \(ConfirmEnrichmentText.estimatedTag)" : value)
-                    .accessibilityLabel("\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : ""), \(review.basis)")
+                    .accessibilityLabel("\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : ""), \(model.nutritionReviewBasis)")
                 openRouterEstimateControl(row.key)
             }
             if let enrichment = model.enrichment {
