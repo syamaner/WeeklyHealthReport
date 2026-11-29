@@ -730,8 +730,9 @@ public enum FoodDailyExportBuilder {
     }
 
     /// What an ordinary entry and a recipe ingredient both export for one product log version: its
-    /// name, class, quantity with `amount_method`, basis, scale and values. `share` multiplies the
-    /// scale of the values only (an ingredient's contribution at the share eaten); nil for an entry.
+    /// name, class, quantity with `amount_method`, basis, scale and values. `share` is applied to the
+    /// values only, after the scale, `(amount × scale) × share` (an ingredient's contribution at the
+    /// share eaten); nil for an entry.
     struct ProductParts {
         let displayName: String
         let itemClass: String
@@ -765,12 +766,11 @@ public enum FoodDailyExportBuilder {
             throw FoodDailyExportError.unsupportedAmount
         }
         let scale = FoodIntakeSummary.scale(quantity: head.edibleQuantity, basis: resolution.basis)
-        let valueScale = share.flatMap { share in scale.map { $0 * share } } ?? scale
         let manifest = pastedLabelManifest(version, records: records)
         let rowOrigin = try sourceRowOrigin(version.nutrients, manifest: manifest)
         let estimates = EstimateManifests(records: records, digester: digester)
         let nutrients = try version.nutrients.entries.map { entry in
-            try value(entry.value, key: entry.key, includeKey: true, scale: valueScale, manifest: manifest,
+            try value(entry.value, key: entry.key, includeKey: true, scale: scale, share: share, manifest: manifest,
                       rowOrigin: rowOrigin, conflict: entry.status == .conflict ? entry.conflictCandidates : nil,
                       estimates: estimates)
         }
@@ -931,7 +931,10 @@ public enum FoodDailyExportBuilder {
         }
     }
 
-    private static func value(_ value: NutrientValue, key: NutrientKey, includeKey: Bool, scale: Double?,
+    /// `share` is a recipe ingredient's part of the batch, applied after `scale` in the summary's order
+    /// (`(amount × scale) × share`, `FoodIntakeSummary.recipePart`), so an amount whose scaled value
+    /// overflows is unknown in the file exactly when the summary sees an overflow. Nil for an ordinary entry.
+    private static func value(_ value: NutrientValue, key: NutrientKey, includeKey: Bool, scale: Double?, share: Double? = nil,
                               manifest: PastedLabelEvidenceManifest?, rowOrigin: String?,
                               conflict: [NutrientValue]?, estimates: EstimateManifests) throws -> FoodDailyExportNutrientValue {
         let origin: String
@@ -945,7 +948,7 @@ public enum FoodDailyExportBuilder {
             throw FoodDailyExportError.unattributedEntry
         }
         let candidates = try conflict.map { values in
-            try values.map { try self.value($0, key: key, includeKey: false, scale: scale, manifest: manifest,
+            try values.map { try self.value($0, key: key, includeKey: false, scale: scale, share: share, manifest: manifest,
                                              rowOrigin: rowOrigin, conflict: nil, estimates: estimates) }
         }
         let provenance = try value.provenance.map { provenance -> FoodDailyExportProvenance in
@@ -961,6 +964,11 @@ public enum FoodDailyExportBuilder {
                 provenance, key: key, amount: exact.amount, unit: exact.unit))
         }
         let calculated = NutrientDerivation.isCalculated(value)
+        func apply(_ amount: Double) -> Double? {
+            guard let scale else { return nil }
+            let scaled = amount * scale
+            return share.map { scaled * $0 } ?? scaled
+        }
         let exportKey = includeKey ? key.rawValue : nil
         // An unscalable OpenRouter estimate is unknown, so it takes the row's own origin; with no row
         // origin it is unattributed, never exported as `openrouter_estimate` (an unknown is not one).
@@ -977,15 +985,15 @@ public enum FoodDailyExportBuilder {
         switch value {
         case let .measured(exact), let .augmented(exact):
             // An unscalable amount, or one that overflows when scaled, is unknown, never zero.
-            guard let scale, (exact.amount * scale).isFinite else { return try unknown(.missingConversion) }
+            guard let scaled = apply(exact.amount), scaled.isFinite else { return try unknown(.missingConversion) }
             let state = if case .augmented = value { "estimated" } else { "measured" }
             return FoodDailyExportNutrientValue(
-                key: exportKey, state: state, amount: exact.amount * scale, lower: nil, upper: nil,
+                key: exportKey, state: state, amount: scaled, lower: nil, upper: nil,
                 lowerClosed: nil, upperClosed: nil, estimated: nil, unit: exact.unit.rawValue, reason: nil,
                 origin: origin, calculated: calculated, provenance: provenance, conflict: nil, candidates: nil)
         case let .bounded(bounds):
-            let lower = scale.flatMap { scale in bounds.lower.map { $0 * scale } }
-            let upper = scale.flatMap { scale in bounds.upper.map { $0 * scale } }
+            let lower = bounds.lower.flatMap(apply)
+            let upper = bounds.upper.flatMap(apply)
             guard scale != nil, lower?.isFinite != false, upper?.isFinite != false else { return try unknown(.missingConversion) }
             return FoodDailyExportNutrientValue(
                 key: exportKey, state: "bounded", amount: nil, lower: lower, upper: upper,

@@ -5582,3 +5582,20 @@ Excluded: this ledger edit and the rework measure, hosted checks, the merge, the
 Core rework (`Tools/CoreRework/core_rework.py` definitions on `origin/main..5d29be53`): 319 lines added in new files, 240 added and 64 removed in existing files, 21 of the removed lines settled, 0 settled files modified; extension share 57%, rework ratio 11%. Predicted against actual is in `docs/recipes-v1-phase-4.md`: the 4 existing files predicted to change did and the 2 predicted new files were added, the files listed to check needed no change, and no file changed that was not predicted.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the phase 3 row. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-572-2026-11-29-F1: Claude Code recipes v1, phase 4 follow-ups (#572)
+
+Claude Code (`claude-opus-5-5`, session `9cd864bb`) settled the "Open after phase 4" list in `docs/recipes-v1-phase-4.md`:
+- the recipe log's amount subtitle and estimate label, the export's scaling order (`(amount × scale) × share`, as the summary), four new tests (overflow order, plain water reference, estimate label, background export outcome), one strengthened subtitle test and the doc notes (contract section 7, the Drive egress row's schema 7, background export D16);
+- one blind invariant review (PASS, one should-fix) and one blind defect review (two should-fix), all folded, with a mutation check that the overflow order and estimate label tests fail on the old behaviour; a blind invariant and defect review at the PR head (`13b55a78`) found a test deleted by mistake, restored before merge;
+- the AGENTS.md gates run by the validator before the fold (the app test files were final by then), and FoodLedgerKit run again after it.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Follow-ups, reviews, fold and gates | 16,658,095 (16,121,845) | 535,958 | 72,963 | 16,731,058 | **$7.75** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T22:15:22Z --until 2026-11-29T22:39:25Z --include-subagents` (exact USD 7.747282; 408,393 5-minute and 127,565 1-hour cache writes). The start is the worktree creation, after a short sizing discussion that is excluded. Every subagent is included: the validator and both reviewers. The cache-write tokens are part of the input figure.
+
+Excluded: this ledger edit, the final FoodLedgerKit run, the review at the PR head and its fold, hosted checks, the merge and the handover comment. Core rework was not measured for this follow-up PR.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), as checked for the phase 4 row earlier the same day and not checked again for this row. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

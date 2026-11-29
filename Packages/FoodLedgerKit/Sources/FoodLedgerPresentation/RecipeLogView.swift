@@ -38,8 +38,11 @@ public enum RecipeLogText {
     public static let estimateUnknown = "Estimate status not available"
     public static let amountField = "Amount"
     public static let amountInvalid = "Enter an amount greater than zero."
-    /// The line subtitle while its amount field is empty or not a number: never the earlier amount.
+    /// The line subtitle while its amount field is empty: never the earlier amount.
     public static let amountNotEntered = "No amount entered"
+    /// The line subtitle while its amount field holds text that is not an amount the line can take
+    /// ("0", a negative number, not a number, or a number the line refuses): never the earlier amount.
+    public static let amountNotValid = "Amount not valid"
     public static let unreadableLine = "This ingredient's saved source could not be read. Remove it for this log to log the rest."
     public static let lineRefused = "This ingredient could not be checked. Open it to confirm it again, or remove it for this log."
     public static let noLines = "Every ingredient was removed. Put one back or add one to log."
@@ -490,14 +493,18 @@ public final class RecipeLogViewModel: ObservableObject {
                 summary = service.summary(line)
                 if let summary { summaries[key] = summary }
             }
-            let estimate: String? = switch summary?.isEstimate {
-            case .some(true): RecipeLogText.estimate
-            case .some(false): nil
-            case .none: summary == nil ? nil : RecipeLogText.estimateUnknown
-            }
-            // While the field is empty or not a number, the subtitle says so rather than showing the amount
-            // the line still holds, or a mark measured against it; the block shows on the line.
+            // While the field is empty or not an amount greater than zero, the subtitle says which rather
+            // than showing the amount the line still holds, or a mark or estimate label worked out from that
+            // amount; the block shows on the line.
             let amountPending = !line.isRemoved && invalidAmounts.contains(line.key)
+            let fieldEmpty = (amountTexts[line.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let estimate: String? = if amountPending { nil } else {
+                switch summary?.isEstimate {
+                case .some(true): RecipeLogText.estimate
+                case .some(false): nil
+                case .none: summary == nil ? nil : RecipeLogText.estimateUnknown
+                }
+            }
             let mark: String? = line.isRemoved || amountPending || !review.changedLines.contains(line.key) ? nil
                 : (line.lineID == nil ? RecipeLogText.addedForThisLog : RecipeLogText.changedForThisLog)
             var problem: String?
@@ -509,7 +516,7 @@ public final class RecipeLogViewModel: ObservableObject {
             }
             let title = summary.map { [$0.name, $0.brand].compactMap { $0 }.joined(separator: " · ") } ?? "Ingredient \(positions[line.key] ?? line.key + 1)"
             return RecipeLogLineRow(id: line.key, title: title,
-                                    amount: amountPending ? RecipeLogText.amountNotEntered
+                                    amount: amountPending ? (fieldEmpty ? RecipeLogText.amountNotEntered : RecipeLogText.amountNotValid)
                                         : RecipesText.amount(line.amount, converted: line.conversion?.convertedQuantity),
                                     inlineUnit: line.offersInlineAmount ? (line.amount.unit == .millilitres ? "mL" : "g") : nil,
                                     estimateLabel: estimate, mark: mark, problem: problem, isRemoved: line.isRemoved)

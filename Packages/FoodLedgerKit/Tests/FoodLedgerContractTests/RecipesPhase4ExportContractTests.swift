@@ -419,6 +419,33 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
         }
     }
 
+    /// The file scales in the summary's order, `(amount × scale) × share`. A bounded ingredient whose
+    /// lower end is 1.5e308 per 100 g, at 150 g, overflows when scaled before half the batch halves it:
+    /// the summary counts it as incomplete either way, so the day exports, and the file must show it as
+    /// unknown for want of a conversion. Scaling by `scale × share` first gave a finite bound of 1.125e308.
+    func testABoundedValueThatOverflowsBeforeTheShareIsUnknownInTheFile() throws {
+        try Self.forEachStore { context, _ in
+            let unit = NutrientKey.energyConsumed.canonicalUnit
+            let huge = try context.confirmations.prepareIngredient(P2.accepted(try Self.replacingEnergy(663) { provenance in
+                .bounded(try NutrientBounds(lower: 1.5e308, upper: nil, lowerClosed: true, upperClosed: false, origin: .measured, unit: unit,
+                    sourceValue: .bounded(SourceBoundedNutrientValue(lower: 1.5e308, upper: nil, lowerClosed: true, upperClosed: false,
+                                                                     unit: LedgerText(unit.rawValue), basis: .per100Grams)),
+                    provenance: provenance))
+            }, .setQuantity(150, .grams)))
+            try Self.logRecipe(context, "Half", [try context.capture(661), huge], yield: 2, servings: 1)
+            let document = try Self.export(context)
+            let entry = try Self.recipeEntry(document)
+            XCTAssertEqual(entry.recipe?.portion.share, 0.5, context.harness.name)
+            let value = try Self.ingredientValue(entry, 1, .energyConsumed)
+            XCTAssertEqual(value.state, "unknown", context.harness.name)
+            XCTAssertEqual(value.reason, "missing_conversion", context.harness.name)
+            XCTAssertNil(value.lower, context.harness.name)
+            // Below the overflow the measured ingredient still scales then halves.
+            XCTAssertEqual(try Self.ingredientValue(entry, 0, .energyConsumed).state, "measured")
+            XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(document))
+        }
+    }
+
     /// The summary leaves a plain water ingredient's known zeros out even when its amount does not scale;
     /// parity reads those zeros from the file as unknown for want of a conversion and skips them too.
     func testAnUnscalablePlainWaterLineInAMixedRecipeStillExports() throws {
@@ -439,6 +466,24 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
             XCTAssertNotEqual(try Self.value(entry, .water).state, "measured", "its unscalable water leaves water incomplete")
             XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(document))
         }
+    }
+
+    /// Pins the premise of parity's plain water skip: an unscalable plain water ingredient's
+    /// `unknown` `missing_conversion` values stand for stored known amounts only because the reference
+    /// stores every key as measured or as `unknown` `not_declared`, which keeps its own reason in the
+    /// file. A reference that stored another unknown reason or a bound would need parity to change.
+    func testThePlainWaterReferenceStoresOnlyMeasuredOrNotDeclaredValues() throws {
+        let water = try PlainWaterReference(digester: LedgerFixtures.digester)
+        let entries = water.candidate.candidate.nutrients.entries
+        XCTAssertEqual(Set(entries.map(\.key)), Set(NutrientKey.allCases), "every key is stored")
+        for entry in entries {
+            switch entry.value {
+            case .measured: continue
+            case .unknown(.notDeclared): continue
+            default: XCTFail("\(entry.key.rawValue): \(entry.value) would break parity's plain water skip")
+            }
+        }
+        XCTAssertTrue(entries.contains { if case .measured = $0.value { true } else { false } }, "water is measured")
     }
 
     // MARK: Summary, blocked and removed days

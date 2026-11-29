@@ -53,7 +53,9 @@ public enum FoodDailyExportRecipeParity {
                storesKnownAmount(value, scalable: ingredient.scaleFactor != nil) {
                 // A plain water ingredient adds only its water to a recipe that is a food item (D11). The
                 // summary decides from the stored value, scaled or not, so an unscalable known zero is
-                // skipped too (the file shows it as unknown for want of a conversion).
+                // skipped too (the file shows it as unknown for want of a conversion). A scalable plain water
+                // value that overflows when scaled is not skipped here, so such a day would be refused; that
+                // needs an amount near 1e306 and cannot come from real data.
                 continue
             }
             // Unscalable, or no value: incomplete, and (as in the summary) no estimate flag.
@@ -72,7 +74,9 @@ public enum FoodDailyExportRecipeParity {
 
     /// Whether the exported value shows a stored known amount: measured or estimated when the amount
     /// scales; when it does not, a value the builder could not scale (`unknown`, `missing_conversion`),
-    /// as a stored unknown keeps its own reason.
+    /// as a stored unknown keeps its own reason. This holds for plain water because its reference stores
+    /// every key as measured or as `unknown` `not_declared`
+    /// (`testThePlainWaterReferenceStoresOnlyMeasuredOrNotDeclaredValues` pins it).
     static func storesKnownAmount(_ value: FoodDailyExportNutrientValue, scalable: Bool) -> Bool {
         if scalable { return value.state == "measured" || value.state == "estimated" }
         return value.state == "unknown" && value.reason == UnknownReason.missingConversion.rawValue

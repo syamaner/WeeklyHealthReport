@@ -28,6 +28,7 @@ final class BackgroundExportCaptureTests: XCTestCase {
         source: String? = "example.fixture.nutrition",
         glucose: Bool = false,
         ledger: Bool = true,
+        reader: (any DailyFoodLedgerSnapshotReading)? = nil,
         now: Date? = nil
     ) -> Fixture {
         let defaults = UserDefaults(suiteName: "background-export-capture-\(UUID().uuidString)")!
@@ -40,7 +41,7 @@ final class BackgroundExportCaptureTests: XCTestCase {
         let capture = BackgroundExportDiagnosticCapture(
             status: status,
             prepareGraph: { DiagnosticPreparation(graphBuildMilliseconds: nil) },
-            foodLedger: { ledger ? food : nil },
+            foodLedger: { ledger ? reader ?? food : nil },
             healthData: provider,
             notesStore: EmptyDailyNotesStore(),
             nutritionSources: UserDefaultsNutritionSourceSelectionStore(defaults: defaults),
@@ -88,6 +89,29 @@ final class BackgroundExportCaptureTests: XCTestCase {
         XCTAssertEqual(result.health, .captured, "a food-only item still runs health for its envelope")
         XCTAssertEqual(result.food, .notAttemptedFoodLedgerUnavailable)
         XCTAssertNil(result.sizeBuckets.food)
+    }
+
+    /// A ledger whose snapshot read throws the given error.
+    private struct RefusingFoodLedger: DailyFoodLedgerSnapshotReading {
+        let error: Error
+        func dailyFoodExportSnapshot() throws -> FoodDailyExportSnapshot { throw error }
+    }
+
+    /// Recipes phase 4: a recipe day the export refuses has its own closed outcome, apart from the
+    /// mixture outcome it reported before recipes could be exported.
+    func testARecipeTotalsMismatchIsItsOwnFoodOutcome() async {
+        let cases: [(Error, DiagnosticKindOutcome)] = [
+            (FoodDailyExportError.recipeTotalsMismatch, .partialFoodRecipeTotalsMismatch),
+            (FoodIntakeProjectionError.unsupportedMixture, .partialFoodUnsupportedMixture)
+        ]
+        for (error, expected) in cases {
+            let fixture = make(reader: RefusingFoodLedger(error: error))
+            let result = await fixture.capture.capture(.finalise(day("2026-11-28"), kinds: [.food]), calendar: calendar)
+            XCTAssertEqual(result.food, expected, "\(error)")
+            XCTAssertEqual(result.health, .captured, "\(error)")
+            XCTAssertNil(result.sizeBuckets.food, "\(error): no food file, so no size")
+        }
+        XCTAssertEqual(DiagnosticKindOutcome.partialFoodRecipeTotalsMismatch.rawValue, "partial.food_recipe_totals_mismatch")
     }
 
     func testACaptureLeavesTheSharedReadLogAndTheSavedChoicesUnchanged() async {
