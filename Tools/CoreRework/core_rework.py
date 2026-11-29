@@ -11,15 +11,17 @@ Feature reviews (docs: .agents/skills/agent-phase-accounting/SKILL.md, "Feature 
   --path PATH      inspect PATH, from the repository root, instead of the core sources
                    (repeat for several)
   --categories     whole repository (or the --path list), tests included, one row per
-                   category. Rules, in this order: anything under Tests/ or
-                   WeeklyHealthReportTests/ is tests; anything under a package's Sources/
-                   or the app folder WeeklyHealthReport/ is production (resources such as
+                   category. Rules, in this order: files under .github/, Tools/, .agents/
+                   or .claude/ other than Markdown, .sh files and codecov.yml are ci_tools
+                   (so evaluation harnesses under Tools/ never count as production);
+                   anything under Tests/, a Packages/*/Tests/ folder or
+                   WeeklyHealthReportTests/ is tests; anything under Packages/*/Sources/ or
+                   the app folder WeeklyHealthReport/ is production (resources such as
                    prompts and schemas included), except its .plist and .entitlements
-                   files, which are config; .github/, Tools/, .agents/ and .claude/ files
-                   other than Markdown, and .sh files, are ci_tools; .md files and docs/ are
-                   docs; .pbxproj, .plist, .entitlements, .xcconfig(.example), .xcscheme,
-                   Package.swift and Package.resolved are config; any other .swift is
-                   production; the rest is other.
+                   files, which are config; .md files and docs/ are docs; .pbxproj,
+                   .plist, .entitlements, .xcconfig(.example), .xcscheme, Package.swift and
+                   Package.resolved are config; any other .swift is production; the rest is
+                   other.
   --details        with --categories: list each existing file changed and the largest
                    new files, per category
 In --merge and --categories modes a merge with nothing in scope says so.
@@ -86,13 +88,14 @@ CONFIG_SUFFIXES = (".pbxproj", ".plist", ".entitlements", ".xcconfig", ".xcconfi
 
 def category(path):
     """The review category of a changed path (feature reviews only); rules in the docstring."""
-    if path.startswith("WeeklyHealthReportTests/") or path.startswith("Tests/") or "/Tests/" in path:
-        return "tests"
-    if "/Sources/" in path or path.startswith("WeeklyHealthReport/"):
-        return "config" if path.endswith((".plist", ".entitlements")) else "production"
     tooling = path.startswith((".github/", "Tools/", ".agents/", ".claude/"))
-    if (tooling and not path.endswith(".md")) or path.endswith(".sh"):
+    if (tooling and not path.endswith(".md")) or path.endswith(".sh") or path == "codecov.yml":
         return "ci_tools"
+    package = path.startswith("Packages/")
+    if path.startswith(("WeeklyHealthReportTests/", "Tests/")) or (package and "/Tests/" in path):
+        return "tests"
+    if (package and "/Sources/" in path) or path.startswith("WeeklyHealthReport/"):
+        return "config" if path.endswith((".plist", ".entitlements")) else "production"
     if path.endswith(".md") or path.startswith("docs/"):
         return "docs"
     if path.endswith(CONFIG_SUFFIXES):
