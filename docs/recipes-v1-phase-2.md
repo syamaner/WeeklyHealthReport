@@ -16,6 +16,8 @@ Not in scope: logging a recipe (Confirm recipe mode), food log, Home and Health 
 
 ## The gap phase 2 closes: where an ingredient's records are written
 
+Code citations in this section and in the gate review record are to `main` at `9ca20c56`, before the change.
+
 D6 says a recipe line pins its ingredient's own source records "written by an ingredient-mode Confirm", with no log item. Phase 1's stores require every record a line pins (product version, resolution version whose resolution belongs to that product, evidence and assertions) to exist when `save_recipe_v1` or `revise_recipe_v1` commits (`InMemoryFoodLedgerStore.swift:719-730`, `FoodLedgerGRDBStore.swift:808-823`), and `RecipeMutation` carries recipe records only. No existing operation can carry these records without a log item: `composite_v1/v2` refuses typed confirmation assertions and estimate layers (`LedgerCommands.swift:315-335`).
 
 The resolution is **contract revision 4** ([recipes-v1-contract.md](recipes-v1-contract.md) sections 4.3 and 8, and section 12's gate record), which needs the owner's acceptance before production code. In summary:

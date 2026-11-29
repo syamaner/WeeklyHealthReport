@@ -5446,7 +5446,7 @@ Method: `phase_usage.py --format claude --since 2026-11-29T03:23:24Z --until 202
 - opening PR #576 and binding it;
 - the Classify changes fix (the phase page added to `CODE_READ_DOCS`);
 - the blind invariant review at `2752d426` (PASS, four nits) and the blind defect review at the same head (two medium and three low findings);
-- the implementation agent's fold of all seven items, with tests;
+- the implementation agent's fold, with tests, of the defect review's five findings and two of the invariant nits (the third nit repeated a defect finding and the fourth needed no change);
 - every gate re-run verbatim at `fc49eddf` (package tests, boundary check, analyze with no new warnings, app tests with 783 passed, 0 failed and 1 skipped).
 
 The accounting turn between the two rows (2026-11-29T03:22:46Z to 03:23:24Z) is excluded. The subtotal adds the two recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the row above.
