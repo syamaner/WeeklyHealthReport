@@ -5519,3 +5519,25 @@ Method: `phase_usage.py --format claude --since 2026-11-29T10:43:39Z --until 202
 - CI watching.
 
 All review subagents are included. This window starts where the row above ends, so it includes that row's ledger edit turn; nothing is counted twice. The subtotal adds the two recorded rows. Excluded: this edit, the review at the final head, the merge, the issue comments and the worktree clean-up. Pricing and labelling are as in the row above.
+
+## WHR-560-2026-11-29-P1: Claude Code background daily export v1, P1 capture diagnostic (#560)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P1 of background daily export in its own worktree. The work covered:
+- the P1 phase gate (`docs/background-export-v1-p1.md`, five revisions), with five blind architecture gate reviews: FAIL, FAIL, FAIL, FAIL, then PASS WITH CHANGES;
+- the pure `BackgroundExportKit` due policy and its boundary checks and CI job;
+- an implementation agent for the lock-aware app root, the opt-in diagnostic, platform registration, the project wiring and the part A egress edits;
+- three rounds of blind invariant and defect reviews, the last invariant review a PASS;
+- a `journey-qa` simulator walk;
+- every gate run by the implementation agent.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P1 gate, implementation, reviews and folds | 150,571,403 (146,099,519) | 4,470,510 | 701,113 | 151,272,516 | $66.13 |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T12:57:03Z --until 2026-11-29T15:38:50Z --include-subagents`, from the owner's go-ahead for P1 to just before this edit (exact USD 66.1251828; 4,295,519 5-minute and 174,991 1-hour cache writes). Every subagent is included; the implementation agent accounts for most of the usage. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit, the pull request, its review at the PR head, hosted checks and the owner's device run.
+
+Core rework: not measured for this phase.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

@@ -66,6 +66,7 @@ Run each command on its own and report its real output. Documentation-only chang
 swift test --package-path Packages/FoodLedgerKit
 bash Packages/FoodLedgerKit/Scripts/check-boundaries.sh
 swift test --package-path Packages/DriveExportKit
+swift test --package-path Packages/BackgroundExportKit
 xcodebuild analyze -project WeeklyHealthReport.xcodeproj -scheme WeeklyHealthReport -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
 xcodebuild test -project WeeklyHealthReport.xcodeproj -scheme WeeklyHealthReport -destination 'platform=iOS Simulator,name=iPhone 17 Pro' ENABLE_DEBUG_DYLIB=NO CODE_SIGNING_ALLOWED=NO
 git diff --check

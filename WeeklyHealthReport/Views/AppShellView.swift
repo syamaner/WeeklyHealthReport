@@ -14,6 +14,9 @@ struct AppShellView: View {
     let medicationAccess: MedicationAccessRequest
     let foodLedger: FoodLedgerCompositionRoot?
     let settings: AppSettings
+    /// Fires when the app is or becomes active (#560 D9).
+    let launchLatch: LaunchActivationLatch
+    var backgroundExport: BackgroundExportDiagnostic?
     @StateObject private var presentationState = WeeklyReportPresentationState()
     @StateObject private var screenshotController = WeeklyReportScreenshotController()
     @State private var medicationAuthorizationRequest = 0
@@ -61,7 +64,8 @@ struct AppShellView: View {
                 features: homeFeatures,
                 now: { foodLedger?.confirmationNow ?? Date() },
                 calendar: foodLedger?.confirmationDayCalendar ?? .autoupdatingCurrent,
-                dayRefreshed: { [screenshotController] day in screenshotController.todayRefreshedDay = day }
+                dayRefreshed: { [screenshotController] day in screenshotController.todayRefreshedDay = day },
+                appearGate: Self.homeAppearGate(launchLatch)
             )
             .navigationTitle("Today")
             .foodLoggedBannerScreen(foodLedger?.loggedBanner)
@@ -83,10 +87,11 @@ struct AppShellView: View {
                 guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
                     return
                 }
-                await viewModel.refresh()
-                if #available(iOS 26.0, *), !hasRequestedMedicationAccess {
-                    presentationState.beginMedicationAuthorizationRequest()
-                    medicationAuthorizationRequest += 1
+                await Self.runLaunchTask(latch: launchLatch, refresh: { await viewModel.refresh() }) {
+                    if #available(iOS 26.0, *), !hasRequestedMedicationAccess {
+                        presentationState.beginMedicationAuthorizationRequest()
+                        medicationAuthorizationRequest += 1
+                    }
                 }
             }
             .onAppear {
@@ -133,6 +138,24 @@ struct AppShellView: View {
         .overlay(alignment: .bottom) {
             if let foodLedger { FoodLoggedBannerHost(banner: foodLedger.loggedBanner, navigation: navigation, foodHome: foodHome) }
         }
+    }
+
+    /// The shell's launch work (#560 D9): a scene connected while the app runs in the background
+    /// waits for its first activation, then refreshes the report, then asks for medication access.
+    /// After the first activation the latch returns at once.
+    static func runLaunchTask(
+        latch: LaunchActivationLatch,
+        refresh: @MainActor () async -> Void,
+        afterRefresh: @MainActor () -> Void
+    ) async {
+        await latch.wait()
+        await refresh()
+        afterRefresh()
+    }
+
+    /// The gate Home waits on before an appear refresh, which spends its read-authorisation request.
+    static func homeAppearGate(_ latch: LaunchActivationLatch) -> @MainActor () async -> Void {
+        { await latch.wait() }
     }
 
     /// Home's features in one place; `HomeView` only sorts and renders their cards.
@@ -259,7 +282,8 @@ struct AppShellView: View {
             MedicationAccessHelpView()
         case .developerTools:
             DeveloperToolsSettingsView(toggle: settings.developerTools, diagnostics: foodLedger?.searchDiagnostics,
-                                       driveExportConfigured: dailyExport.isConfigured, dailyExport: dailyExport)
+                                       driveExportConfigured: dailyExport.isConfigured, dailyExport: dailyExport,
+                                       backgroundExport: backgroundExport)
         case .addFood:
             if let foodLedger {
                 AddFoodFlowView(root: foodLedger, finish: FoodEntryFinish(entryDay: navigation.addFoodEntryDay) { day in

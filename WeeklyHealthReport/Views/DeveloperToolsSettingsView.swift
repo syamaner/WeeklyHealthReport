@@ -9,6 +9,8 @@ struct DeveloperToolsSettingsView: View {
     var driveExportConfigured: Bool?
     /// The session-wide verified label and the selected day's raw local export record (#217).
     var dailyExport: DailyDriveSessionController?
+    /// The background export diagnostic (#560 P1), in every build (D1).
+    var backgroundExport: BackgroundExportDiagnostic?
 
     var body: some View {
         Form {
@@ -26,6 +28,15 @@ struct DeveloperToolsSettingsView: View {
                 }
                 if let dailyExport { FoodDailyExportDeveloperSection(session: dailyExport) }
             }
+            if let backgroundExport {
+                Section {
+                    BackgroundExportDiagnosticsLink(diagnostic: backgroundExport)
+                } header: {
+                    Text("Background export")
+                } footer: {
+                    Text("Records when iOS lets the app run in the background. Off by default; nothing is sent.")
+                }
+            }
             #if DEBUG
             Section("Health report") {
                 NavigationLink(value: AppRoute.diagnostics) {
@@ -36,6 +47,20 @@ struct DeveloperToolsSettingsView: View {
         }
         .navigationTitle("Developer tools")
         .onAppear { toggle.reload() }
+    }
+}
+
+/// Observes the diagnostic so its On or Off label follows the setting.
+private struct BackgroundExportDiagnosticsLink: View {
+    @ObservedObject var diagnostic: BackgroundExportDiagnostic
+
+    var body: some View {
+        NavigationLink {
+            BackgroundExportDiagnosticsView(diagnostic: diagnostic)
+        } label: {
+            LabeledContent("Background export diagnostics", value: diagnostic.isEnabled ? "On" : "Off")
+        }
+        .accessibilityIdentifier("backgroundExportDiagnosticsLink")
     }
 }
 
