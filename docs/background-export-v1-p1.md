@@ -179,7 +179,7 @@ Status: **P1 phase gate, revision 5** (29 November 2026; owner go-ahead the same
   - A readable background wake builds the full app graph before the due check, even when nothing is due; that cost is counted in the graph build duration.
   - With the diagnostic on, a cold foreground launch may run a health read for the diagnostic alongside Home's own reads.
   - First observer callbacks that arrive while a task run is in progress or queued join that task run, so the task's expiry also completes them. Other callbacks get their own observer run with its own 20-second budget; a task's expiry does not cancel that run, which records its own event.
-  - Failed enables and refused task requests are recorded as closed values (`enable_failed`, `submit_failed.*`) in the state, the next event's `environment` and on the screen, so a missing entitlement shows in the run.
+  - Failed enables and refused task requests are recorded as closed values (`enable_failed`, `submit_failed.*`, `registration_refused`) in the state, the next event's `environment` and on the screen, so a missing entitlement shows in the run.
 - The ledger row is measured from the owner's go-ahead.
 
 ## 8. Review record

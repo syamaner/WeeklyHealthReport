@@ -78,6 +78,8 @@ protocol DiagnosticPlatformScheduling: AnyObject {
     func environment() -> DiagnosticPlatformEnvironment
     func applicationState() -> DiagnosticApplicationState
     func sceneConnected() -> Bool
+    /// Whether BGTaskScheduler refused a registration at launch; the platform is the source of truth.
+    var registrationRefused: Bool { get }
 }
 
 /// The real health read and build and the food build (D4, D10, D14).
@@ -657,8 +659,9 @@ final class BackgroundExportDiagnostic: ObservableObject {
         activeRun = run
         defer { activeRun = nil }
         let launch = launchKind(for: trigger)
-        // Whether the run is unattended is decided by the state when it starts, not when it
-        // finishes: a person opening the app mid-capture does not reclassify it.
+        // Whether the run is unattended is decided by the state when it starts running (for a
+        // queued run, when it comes off the queue), not when it finishes: a person opening the app
+        // mid-capture does not reclassify it. Every makeEvent call follows this point.
         run.startApplicationState = platform.applicationState()
         run.startSceneConnected = platform.sceneConnected()
         let readable = status.isReadable
@@ -788,6 +791,11 @@ final class BackgroundExportDiagnostic: ObservableObject {
 
     private func startMechanisms() {
         settings.setDeliveryMarker(true)
+        // A refusal at launch is reported whenever the diagnostic starts, even when it was off then.
+        if platform.registrationRefused {
+            reportedFailures.insert(.registrationRefused)
+            mechanismFailures = Set(mechanismFailures).union([.registrationRefused]).sorted()
+        }
         if !mechanismsStarted {
             mechanismsStarted = true
             platform.startObservers()

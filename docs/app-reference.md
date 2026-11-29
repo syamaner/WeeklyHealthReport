@@ -352,7 +352,7 @@ The app asks only for read access to the HealthKit types it uses. HealthKit does
 
 The app requests read access to Body Mass, Body Fat Percentage, Waist Circumference, Blood Glucose, Blood Pressure Systolic, Blood Pressure Diastolic, VO₂ Max, Oxygen Saturation, Step Count, Walking/Running Distance, Heart Rate, Resting Heart Rate, Heart Rate Variability (SDNN), Sleep Analysis, Active Energy, Apple Exercise Time and Workouts. The Daily JSON Export flow separately requests read-only access to Apple's 39 dietary quantity types when you refresh visible nutrition sources. On iOS 26 or later, it can also request access to medications that you select individually.
 
-It never asks for write access or clinical health records. It uses HealthKit background delivery only while the opt-in background export diagnostic in Developer tools is on, to wake the app for reads on the device; that sends nothing by itself. If you installed an older build before a metric was added, iOS should offer the new read permission the next time the app runs.
+It never asks for write access or clinical health records. It uses HealthKit background delivery only while the opt-in background export diagnostic in Developer tools is on, to wake the app for reads on the device; that sends nothing by itself. Turning it off disables delivery, and a disable that iOS does not confirm is retried at the next launch. If you installed an older build before a metric was added, iOS should offer the new read permission the next time the app runs.
 
 </details>
 

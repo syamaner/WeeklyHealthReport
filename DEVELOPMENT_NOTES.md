@@ -5557,7 +5557,7 @@ Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P1 of background daily e
 
 Method: `phase_usage.py --format claude --since 2026-11-29T12:57:03Z --until 2026-11-29T15:38:50Z --include-subagents`, from the owner's go-ahead for P1 to just before this edit (exact USD 66.1251828; 4,295,519 5-minute and 174,991 1-hour cache writes). Every subagent is included; the implementation agent accounts for most of the usage. The cache-write tokens are part of the input figure.
 
-Excluded: this edit, the commit, the pull request, its review at the PR head, hosted checks and the owner's device run.
+Excluded: this edit, the commit, the pull request, the merge of main, its reviews at the PR head and the folds of their findings, hosted checks and the owner's device run.
 
 Core rework: not measured for this phase.
 

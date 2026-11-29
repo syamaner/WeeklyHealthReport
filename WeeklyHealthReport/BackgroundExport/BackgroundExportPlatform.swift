@@ -367,11 +367,11 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         self.now = now
     }
 
-    /// Registers both handlers, once, whatever the setting (D2). Called from
-    /// `WeeklyHealthReportApp.init`, before launch finishes.
     /// Set when BGTaskScheduler refused a registration; reported as a mechanism failure.
     private(set) var registrationRefused = false
 
+    /// Registers both handlers, once, whatever the setting (D2). Called from
+    /// `WeeklyHealthReportApp.init`, before launch finishes.
     func registerHandlers() {
         guard !isHostedTest, !hasRegistered else { return }
         hasRegistered = true

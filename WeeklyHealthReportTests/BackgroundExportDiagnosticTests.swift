@@ -277,6 +277,34 @@ final class BackgroundExportDiagnosticTests: XCTestCase {
 
     // MARK: Expiration and the probe (D5, test 46)
 
+    /// A refusal reported while the diagnostic was off appears once it is turned on.
+    func testARefusedRegistrationAppearsWhenTheDiagnosticIsTurnedOnLater() {
+        let harness = DiagnosticHarness.make()
+        harness.platform.registrationRefused = true
+        XCTAssertEqual(harness.diagnostic.mechanismFailures, [])
+        harness.diagnostic.turnOn()
+        XCTAssertEqual(harness.diagnostic.mechanismFailures, [.registrationRefused])
+    }
+
+    /// The event records the application state and scene when the run started, not when it ended.
+    func testTheEventRecordsTheStateWhenTheRunStarted() async {
+        let harness = DiagnosticHarness.make(enabledAt: now.addingTimeInterval(-60))
+        let gate = AsyncGate()
+        harness.capture.gate = gate
+        harness.platform.state = .background
+        harness.platform.scene = false
+        let handler = Task { await harness.diagnostic.handleTask(.refresh) }
+        await waitUntil { harness.capture.captured.count == 1 }
+        harness.platform.state = .active
+        harness.platform.scene = true
+        gate.open()
+        _ = await handler.value
+        let event = harness.store.written.last
+        XCTAssertEqual(event?.applicationState, .background)
+        XCTAssertEqual(event?.sceneConnected, false)
+        XCTAssertEqual(event?.initial, false)
+    }
+
     func testExpirationCancelsTheCaptureAndRecordsExpired() async {
         let harness = DiagnosticHarness.make(enabledAt: now.addingTimeInterval(-60))
         let gate = AsyncGate()

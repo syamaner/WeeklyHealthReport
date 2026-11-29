@@ -310,6 +310,17 @@ final class BackgroundExportPlatformTests: XCTestCase {
         XCTAssertEqual(platform.diagnostic?.mechanismFailures, [.registrationRefused])
     }
 
+    /// The production order: the diagnostic is attached before the handlers are registered.
+    func testARefusedRegistrationAfterTheDiagnosticIsAttachedIsReported() {
+        let ids = freshIdentifiers()
+        let scheduler = FakeScheduler()
+        scheduler.refusesRegistration = true
+        let platform = BackgroundExportPlatform(identifiers: ids, scheduler: scheduler, health: FakeHealth(), isHostedTest: false)
+        _ = connect(platform, enabled: true)
+        platform.registerHandlers()
+        XCTAssertEqual(platform.diagnostic?.mechanismFailures, [.registrationRefused])
+    }
+
     /// Final round, fix 5: expiration completes synchronously on the main queue.
     func testExpirationCompletesSynchronously() async {
         let (platform, _, _) = makePlatform()

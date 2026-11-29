@@ -107,6 +107,7 @@ final class FakeDiagnosticPlatform: DiagnosticPlatformScheduling {
     }
     var state = DiagnosticApplicationState.background
     var scene = false
+    var registrationRefused = false
     func applicationState() -> DiagnosticApplicationState { state }
     func sceneConnected() -> Bool { scene }
 }
