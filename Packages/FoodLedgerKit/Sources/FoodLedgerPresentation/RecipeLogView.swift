@@ -1,0 +1,698 @@
+import FoodLedgerApplication
+import FoodLedgerDomain
+import SwiftUI
+
+// Recipes v1 phase 3 (docs/recipes-v1-phase-3.md): Confirm in recipe mode and a logged recipe's entry.
+// Views render view-model output only; the share, the marks, the rules and estimate status come from
+// `RecipeLoggingService` and `FoodLogReadingService`.
+
+/// Copy for recipe-mode Confirm and the logged recipe's entry.
+public enum RecipeLogText {
+    public static let log = "Log"
+    public static let saveChanges = "Save changes"
+    public static let portionHeader = "Portion"
+    public static let wholeBatch = "Whole batch"
+    public static let servings = "Servings"
+    public static let servingsEatenField = "Servings eaten"
+    public static let noYieldFooter = "This recipe has no set number of servings, so it is logged as the whole batch."
+    public static let exceedsBatch = "More than this recipe makes"
+    public static let servingsMissing = "Enter the servings eaten as a number greater than zero."
+    public static let servingsNeedYield = "This recipe has no set number of servings. Choose Whole batch."
+    public static let ingredientsHeader = "Ingredients"
+    public static let ingredientsFooter = "Changes here apply to this log only, unless you also update the recipe."
+    public static let changedForThisLog = "Changed for this log"
+    public static let addedForThisLog = "Added for this log"
+    public static let removeForThisLog = "Remove for this log"
+    public static let removedHeader = "Removed for this log"
+    public static let putBack = "Put back"
+    public static let addIngredient = "Add ingredient"
+    public static let estimate = "Estimate"
+    public static let estimateUnknown = "Estimate status not available"
+    public static let amountField = "Amount"
+    public static let amountInvalid = "Enter an amount greater than zero."
+    public static let unreadableLine = "This ingredient's saved source could not be read. Remove it for this log to log the rest."
+    public static let lineRefused = "This ingredient could not be checked. Open it to confirm it again, or remove it for this log."
+    public static let noLines = "Every ingredient was removed. Put one back or add one to log."
+    public static let alsoUpdate = "Also update the recipe"
+    public static let alsoUpdateFooter = "The recipe is changed to the ingredients as logged here, including any removed for this log. Earlier logs do not change."
+    public static let useNow = "Use now"
+    /// After a failure whose outcome is unknown: never a definite "not logged".
+    public static let logFailed = "The recipe may not have been logged. Your changes are still here; try again."
+    public static let saveFailed = "The changes may not have been saved. They are still here; try again."
+    public static let changedElsewhere = "This entry changed since you opened it. Go back and open it again. Nothing was changed."
+    public static let earlierAttempt = "Logged as it was when you first chose Log. Your later changes were not saved; edit the entry to make them."
+    public static let recipeUpdated = "The recipe was updated too."
+    public static let updateFailed = "Logged. The recipe may not have been updated."
+    public static let tryUpdateAgain = "Try the update again"
+    public static let updateStale = "Logged. The recipe was not updated: it changed since you opened it."
+    public static let updateRemoved = "Logged. The recipe was not updated: it was removed."
+    public static let updateUnchanged = "Logged. The recipe already matched, so it was not changed."
+    public static let logged = "Logged"
+    public static let saved = "Changes saved"
+
+    public static func servings(_ eaten: Double, of yield: Double) -> String {
+        FoodLogText.recipePortion((try? RecipePortion(basis: .servings, servingsEaten: eaten, yieldServings: yield)) ?? .wholeBatch)
+    }
+
+    public static func makes(_ servings: Double) -> String { RecipesText.makes(servings) }
+}
+
+// MARK: Recipe-mode Confirm
+
+public struct RecipeLogLineRow: Equatable, Identifiable, Sendable {
+    public let id: Int
+    public let title: String
+    /// "150 g", "2 (240 g)", "1 serving".
+    public let amount: String
+    /// The inline field's unit ("g" or "mL") when the line takes its amount inline (G6), else nil.
+    public let inlineUnit: String?
+    public let estimateLabel: String?
+    /// "Changed for this log" or "Added for this log".
+    public let mark: String?
+    /// The line's blocking rule, shown on the line (D13).
+    public let problem: String?
+    public let isRemoved: Bool
+
+    public var accessibilityLabel: String {
+        ([title, amount] + [mark, estimateLabel, problem].compactMap { $0 }).joined(separator: ", ")
+    }
+}
+
+@MainActor
+public final class RecipeLogViewModel: ObservableObject {
+    public enum Phase: Equatable {
+        case editing
+        case saving
+        case logged(RecipeLogOutcome)
+        case failed(String)
+    }
+
+    @Published public private(set) var session: RecipeLogSession { didSet { refresh() } }
+    @Published public private(set) var review: RecipeLogReview
+    @Published public private(set) var rows: [RecipeLogLineRow] = []
+    @Published public private(set) var phase: Phase = .editing
+    /// Inline amount text as typed, by line key; a key here holds text that is not a positive amount.
+    @Published public private(set) var amountTexts: [Int: String] = [:]
+    private var invalidAmounts: Set<Int> = []
+    /// Lines the last Log refused at prepare for a reason their requirements do not name.
+    private var refusedLines: Set<Int> = []
+    private let service: RecipeLoggingService
+    private let locale: Locale
+    private var summaries: [String: RecipeEditorLineSummary] = [:]
+
+    public init(service: RecipeLoggingService, session: RecipeLogSession, locale: Locale = .autoupdatingCurrent) {
+        self.service = service
+        self.session = session
+        self.locale = locale
+        review = service.review(session)
+        refresh()
+    }
+
+    public var title: String { session.recipeVersion.name.value }
+    public var isCorrection: Bool { session.isCorrection }
+    /// One action: Log, or Save changes when correcting (point 7).
+    public var actionTitle: String { isCorrection ? RecipeLogText.saveChanges : RecipeLogText.log }
+    public var yieldServings: Double? { session.recipeVersion.yield.servings }
+    /// Servings is offered only with a yield (D4).
+    public var offersServings: Bool { yieldServings != nil }
+    public var portionBasis: RecipePortionBasis { session.portionBasis }
+    public var servingsEaten: Double { session.servingsEaten ?? 1 }
+    public var portionText: String {
+        guard session.portionBasis == .servings, let yield = yieldServings, let eaten = session.servingsEaten else { return RecipeLogText.wholeBatch }
+        return RecipeLogText.servings(eaten, of: yield)
+    }
+    /// The non-blocking D9 note above share 1.
+    public var exceedsBatchNote: String? { review.exceedsBatch ? RecipeLogText.exceedsBatch : nil }
+    public var portionBlockText: String? {
+        switch review.block {
+        case .servingsMissing: RecipeLogText.servingsMissing
+        case .servingsNeedYield: RecipeLogText.servingsNeedYield
+        default: nil
+        }
+    }
+    /// Hidden when correcting, for a removed recipe and when the version is not the head (points 6, 7).
+    public var showsAlsoUpdate: Bool { review.offersAlsoUpdate }
+    public var alsoUpdateRecipe: Bool { session.alsoUpdateRecipe }
+    public var whenRequirementText: String? { review.whenRequirement.map(FoodLogRequirementText.text) }
+    public var occursNow: Bool { session.occurredAt == nil }
+    public var displayedOccurredAt: Date { session.occurredAt ?? service.now }
+    public var occurredAtRange: ClosedRange<Date> {
+        let now = service.now
+        return FoodLogPolicy.windowStart(now: now, calendar: service.calendar)...now
+    }
+    public var removedRows: [RecipeLogLineRow] { rows.filter(\.isRemoved) }
+    public var activeRows: [RecipeLogLineRow] { rows.filter { !$0.isRemoved } }
+
+    /// The first rule keeping Log disabled, from the application's review; then any inline amount
+    /// that is not a number.
+    public var blockedReason: String? {
+        if let block = review.block { return Self.text(block, rows: rows) }
+        if let key = invalidAmounts.sorted().first, rows.contains(where: { $0.id == key && !$0.isRemoved }) { return RecipeLogText.amountInvalid }
+        return nil
+    }
+
+    public var canLog: Bool {
+        guard blockedReason == nil else { return false }
+        switch phase {
+        case .editing, .failed: return true
+        case .saving, .logged: return false
+        }
+    }
+
+    public var failureMessage: String? { if case let .failed(message) = phase { return message }; return nil }
+
+    /// What Log did, in words; nil before it ran.
+    public var outcomeMessage: String? {
+        guard case let .logged(outcome) = phase else { return nil }
+        if outcome.fromEarlierAttempt { return RecipeLogText.earlierAttempt }
+        switch outcome.recipeUpdate {
+        case .notRequested: return isCorrection ? RecipeLogText.saved : RecipeLogText.logged
+        case .updated: return [RecipeLogText.logged, RecipeLogText.recipeUpdated].joined(separator: ". ")
+        case .unchanged: return RecipeLogText.updateUnchanged
+        case .failed: return RecipeLogText.updateFailed
+        case .staleVersion: return RecipeLogText.updateStale
+        case .removedRecipe: return RecipeLogText.updateRemoved
+        }
+    }
+
+    /// Only an update whose outcome is unknown offers a retry; a stale or removed recipe does not.
+    public var offersUpdateRetry: Bool {
+        if case let .logged(outcome) = phase, outcome.recipeUpdate == .failed { return true }
+        return false
+    }
+
+    /// The day the entry was logged on, for the Food Log after Log.
+    public var reportingDay: String? {
+        guard case .logged = phase else { return nil }
+        let date = session.occurredAt ?? service.now
+        return FoodReportingDay.key(for: date, calendar: service.calendar)
+    }
+
+    // MARK: Edits
+
+    public func setPortionBasis(_ basis: RecipePortionBasis) {
+        var copy = session
+        copy.portionBasis = basis
+        if basis == .servings, copy.servingsEaten == nil { copy.servingsEaten = 1 }
+        update(copy)
+    }
+
+    public func setServingsEaten(_ value: Double?) {
+        var copy = session
+        copy.servingsEaten = value
+        update(copy)
+    }
+
+    public func setOccurredAt(_ date: Date?) {
+        var copy = session
+        copy.occurredAt = date
+        update(copy)
+    }
+
+    public func setAlsoUpdateRecipe(_ on: Bool) {
+        var copy = session
+        copy.alsoUpdateRecipe = on && review.offersAlsoUpdate
+        update(copy)
+    }
+
+    public func remove(_ key: Int) {
+        var copy = session
+        copy.remove(key: key)
+        update(copy)
+    }
+
+    public func putBack(_ key: Int) {
+        var copy = session
+        copy.restore(key: key)
+        update(copy)
+    }
+
+    /// Add ingredient, from ingredient-mode Confirm.
+    public func add(_ capture: RecipeIngredientCapture, state: FoodConfirmationState? = nil) {
+        var copy = session
+        service.add(&copy, capture: capture, state: state)
+        update(copy)
+    }
+
+    /// A line reopened in ingredient mode and confirmed again.
+    public func replace(_ key: Int, with capture: RecipeIngredientCapture, state: FoodConfirmationState) {
+        var copy = session
+        service.replace(&copy, key: key, capture: capture, state: state)
+        amountTexts[key] = nil
+        invalidAmounts.remove(key)
+        refusedLines.remove(key)
+        update(copy)
+    }
+
+    /// The state the line's ingredient-mode Confirm opens with.
+    public func lineState(_ key: Int) throws -> FoodConfirmationState { try service.lineState(session, key: key) }
+
+    /// The inline field's text: as typed while it is not a number, otherwise the line's amount.
+    public func amountText(_ key: Int) -> String {
+        if let typed = amountTexts[key] { return typed }
+        guard let line = session.lines.first(where: { $0.key == key }) else { return "" }
+        return FoodAmountFieldText.text(line.amount.value, locale: locale)
+    }
+
+    /// The inline amount field (G6): a number greater than zero changes the line's amount for this log.
+    public func setAmountText(_ key: Int, _ text: String, locale: Locale? = nil) {
+        amountTexts[key] = text
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var copy = session
+        if let value = FoodAmountFieldText.parse(trimmed, locale: locale ?? self.locale), value.isFinite, value > 0,
+           (try? service.setAmount(&copy, key: key, value: value)) != nil {
+            invalidAmounts.remove(key)
+            update(copy)
+        } else {
+            invalidAmounts.insert(key)
+            refresh()
+        }
+    }
+
+    // MARK: Log
+
+    public func log() {
+        guard canLog else { return }
+        phase = .saving
+        var copy = session
+        do {
+            let outcome = try service.log(&copy)
+            session = copy
+            phase = .logged(outcome)
+        } catch {
+            if case let RecipeLogSessionError.blocked(.lineRefused(key)) = error { refusedLines.insert(key) }
+            phase = .failed(Self.message(error, correcting: isCorrection, rows: rows))
+            session = copy
+        }
+    }
+
+    public func retryUpdate() {
+        guard offersUpdateRetry, case let .logged(outcome) = phase else { return }
+        var copy = session
+        let update = (try? service.retryUpdate(&copy)) ?? .failed
+        session = copy
+        phase = .logged(RecipeLogOutcome(logItemID: outcome.logItemID, fromEarlierAttempt: false, recipeUpdate: update))
+    }
+
+    /// Deterministic refusals have their own message with no "try again"; only a failure that may have
+    /// been transient keeps it (phase 2 follow-up).
+    static func message(_ error: Error, correcting: Bool, rows: [RecipeLogLineRow]) -> String {
+        switch error {
+        case let RecipeLogSessionError.blocked(block): text(block, rows: rows)
+        case RecipeLogServiceError.staleVersion, RecipeLogServiceError.missingLog, RecipeLogServiceError.unknownComponent:
+            RecipeLogText.changedElsewhere
+        default: correcting ? RecipeLogText.saveFailed : RecipeLogText.logFailed
+        }
+    }
+
+    static func text(_ block: RecipeLogBlock, rows: [RecipeLogLineRow]) -> String {
+        func named(_ key: Int, _ text: String) -> String {
+            guard let title = rows.first(where: { $0.id == key })?.title else { return text }
+            return "\(title): \(text)"
+        }
+        switch block {
+        case .noLines: return RecipeLogText.noLines
+        case .servingsNeedYield: return RecipeLogText.servingsNeedYield
+        case .servingsMissing: return RecipeLogText.servingsMissing
+        case let .when(requirement): return FoodLogRequirementText.text(requirement)
+        case let .unreadableLine(key): return named(key, RecipeLogText.unreadableLine)
+        case let .line(key, requirement): return named(key, FoodLogRequirementText.text(requirement))
+        case let .lineRefused(key): return named(key, RecipeLogText.lineRefused)
+        }
+    }
+
+    private func update(_ copy: RecipeLogSession) {
+        session = copy
+        if case .failed = phase { phase = .editing }
+    }
+
+    private func refresh() {
+        review = service.review(session)
+        rows = session.lines.map { line in
+            let key = "\(line.capture?.binding.productVersionID.rawValue ?? line.binding?.productVersionID.rawValue ?? "none"):\(line.amount.value):\(String(describing: line.amount.unit))"
+            let summary: RecipeEditorLineSummary?
+            if let hit = summaries[key] { summary = hit } else {
+                summary = service.summary(line)
+                if let summary { summaries[key] = summary }
+            }
+            let estimate: String? = switch summary?.isEstimate {
+            case .some(true): RecipeLogText.estimate
+            case .some(false): nil
+            case .none: summary == nil ? nil : RecipeLogText.estimateUnknown
+            }
+            let mark: String? = line.isRemoved || !review.changedLines.contains(line.key) ? nil
+                : (line.lineID == nil ? RecipeLogText.addedForThisLog : RecipeLogText.changedForThisLog)
+            var problem: String?
+            if !line.isRemoved {
+                if review.unreadableLines.contains(line.key) { problem = RecipeLogText.unreadableLine }
+                else if let requirement = review.lineRequirements[line.key]?.first { problem = FoodLogRequirementText.text(requirement) }
+                else if invalidAmounts.contains(line.key) { problem = RecipeLogText.amountInvalid }
+                else if refusedLines.contains(line.key) { problem = RecipeLogText.lineRefused }
+            }
+            let title = summary.map { [$0.name, $0.brand].compactMap { $0 }.joined(separator: " · ") } ?? "Ingredient \(line.key + 1)"
+            return RecipeLogLineRow(id: line.key, title: title,
+                                    amount: RecipesText.amount(line.amount, converted: line.conversion?.convertedQuantity),
+                                    inlineUnit: line.offersInlineAmount ? (line.amount.unit == .millilitres ? "mL" : "g") : nil,
+                                    estimateLabel: estimate, mark: mark, problem: problem, isRemoved: line.isRemoved)
+        }
+    }
+}
+
+public struct RecipeLogView: View {
+    @ObservedObject private var model: RecipeLogViewModel
+    private let openLine: (Int) -> Void
+    private let addIngredient: () -> Void
+    private let finished: (String?) -> Void
+    @FocusState private var focus: AmountFieldFocus?
+    @Environment(\.locale) private var locale
+
+    /// `finished` gets the reporting day of the entry once it is logged, or nil to go back.
+    public init(model: RecipeLogViewModel, openLine: @escaping (Int) -> Void, addIngredient: @escaping () -> Void,
+                finished: @escaping (String?) -> Void) {
+        self.model = model; self.openLine = openLine; self.addIngredient = addIngredient; self.finished = finished
+    }
+
+    public var body: some View {
+        Form {
+            Section {
+                Text(model.title).font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                whenRow
+            }
+            portionSection
+            ingredientsSection
+            if !model.removedRows.isEmpty { removedSection }
+            if model.showsAlsoUpdate {
+                Section {
+                    Toggle(RecipeLogText.alsoUpdate, isOn: Binding(get: { model.alsoUpdateRecipe }, set: { model.setAlsoUpdateRecipe($0) }))
+                        .frame(minHeight: 44)
+                } footer: { Text(RecipeLogText.alsoUpdateFooter) }
+            }
+            actionSection
+        }
+        .amountKeyboardDismissal($focus)
+        .navigationTitle(model.isCorrection ? "Edit logged recipe" : "Log recipe")
+    }
+
+    @ViewBuilder
+    private var whenRow: some View {
+        DatePicker("When", selection: Binding(get: { model.displayedOccurredAt }, set: { model.setOccurredAt($0) }),
+                   in: model.occurredAtRange)
+        if let requirement = model.whenRequirementText { blockLabel(requirement) }
+        if !model.occursNow && !model.isCorrection {
+            Button(RecipeLogText.useNow) { model.setOccurredAt(nil) }.frame(minHeight: 44)
+        }
+    }
+
+    private var portionSection: some View {
+        Section {
+            if model.offersServings {
+                Picker(RecipeLogText.portionHeader, selection: Binding(get: { model.portionBasis }, set: { model.setPortionBasis($0) })) {
+                    Text(RecipeLogText.wholeBatch).tag(RecipePortionBasis.wholeBatch)
+                    Text(RecipeLogText.servings).tag(RecipePortionBasis.servings)
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: 44)
+                if model.portionBasis == .servings {
+                    Stepper(value: Binding(get: { model.servingsEaten }, set: { model.setServingsEaten($0) }), in: 0.5...999, step: 0.5) {
+                        Text(model.portionText)
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityValue(model.portionText)
+                }
+            } else {
+                Text(RecipeLogText.wholeBatch)
+            }
+            if let note = model.exceedsBatchNote {
+                Label(note, systemImage: "info.circle").font(.footnote)
+            }
+            if let block = model.portionBlockText { blockLabel(block) }
+        } header: { Text(RecipeLogText.portionHeader) } footer: {
+            if let yield = model.yieldServings { Text(RecipeLogText.makes(yield)) } else { Text(RecipeLogText.noYieldFooter) }
+        }
+    }
+
+    private var ingredientsSection: some View {
+        Section {
+            ForEach(model.activeRows) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { openLine(row.id) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).foregroundStyle(.primary)
+                            Text(([row.amount] + [row.mark, row.estimateLabel].compactMap { $0 }).joined(separator: " · "))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.accessibilityLabel)
+                    .accessibilityHint("Opens the ingredient to change its amount, unit or food for this log")
+                    .accessibilityAction(named: RecipeLogText.removeForThisLog) { model.remove(row.id) }
+                    if let unit = row.inlineUnit {
+                        HStack {
+                            Text(RecipeLogText.amountField)
+                            TextField(RecipeLogText.amountField, text: Binding(get: { model.amountText(row.id) },
+                                                                              set: { model.setAmountText(row.id, $0, locale: locale) }))
+                                .multilineTextAlignment(.trailing)
+                                .amountKeyboard($focus, .recipeLogLine(row.id))
+                                .accessibilityLabel("\(row.title), amount in \(unit == "mL" ? "millilitres" : "grams")")
+                            Text(unit).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    if let problem = row.problem { blockLabel(problem) }
+                }
+                .swipeActions {
+                    Button(RecipeLogText.removeForThisLog, role: .destructive) { model.remove(row.id) }
+                }
+                .contextMenu {
+                    Button(RecipeLogText.removeForThisLog, systemImage: "minus.circle", role: .destructive) { model.remove(row.id) }
+                }
+            }
+            Button(action: addIngredient) {
+                Label(RecipeLogText.addIngredient, systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .accessibilityHint("Search, scan a barcode or choose a saved food, for this log only")
+        } header: { Text(RecipeLogText.ingredientsHeader) } footer: { Text(RecipeLogText.ingredientsFooter) }
+    }
+
+    private var removedSection: some View {
+        Section(RecipeLogText.removedHeader) {
+            ForEach(model.removedRows) { row in
+                HStack {
+                    Text(row.title)
+                    Spacer()
+                    Button(RecipeLogText.putBack) { model.putBack(row.id) }
+                        .buttonStyle(.borderless).frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("\(RecipeLogText.putBack) \(row.title)")
+                }
+            }
+        }
+    }
+
+    private var actionSection: some View {
+        Section {
+            if let message = model.outcomeMessage {
+                Label(message, systemImage: "checkmark.circle").fixedSize(horizontal: false, vertical: true)
+                if model.offersUpdateRetry {
+                    Button(RecipeLogText.tryUpdateAgain) { model.retryUpdate() }.frame(minHeight: 44)
+                }
+                Button("Done") { finished(model.reportingDay) }
+                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                Button {
+                    model.log()
+                    if case let .logged(outcome) = model.phase, outcome.recipeUpdate == .notRequested, !outcome.fromEarlierAttempt {
+                        finished(model.reportingDay)
+                    }
+                } label: {
+                    Group {
+                        if model.phase == .saving { ProgressView() } else { Text(model.actionTitle) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.canLog)
+                .accessibilityHint(model.blockedReason ?? "")
+                if let reason = model.blockedReason { blockLabel(reason) }
+                if let failure = model.failureMessage, failure != model.blockedReason { blockLabel(failure) }
+            }
+        }
+    }
+
+    private func blockLabel(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: A logged recipe's entry
+
+public struct SavedRecipeComponentRow: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let amount: String
+    public let energy: String
+    public let mark: String?
+    public let estimateLabel: String?
+
+    public var accessibilityLabel: String { ([title, amount, energy] + [mark, estimateLabel].compactMap { $0 }).joined(separator: ", ") }
+}
+
+@MainActor
+public final class SavedRecipeEntryViewModel: ObservableObject {
+    public enum Phase: Equatable { case loading, loaded, missing, failed }
+
+    @Published public private(set) var phase: Phase = .loading
+    @Published public private(set) var detail: SavedRecipeEntryDetail?
+    @Published public var confirmsRemoval = false
+    @Published public var changeAlert: FoodLogChangeOutcome?
+    @Published public private(set) var didRemove = false
+    private let read: @MainActor () throws -> SavedRecipeEntryDetail?
+    private let removeEntry: @MainActor (LogItemID, LogItemVersionID) -> FoodLogChangeOutcome
+
+    public init(read: @escaping @MainActor () throws -> SavedRecipeEntryDetail?,
+                remove: @escaping @MainActor (LogItemID, LogItemVersionID) -> FoodLogChangeOutcome) {
+        self.read = read; removeEntry = remove
+    }
+
+    public func load() {
+        do {
+            detail = try read()
+            phase = detail == nil ? .missing : .loaded
+        } catch {
+            detail = nil
+            phase = .failed
+        }
+    }
+
+    public var name: String { detail?.name ?? "" }
+    public var portion: String { detail.map { FoodLogText.recipePortion($0.portion) } ?? "" }
+    public var energy: String { detail.map { FoodLogText.entryEnergy($0.entry) } ?? "" }
+    /// The recipe's label: "Estimate" when any component is one (contract 4.4), with its unknown flags.
+    public var flags: String { detail.map { FoodLogText.flags($0.entry) } ?? "" }
+
+    public var componentRows: [SavedRecipeComponentRow] {
+        (detail?.components ?? []).map { component in
+            let estimate: String? = switch component.isEstimate {
+            case .some(true): RecipeLogText.estimate
+            case .some(false): nil
+            case .none: RecipeLogText.estimateUnknown
+            }
+            let energy = component.energyKcal.map { "\(FoodLogText.kcal($0)) kcal" } ?? "Energy unknown"
+            return SavedRecipeComponentRow(
+                id: component.logItemVersionID.rawValue,
+                title: [component.name, component.brand].compactMap { $0 }.joined(separator: " · "),
+                amount: RecipesText.amount(component.amount, converted: component.convertedQuantity), energy: energy,
+                mark: component.isAdded ? RecipeLogText.addedForThisLog : component.changedFromRecipe ? RecipeLogText.changedForThisLog : nil,
+                estimateLabel: estimate)
+        }
+    }
+
+    /// Remove keeps using `remove_log_item_v1`; Restore is in the food log's Removed section.
+    public func confirmRemoval() {
+        guard let detail else { return }
+        let outcome = removeEntry(detail.logItemID, detail.logItemVersionID)
+        if outcome == .applied { didRemove = true } else { changeAlert = outcome }
+    }
+}
+
+public struct SavedRecipeEntryView: View {
+    @ObservedObject private var model: SavedRecipeEntryViewModel
+    private let edit: () -> Void
+    private let when: (Date) -> String
+
+    public init(model: SavedRecipeEntryViewModel, edit: @escaping () -> Void, when: @escaping (Date) -> String) {
+        self.model = model; self.edit = edit; self.when = when
+    }
+
+    public var body: some View {
+        content
+            .navigationTitle(title)
+            .toolbar {
+                if model.phase == .loaded {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Edit", action: edit)
+                            .accessibilityHint("Opens this recipe entry for editing. The original is kept as history.")
+                    }
+                }
+            }
+            .alert(FoodLogText.removeAlertTitle, isPresented: $model.confirmsRemoval) {
+                Button("Cancel", role: .cancel) {}
+                Button("Remove", role: .destructive) { model.confirmRemoval() }
+            } message: { Text(FoodLogText.removeAlertMessage) }
+            .alert("Entry unchanged", isPresented: Binding(get: { model.changeAlert != nil }, set: { if !$0 { model.changeAlert = nil } })) {
+                Button("OK") { model.changeAlert = nil }
+            } message: { Text(model.changeAlert.map(FoodLogText.changeAlert) ?? "") }
+    }
+
+    private var title: String {
+        switch model.phase {
+        case .loading, .loaded: "Saved recipe"
+        case .missing: "Saved entry unavailable"
+        case .failed: "Could not open saved recipe"
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .loading:
+            ProgressView("Loading saved recipe").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .missing:
+            recovery("This entry is no longer available. Go back and refresh the food log, or retry.")
+        case .failed:
+            recovery("Your saved recipe is unchanged. Retry, or go back to the food log.")
+        case .loaded:
+            if let detail = model.detail { loaded(detail) }
+        }
+    }
+
+    private func recovery(_ message: String) -> some View {
+        Form {
+            Section {
+                Text(message)
+                Button("Retry") { model.load() }.frame(minHeight: 44)
+            }
+        }
+    }
+
+    private func loaded(_ detail: SavedRecipeEntryDetail) -> some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.name).font(.title3.weight(.semibold))
+                    Text("\(model.portion) · \(when(detail.occurredAt))").foregroundStyle(.secondary)
+                    Text(model.energy).foregroundStyle(.secondary)
+                    if !model.flags.isEmpty { Text(model.flags).font(.subheadline).foregroundStyle(.secondary) }
+                }
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+            }
+            Section {
+                ForEach(model.componentRows) { row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.title)
+                        Text(([row.amount, row.energy] + [row.mark, row.estimateLabel].compactMap { $0 }).joined(separator: " · "))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.accessibilityLabel)
+                }
+            } header: { Text(RecipeLogText.ingredientsHeader) } footer: {
+                Text("Amounts are for the whole batch; energy is for the portion eaten.")
+            }
+            Section {
+                Button("Remove from log", role: .destructive) { model.confirmsRemoval = true }
+                    .frame(minHeight: 44)
+            } footer: { Text(FoodLogText.savedEntryFootnote) }
+        }
+    }
+}

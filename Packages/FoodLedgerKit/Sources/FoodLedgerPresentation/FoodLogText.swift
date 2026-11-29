@@ -193,8 +193,16 @@ public enum FoodLogText {
 
     /// A Food Log row's amount line.
     public static func entryAmount(_ entry: FoodLogDayContent.Entry, locale: Locale = .current) -> String {
-        amountLine(entered: entry.enteredAmount, edible: entry.quantity, isServings: entry.amountIsServings,
+        // A logged recipe says its portion, never its share as pieces (recipes v1 phase 3, point 9).
+        if let portion = entry.recipePortion { return recipePortion(portion) }
+        return amountLine(entered: entry.enteredAmount, edible: entry.quantity, isServings: entry.amountIsServings,
                    method: entry.quantityMethod, locale: locale)
+    }
+
+    /// A logged recipe's portion (contract 6.3): "Whole batch", or "1 of 4 servings".
+    public static func recipePortion(_ portion: RecipePortion) -> String {
+        guard portion.basis == .servings, let eaten = portion.servingsEaten, let yield = portion.yieldServings else { return "Whole batch" }
+        return "\(FoodDisplayNumber.amount(eaten)) of \(FoodDisplayNumber.amount(yield)) \(yield == 1 ? "serving" : "servings")"
     }
 
     /// The method's short label (Food Log flags, saved entry, history), or nil for an amount

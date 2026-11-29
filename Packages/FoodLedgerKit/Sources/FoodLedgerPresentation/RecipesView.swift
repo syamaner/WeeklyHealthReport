@@ -37,6 +37,9 @@ public enum RecipesText {
     /// After a failure whose outcome is unknown (review V): never a definite "not saved".
     public static let saveFailed = "The recipe may not have been saved. Your changes are still here; try again."
     public static let staleVersion = "The recipe was not changed: it changed since you opened it. Go back and open it again."
+    /// Deterministic refusals (phase 3 follow-up): their own message, never "try again".
+    public static let removedRecipe = "The recipe was not changed: it was removed. Go back to your recipes."
+    public static let refusedLine = "The recipe was not saved: an ingredient's amount cannot be kept in a recipe. Open it and enter the amount again."
     public static let removeFailed = "The recipe may not have been removed. Try again."
     public static let back = "Back"
     public static let cancel = "Cancel"
@@ -45,7 +48,11 @@ public enum RecipesText {
     public static let discardAfterFailureQuestion = "Discard your changes to this recipe? They may not have been saved."
     public static let discardChanges = "Discard changes"
     public static let keepEditing = "Keep editing"
-    public static let nothingLogged = "Saving a recipe logs nothing. Recipes are logged in a later version."
+    /// The list's footer (phase 3 follow-up, replacing "Recipes are logged in a later version").
+    public static let listFooter = "Log a recipe with its Log button. Editing a recipe never changes what you have already logged."
+    /// The editor's footer and Save hint.
+    public static let editorFooter = "Saving a recipe logs nothing. Log it from your recipes; editing it never changes past logs."
+    public static let log = "Log"
 
     public static func makes(_ servings: Double) -> String {
         "Makes \(FoodDisplayNumber.amount(servings)) \(servings == 1 ? "serving" : "servings")"
@@ -120,9 +127,12 @@ public struct RecipesListView: View {
     @ObservedObject private var model: RecipesListViewModel
     private let newRecipe: () -> Void
     private let open: (RecipeVersion) -> Void
+    /// Opens Confirm in recipe mode (recipes v1 phase 3); nil hides the Log button. Nothing logs on a tap.
+    private let log: ((RecipeVersion) -> Void)?
 
-    public init(model: RecipesListViewModel, newRecipe: @escaping () -> Void, open: @escaping (RecipeVersion) -> Void) {
-        self.model = model; self.newRecipe = newRecipe; self.open = open
+    public init(model: RecipesListViewModel, newRecipe: @escaping () -> Void, open: @escaping (RecipeVersion) -> Void,
+                log: ((RecipeVersion) -> Void)? = nil) {
+        self.model = model; self.newRecipe = newRecipe; self.open = open; self.log = log
     }
 
     public var body: some View {
@@ -146,20 +156,29 @@ public struct RecipesListView: View {
                     Button(RecipesText.tryAgain) { model.reload() }.frame(minHeight: 44)
                 case let .loaded(rows):
                     ForEach(rows) { row in
-                        Button { open(row.version) } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.title).foregroundStyle(.primary)
-                                Text(row.detail).font(.footnote).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Button { open(row.version) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title).foregroundStyle(.primary)
+                                    Text(row.detail).font(.footnote).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint("Opens the recipe to edit it")
+                            if let log {
+                                Button(RecipesText.log) { log(row.version) }
+                                    .buttonStyle(.bordered)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .accessibilityLabel("\(RecipesText.log) \(row.title)")
+                                    .accessibilityHint("Opens the recipe to check its ingredients and portion before logging")
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityHint("Opens the recipe to edit it")
                     }
                 }
-            } header: { Text("Your recipes") } footer: { Text(RecipesText.nothingLogged) }
+            } header: { Text("Your recipes") } footer: { Text(RecipesText.listFooter) }
         }
         .navigationTitle(RecipesText.title)
     }
@@ -314,7 +333,12 @@ public final class RecipeEditorViewModel: ObservableObject {
             _ = try service.remove(&session)
             phase = .removed
         } catch {
-            phase = .failed(error as? RecipeServiceError == .staleVersion ? RecipesText.staleVersion : RecipesText.removeFailed)
+            let message: String = switch error as? RecipeServiceError {
+            case .staleVersion: RecipesText.staleVersion
+            case .removedRecipe, .unknownRecipe: RecipesText.removedRecipe
+            case nil: RecipesText.removeFailed
+            }
+            phase = .failed(message)
         }
     }
 
@@ -332,6 +356,8 @@ public final class RecipeEditorViewModel: ObservableObject {
         switch error {
         case let RecipeEditingError.blocked(block): RecipesText.blockText(block)
         case RecipeServiceError.staleVersion: RecipesText.staleVersion
+        case RecipeServiceError.removedRecipe, RecipeServiceError.unknownRecipe: RecipesText.removedRecipe
+        case is RecipeIngredientError: RecipesText.refusedLine
         default: RecipesText.saveFailed
         }
     }
@@ -443,12 +469,12 @@ public struct RecipeEditorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.canSave)
-                .accessibilityHint(model.blockedReason ?? RecipesText.nothingLogged)
+                .accessibilityHint(model.blockedReason ?? RecipesText.editorFooter)
                 if let reason = model.blockedReason, model.saveBlock == nil {
                     Text(reason).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let failure = model.failureMessage { blockLabel(failure) }
-            } footer: { Text(RecipesText.nothingLogged) }
+            } footer: { Text(RecipesText.editorFooter) }
             if model.canRemove {
                 Section {
                     Button(RecipesText.removeRecipe, role: .destructive) { confirmsRemoval = true }
