@@ -1,6 +1,6 @@
 # Recipes v1 phase 3: log a recipe through Confirm; food log, Home and Health rows (#572)
 
-Status: **gate PASS WITH CHANGES, 29 November 2026; findings G1 to G13 folded (see the gate record below); no production code yet.** Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 4, decisions D1 to D14). This page is the phase 3 architecture gate and its rework prediction; the contract stays the single source of the rules. Phases 1 and 2 are [recipes-v1-phase-1.md](recipes-v1-phase-1.md) and [recipes-v1-phase-2.md](recipes-v1-phase-2.md).
+Status: **implemented, 29 November 2026; not pushed, no PR yet.** Gate PASS WITH CHANGES the same day, findings G1 to G13 folded (see the gate record below); the implementation notes below list where the code departs from or adds to the design, with reasons. Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 4, decisions D1 to D14). This page is the phase 3 architecture gate and its rework prediction; the contract stays the single source of the rules. Phases 1 and 2 are [recipes-v1-phase-1.md](recipes-v1-phase-1.md) and [recipes-v1-phase-2.md](recipes-v1-phase-2.md).
 
 Code citations are to `main` at `2e7223e3`, before the change.
 
@@ -98,6 +98,22 @@ Synthetic fixtures only.
 - **View model:** recipe-mode Confirm (portion, per-line rule shown and Log disabled, marks, the D9 note, Also update the recipe off by default, one Log action); the recipe entry view; the food log row text for whole batch and servings; deterministic refusals without "try again".
 - **App-hosted route tests in the simulator:** create a recipe, log it from the Recipes list with one changed line and reopen it from the food log, in one flow (contract 9.4); log from Add food; a blocking rule on an ingredient line keeps Log disabled; correct a logged recipe; Home and the Health food section count a recipe day once.
 - **Journey QA** in the simulator against the phase 3 checklist on #572.
+
+## Implementation notes (29 November 2026)
+
+The design points, follow-ups and invariants hold as written. Where the code had to choose, or departs from the page's wording, it does so as follows; none changes a rule, a record, an operation or a contract version.
+
+- **Names.** `RecipeLogSession` is the value the page describes; its operations live on `RecipeLoggingService` (`FoodLedgerApplication/RecipeLogSession.swift`), which takes `inout` sessions as `RecipeEditingService` does. The recipe entry is a new `SavedRecipeEntryDetail` type (new file) read by `FoodLogReadingService.savedRecipeEntry(_:)`; `savedEntry(_:)` keeps refusing a recipe as unsupported, so `SavedFoodEntryDetail.swift` is unchanged.
+- **Line checks (point 2).** Each line keeps its accepted `FoodConfirmationState`, built once with `ingredientState` (amount, conversion, carried fill and leave-outs) and updated by an inline amount or the line's Confirm. The review computes `FoodLogPolicy.requirements` on it with the session's When and moves the two time requirements to the When row, so a line never shows a time rule. At Log a pinned line also runs `prepareIngredient` at the session's When (a correction keeping its logged time asks no time rule, as a reopened entry does not); a captured line already passed that prepare when ingredient mode captured it. A prepare refusal the requirements do not name blocks that line as "could not be checked" (`RecipeLogBlock.lineRefused`).
+- **Added lines.** The shared Add ingredient routes (search, barcode, recents, favourites) hand over the capture only, so an added line's state is rebuilt from the capture's records, as reopening it would be. A line's own Confirm hands over its confirmed state with the capture.
+- **Portion default.** Logging starts on Whole batch, with one serving ready when Servings is chosen for a recipe with a yield.
+- **When.** Nil is Now, read from the injected clock at Log, as a single-food Log does; from Add food opened on a past Food Log day it starts on that day (owner decision D). A correction starts on the logged time and offers no "Use now".
+- **Retry (point 5).** After a reported failure with a changed draft and the earlier attempt stored, the outcome is flagged `fromEarlierAttempt` and the screen says the entry was logged as first chosen and the later changes were not saved. A second Log after success writes nothing.
+- **Also update the recipe (point 6).** With the toggle on and no line changed, added or removed, nothing is written and the screen says the recipe already matched (`.unchanged`). A failed update keeps the editor session and its operation ID for "Try the update again"; a stale or removed recipe gets its own message with no retry.
+- **Recipe entry.** It shows the name, portion, When, energy and the row's flags, and each line with its batch amount, its energy at the share, its mark and its estimate label; it has no History section yet. Remove uses `remove_log_item_v1` through the Food Log's removal; Restore stays in the Food Log's Removed section, as for a single food.
+- **D14 on the Health path.** `FoodLogPeriodReader` keeps its closure shape and now asks `FoodLogReadingService.countsAsFoodItem(_:)`; the closure's parameter keeps its old name, documented as "not a food item".
+- **Routes.** The Recipes list rows gain a Log button (the row itself still opens the editor). Inside Add food a recipe Log ends through `FoodEntryFinish` as a single-food Log does; from Favourites it returns to the list. A recipe row in the Food Log opens the recipe entry in Debug builds only; a Release build keeps today's saved-entry route.
+- **Deterministic refusals.** The editor maps a removed recipe and a refused line rule to their own messages; ingredient mode does the same for an unadmitted quantity, a reopened log and a diverging record. Only failures whose outcome is unknown say "try again".
 
 ## Rework prediction (before code)
 
