@@ -987,6 +987,9 @@ struct GenericFoodSearchFlowView: View {
         _searchModel = StateObject(wrappedValue: model)
     }
 
+    /// Web lookup is an egress route of its own, so ingredient mode never offers it (recipes v1 phase 2).
+    static func offersWebLookup(ingredient: RecipeIngredientTarget?) -> Bool { ingredient == nil }
+
     /// Only a query the user just submitted on Add food is searched on appear. A restored or
     /// otherwise opened Search results screen never starts a request by itself.
     static func searchesOnAppear(initialQuery: String, requested: Bool) -> Bool {
@@ -995,7 +998,7 @@ struct GenericFoodSearchFlowView: View {
 
     var body: some View {
         GenericFoodSearchView(model: searchModel, preferences: root.userDefaults,
-                              reviewWebNutrition: ingredient == nil ? { showsWebReview = true } : nil,
+                              reviewWebNutrition: Self.offersWebLookup(ingredient: ingredient) ? { showsWebReview = true } : nil,
                               scanBarcode: offersBarcode ? { showsBarcode = true } : nil,
                               recordDiagnostics: { [diagnostics = root.searchDiagnostics] in diagnostics.recordSearch($0) }) { input in
             #if DEBUG

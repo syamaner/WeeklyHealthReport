@@ -10,7 +10,7 @@ final class AppNavigationTests: XCTestCase {
 
     /// Every case must have an explicit decision; adding a route fails here until it does.
     func testEveryRouteRestoresToItsExpectedPath() {
-        let expected: [AppRoute: (draft: [AppRoute], noDraft: [AppRoute])] = [
+        var expected: [AppRoute: (draft: [AppRoute], noDraft: [AppRoute])] = [
             .foodLog: ([.foodLog], [.foodLog]),
             .healthReport: ([.healthReport], [.healthReport]),
             .dailyExport: ([.dailyExport], [.dailyExport]),
@@ -36,10 +36,12 @@ final class AppNavigationTests: XCTestCase {
             .todayNotes: ([.todayNotes], [.todayNotes]),
             .todayNoteEditor: ([.todayNotes, .todayNoteEditor], [.todayNotes]),
             .personalFoodDatabase: ([.settings, .personalFoodDatabase], [.settings, .personalFoodDatabase]),
-            .openRouterPrivacy: ([.settings, .openRouterPrivacy], [.settings, .openRouterPrivacy]),
-            // Recipes v1 phase 2: Debug builds only (G21); the list restores, an editor draft never does.
-            .recipes: ([.recipes], [.recipes])
+            .openRouterPrivacy: ([.settings, .openRouterPrivacy], [.settings, .openRouterPrivacy])
         ]
+        #if DEBUG
+        // Recipes v1 phase 2: Debug builds only (G21); the list restores, an editor draft never does.
+        expected[.recipes] = ([.recipes], [.recipes])
+        #endif
         XCTAssertEqual(Set(expected.keys), Set(AppRoute.allCases))
         for (route, paths) in expected {
             XCTAssertEqual(AppRoute.restoredPath(from: route.rawValue, hasDraft: true, availableRoutes: allAvailable), paths.draft, "\(route)")
@@ -63,8 +65,13 @@ final class AppNavigationTests: XCTestCase {
         // phase 6 (#199) appends Home's today notes routes; #424 P1b appends Your food database.
         // O1 (#551) appends Settings › OpenRouter's privacy anchor.
         // Recipes v1 phase 2 (#572) appends the Debug-only Recipes list.
+        #if DEBUG
         XCTAssertEqual(Array(AppRoute.allCases.suffix(8)), [.addFood, .exportDestination, .favourites, .todayNotes, .todayNoteEditor, .personalFoodDatabase,
                                                            .openRouterPrivacy, .recipes])
+        #else
+        XCTAssertEqual(Array(AppRoute.allCases.suffix(7)), [.addFood, .exportDestination, .favourites, .todayNotes, .todayNoteEditor, .personalFoodDatabase,
+                                                           .openRouterPrivacy])
+        #endif
         XCTAssertEqual(AppRoute.exportDestination.rawValue, "exportDestination")
         XCTAssertTrue(AppRoute.fixedRoutes.contains(.exportDestination))
         for available in [allAvailable, withoutComposedSettings] {

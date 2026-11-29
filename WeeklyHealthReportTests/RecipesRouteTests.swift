@@ -105,6 +105,20 @@ final class RecipesRouteTests: XCTestCase {
         XCTAssertTrue(RecipesReleaseSwitch.offersRecipes(isDebugBuild: true))
     }
 
+    /// Review I: ingredient-mode search never offers web lookup (an egress route of its own), and a
+    /// favourite opens ingredient-mode Confirm, never the one-step quick add sheet.
+    func testIngredientModeHidesWebLookupAndNeverUsesTheQuickAddSheet() throws {
+        let root = try makeRoot()
+        let target = RecipeIngredientTarget { _ in }
+        XCTAssertFalse(GenericFoodSearchFlowView.offersWebLookup(ingredient: target))
+        XCTAssertTrue(GenericFoodSearchFlowView.offersWebLookup(ingredient: nil), "Add food's search still offers it")
+        let confirm = try AddIngredientFlowView.favouriteConfirmation(root, .builtInWater, target)
+        XCTAssertTrue(confirm.isIngredientMode, "a favourite goes through Confirm in ingredient mode")
+        XCTAssertEqual(confirm.logButtonTitle, "Add to recipe")
+        XCTAssertFalse(confirm.offersFavourite)
+        XCTAssertNil(confirm.enrichment)
+    }
+
     // MARK: Helpers
 
     private func saveWaterRecipe(_ root: FoodLedgerCompositionRoot, name: String) throws -> RecipeVersion {

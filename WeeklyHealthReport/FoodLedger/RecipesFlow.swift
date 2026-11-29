@@ -121,7 +121,8 @@ struct AddIngredientFlowView: View {
                     pasteOrDictate: nil,
                     favourites: nil, favouriteItems: favouriteItems.items, favouritesLoading: !favouritesLoaded,
                     favouriteAmountIsServings: { [favouriteItems] in favouriteItems.amountIsServings($0) },
-                    quickAdd: { item in open { try root.ingredientModel(favourite: item, add: target.add) } },
+                    // A favourite always opens ingredient-mode Confirm, never the one-step quick add sheet.
+                    quickAdd: { item in open { try Self.favouriteConfirmation(root, item, target) } },
                     ingredientMode: true,
                     relog: { recent in open { try root.ingredientModel(relogging: recent.item.logItemID, add: target.add) } })
             .task { _ = await recentsModel.reload() }
@@ -139,6 +140,12 @@ struct AddIngredientFlowView: View {
             .navigationDestination(isPresented: $showsConfirmation) {
                 if let confirmationModel { FoodConfirmationView(model: confirmationModel) { showsConfirmation = false } }
             }
+    }
+
+    /// The one route a favourite takes here: Confirm in ingredient mode (G15).
+    static func favouriteConfirmation(_ root: FoodLedgerCompositionRoot, _ item: QuickAddItem,
+                                      _ target: RecipeIngredientTarget) throws -> FoodConfirmationViewModel {
+        try root.ingredientModel(favourite: item, add: target.add)
     }
 
     private func open(_ make: () throws -> FoodConfirmationViewModel?) {
