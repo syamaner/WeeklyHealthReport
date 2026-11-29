@@ -206,12 +206,26 @@ public final class RecipeEditorViewModel: ObservableObject {
     /// How many times a line's records were read, for the view-model tests.
     public private(set) var summaryReads = 0
 
-    public init(service: RecipeEditingService, editing version: RecipeVersion? = nil) {
+    /// Whether the person typed in the servings field; until then it follows the reader's locale.
+    private var yieldEdited = false
+
+    public init(service: RecipeEditingService, editing version: RecipeVersion? = nil, locale: Locale = .autoupdatingCurrent) {
         self.service = service
         let session = version.map(RecipeEditorSession.init(editing:)) ?? RecipeEditorSession()
         self.session = session
-        yieldText = session.yieldServings.map(FoodAmountTextParser.editableText) ?? ""
+        yieldText = Self.servingsText(session.yieldServings, locale: locale)
         refreshRows()
+    }
+
+    /// The servings field's text in the reader's locale (review CC), so it reads back unchanged.
+    static func servingsText(_ servings: Double?, locale: Locale) -> String {
+        servings.map { FoodAmountFieldText.text($0, locale: locale) } ?? ""
+    }
+
+    /// The view's locale: an untouched servings field is shown in it.
+    public func applyLocale(_ locale: Locale) {
+        guard !yieldEdited else { return }
+        yieldText = Self.servingsText(session.yieldServings, locale: locale)
     }
 
     public var isNew: Bool { session.base == nil }
@@ -225,22 +239,30 @@ public final class RecipeEditorViewModel: ObservableObject {
     /// Empty text is no yield; anything that is not a number greater than zero blocks saving. Read in
     /// the reader's locale, as Confirm's amount fields are (review W), so "1,5" is 1.5 in de_DE.
     public func setYieldText(_ text: String, locale: Locale = .autoupdatingCurrent) {
+        guard text != yieldText || yieldEdited else { return }
+        yieldEdited = true
         yieldText = text
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         session.yieldServings = trimmed.isEmpty ? nil : (FoodAmountFieldText.parse(trimmed, locale: locale) ?? -1)
     }
 
-    /// The discard alert's question: softened after a failed save, whose outcome is unknown.
+    /// The discard alert's question: softened while a Save attempt's outcome is unconfirmed (review
+    /// AA), including after a line was edited since that attempt.
     public var discardQuestion: String {
         if case .failed = phase { return RecipesText.discardAfterFailureQuestion }
+        if session.pending != nil { return RecipesText.discardAfterFailureQuestion }
         return RecipesText.discardQuestion
     }
 
     /// The rule that blocks Save, from the application's one check; then "no changes" for an edit.
     public var saveBlock: RecipeSaveBlock? { RecipeEditingService.block(session) }
-    public var nameBlockText: String? { saveBlock == .noName ? RecipesText.noName : nil }
-    public var yieldBlockText: String? { saveBlock == .invalidYield ? RecipesText.invalidYield : nil }
-    public var linesBlockText: String? { saveBlock == .noLines ? RecipesText.noLines : nil }
+    /// Each field's own rule, shown on its own row (review DD); `saveBlock` keeps the first for Save.
+    public var nameBlockText: String? { (try? LedgerText(session.name)) == nil ? RecipesText.noName : nil }
+    public var yieldBlockText: String? {
+        guard let servings = session.yieldServings, (try? PositiveQuantity(value: servings, unit: .count)) == nil else { return nil }
+        return RecipesText.invalidYield
+    }
+    public var linesBlockText: String? { session.lines.isEmpty ? RecipesText.noLines : nil }
     public var blockedReason: String? {
         if let saveBlock { return RecipesText.blockText(saveBlock) }
         if !isNew && !session.hasChanges { return RecipesText.noChanges }
@@ -435,6 +457,7 @@ public struct RecipeEditorView: View {
             }
         }
         .amountKeyboardDismissal($editingAmount)
+        .onAppear { model.applyLocale(locale) }
         .navigationTitle(model.title)
         #if os(iOS)
         .navigationBarBackButtonHidden(model.asksBeforeLeaving)

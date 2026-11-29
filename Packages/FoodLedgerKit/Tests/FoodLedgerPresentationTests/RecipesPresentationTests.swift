@@ -453,6 +453,56 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(list.startAnotherListQuestion, "Discard this review queue and start another list? Saved items will remain.")
     }
 
+    /// Review AA: after an unconfirmed Save attempt, editing a line keeps the softened discard wording.
+    func testEditingALineAfterAFailedSaveKeepsTheSoftenedDiscardWording() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        editor.setName("Unconfirmed")
+        editor.add(try fixture.capture(41))
+        fixture.flaky.blind = true
+        fixture.flaky.failAfter = .saveRecipe
+        editor.save()
+        XCTAssertNotNil(editor.failureMessage)
+        editor.add(try fixture.capture(42))
+        XCTAssertEqual(editor.phase, .editing, "the failure row clears on an edit")
+        XCTAssertEqual(editor.discardQuestion, RecipesText.discardAfterFailureQuestion)
+        editor.removeLine(at: 1)
+        XCTAssertEqual(editor.discardQuestion, RecipesText.discardAfterFailureQuestion)
+    }
+
+    /// Review CC: an existing 1.5-serving recipe opens as "1,5" in de_DE and saves unchanged.
+    func testServingsOpenInTheReadersLocaleAndReadBackUnchanged() throws {
+        let fixture = try Fixture()
+        var session = RecipeEditorSession()
+        session.name = "Halves"; session.yieldServings = 1.5
+        session.add(try fixture.capture(43))
+        let saved = try fixture.editing.save(&session)
+        let german = Locale(identifier: "de_DE")
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: saved, locale: german)
+        XCTAssertEqual(editor.yieldText, "1,5")
+        editor.setYieldText("1,5", locale: german)
+        XCTAssertEqual(editor.session.yieldServings, 1.5)
+        XCTAssertEqual(editor.blockedReason, RecipesText.noChanges, "unchanged")
+        let opened = RecipeEditorViewModel(service: fixture.editing, editing: saved)
+        opened.applyLocale(german)
+        XCTAssertEqual(opened.yieldText, "1,5", "the view's locale is applied to an untouched field")
+        opened.setYieldText("2", locale: german)
+        opened.applyLocale(Locale(identifier: "en_GB"))
+        XCTAssertEqual(opened.yieldText, "2", "a typed value is never reformatted")
+    }
+
+    /// Review DD: every failing field shows its own row; Save still names the first.
+    func testEachFieldShowsItsOwnBlockingRow() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        editor.setYieldText("abc", locale: Locale(identifier: "en_GB"))
+        XCTAssertEqual(editor.nameBlockText, RecipesText.noName)
+        XCTAssertEqual(editor.yieldBlockText, RecipesText.invalidYield)
+        XCTAssertEqual(editor.linesBlockText, RecipesText.noLines)
+        XCTAssertEqual(editor.saveBlock, .noName)
+        XCTAssertEqual(editor.blockedReason, RecipesText.noName)
+    }
+
     // MARK: Ingredient-mode Confirm
 
     func testIngredientModeConfirmHasOneActionAndHidesLogFavouriteWhenPlateAndWeighing() throws {
