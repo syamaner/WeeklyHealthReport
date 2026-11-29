@@ -40,6 +40,8 @@ The resolution is **contract revision 4** ([recipes-v1-contract.md](recipes-v1-c
 - Confirm enrichment (OpenRouter) is **not wired** in ingredient mode in v1, so ingredient mode adds no egress trigger and `docs/privacy-and-egress.md` is unchanged.
 - The pasted list uses its own ingredient target with no resume checkpoint and a row state for a captured line, so a pending food list import checkpoint is never touched.
 
+**Store-side line rule.** Both stores apply the amount, conversion and admitted-kind rule (`RecipeLineQuantityRule`) to every recipe version they insert, removed versions and archive import included. No stored line can fail it: nothing could create a recipe before phase 2, and no build that creates recipes has shipped.
+
 **Release switch (G21).** The Recipes routes are compiled in Debug builds only until phase 4 lands, so no Release or TestFlight build cut from `main` offers recipe creation early.
 
 ## Dependency direction and responsibilities

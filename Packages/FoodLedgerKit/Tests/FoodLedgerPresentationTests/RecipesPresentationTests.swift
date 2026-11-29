@@ -261,6 +261,46 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertFalse(editor.canSave)
     }
 
+    /// Review N: an unreadable line is shown with its problem and read again on the next change of
+    /// lines, never cached as unreadable. Review O: rows are keyed by the line, not its position.
+    func testAnUnreadableLineIsRetriedAndRowsKeepTheirLineKeys() throws {
+        let fixture = try Fixture()
+        let missing = try RecipeIngredientBinding(productVersionID: LedgerID("00000000-0000-0000-0009-000000000001"),
+                                                  resolutionVersionID: LedgerID("00000000-0000-0000-0009-000000000002"))
+        let version = try RecipeVersion(recipeVersionID: LedgerID("00000000-0000-0000-0009-000000000003"),
+            recipeID: LedgerID("00000000-0000-0000-0009-000000000004"), ordinal: VersionOrdinal(1), name: LedgerText("Unread"),
+            lines: [RecipeLine(lineID: LedgerID("00000000-0000-0000-0009-000000000005"), position: 0, ingredient: missing,
+                               amount: PositiveQuantity(value: 10, unit: .grams))],
+            yield: .none, state: .active, createdAt: Clock().now())
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: version)
+        XCTAssertEqual(editor.lineRows.first?.problem, RecipesText.unreadableLine)
+        XCTAssertEqual(editor.summaryReads, 1)
+        editor.add(try fixture.capture(24))
+        XCTAssertEqual(editor.summaryReads, 3, "the unreadable line is read again with the new one")
+        let keys = editor.lineRows.map(\.id)
+        editor.removeLine(at: 0)
+        XCTAssertEqual(editor.lineRows.map(\.id), [keys[1]], "the remaining row keeps its key")
+        XCTAssertEqual(editor.lineRows.map(\.index), [0])
+    }
+
+    /// Review P: leaving with unsaved changes asks first; an unchanged, saved or removed editor does not.
+    func testLeavingAsksOnlyWithUnsavedChanges() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        XCTAssertFalse(editor.asksBeforeLeaving, "an empty new recipe")
+        editor.setName("Draft")
+        XCTAssertTrue(editor.asksBeforeLeaving)
+        editor.add(try fixture.capture(25))
+        editor.save()
+        XCTAssertFalse(editor.asksBeforeLeaving, "saved")
+        guard case let .saved(version) = editor.phase else { return XCTFail("\(editor.phase)") }
+        let edit = RecipeEditorViewModel(service: fixture.editing, editing: version)
+        XCTAssertFalse(edit.asksBeforeLeaving, "unchanged")
+        edit.setYieldText("3")
+        XCTAssertTrue(edit.asksBeforeLeaving)
+        XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 1, "asking writes nothing")
+    }
+
     // MARK: Ingredient-mode Confirm
 
     func testIngredientModeConfirmHasOneActionAndHidesLogFavouriteWhenPlateAndWeighing() throws {

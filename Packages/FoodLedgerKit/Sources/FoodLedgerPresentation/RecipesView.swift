@@ -37,6 +37,10 @@ public enum RecipesText {
     public static let saveFailed = "The recipe was not saved. Your changes are still here; try again."
     public static let staleVersion = "This recipe changed since you opened it. Go back and open it again; nothing was saved."
     public static let removeFailed = "The recipe was not removed. Try again."
+    public static let back = "Back"
+    public static let discardQuestion = "Discard your changes to this recipe? Nothing has been saved."
+    public static let discardChanges = "Discard changes"
+    public static let keepEditing = "Keep editing"
     public static let nothingLogged = "Saving a recipe logs nothing. Recipes are logged in a later version."
 
     public static func makes(_ servings: Double) -> String {
@@ -160,7 +164,10 @@ public struct RecipesListView: View {
 // MARK: Recipe editor
 
 public struct RecipeEditorLineRow: Equatable, Identifiable, Sendable {
+    /// The line's session-local key (review O): swipe actions and VoiceOver focus follow the line.
     public let id: Int
+    /// The line's current position, for the editor's actions.
+    public let index: Int
     public let title: String
     public let amount: String
     /// "Estimate", "Estimate status not available", or nil.
@@ -191,7 +198,7 @@ public final class RecipeEditorViewModel: ObservableObject {
     @Published public private(set) var yieldText: String
     private let service: RecipeEditingService
     /// Each line's summary, read once: by line ID for a saved line, by product version for a capture.
-    private var summaries: [String: RecipeEditorLineSummary?] = [:]
+    private var summaries: [String: RecipeEditorLineSummary] = [:]
     /// How many times a line's records were read, for the view-model tests.
     public private(set) var summaryReads = 0
 
@@ -278,6 +285,14 @@ public final class RecipeEditorViewModel: ObservableObject {
         }
     }
 
+    /// Leaving the editor with unsaved changes asks first (review P); nothing is written either way.
+    public var asksBeforeLeaving: Bool {
+        switch phase {
+        case .saved, .removed, .saving: return false
+        case .editing, .failed: return session.hasChanges
+        }
+    }
+
     public var failureMessage: String? { if case let .failed(message) = phase { return message }; return nil }
 
     static func message(_ error: Error) -> String {
@@ -301,10 +316,11 @@ public final class RecipeEditorViewModel: ObservableObject {
             if let hit = summaries[key] { cached = hit } else {
                 summaryReads += 1
                 cached = service.summary(line)
-                summaries[key] = cached
+                // A failed read is never cached (review N): the next change of lines tries again.
+                if cached != nil { summaries[key] = cached }
             }
             guard let summary = cached else {
-                return RecipeEditorLineRow(id: index, title: "Ingredient \(index + 1)",
+                return RecipeEditorLineRow(id: line.key, index: index, title: "Ingredient \(index + 1)",
                                            amount: RecipesText.amount(line.amount, converted: nil), estimateLabel: nil,
                                            problem: RecipesText.unreadableLine)
             }
@@ -313,7 +329,7 @@ public final class RecipeEditorViewModel: ObservableObject {
             case .some(false): nil
             case .none: RecipesText.estimateUnknown
             }
-            return RecipeEditorLineRow(id: index, title: [summary.name, summary.brand].compactMap { $0 }.joined(separator: " · "),
+            return RecipeEditorLineRow(id: line.key, index: index, title: [summary.name, summary.brand].compactMap { $0 }.joined(separator: " · "),
                                        amount: RecipesText.amount(summary.amount, converted: summary.convertedQuantity),
                                        estimateLabel: label, problem: nil)
         }
@@ -327,6 +343,7 @@ public struct RecipeEditorView: View {
     private let openLine: (Int) -> Void
     private let finished: () -> Void
     @State private var confirmsRemoval = false
+    @State private var confirmsDiscard = false
 
     public init(model: RecipeEditorViewModel, addIngredient: @escaping () -> Void, pasteList: @escaping () -> Void,
                 openLine: @escaping (Int) -> Void, finished: @escaping () -> Void) {
@@ -349,7 +366,7 @@ public struct RecipeEditorView: View {
             } header: { Text("Recipe") } footer: { Text(RecipesText.yieldFooter) }
             Section {
                 ForEach(model.lineRows) { row in
-                    Button { openLine(row.id) } label: {
+                    Button { openLine(row.index) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).foregroundStyle(.primary)
                             Text(([row.amount] + (row.estimateLabel.map { [$0] } ?? [])).joined(separator: " · "))
@@ -365,12 +382,12 @@ public struct RecipeEditorView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(row.accessibilityLabel)
                     .accessibilityHint("Opens the ingredient to change its amount or food")
-                    .accessibilityAction(named: RecipesText.removeFromRecipe) { model.removeLine(at: row.id) }
+                    .accessibilityAction(named: RecipesText.removeFromRecipe) { model.removeLine(at: row.index) }
                     .swipeActions {
-                        Button(RecipesText.removeFromRecipe, role: .destructive) { model.removeLine(at: row.id) }
+                        Button(RecipesText.removeFromRecipe, role: .destructive) { model.removeLine(at: row.index) }
                     }
                     .contextMenu {
-                        Button(RecipesText.removeFromRecipe, systemImage: "trash", role: .destructive) { model.removeLine(at: row.id) }
+                        Button(RecipesText.removeFromRecipe, systemImage: "trash", role: .destructive) { model.removeLine(at: row.index) }
                     }
                 }
                 Button(action: addIngredient) {
@@ -409,6 +426,20 @@ public struct RecipeEditorView: View {
             }
         }
         .navigationTitle(model.title)
+        #if os(iOS)
+        .navigationBarBackButtonHidden(model.asksBeforeLeaving)
+        #endif
+        .toolbar {
+            if model.asksBeforeLeaving {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(RecipesText.back) { confirmsDiscard = true }
+                }
+            }
+        }
+        .confirmationDialog(RecipesText.discardQuestion, isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button(RecipesText.discardChanges, role: .destructive) { finished() }
+            Button(RecipesText.keepEditing, role: .cancel) {}
+        }
         .confirmationDialog(RecipesText.removeQuestion, isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button(RecipesText.removeRecipe, role: .destructive) {
                 model.remove()
