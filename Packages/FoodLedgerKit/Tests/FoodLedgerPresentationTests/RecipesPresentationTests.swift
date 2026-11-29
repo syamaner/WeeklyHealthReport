@@ -1,0 +1,302 @@
+import FoodLedgerApplication
+import FoodLedgerDomain
+import FoodLedgerPresentation
+import FoodLedgerTestSupport
+import XCTest
+
+/// Recipes v1 phase 2 view-model tests (docs/recipes-v1-phase-2.md, "Tests first", view model): the
+/// Recipes list, the recipe editor and ingredient-mode Confirm. In-memory store, synthetic fixtures.
+@MainActor
+final class RecipesPresentationTests: XCTestCase {
+    struct Clock: LedgerClock { func now() -> Date { Date(timeIntervalSince1970: 1_700_000_000) } }
+
+    final class IDs: LedgerIDGenerating, @unchecked Sendable {
+        private var counter = 0
+        func makeID<Tag>(_ tag: Tag.Type) throws -> LedgerID<Tag> {
+            counter += 1
+            return try LedgerID(String(format: "00000000-0000-0000-0000-%012x", counter))
+        }
+    }
+
+    @MainActor struct Fixture {
+        let store: InMemoryFoodLedgerStore
+        let confirmations: FoodConfirmationService
+        let recipes: RecipeService
+        let editing: RecipeEditingService
+
+        init() throws {
+            let ids = IDs()
+            store = InMemoryFoodLedgerStore()
+            let ledger = FoodLedgerService(actorID: try ids.makeID(ActorTag.self), committer: store, clock: Clock(),
+                                           encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester())
+            confirmations = FoodConfirmationService(ledger: ledger, reader: store, clock: Clock(), ids: ids, digester: SHA256Digester())
+            recipes = RecipeService(ledger: ledger, reader: store, clock: Clock(), ids: ids)
+            editing = RecipeEditingService(ledger: ledger, recipes: recipes, confirmations: confirmations, ids: ids)
+        }
+
+        /// Ingredient-mode Confirm for an exact synthetic food, as the composition root builds it.
+        func ingredientConfirm(_ number: Int, purpose: FoodConfirmationIngredientMode.Purpose = .add,
+                               enrichment: ConfirmEnrichmentContext? = nil) throws -> FoodConfirmationViewModel {
+            var state = FoodConfirmationState(input: try RecipesPresentationTests.input(number), prefillSourceQuantity: false)
+            state.quantity = FoodQuantityDraft()
+            let confirmations = confirmations
+            return FoodConfirmationViewModel(state: state, now: { Clock().now() }, savesFavourite: true,
+                                             favouriteAction: { _ in XCTFail("ingredient mode saves no favourite") },
+                                             enrichmentContext: enrichment,
+                                             ingredientMode: FoodConfirmationIngredientMode(purpose: purpose) { state, choice in
+                                                 try confirmations.prepareIngredient(state, estimate: choice)
+                                             }) { _ in
+                XCTFail("ingredient mode never logs")
+                throw FoodLedgerValidationError.invalidRecipe("never logged")
+            }
+        }
+
+        func capture(_ number: Int, grams: Double = 150) throws -> RecipeIngredientCapture {
+            let model = try ingredientConfirm(number)
+            model.send(.setQuantity(grams, .grams))
+            model.log()
+            return try XCTUnwrap(model.capturedIngredient)
+        }
+    }
+
+    nonisolated static func input(_ number: Int) throws -> PopulatedFoodConfirmation {
+        let evidenceID: EvidenceID = try LedgerID(String(format: "00000000-0000-0000-0001-%012x", number))
+        let date = Clock().now()
+        let evidence = try CaptureEvidence(evidenceID: evidenceID, kind: .synthetic, capturedAt: date, locale: LedgerText("en_GB"),
+            captureMethod: LedgerText("synthetic_fixture"), captureMethodVersion: LedgerText("v1"), originalPayload: .text(LedgerText("fixture \(number)")))
+        let release = SourceRelease(sourceReleaseID: try ExternalIdentifier("package:fixture-v1"), sourceID: try ExternalIdentifier("physical_package"),
+            releasedAt: date, artifactHash: try SHA256Digest(String(repeating: "c", count: 64)), schemaVersion: try LedgerText("food-contract-v1"),
+            pipelineVersion: try LedgerText("manual-capture-v1"), licence: try LedgerText("synthetic"), attribution: try LedgerText("synthetic"),
+            manifestHash: try SHA256Digest(String(repeating: "d", count: 64)))
+        let provenance = NutrientProvenance(sourceKind: .manualDeclaration, sourceID: release.sourceID, sourceReleaseID: release.sourceReleaseID,
+                                            evidenceID: evidenceID, capturedAt: date)
+        let nutrients = try NutrientSet(entries: NutrientKey.allCases.map { key in
+            guard key == .protein else { return try NutrientEntry(key: key, value: .unknown(.notDeclared)) }
+            return try NutrientEntry(key: key, value: .measured(ExactNutrientValue(amount: 10, unit: key.canonicalUnit,
+                sourceValue: .exact(SourceExactNutrientValue(amount: 10, unit: LedgerText(key.canonicalUnit.rawValue), basis: .per100Grams)),
+                provenance: [provenance])))
+        })
+        let identity = try DecisiveIdentity(preparation: PreparationState(kind: .asSold), bone: .notApplicable, skin: .notApplicable,
+            drained: .notApplicable, packingMedium: .named(LedgerText("none")), fortification: .unfortified, servingBasis: .per100Grams)
+        let quantity = EdibleQuantityIdentity.known(try PositiveQuantity(value: 100, unit: .grams), conversionVersionID: nil)
+        let candidate = try PopulatedFoodCandidate(candidate: ProviderNeutralCandidate(sourceReleaseID: release.sourceReleaseID,
+            recordID: ExternalIdentifier("fixture:\(number)"), identity: identity, edibleQuantity: quantity, nutrients: nutrients,
+            evidenceIDs: [evidenceID]), name: LedgerText("Fixture food \(number)"), itemClass: .food)
+        return try PopulatedFoodConfirmation(evidence: [evidence], sourceReleases: [release], candidates: [candidate],
+                                             expectedIdentity: identity, expectedEdibleQuantity: quantity)
+    }
+
+    // MARK: Recipes list
+
+    func testRecipesListShowsLoadingEmptyFailedAndLoadedAndRemovedRecipesLeaveIt() throws {
+        let fixture = try Fixture()
+        var fails = true
+        let list = RecipesListViewModel { if fails { throw FoodLedgerStoreError.corruptStore }; return try fixture.editing.projection().active }
+        XCTAssertEqual(list.phase, .loading)
+        list.reload()
+        XCTAssertEqual(list.phase, .failed)
+        fails = false
+        list.reload()
+        XCTAssertEqual(list.phase, .empty)
+        var session = RecipeEditorSession()
+        session.name = "Smoothie"; session.yieldServings = 2
+        session.add(try fixture.capture(1))
+        let saved = try fixture.editing.save(&session)
+        list.reload()
+        guard case let .loaded(rows) = list.phase else { return XCTFail("\(list.phase)") }
+        XCTAssertEqual(rows.map(\.title), ["Smoothie"])
+        XCTAssertEqual(rows[0].detail, "1 ingredient · Makes 2 servings")
+        var removal = RecipeEditorSession(editing: saved)
+        _ = try fixture.editing.remove(&removal)
+        list.reload()
+        XCTAssertEqual(list.phase, .empty, "a removed recipe leaves the list")
+    }
+
+    // MARK: Editor
+
+    func testTheEditorCreatesARecipeByHand() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        XCTAssertEqual(editor.title, "New recipe")
+        XCTAssertEqual(editor.saveTitle, "Save recipe")
+        XCTAssertFalse(editor.canRemove)
+        editor.setName("Porridge")
+        editor.setYieldText("4")
+        editor.add(try fixture.capture(2, grams: 80))
+        XCTAssertEqual(editor.lineRows.map(\.title), ["Fixture food 2"])
+        XCTAssertEqual(editor.lineRows.first?.amount, "80 g")
+        XCTAssertNil(editor.lineRows.first?.estimateLabel)
+        XCTAssertEqual(try fixture.store.counts().operations, 0, "nothing is written before Save recipe")
+        XCTAssertTrue(editor.canSave)
+        editor.save()
+        guard case let .saved(version) = editor.phase else { return XCTFail("\(editor.phase)") }
+        XCTAssertEqual(version.ordinal.value, 1)
+        XCTAssertEqual(version.yield, .servings(try PositiveQuantity(value: 4, unit: .count)))
+        XCTAssertTrue(try fixture.store.archiveState().records.logItems.isEmpty, "nothing logs")
+    }
+
+    func testTheEditorCreatesARecipeFromAPastedList() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        editor.setName("Pasted soup")
+        let list = FoodListImportViewModel(ingredientsFor: FoodListImportService(searcher: OneFoodSearch()), locale: try LedgerText("en_GB"),
+            ids: IDs(), target: FoodListIngredientTarget(capture: { [confirmations = fixture.confirmations] in
+                try confirmations.prepareIngredient($0, estimate: $1)
+            }, added: { editor.add($0) }))
+        list.input = "200 g fixture\n50 g fixture"
+        list.prepare()
+        for _ in 0..<2 {
+            list.search()
+            list.review(candidate: 0)
+            let confirmation = try XCTUnwrap(list.confirmation)
+            XCTAssertEqual(confirmation.logButtonTitle, "Add to recipe")
+            confirmation.log()
+            list.finishReview()
+        }
+        XCTAssertEqual(editor.lineRows.map(\.amount), ["200 g", "50 g"])
+        editor.save()
+        guard case let .saved(version) = editor.phase else { return XCTFail("\(editor.phase)") }
+        XCTAssertEqual(version.lines.count, 2)
+    }
+
+    func testTheEditorRevisesARecipeWithOneNewVersion() throws {
+        let fixture = try Fixture()
+        var session = RecipeEditorSession()
+        session.name = "Stew"
+        session.add(try fixture.capture(3))
+        let first = try fixture.editing.save(&session)
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: first)
+        XCTAssertEqual(editor.title, "Edit recipe")
+        XCTAssertEqual(editor.saveTitle, "Save changes")
+        XCTAssertEqual(editor.blockedReason, "Change the recipe before saving.")
+        XCTAssertFalse(editor.canSave)
+        XCTAssertEqual(editor.lineRows.map(\.title), ["Fixture food 3"], "a saved line reads its pinned records")
+        // Reopen the saved line, change its amount, Update ingredient.
+        let line = try fixture.editing.ingredientState(RecipeEditorLine(saved: first.lines[0]))
+        let confirm = FoodConfirmationViewModel(state: line, ingredientMode: FoodConfirmationIngredientMode(purpose: .update) {
+            [confirmations = fixture.confirmations] in try confirmations.prepareIngredient($0, estimate: $1)
+        }) { _ in throw FoodLedgerValidationError.invalidRecipe("never logged") }
+        XCTAssertEqual(confirm.logButtonTitle, "Update ingredient")
+        XCTAssertEqual(confirm.state.quantity.value, 150)
+        confirm.send(.setQuantity(120, .grams))
+        confirm.log()
+        editor.replace(at: 0, with: try XCTUnwrap(confirm.capturedIngredient))
+        editor.save()
+        guard case let .saved(second) = editor.phase else { return XCTFail("\(editor.phase)") }
+        XCTAssertEqual(second.ordinal.value, 2)
+        XCTAssertEqual(second.lines[0].lineID, first.lines[0].lineID, "the line keeps its ID")
+        XCTAssertEqual(second.lines[0].amount, try PositiveQuantity(value: 120, unit: .grams))
+        XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 2)
+    }
+
+    func testTheEditorRemovesARecipe() throws {
+        let fixture = try Fixture()
+        var session = RecipeEditorSession()
+        session.name = "Salad"
+        session.add(try fixture.capture(4))
+        let saved = try fixture.editing.save(&session)
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: saved)
+        XCTAssertTrue(editor.canRemove)
+        editor.remove()
+        XCTAssertEqual(editor.phase, .removed)
+        XCTAssertFalse(editor.canRemove)
+        XCTAssertTrue(try fixture.editing.projection().active.isEmpty)
+    }
+
+    func testSaveIsBlockedWithItsReasonWhereItBlocks() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        XCTAssertEqual(editor.nameBlockText, "Enter a name for the recipe.")
+        XCTAssertFalse(editor.canSave)
+        editor.setName("Bread")
+        editor.setYieldText("none")
+        XCTAssertEqual(editor.yieldBlockText, RecipesText.invalidYield)
+        XCTAssertNil(editor.nameBlockText)
+        editor.setYieldText("0")
+        XCTAssertEqual(editor.yieldBlockText, RecipesText.invalidYield)
+        editor.setYieldText("")
+        XCTAssertEqual(editor.linesBlockText, "Add at least one ingredient.")
+        XCTAssertEqual(editor.blockedReason, editor.linesBlockText)
+        editor.add(try fixture.capture(5))
+        XCTAssertNil(editor.blockedReason)
+        editor.removeLine(at: 0)
+        XCTAssertEqual(editor.saveBlock, .noLines)
+        editor.save()
+        XCTAssertEqual(editor.phase, .editing, "a blocked Save writes nothing")
+        XCTAssertEqual(try fixture.store.counts().operations, 0)
+    }
+
+    // MARK: Ingredient-mode Confirm
+
+    func testIngredientModeConfirmHasOneActionAndHidesLogFavouriteWhenPlateAndWeighing() throws {
+        let fixture = try Fixture()
+        let model = try fixture.ingredientConfirm(6)
+        XCTAssertTrue(model.isIngredientMode)
+        XCTAssertEqual(model.logButtonTitle, "Add to recipe")
+        XCTAssertEqual(model.navigationTitle, "Add ingredient")
+        XCTAssertFalse(model.offersFavourite)
+        XCTAssertFalse(model.savesFavourite, "Save as favourite is off even when the host asked for it")
+        XCTAssertFalse(model.showsWhen)
+        XCTAssertFalse(model.showsPlate)
+        XCTAssertFalse(model.offersEnterMeasuredWeight, "the weighing basis is never offered")
+        // A blocking rule disables the action and is shown beside it.
+        XCTAssertTrue(model.requirements.contains(.amountMissing))
+        XCTAssertFalse(model.canLog)
+        XCTAssertEqual(model.blockedReason, model.requirementText(.amountMissing))
+        model.log()
+        XCTAssertNil(model.capturedIngredient)
+        // A weight declaration blocks with its reason.
+        model.send(.beginDirectWeight)
+        XCTAssertEqual(model.ingredientBlocker, FoodConfirmationViewModel.ingredientWeightDeclarationReason)
+        XCTAssertFalse(model.canLog)
+        model.send(.endDirectWeight)
+        model.send(.setQuantity(100, .grams))
+        XCTAssertTrue(model.canLog)
+        model.log()
+        XCTAssertNotNil(model.capturedIngredient)
+        XCTAssertNil(model.savedResult)
+        XCTAssertFalse(model.canLog, "captured once")
+        XCTAssertEqual(try fixture.store.counts().operations, 0, "nothing is logged")
+        XCTAssertEqual(try fixture.ingredientConfirm(7, purpose: .update).logButtonTitle, "Update ingredient")
+    }
+
+    func testConfirmEnrichmentIsNotWiredInIngredientMode() throws {
+        let fixture = try Fixture()
+        let route = ConfirmEnrichmentRoute(part: .nutrients, version: ConfirmEnrichmentVersions.nutrientRoute, model: ConfirmEnrichmentFixtures.model,
+            acceptedModels: [ConfirmEnrichmentFixtures.model], provider: ConfirmEnrichmentFixtures.provider, providerEndpoint: "azure",
+            endpoint: ConfirmEnrichmentFixtures.endpoint, promptCeilingTokens: 6_000, completionCeilingTokens: 1_200,
+            reasoningLimitTokens: 500, reasoningBilledSeparately: true, sendsMaxTokens: true)
+        let details = ConfirmEnrichmentRoute(part: .details, version: ConfirmEnrichmentVersions.detailsRoute, model: "typesafe/jev-1.13",
+            acceptedModels: ["typesafe/jev-1.13"], provider: "TypeSafe", providerEndpoint: "typesafe", endpoint: "https://example.invalid/v1/systemone",
+            promptCeilingTokens: 4_000, completionCeilingTokens: 400, reasoningLimitTokens: 0, reasoningBilledSeparately: false, sendsMaxTokens: true)
+        let ledger = ConfirmEnrichmentTestLedger(), timing = ConfirmEnrichmentTestTiming()
+        let session = ConfirmEnrichmentSession(
+            availability: .init(details: true, nutrients: true), routes: .init(details: details, nutrients: route),
+            details: ConfirmEnrichmentTestAdapter([], use: .confirmEnrichmentDetails),
+            nutrients: ConfirmEnrichmentTestAdapter([], use: .confirmEnrichmentNutrients), checker: ConfirmEnrichmentTestRouteChecker(),
+            cache: ConfirmEnrichmentTestCache(), ledger: ledger, egress: PermittingOpenRouterEgress(),
+            delaying: ConfirmEnrichmentTestDelaying(timing: timing), timing: timing, jitter: ConfirmEnrichmentTestJitter(),
+            clock: ConfirmEnrichmentTestClock(), timeZone: TimeZone(identifier: "Europe/London")!, ids: ConfirmEnrichmentTestIDs(),
+            digester: SHA256Digester())
+        let context = ConfirmEnrichmentContext(session: session, preconditions: {
+            ConfirmEnrichmentSession.Preconditions(openRouterOn: true, enrichmentOn: true, keyState: .valid)
+        }, database: nil, origin: .fresh, digester: SHA256Digester())
+        XCTAssertNil(try fixture.ingredientConfirm(8, enrichment: context).enrichment, "no egress trigger in ingredient mode")
+    }
+}
+
+/// One exact candidate for every line: a synthetic generic search.
+private struct OneFoodSearch: GenericFoodSearching {
+    func search(_ request: GenericFoodSearchRequest) throws -> GenericFoodSearchOutcome {
+        let base = try RecipesPresentationTests.input(99)
+        let evidence = try XCTUnwrap(request.captureEvidence)
+        let candidate = base.candidates[0]
+        let cited = try PopulatedFoodCandidate(candidate: ProviderNeutralCandidate(sourceReleaseID: candidate.candidate.sourceReleaseID,
+            recordID: candidate.candidate.recordID, identity: candidate.candidate.identity, edibleQuantity: candidate.candidate.edibleQuantity,
+            nutrients: candidate.candidate.nutrients, evidenceIDs: [evidence.evidenceID, base.evidence[0].evidenceID]), name: candidate.name, itemClass: .food)
+        return .confirmation(GenericFoodConfirmationRoute(
+            confirmation: try PopulatedFoodConfirmation(evidence: [evidence, base.evidence[0]], sourceReleases: base.sourceReleases, candidates: [cited],
+                expectedIdentity: base.expectedIdentity, expectedEdibleQuantity: base.expectedEdibleQuantity),
+            matches: [GenericFoodMatch(candidate: cited, isExactName: true)]))
+    }
+}

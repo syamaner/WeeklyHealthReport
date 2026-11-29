@@ -170,6 +170,8 @@ public struct FavouritesView: View {
     private let createFromSearch: () -> Void
     private let createFromBarcode: () -> Void
     private let createFromWebLookup: () -> Void
+    /// A link to the Recipes list (recipes v1 phase 2, D7), never mixed into the favourites list.
+    private let recipes: (() -> Void)?
     @State private var editing: FavouriteRow?
     @State private var labelText = ""
     @State private var amountText = ""
@@ -177,8 +179,9 @@ public struct FavouritesView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init(model: FavouritesViewModel, createFromLogged: (() -> Void)? = nil, createFromSearch: @escaping () -> Void,
-                createFromBarcode: @escaping () -> Void, createFromWebLookup: @escaping () -> Void) {
+                createFromBarcode: @escaping () -> Void, createFromWebLookup: @escaping () -> Void, recipes: (() -> Void)? = nil) {
         self.model = model
+        self.recipes = recipes
         self.createFromLogged = createFromLogged
         self.createFromSearch = createFromSearch; self.createFromBarcode = createFromBarcode
         self.createFromWebLookup = createFromWebLookup
@@ -240,6 +243,14 @@ public struct FavouritesView: View {
                 unavailableRow("Photo of the food")
             } header: { Text(Self.logNowHeader) } footer: {
                 Text(Self.logNowFooter)
+            }
+            if let recipes {
+                Section {
+                    Button(action: recipes) {
+                        Label(RecipesText.title, systemImage: "book").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .accessibilityHint("Opens your Recipes list. Recipes are kept apart from favourites.")
+                } footer: { Text("Recipes have their own list.") }
             }
         }
         .navigationTitle("Favourites")

@@ -1,0 +1,401 @@
+import FoodLedgerApplication
+import FoodLedgerDomain
+import SwiftUI
+
+// Recipes v1 phase 2 (docs/recipes-v1-phase-2.md): the Recipes list and the recipe editor. Views render
+// view-model output only; every rule comes from the application layer. Nothing here logs a recipe.
+
+/// Copy for the Recipes screens. "Recipe" is the owner's saved recipe; the web source keeps its
+/// "source recipe serving" wording.
+public enum RecipesText {
+    public static let title = "Recipes"
+    public static let newRecipe = "New recipe"
+    public static let loading = "Loading recipes"
+    public static let empty = "No recipes yet. A recipe is a named list of ingredients with their amounts."
+    public static let failed = "Your recipes could not be read. Nothing was changed."
+    public static let tryAgain = "Try again"
+    public static let newRecipeTitle = "New recipe"
+    public static let editRecipeTitle = "Edit recipe"
+    public static let nameField = "Recipe name"
+    public static let yieldField = "Servings it makes (optional)"
+    public static let yieldFooter = "For example 4. Leave empty when the recipe has no set number of servings."
+    public static let ingredientsHeader = "Ingredients"
+    public static let addIngredient = "Add ingredient"
+    public static let pasteList = "Paste a list"
+    public static let saveRecipe = "Save recipe"
+    public static let saveChanges = "Save changes"
+    public static let removeRecipe = "Remove recipe"
+    public static let removeQuestion = "Remove this recipe? It leaves your Recipes list. Nothing you have logged changes."
+    public static let removeFromRecipe = "Remove from recipe"
+    public static let noName = "Enter a name for the recipe."
+    public static let invalidYield = "Enter the number of servings as a number greater than zero, or leave it empty."
+    public static let noLines = "Add at least one ingredient."
+    public static let noChanges = "Change the recipe before saving."
+    public static let estimate = "Estimate"
+    public static let estimateUnknown = "Estimate status not available"
+    public static let unreadableLine = "This ingredient's saved source could not be read. You can remove it, or keep it as saved."
+    public static let saveFailed = "The recipe was not saved. Your changes are still here; try again."
+    public static let staleVersion = "This recipe changed since you opened it. Go back and open it again; nothing was saved."
+    public static let removeFailed = "The recipe was not removed. Try again."
+    public static let nothingLogged = "Saving a recipe logs nothing. Recipes are logged in a later version."
+
+    public static func makes(_ servings: Double) -> String {
+        "Makes \(FoodDisplayNumber.amount(servings)) \(servings == 1 ? "serving" : "servings")"
+    }
+
+    public static func ingredientCount(_ count: Int) -> String { count == 1 ? "1 ingredient" : "\(count) ingredients" }
+
+    public static func blockText(_ block: RecipeSaveBlock) -> String {
+        switch block {
+        case .noName: noName
+        case .invalidYield: invalidYield
+        case .noLines: noLines
+        }
+    }
+
+    /// "150 g", "250 mL", "2 (240 g)" or "2 servings": the amount as entered, then a count's weight.
+    public static func amount(_ quantity: PositiveQuantity, converted: PositiveQuantity?) -> String {
+        let base: String
+        switch quantity.unit {
+        case .grams: base = FoodDisplayNumber.quantity(quantity.value, unit: "g")
+        case .millilitres: base = FoodDisplayNumber.quantity(quantity.value, unit: "mL")
+        case .count: base = FoodDisplayNumber.amount(quantity.value)
+        }
+        guard let converted else { return quantity.unit == .count ? "\(base) \(FoodAmountNoun.servings(quantity.value))" : base }
+        let unit = converted.unit == .millilitres ? "mL" : "g"
+        return "\(base) (\(FoodDisplayNumber.quantity(converted.value, unit: unit)))"
+    }
+}
+
+// MARK: Recipes list
+
+public struct RecipeListRow: Equatable, Identifiable, Sendable {
+    public var id: RecipeID { version.recipeID }
+    public let version: RecipeVersion
+    public let title: String
+    public let detail: String
+
+    public init(_ version: RecipeVersion) {
+        self.version = version
+        title = version.name.value
+        detail = ([RecipesText.ingredientCount(version.lines.count)] + (version.yield.servings.map { [RecipesText.makes($0)] } ?? []))
+            .joined(separator: " · ")
+    }
+}
+
+@MainActor
+public final class RecipesListViewModel: ObservableObject {
+    public enum Phase: Equatable {
+        case loading
+        case empty
+        case failed
+        case loaded([RecipeListRow])
+    }
+
+    @Published public private(set) var phase: Phase = .loading
+    private let load: @MainActor () throws -> [RecipeVersion]
+
+    /// `load` reads the active recipes (`RecipesProjection.active`); removed recipes are not in it.
+    public init(load: @escaping @MainActor () throws -> [RecipeVersion]) { self.load = load }
+
+    public func reload() {
+        do {
+            let active = try load()
+            phase = active.isEmpty ? .empty : .loaded(active.map(RecipeListRow.init))
+        } catch {
+            phase = .failed
+        }
+    }
+}
+
+public struct RecipesListView: View {
+    @ObservedObject private var model: RecipesListViewModel
+    private let newRecipe: () -> Void
+    private let open: (RecipeVersion) -> Void
+
+    public init(model: RecipesListViewModel, newRecipe: @escaping () -> Void, open: @escaping (RecipeVersion) -> Void) {
+        self.model = model; self.newRecipe = newRecipe; self.open = open
+    }
+
+    public var body: some View {
+        Form {
+            Section {
+                Button(action: newRecipe) {
+                    Label(RecipesText.newRecipe, systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityHint("Opens an empty recipe. Nothing is saved until you choose Save recipe.")
+            }
+            Section {
+                switch model.phase {
+                case .loading:
+                    HStack { ProgressView(); Text(RecipesText.loading) }
+                        .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                case .empty:
+                    Text(RecipesText.empty).foregroundStyle(.secondary)
+                case .failed:
+                    Label(RecipesText.failed, systemImage: "exclamationmark.triangle")
+                    Button(RecipesText.tryAgain) { model.reload() }.frame(minHeight: 44)
+                case let .loaded(rows):
+                    ForEach(rows) { row in
+                        Button { open(row.version) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title).foregroundStyle(.primary)
+                                Text(row.detail).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint("Opens the recipe to edit it")
+                    }
+                }
+            } header: { Text("Your recipes") } footer: { Text(RecipesText.nothingLogged) }
+        }
+        .navigationTitle(RecipesText.title)
+    }
+}
+
+// MARK: Recipe editor
+
+public struct RecipeEditorLineRow: Equatable, Identifiable, Sendable {
+    public let id: Int
+    public let title: String
+    public let amount: String
+    /// "Estimate", "Estimate status not available", or nil.
+    public let estimateLabel: String?
+    /// Shown on the line when its saved records cannot be read.
+    public let problem: String?
+
+    public var accessibilityLabel: String {
+        ([title, amount] + [estimateLabel, problem].compactMap { $0 }).joined(separator: ", ")
+    }
+}
+
+@MainActor
+public final class RecipeEditorViewModel: ObservableObject {
+    public enum Phase: Equatable {
+        case editing
+        case saving
+        case saved(RecipeVersion)
+        case removed
+        case failed(String)
+    }
+
+    @Published public private(set) var session: RecipeEditorSession { didSet { refreshRows() } }
+    @Published public private(set) var lineRows: [RecipeEditorLineRow] = []
+    @Published public private(set) var phase: Phase = .editing
+    /// The yield field's text: empty for no yield.
+    @Published public private(set) var yieldText: String
+    private let service: RecipeEditingService
+
+    public init(service: RecipeEditingService, editing version: RecipeVersion? = nil) {
+        self.service = service
+        let session = version.map(RecipeEditorSession.init(editing:)) ?? RecipeEditorSession()
+        self.session = session
+        yieldText = session.yieldServings.map(FoodAmountTextParser.editableText) ?? ""
+        refreshRows()
+    }
+
+    public var isNew: Bool { session.base == nil }
+    public var title: String { isNew ? RecipesText.newRecipeTitle : RecipesText.editRecipeTitle }
+    public var saveTitle: String { isNew ? RecipesText.saveRecipe : RecipesText.saveChanges }
+    public var canRemove: Bool { !isNew && phase != .saving && phase != .removed }
+    public var name: String { session.name }
+
+    public func setName(_ name: String) { session.name = name }
+
+    /// Empty text is no yield; anything that is not a number greater than zero blocks saving.
+    public func setYieldText(_ text: String) {
+        yieldText = text
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        session.yieldServings = trimmed.isEmpty ? nil : (FoodAmountTextParser.parse(trimmed) ?? -1)
+    }
+
+    /// The rule that blocks Save, from the application's one check; then "no changes" for an edit.
+    public var saveBlock: RecipeSaveBlock? { RecipeEditingService.block(session) }
+    public var nameBlockText: String? { saveBlock == .noName ? RecipesText.noName : nil }
+    public var yieldBlockText: String? { saveBlock == .invalidYield ? RecipesText.invalidYield : nil }
+    public var linesBlockText: String? { saveBlock == .noLines ? RecipesText.noLines : nil }
+    public var blockedReason: String? {
+        if let saveBlock { return RecipesText.blockText(saveBlock) }
+        if !isNew && !session.hasChanges { return RecipesText.noChanges }
+        return nil
+    }
+
+    public var canSave: Bool {
+        guard blockedReason == nil else { return false }
+        switch phase {
+        case .editing, .failed: return true
+        case .saving, .saved, .removed: return false
+        }
+    }
+
+    public func add(_ capture: RecipeIngredientCapture) { session.add(capture); resetFailure() }
+    public func replace(at index: Int, with capture: RecipeIngredientCapture) { session.replace(at: index, with: capture); resetFailure() }
+    public func removeLine(at index: Int) { session.remove(at: index); resetFailure() }
+
+    /// Ingredient-mode Confirm for one line, from its capture or its pinned records.
+    public func ingredientState(at index: Int) throws -> FoodConfirmationState {
+        guard session.lines.indices.contains(index) else { throw RecipeEditingError.unreadableLine }
+        return try service.ingredientState(session.lines[index])
+    }
+
+    public func save() {
+        guard canSave else { return }
+        phase = .saving
+        do {
+            var session = self.session
+            defer { self.session = session }
+            phase = .saved(try service.save(&session))
+        } catch {
+            phase = .failed(Self.message(error))
+        }
+    }
+
+    public func remove() {
+        guard canRemove else { return }
+        phase = .saving
+        do {
+            var session = self.session
+            defer { self.session = session }
+            _ = try service.remove(&session)
+            phase = .removed
+        } catch {
+            phase = .failed(error as? RecipeServiceError == .staleVersion ? RecipesText.staleVersion : RecipesText.removeFailed)
+        }
+    }
+
+    public var failureMessage: String? { if case let .failed(message) = phase { return message }; return nil }
+
+    static func message(_ error: Error) -> String {
+        switch error {
+        case let RecipeEditingError.blocked(block): RecipesText.blockText(block)
+        case RecipeServiceError.staleVersion: RecipesText.staleVersion
+        default: RecipesText.saveFailed
+        }
+    }
+
+    private func resetFailure() { if case .failed = phase { phase = .editing } }
+
+    private func refreshRows() {
+        lineRows = session.lines.enumerated().map { index, line in
+            guard let summary = service.summary(line) else {
+                return RecipeEditorLineRow(id: index, title: "Ingredient \(index + 1)",
+                                           amount: RecipesText.amount(line.amount, converted: nil), estimateLabel: nil,
+                                           problem: RecipesText.unreadableLine)
+            }
+            let label: String? = switch summary.isEstimate {
+            case .some(true): RecipesText.estimate
+            case .some(false): nil
+            case .none: RecipesText.estimateUnknown
+            }
+            return RecipeEditorLineRow(id: index, title: [summary.name, summary.brand].compactMap { $0 }.joined(separator: " · "),
+                                       amount: RecipesText.amount(summary.amount, converted: summary.convertedQuantity),
+                                       estimateLabel: label, problem: nil)
+        }
+    }
+}
+
+public struct RecipeEditorView: View {
+    @ObservedObject private var model: RecipeEditorViewModel
+    private let addIngredient: () -> Void
+    private let pasteList: () -> Void
+    private let openLine: (Int) -> Void
+    private let finished: () -> Void
+    @State private var confirmsRemoval = false
+
+    public init(model: RecipeEditorViewModel, addIngredient: @escaping () -> Void, pasteList: @escaping () -> Void,
+                openLine: @escaping (Int) -> Void, finished: @escaping () -> Void) {
+        self.model = model; self.addIngredient = addIngredient; self.pasteList = pasteList
+        self.openLine = openLine; self.finished = finished
+    }
+
+    public var body: some View {
+        Form {
+            Section {
+                TextField(RecipesText.nameField, text: Binding(get: { model.name }, set: { model.setName($0) }))
+                    .accessibilityLabel(RecipesText.nameField)
+                if let text = model.nameBlockText { blockLabel(text) }
+                TextField(RecipesText.yieldField, text: Binding(get: { model.yieldText }, set: { model.setYieldText($0) }))
+                    #if os(iOS)
+                    .keyboardType(.decimalPad)
+                    #endif
+                    .accessibilityLabel("Servings the recipe makes, optional")
+                if let text = model.yieldBlockText { blockLabel(text) }
+            } header: { Text("Recipe") } footer: { Text(RecipesText.yieldFooter) }
+            Section {
+                ForEach(model.lineRows) { row in
+                    Button { openLine(row.id) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).foregroundStyle(.primary)
+                            Text(([row.amount] + (row.estimateLabel.map { [$0] } ?? [])).joined(separator: " · "))
+                                .font(.footnote).foregroundStyle(.secondary)
+                            if let problem = row.problem {
+                                Label(problem, systemImage: "exclamationmark.triangle").font(.footnote)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.accessibilityLabel)
+                    .accessibilityHint("Opens the ingredient to change its amount or food")
+                    .accessibilityAction(named: RecipesText.removeFromRecipe) { model.removeLine(at: row.id) }
+                    .swipeActions {
+                        Button(RecipesText.removeFromRecipe, role: .destructive) { model.removeLine(at: row.id) }
+                    }
+                    .contextMenu {
+                        Button(RecipesText.removeFromRecipe, systemImage: "trash", role: .destructive) { model.removeLine(at: row.id) }
+                    }
+                }
+                Button(action: addIngredient) {
+                    Label(RecipesText.addIngredient, systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityHint("Search, scan a barcode or choose a saved food. Nothing is logged.")
+                Button(action: pasteList) {
+                    Label(RecipesText.pasteList, systemImage: "list.bullet").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityHint("One ingredient per line. Each line is confirmed before it is added.")
+                if let text = model.linesBlockText { blockLabel(text) }
+            } header: { Text(RecipesText.ingredientsHeader) }
+            Section {
+                Button {
+                    model.save()
+                    if case .saved = model.phase { finished() }
+                } label: {
+                    Group {
+                        if model.phase == .saving { ProgressView() } else { Text(model.saveTitle) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.canSave)
+                .accessibilityHint(model.blockedReason ?? RecipesText.nothingLogged)
+                if let reason = model.blockedReason, model.saveBlock == nil {
+                    Text(reason).font(.footnote).foregroundStyle(.secondary)
+                }
+                if let failure = model.failureMessage { blockLabel(failure) }
+            } footer: { Text(RecipesText.nothingLogged) }
+            if model.canRemove {
+                Section {
+                    Button(RecipesText.removeRecipe, role: .destructive) { confirmsRemoval = true }
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+        .navigationTitle(model.title)
+        .confirmationDialog(RecipesText.removeQuestion, isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button(RecipesText.removeRecipe, role: .destructive) {
+                model.remove()
+                if model.phase == .removed { finished() }
+            }
+        }
+    }
+
+    private func blockLabel(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle").font(.footnote)
+    }
+}
