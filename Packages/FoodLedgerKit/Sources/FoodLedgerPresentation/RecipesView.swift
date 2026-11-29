@@ -38,6 +38,7 @@ public enum RecipesText {
     public static let staleVersion = "This recipe changed since you opened it. Go back and open it again; nothing was saved."
     public static let removeFailed = "The recipe was not removed. Try again."
     public static let back = "Back"
+    public static let cancel = "Cancel"
     public static let discardQuestion = "Discard your changes to this recipe? Nothing has been saved."
     public static let discardChanges = "Discard changes"
     public static let keepEditing = "Keep editing"
@@ -371,9 +372,7 @@ public struct RecipeEditorView: View {
                             Text(row.title).foregroundStyle(.primary)
                             Text(([row.amount] + (row.estimateLabel.map { [$0] } ?? [])).joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(.secondary)
-                            if let problem = row.problem {
-                                Label(problem, systemImage: "exclamationmark.triangle").font(.footnote)
-                            }
+                            if let problem = row.problem { blockLabel(problem) }
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -436,19 +435,28 @@ public struct RecipeEditorView: View {
                 }
             }
         }
-        .confirmationDialog(RecipesText.discardQuestion, isPresented: $confirmsDiscard, titleVisibility: .visible) {
+        // Alerts, never popovers, so both choices are always shown (journey QA R); a cancel writes nothing.
+        .alert(RecipesText.discardQuestion, isPresented: $confirmsDiscard) {
             Button(RecipesText.discardChanges, role: .destructive) { finished() }
             Button(RecipesText.keepEditing, role: .cancel) {}
         }
-        .confirmationDialog(RecipesText.removeQuestion, isPresented: $confirmsRemoval, titleVisibility: .visible) {
+        .alert(RecipesText.removeQuestion, isPresented: $confirmsRemoval) {
             Button(RecipesText.removeRecipe, role: .destructive) {
                 model.remove()
                 if model.phase == .removed { finished() }
             }
+            Button(RecipesText.cancel, role: .cancel) {}
         }
     }
 
+    /// A blocking row (journey QA U): the text in its own column beside the icon, so at accessibility
+    /// sizes it wraps beside the icon, as Confirm's blocking rows do.
     private func blockLabel(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle").font(.footnote)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
     }
 }

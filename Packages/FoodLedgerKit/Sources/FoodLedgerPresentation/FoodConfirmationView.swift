@@ -921,6 +921,24 @@ public final class FoodConfirmationViewModel: ObservableObject {
     public var savesEstimate: Bool { FoodLogPolicy.savesEstimate(state) }
 
     public static let estimateNotice = "Logged as an estimate. Unknown details stay unknown."
+    /// Ingredient mode's wording for the same notice (journey QA S): nothing is logged there.
+    public static let ingredientEstimateNotice = "Added as an estimate. Unknown details stay unknown."
+    public var estimateNoticeText: String { ingredientMode == nil ? Self.estimateNotice : Self.ingredientEstimateNotice }
+    /// The amount section's title: what was eaten on Log, the recipe amount in ingredient mode.
+    public var amountSectionTitle: String { ingredientMode == nil ? "Amount eaten" : "Amount" }
+    /// The compact nutrition section's title, with recipe wording in ingredient mode.
+    public var nutritionReviewTitle: String {
+        let title = nutritionReview.title
+        guard ingredientMode != nil, title == "Nutrition for amount eaten" else { return title }
+        return "Nutrition for this amount"
+    }
+    public var consumedNutritionTitle: String {
+        ingredientMode == nil ? "Consumed nutrition for the amount eaten" : "Nutrition for this amount"
+    }
+    public var sourceReferenceNote: String {
+        ingredientMode == nil ? "Source reference values, not the amount eaten. Provenance and bounds are preserved."
+            : "Source reference values, not this amount. Provenance and bounds are preserved."
+    }
 
     /// Whether the "Save as favourite" toggle is offered: a new entry with a favourite writer, and
     /// not plain water (already the built-in quick add, with its amount editable in Favourites).
@@ -1501,9 +1519,9 @@ public struct FoodConfirmationView: View {
                 LabeledContent("Brand", value: brand.value)
             }
             if model.savesEstimate && !model.showsEstimateNoticeInFortification {
-                Label(FoodConfirmationViewModel.estimateNotice, systemImage: "info.circle")
+                Label(model.estimateNoticeText, systemImage: "info.circle")
                     .font(.subheadline)
-                    .accessibilityLabel(FoodConfirmationViewModel.estimateNotice)
+                    .accessibilityLabel(model.estimateNoticeText)
             }
             if let caution = model.selectionCaution {
                 Label(caution, systemImage: "exclamationmark.triangle").font(.caption)
@@ -1650,8 +1668,8 @@ public struct FoodConfirmationView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.labelFortificationFooter)
                     if model.showsSeparateEstimateNotice {
-                        Label(FoodConfirmationViewModel.estimateNotice, systemImage: "info.circle")
-                            .accessibilityLabel(FoodConfirmationViewModel.estimateNotice)
+                        Label(model.estimateNoticeText, systemImage: "info.circle")
+                            .accessibilityLabel(model.estimateNoticeText)
                     }
                 }
             }
@@ -1879,7 +1897,7 @@ public struct FoodConfirmationView: View {
     }
 
     private var quantitySection: some View {
-        Section("Amount eaten") {
+        Section(model.amountSectionTitle) {
             if model.state.isSourceRecipe {
                 Text("Representative recipe: enter how many servings of this source recipe you ate, for example 0.5. Check the source recipe yield in the reference details; a vendor’s plate may differ. Cooked serving weight is unknown.").font(.caption)
             }
@@ -2256,7 +2274,7 @@ public struct FoodConfirmationView: View {
 
     private var compactNutritionSection: some View {
         let review = model.nutritionReview
-        return Section(review.title) {
+        return Section(model.nutritionReviewTitle) {
             Text(review.basis).font(.subheadline).foregroundStyle(.secondary)
             ForEach(review.mainRows, id: \.key.rawValue) { row in
                 let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed)
@@ -2312,7 +2330,7 @@ public struct FoodConfirmationView: View {
         let totals = model.consumedNutrition
         return Group {
             Section(model.nutritionReferenceTitle) {
-                Text("Source reference values, not the amount eaten. Provenance and bounds are preserved.")
+                Text(model.sourceReferenceNote)
                     .font(.caption)
                 ForEach(model.sourceReferenceEntries, id: \.key.rawValue) { entry in
                     let value = model.displayValue(entry.key, Self.nutrientValue(entry), source: true)
@@ -2320,7 +2338,7 @@ public struct FoodConfirmationView: View {
                         .accessibilityLabel("\(Self.nutrientLabel(entry.key)), \(value)")
                 }
             }
-            Section("Consumed nutrition for the amount eaten") {
+            Section(model.consumedNutritionTitle) {
                 Text(model.consumedNutritionBasisLabel).font(.caption)
                 ForEach(model.sourceReferenceEntries, id: \.key.rawValue) { entry in
                     let total = totals.first { $0.key == entry.key }

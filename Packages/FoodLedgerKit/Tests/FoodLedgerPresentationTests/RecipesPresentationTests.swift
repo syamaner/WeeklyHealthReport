@@ -301,6 +301,65 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 1, "asking writes nothing")
     }
 
+    /// Journey QA S: ingredient-mode Confirm uses recipe wording; Log keeps its copy byte for byte.
+    func testIngredientModeUsesRecipeWordingAndLogCopyIsUnchanged() throws {
+        let fixture = try Fixture()
+        let ingredient = try fixture.ingredientConfirm(26)
+        ingredient.send(.setQuantity(100, .grams))
+        XCTAssertEqual(ingredient.estimateNoticeText, "Added as an estimate. Unknown details stay unknown.")
+        XCTAssertEqual(ingredient.amountSectionTitle, "Amount")
+        XCTAssertEqual(ingredient.nutritionReviewTitle, "Nutrition for this amount")
+        XCTAssertEqual(ingredient.consumedNutritionTitle, "Nutrition for this amount")
+        XCTAssertEqual(ingredient.sourceReferenceNote, "Source reference values, not this amount. Provenance and bounds are preserved.")
+        var state = FoodConfirmationState(input: try Self.input(27), prefillSourceQuantity: false)
+        state.quantity = FoodQuantityDraft(value: 100, unit: .grams)
+        let log = FoodConfirmationViewModel(state: state) { _ in throw FoodLedgerValidationError.invalidRecipe("not saved") }
+        XCTAssertEqual(log.estimateNoticeText, "Logged as an estimate. Unknown details stay unknown.")
+        XCTAssertEqual(log.estimateNoticeText, FoodConfirmationViewModel.estimateNotice)
+        XCTAssertEqual(log.amountSectionTitle, "Amount eaten")
+        XCTAssertEqual(log.nutritionReviewTitle, "Nutrition for amount eaten")
+        XCTAssertEqual(log.consumedNutritionTitle, "Consumed nutrition for the amount eaten")
+        XCTAssertEqual(log.sourceReferenceNote, "Source reference values, not the amount eaten. Provenance and bounds are preserved.")
+    }
+
+    /// Journey QA T: the pasted list's ingredient target uses recipe wording; the food list import's
+    /// own copy is unchanged.
+    func testThePastedListIngredientTargetUsesRecipeWording() throws {
+        let fixture = try Fixture()
+        let target = FoodListImportViewModel(ingredientsFor: FoodListImportService(searcher: OneFoodSearch()), locale: try LedgerText("en_GB"),
+            ids: IDs(), target: FoodListIngredientTarget(capture: { [confirmations = fixture.confirmations] in
+                try confirmations.prepareIngredient($0, estimate: $1)
+            }, added: { _ in }))
+        XCTAssertEqual(target.declineLineTitle, "Don’t add this line")
+        XCTAssertEqual(target.amountFieldTitle, "Amount")
+        XCTAssertEqual(target.noticeText(.missingQuantity), "Enter the amount.")
+        XCTAssertEqual(target.noticeText(.supplement), FoodListNotice.supplement.message, "other notices unchanged")
+        let list = FoodListImportViewModel(service: FoodListImportService(searcher: OneFoodSearch()), locale: try LedgerText("en_GB"),
+                                           ids: IDs()) { _, _ in throw FoodLedgerValidationError.invalidProvenance }
+        XCTAssertEqual(list.declineLineTitle, "Don’t log this line")
+        XCTAssertEqual(list.amountFieldTitle, "Consumed amount")
+        XCTAssertEqual(list.noticeText(.missingQuantity), "Enter the amount you consumed.")
+        XCTAssertEqual(FoodListNotice.missingQuantity.message, "Enter the amount you consumed.")
+    }
+
+    /// Journey QA R: both editor dialogs offer a cancel, and choosing it writes nothing.
+    func testTheEditorDialogsOfferACancelThatWritesNothing() throws {
+        XCTAssertEqual(RecipesText.keepEditing, "Keep editing")
+        XCTAssertEqual(RecipesText.cancel, "Cancel")
+        XCTAssertEqual(RecipesText.discardChanges, "Discard changes")
+        let fixture = try Fixture()
+        var session = RecipeEditorSession()
+        session.name = "Kept"
+        session.add(try fixture.capture(28))
+        let saved = try fixture.editing.save(&session)
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: saved)
+        editor.setName("Kept, edited")
+        // Keep editing and Cancel call nothing on the model: the store is unchanged and the edit stays.
+        XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 1)
+        XCTAssertTrue(editor.asksBeforeLeaving)
+        XCTAssertTrue(editor.canRemove)
+    }
+
     // MARK: Ingredient-mode Confirm
 
     func testIngredientModeConfirmHasOneActionAndHidesLogFavouriteWhenPlateAndWeighing() throws {

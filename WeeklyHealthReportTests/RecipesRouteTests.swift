@@ -119,6 +119,15 @@ final class RecipesRouteTests: XCTestCase {
         XCTAssertNil(confirm.enrichment)
     }
 
+    /// Journey QA U: the editor's blocking rows at an accessibility size (screenshot attachment).
+    func testTheEditorBlockingRowsRenderAtAnAccessibilitySize() throws {
+        let root = try makeRoot()
+        let editor = root.recipeEditorModel(editing: nil)
+        XCTAssertEqual(editor.nameBlockText, "Enter a name for the recipe.")
+        render(NavigationStack { RecipeEditorView(model: editor, addIngredient: {}, pasteList: {}, openLine: { _ in }, finished: {}) }
+            .environment(\.dynamicTypeSize, .accessibility3), "Recipes - editor blocking rows accessibility3")
+    }
+
     // MARK: Helpers
 
     private func saveWaterRecipe(_ root: FoodLedgerCompositionRoot, name: String) throws -> RecipeVersion {

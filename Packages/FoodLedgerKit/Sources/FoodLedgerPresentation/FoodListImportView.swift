@@ -82,6 +82,19 @@ public final class FoodListImportViewModel: ObservableObject {
     public let ingredientTarget: FoodListIngredientTarget?
     public var isIngredientTarget: Bool { ingredientTarget != nil }
 
+    /// Review copy with recipe wording on the ingredient target (journey QA T); the food list import's
+    /// own copy is unchanged.
+    public var declineLineTitle: String { isIngredientTarget ? "Don’t add this line" : "Don’t log this line" }
+    public var amountFieldTitle: String { isIngredientTarget ? "Amount" : "Consumed amount" }
+    public func noticeText(_ notice: FoodListNotice) -> String {
+        guard isIngredientTarget else { return notice.message }
+        switch notice {
+        case .missingQuantity: return "Enter the amount."
+        case .preparationInput: return "Coffee grounds describe preparation. Enter the brewed drink amount."
+        default: return notice.message
+        }
+    }
+
     /// The recipe editor's pasted list: the same parsing, search and review, with no checkpoint, and
     /// each line confirmed in ingredient mode. Nothing is logged or saved.
     public convenience init(ingredientsFor service: FoodListImportService, locale: LedgerText, ids: any LedgerIDGenerating,
@@ -489,7 +502,7 @@ public struct FoodListImportView: View {
                 NavigationStack {
                     ListConfirmationHost(confirmation: confirmation,
                         context: model.selectedRow.map { row in
-                            ([row.draft.parsed.original] + row.draft.parsed.notices.map(\.message)).joined(separator: "\n")
+                            ([row.draft.parsed.original] + row.draft.parsed.notices.map(model.noticeText)).joined(separator: "\n")
                         }, finish: { model.finishReview() })
                 }
             }
@@ -512,7 +525,7 @@ public struct FoodListImportView: View {
             Section("Review line \(row.draft.parsed.lineNumber)") {
                 Text(row.draft.parsed.original).textSelection(.enabled)
                 ForEach(row.draft.parsed.notices, id: \.rawValue) { notice in
-                    Label(notice.message, systemImage: "exclamationmark.triangle").font(.caption)
+                    Label(model.noticeText(notice), systemImage: "exclamationmark.triangle").font(.caption)
                 }
                 if FoodListAmountText.showsAmbiguousNumeral(currentDraft(row), locale: model.amountLocale) {
                     Label(FoodListNotice.ambiguousNumber.message, systemImage: "exclamationmark.triangle").font(.caption)
@@ -531,8 +544,8 @@ public struct FoodListImportView: View {
                 let shownAmount = FoodListAmountText.display(currentDraft(row).quantityText, parsed: row.draft.parsed.quantity, locale: locale)
                 let amountRefused = FoodListAmountText.isRefused(shownAmount, locale: locale)
                 VStack(alignment: .leading) {
-                    Text("Consumed amount").font(.caption)
-                    TextField("Consumed amount", text: Binding(
+                    Text(model.amountFieldTitle).font(.caption)
+                    TextField(model.amountFieldTitle, text: Binding(
                         get: { FoodListAmountText.display(currentDraft(row).quantityText, parsed: row.draft.parsed.quantity, locale: locale) },
                         set: { value in
                             guard var draft = model.rows.first(where: { $0.id == row.id })?.draft else { return }
@@ -564,7 +577,7 @@ public struct FoodListImportView: View {
                 if case let .unresolved(message) = row.status { Text(message) }
                 if case let .failed(message) = row.status { Text(message) }
                 Button("Skip for now") { model.deferLine() }
-                Button("Don’t log this line", role: .cancel) { model.declineLine() }
+                Button(model.declineLineTitle, role: .cancel) { model.declineLine() }
             }
             if let route = row.route {
                 Section("Choose a match to review") {
