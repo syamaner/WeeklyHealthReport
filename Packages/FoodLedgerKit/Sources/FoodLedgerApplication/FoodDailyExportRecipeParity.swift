@@ -72,7 +72,9 @@ public enum FoodDailyExportRecipeParity {
 
     /// Whether the exported value shows a stored known amount: measured or estimated when the amount
     /// scales; when it does not, a value the builder could not scale (`unknown`, `missing_conversion`),
-    /// as a stored unknown keeps its own reason.
+    /// as a stored unknown keeps its own reason. This holds for plain water because its reference stores
+    /// every key as measured or as `unknown` `not_declared`
+    /// (`testThePlainWaterReferenceStoresOnlyMeasuredOrNotDeclaredValues` pins it).
     static func storesKnownAmount(_ value: FoodDailyExportNutrientValue, scalable: Bool) -> Bool {
         if scalable { return value.state == "measured" || value.state == "estimated" }
         return value.state == "unknown" && value.reason == UnknownReason.missingConversion.rawValue

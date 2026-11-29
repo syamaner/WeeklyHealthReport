@@ -121,9 +121,18 @@ final class RecipeLogPresentationTests: XCTestCase {
         model.setAmountText(0, "lots")
         XCTAssertFalse(model.canLog)
         XCTAssertEqual(model.rows[0].problem, RecipeLogText.amountInvalid)
-        // The subtitle never keeps the earlier amount or its mark while the field is not a number.
-        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered)
+        // The subtitle never keeps the earlier amount or its mark while the field is not an amount; it
+        // says "not entered" only for an empty field.
+        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotValid)
         XCTAssertNil(model.rows[0].mark)
+        for typed in ["0", "-5", " 0 "] {
+            model.setAmountText(0, typed)
+            XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotValid, typed)
+            XCTAssertEqual(model.rows[0].problem, RecipeLogText.amountInvalid, typed)
+            XCTAssertFalse(model.canLog, typed)
+        }
+        model.setAmountText(0, "  ")
+        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered, "whitespace only")
         model.setAmountText(0, "")
         XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered, "a cleared field")
         XCTAssertNil(model.rows[0].mark)
@@ -316,6 +325,45 @@ final class RecipeLogPresentationTests: XCTestCase {
         return try PopulatedFoodConfirmation(evidence: base.evidence, sourceReleases: base.sourceReleases,
             candidates: [PopulatedFoodCandidate(candidate: candidate, name: source.name, itemClass: .food)],
             expectedIdentity: base.expectedIdentity, expectedEdibleQuantity: base.expectedEdibleQuantity)
+    }
+
+    /// `R.input(number)` with protein augmented from a recipe reconstruction, so the line counts as an estimate.
+    nonisolated static func estimatedInput(_ number: Int) throws -> PopulatedFoodConfirmation {
+        let base = try R.input(number)
+        let source = base.candidates[0]
+        let nutrients = try NutrientSet(entries: source.candidate.nutrients.entries.map { entry in
+            guard entry.key == .protein, case let .measured(exact) = entry.value, let first = exact.provenance.first else { return entry }
+            let provenance = NutrientProvenance(sourceKind: .recipeReconstruction, sourceID: first.sourceID,
+                                                sourceReleaseID: first.sourceReleaseID, evidenceID: first.evidenceID, capturedAt: first.capturedAt)
+            return try NutrientEntry(key: entry.key, value: .augmented(ExactNutrientValue(amount: exact.amount, unit: exact.unit,
+                sourceValue: exact.sourceValue, provenance: [provenance])))
+        })
+        let candidate = try ProviderNeutralCandidate(sourceReleaseID: source.candidate.sourceReleaseID, recordID: source.candidate.recordID,
+                                                     identity: source.candidate.identity, edibleQuantity: source.candidate.edibleQuantity,
+                                                     nutrients: nutrients, evidenceIDs: source.candidate.evidenceIDs)
+        return try PopulatedFoodConfirmation(evidence: base.evidence, sourceReleases: base.sourceReleases,
+            candidates: [PopulatedFoodCandidate(candidate: candidate, name: source.name, itemClass: .food)],
+            expectedIdentity: base.expectedIdentity, expectedEdibleQuantity: base.expectedEdibleQuantity)
+    }
+
+    /// Phase 4 follow-up: an estimate line's label is worked out from a valid amount only. While the
+    /// field holds no valid amount, the label goes with the amount and the mark; it returns with one.
+    func testAnEstimateLabelIsHiddenWhileTheAmountIsNotValid() throws {
+        let fixture = try Fixture()
+        var state = FoodConfirmationState(input: try Self.estimatedInput(70), prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(150, .grams))
+        FoodConfirmationReducer.reduce(state: &state, action: .accept)
+        var session = RecipeEditorSession()
+        session.name = "Estimated"
+        session.add(try fixture.confirmations.prepareIngredient(state))
+        let model = fixture.model(try fixture.editing.save(&session))
+        XCTAssertEqual(model.rows[0].estimateLabel, RecipeLogText.estimate, "an estimate line is labelled")
+        for typed in ["lots", "0", "-5", ""] {
+            model.setAmountText(0, typed)
+            XCTAssertNil(model.rows[0].estimateLabel, typed)
+        }
+        model.setAmountText(0, "200")
+        XCTAssertEqual(model.rows[0].estimateLabel, RecipeLogText.estimate, "back with a valid amount")
     }
 
     /// Item 1 (High): a recipe with one unknown-energy line reads its energy as a known minimum, in text
