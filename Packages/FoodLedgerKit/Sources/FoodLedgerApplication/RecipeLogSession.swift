@@ -137,6 +137,10 @@ public struct RecipeLogOutcome: Equatable, Sendable {
         /// The stored attempt was sent with Also update off, though the toggle is on now: the recipe was
         /// not updated, and it can be updated from the logged lines (review round 3, item 2).
         case notRequestedByLoggedAttempt
+        /// The stored attempt was sent with Also update on, but the toggle is off now: nothing was
+        /// written, since the recipe changes only on the person's toggle (review round 4, item 1), and it
+        /// can still be updated from the logged lines.
+        case notRequestedAnyMore
     }
 
     public let logItemID: LogItemID
@@ -524,11 +528,15 @@ public final class RecipeLoggingService: @unchecked Sendable {
         let current = (try? session.portion()).map { session.draft(portion: $0) }
         let outcome = RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: current != pending.draft, recipeUpdate: .notRequested,
                                        reportingDate: session.loggedReportingDate)
-        // Also update runs as that attempt asked, for its lines, never the later draft's (finding 4, item 7).
-        if pending.alsoUpdateRecipe, review.offersAlsoUpdate { return outcome.with(update(&session, lines: pending.draft)) }
-        // Switched on since that attempt: say so, never drop it silently (round 3, item 2).
-        if session.alsoUpdateRecipe { return outcome.with(.notRequestedByLoggedAttempt) }
-        return outcome
+        // The recipe is updated only when that attempt asked for it and the toggle is still on (round 4,
+        // item 1), for the attempt's lines, never the later draft's (finding 4, item 7). Any other
+        // difference is said, never dropped silently (round 3, item 2).
+        switch (pending.alsoUpdateRecipe, session.alsoUpdateRecipe) {
+        case (true, true): return review.offersAlsoUpdate ? outcome.with(update(&session, lines: pending.draft)) : outcome
+        case (true, false): return review.offersAlsoUpdate ? outcome.with(.notRequestedAnyMore) : outcome
+        case (false, true): return outcome.with(.notRequestedByLoggedAttempt)
+        case (false, false): return outcome
+        }
     }
 
     /// Update the recipe from the logged lines, after `.notRequestedByLoggedAttempt`: the same rules as

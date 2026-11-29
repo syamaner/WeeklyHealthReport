@@ -461,4 +461,51 @@ final class RecipeLogPresentationTests: XCTestCase {
         XCTAssertTrue(entry.headerAccessibilityLabel(when: "Today").contains("at least 200 kilocalories"),
                       entry.headerAccessibilityLabel(when: "Today"))
     }
+
+    // MARK: Review round 4
+
+    /// Items 2 and 6: an empty or zero servings field shows no portion text, and VoiceOver hears the yield.
+    func testAnInvalidServingsFieldShowsNoPortionText() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Servings text", [100], yield: 4))
+        model.setPortionBasis(.servings)
+        XCTAssertEqual(model.portionText, "1 of 4 servings")
+        model.setServingsText("")
+        XCTAssertNil(model.portionText, "never Whole batch under Servings")
+        XCTAssertEqual(model.portionBlockText, RecipeLogText.servingsMissing)
+        model.setServingsText("0")
+        XCTAssertNil(model.portionText)
+        XCTAssertEqual(model.servingsAccessibilityLabel, "Servings eaten, of 4 servings")
+        model.setPortionBasis(.wholeBatch)
+        XCTAssertEqual(model.portionText, "Whole batch")
+    }
+
+    /// Items 1, 3 and 4: the recovered outcomes say the entry was logged, and a correction says "saved".
+    func testRecoveredOutcomesSayTheEntryWasLoggedAndACorrectionSaysSaved() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Said", [101]))
+        model.setAmountText(0, "140")
+        model.setAlsoUpdateRecipe(true)
+        fixture.committer.failAfter = .confirmRecipe
+        model.log()
+        model.setAlsoUpdateRecipe(false)
+        model.log()
+        XCTAssertEqual(model.outcomeMessage, "Logged. \(RecipeLogText.notUpdatedAnyMore)")
+        XCTAssertTrue(model.offersUpdateFromLoggedLines)
+        let other = fixture.model(try XCTUnwrap(try fixture.editing.projection().heads.values.first))
+        fixture.committer.failAfter = .confirmRecipe
+        other.log()
+        other.setAlsoUpdateRecipe(true)
+        other.log()
+        XCTAssertEqual(other.outcomeMessage, "Logged. \(RecipeLogText.notUpdatedByLoggedAttempt)")
+        guard case let .logged(outcome) = other.phase else { return XCTFail("\(other.phase)") }
+        let edit = RecipeLogViewModel(service: fixture.logging, session: try XCTUnwrap(try fixture.logging.session(correcting: outcome.logItemID)))
+        edit.setAmountText(0, "150")
+        fixture.committer.failAfter = .correctRecipe
+        edit.log()
+        edit.setAmountText(0, "160")
+        edit.log()
+        XCTAssertEqual(edit.outcomeMessage, RecipeLogText.earlierCorrection)
+        XCTAssertNotNil(edit.reportingDay, "once saved, Done always names a Food Log day")
+    }
 }

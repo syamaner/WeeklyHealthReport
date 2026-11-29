@@ -780,21 +780,51 @@ final class RecipesPhase3ContractTests: XCTestCase {
 
     /// Item 7: the recovered path updates the recipe as the stored attempt asked, not as the toggle now says.
     func testTheRecoveredPathUsesTheStoredAttemptsAlsoUpdate() throws {
-        try Self.forEachStore { context in
-            let recipe = try context.recipe("Toggled", [521])
+        /// One stored attempt with the toggle `stored`, recovered with the toggle `now`; `blocked` makes the
+        /// draft blocked before recovery, so only the recovery check can run.
+        func recover(_ context: Context, _ number: Int, stored: Bool, now: Bool, blocked: Bool = false)
+            throws -> (RecipeLogOutcome, RecipeLogSession, RecipeVersion) {
+            let recipe = try context.recipe("Toggled \(number)", [number])
             var session = context.logging.session(logging: recipe)
             try context.logging.setAmount(&session, key: 0, value: 205)
-            session.alsoUpdateRecipe = true
+            session.alsoUpdateRecipe = stored
             context.committer.failAfter = .confirmRecipe
             XCTAssertThrowsError(try context.logging.log(&session))
-            session.alsoUpdateRecipe = false
-            guard case .updated = try context.logging.log(&session).recipeUpdate else { return XCTFail("\(context.harness.name)") }
-            var off = context.logging.session(logging: try XCTUnwrap(try context.editing.projection().heads[recipe.recipeID]))
-            try context.logging.setAmount(&off, key: 0, value: 190)
-            context.committer.failAfter = .confirmRecipe
-            XCTAssertThrowsError(try context.logging.log(&off))
-            off.alsoUpdateRecipe = true
-            XCTAssertEqual(try context.logging.log(&off).recipeUpdate, .notRequestedByLoggedAttempt, "the stored attempt had it off: not updated, and said so")
+            session.alsoUpdateRecipe = now
+            if blocked {
+                session.remove(key: 0)
+                XCTAssertEqual(context.logging.review(session).block, .noLines)
+            }
+            return (try context.logging.log(&session), session, recipe)
+        }
+        func revisions(_ context: Context) throws -> Int { try context.operations().filter { $0.operationType == .reviseRecipe }.count }
+        try Self.forEachStore { context in
+            let name = context.harness.name
+            // Stored on, still on: updated with the stored attempt's lines.
+            var revised = try revisions(context)
+            guard case let .updated(version) = try recover(context, 521, stored: true, now: true).0.recipeUpdate else {
+                return XCTFail("\(name): on, on")
+            }
+            XCTAssertEqual(version.lines[0].amount, try PositiveQuantity(value: 205, unit: .grams))
+            XCTAssertEqual(try revisions(context), revised + 1)
+            // The same through the blocked-screen recovery path.
+            guard case .updated = try recover(context, 522, stored: true, now: true, blocked: true).0.recipeUpdate else {
+                return XCTFail("\(name): on, on, blocked")
+            }
+            // Stored on, now off: nothing written, said so, and offered from the logged lines.
+            revised = try revisions(context)
+            var (outcome, session, _) = try recover(context, 523, stored: true, now: false)
+            XCTAssertEqual(outcome.recipeUpdate, .notRequestedAnyMore, name)
+            XCTAssertEqual(try revisions(context), revised, "\(name): the recipe changes only on the person's toggle")
+            guard case .updated = try context.logging.updateRecipeFromLoggedLines(&session) else { return XCTFail("\(name): offered") }
+            (outcome, _, _) = try recover(context, 524, stored: true, now: false, blocked: true)
+            XCTAssertEqual(outcome.recipeUpdate, .notRequestedAnyMore, "\(name): blocked path")
+            // Stored off, now on: not updated, and said so.
+            revised = try revisions(context)
+            XCTAssertEqual(try recover(context, 525, stored: false, now: true).0.recipeUpdate, .notRequestedByLoggedAttempt, name)
+            // Stored off, still off: nothing to say.
+            XCTAssertEqual(try recover(context, 526, stored: false, now: false).0.recipeUpdate, .notRequested, name)
+            XCTAssertEqual(try revisions(context), revised)
         }
     }
 

@@ -24,6 +24,7 @@ public enum RecipeLogText {
     public static let correctionIngredientsFooter = "Changes here apply to this logged entry only. The recipe does not change."
     public static let useLoggedTime = "Use logged time"
     public static let notUpdatedByLoggedAttempt = "The recipe was not updated: Also update was off when you first chose Log."
+    public static let notUpdatedAnyMore = "The recipe was not updated: Also update is off now."
     public static let updateFromLoggedLines = "Update the recipe from this log"
     public static let updateRefused = "Logged. The recipe was not updated: it cannot take these ingredients as logged."
     public static let changedForThisLog = "Changed for this log"
@@ -47,6 +48,8 @@ public enum RecipeLogText {
     public static let saveFailed = "The changes may not have been saved. They are still here; try again."
     public static let changedElsewhere = "This entry changed since you opened it. Go back and open it again. Nothing was changed."
     public static let earlierAttempt = "Logged as it was when you first chose Log. Your later changes were not saved; edit the entry to make them."
+    /// The same in a correction (review round 4, item 4).
+    public static let earlierCorrection = "Saved as it was when you first chose Save changes. Your later changes were not saved; edit the entry again to make them."
     public static let recipeUpdated = "The recipe was updated too."
     public static let updateFailed = "Logged. The recipe may not have been updated."
     public static let tryUpdateAgain = "Try the update again"
@@ -58,8 +61,9 @@ public enum RecipeLogText {
     public static let divergentSource = "An ingredient's source does not match what is already stored, so nothing was saved. Remove it for this log, or add the food again."
     public static let saved = "Changes saved"
 
-    public static func servings(_ eaten: Double, of yield: Double) -> String {
-        FoodLogText.recipePortion((try? RecipePortion(basis: .servings, servingsEaten: eaten, yieldServings: yield)) ?? .wholeBatch)
+    /// "1 of 4 servings"; nil when the servings are not a valid portion, never "Whole batch" (round 4, item 2).
+    public static func servings(_ eaten: Double, of yield: Double) -> String? {
+        (try? RecipePortion(basis: .servings, servingsEaten: eaten, yieldServings: yield)).map(FoodLogText.recipePortion)
     }
 
     public static func makes(_ servings: Double) -> String { RecipesText.makes(servings) }
@@ -127,10 +131,19 @@ public final class RecipeLogViewModel: ObservableObject {
     public var offersServings: Bool { yieldServings != nil }
     public var portionBasis: RecipePortionBasis { session.portionBasis }
     public var servingsEaten: Double { session.servingsEaten ?? 1 }
-    public var portionText: String {
-        guard session.portionBasis == .servings, let yield = yieldServings, let eaten = session.servingsEaten else { return RecipeLogText.wholeBatch }
+    /// The portion in words; nil under Servings while the servings are empty or not above zero, where
+    /// the block text says what to enter instead.
+    public var portionText: String? {
+        guard session.portionBasis == .servings, let yield = yieldServings else { return RecipeLogText.wholeBatch }
+        guard let eaten = session.servingsEaten else { return nil }
         return RecipeLogText.servings(eaten, of: yield)
     }
+    /// "Servings eaten, of 4 servings" (round 4, item 6).
+    public var servingsAccessibilityLabel: String {
+        guard let yield = yieldServings else { return RecipeLogText.servingsEatenField }
+        return "\(RecipeLogText.servingsEatenField), of \(FoodDisplayNumber.amount(yield, fraction: 0...2)) \(yield == 1 ? "serving" : "servings")"
+    }
+
     /// The non-blocking D9 note above share 1.
     public var exceedsBatchNote: String? { review.exceedsBatch ? RecipeLogText.exceedsBatch : nil }
     public var portionBlockText: String? {
@@ -223,11 +236,17 @@ public final class RecipeLogViewModel: ObservableObject {
         case .removedRecipe: update = RecipeLogText.updateRemoved
         case .refused: update = RecipeLogText.updateRefused
         case .notRequestedByLoggedAttempt: update = RecipeLogText.notUpdatedByLoggedAttempt
+        case .notRequestedAnyMore: update = RecipeLogText.notUpdatedAnyMore
         }
-        if outcome.fromEarlierAttempt { return [RecipeLogText.earlierAttempt, update].compactMap { $0 }.joined(separator: " ") }
+        if outcome.fromEarlierAttempt {
+            let first = isCorrection ? RecipeLogText.earlierCorrection : RecipeLogText.earlierAttempt
+            return [first, update].compactMap { $0 }.joined(separator: " ")
+        }
         switch outcome.recipeUpdate {
         case .notRequested: return isCorrection ? RecipeLogText.saved : RecipeLogText.logged
         case .updated: return [RecipeLogText.logged, RecipeLogText.recipeUpdated].joined(separator: ". ")
+        // These two always say the entry was logged first (round 4, item 3).
+        case .notRequestedByLoggedAttempt, .notRequestedAnyMore: return [RecipeLogText.logged, update].compactMap { $0 }.joined(separator: ". ")
         default: return update
         }
     }
@@ -239,7 +258,8 @@ public final class RecipeLogViewModel: ObservableObject {
     /// Also update was switched on after the stored attempt (review round 3, item 2): the recipe can be
     /// updated from the logged lines, under the same rules as Also update.
     public var offersUpdateFromLoggedLines: Bool {
-        if case let .logged(outcome) = phase, outcome.recipeUpdate == .notRequestedByLoggedAttempt { return review.offersAlsoUpdate }
+        if case let .logged(outcome) = phase,
+           outcome.recipeUpdate == .notRequestedByLoggedAttempt || outcome.recipeUpdate == .notRequestedAnyMore { return review.offersAlsoUpdate }
         return false
     }
 
@@ -261,8 +281,10 @@ public final class RecipeLogViewModel: ObservableObject {
     /// The day the entry was logged on, for the Food Log after Log.
     public var reportingDay: String? {
         guard case let .logged(outcome) = phase else { return nil }
-        // The stored entry's own day (review finding 2), never one worked out again at Done.
-        return outcome.reportingDate
+        // The stored entry's own day (review finding 2), never one worked out again at Done. If it could
+        // not be read back, the day the session chose (round 4, item 5): logged always ends in the Food
+        // Log, so nil only ever means going back without a log.
+        return outcome.reportingDate ?? FoodReportingDay.key(for: session.occurredAt ?? service.now, calendar: service.calendar)
     }
 
     // MARK: Edits
@@ -541,8 +563,8 @@ public struct RecipeLogView: View {
                     // A decimal field, so any fraction of the yield can be entered (D4, item 9).
                     labelledField(RecipeLogText.servingsEatenField, unit: nil,
                                   text: Binding(get: { model.servingsFieldText() }, set: { model.setServingsText($0, locale: locale) }),
-                                  focusField: .recipeServingsEaten, accessibility: "Servings eaten, of \(model.yieldServings.map { RecipeLogText.makes($0) } ?? "")")
-                    Text(model.portionText).font(.footnote).foregroundStyle(.secondary)
+                                  focusField: .recipeServingsEaten, accessibility: model.servingsAccessibilityLabel)
+                    if let portion = model.portionText { Text(portion).font(.footnote).foregroundStyle(.secondary) }
                 }
             } else {
                 Text(RecipeLogText.wholeBatch)
