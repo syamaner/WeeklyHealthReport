@@ -475,4 +475,18 @@ public struct FoodLogEntryReader: Sendable {
         case .recipe: false
         }
     }
+
+    /// The D14 food item predicate over a stored entry: not plain water, and for a recipe not made of
+    /// plain water only.
+    public func countsAsFoodItem(_ entry: FoodLogEntry) -> Bool {
+        switch entry {
+        case let .food(stored):
+            FoodIntakeContribution.countsAsFoodItem(isPlainWater: PlainWaterReference.isPlainWater(stored.resolutionVersion),
+                                                    recipeComponentsPlainWater: nil)
+        case let .recipe(recipe):
+            FoodIntakeContribution.countsAsFoodItem(isPlainWater: false, recipeComponentsPlainWater: recipe.components.map {
+                PlainWaterReference.isPlainWater($0.resolutionVersion)
+            })
+        }
+    }
 }

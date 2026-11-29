@@ -299,7 +299,12 @@ struct AppShellView: View {
             else { ContentUnavailableView("Favourites unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
         #if DEBUG
         case .recipes:
-            if let foodLedger { RecipesFlowView(root: foodLedger) }
+            // Inside Add food, a recipe Log ends as a single-food Log does (recipes v1 phase 3);
+            // reached from Favourites it returns to the Recipes list.
+            if let foodLedger {
+                RecipesFlowView(root: foodLedger, finish: navigation.path.contains(.addFood)
+                    ? FoodEntryFinish(entryDay: navigation.addFoodEntryDay) { day in navigation.finishFoodEntry(reportingDay: day) } : nil)
+            }
             else { ContentUnavailableView("Recipes unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
         #endif
         }

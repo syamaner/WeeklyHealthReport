@@ -85,6 +85,9 @@ public enum AmountFieldFocus: Hashable, Sendable {
     case recipeServings
     /// One list review line, by its line identifier.
     case listLine(String)
+    /// Recipe-mode Confirm (recipes v1 phase 3): servings eaten, and a line's inline amount by its key.
+    case recipeServingsEaten
+    case recipeLogLine(Int)
 
     /// The "Done" button shows only while an amount field is focused, never for text fields.
     public static func showsDone(_ focus: AmountFieldFocus?) -> Bool { focus != nil }

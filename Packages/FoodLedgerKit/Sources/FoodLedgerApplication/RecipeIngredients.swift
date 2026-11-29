@@ -332,10 +332,18 @@ extension FoodConfirmationService {
         return state
     }
 
-    /// Estimate status of a line's records, by the same rules as a saved entry.
+    /// Estimate status of a line's records, by the rule a logged component is labelled with (recipes v1
+    /// phase 3, review round 2): its saved decisions, a label estimate layer, estimated values in its
+    /// own contribution (augmented or calculated values, an estimated weight).
     public func ingredientIsEstimate(_ records: RecipeIngredientRecords, amount: PositiveQuantity) throws -> Bool {
         let view = try Self.ingredientView(records, amount: amount)
+        let log = view.logItemVersion
+        let contribution = FoodIntakeContribution(quantity: log.edibleQuantity, basis: records.resolution.basis,
+                                                  nutrients: records.resolutionVersion.nutrients,
+                                                  quantityIsEstimate: FoodQuantityEstimate.isEstimate(log, conversion: records.quantityConversion))
         return try isEstimate(view) || FoodEntryEstimateStatus.isPartlyEstimated(view)
+            || FoodIntakeSummary(contributions: [contribution]).totals.contains(where: \.includesEstimates)
+            || FoodQuantityMethod.of(log, conversion: records.quantityConversion).isEstimate
     }
 
     private func leftOutKeys(_ view: StoredFoodConfirmation) -> Set<NutrientKey> {
