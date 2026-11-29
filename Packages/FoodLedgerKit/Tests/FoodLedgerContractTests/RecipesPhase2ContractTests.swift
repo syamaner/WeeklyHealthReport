@@ -785,4 +785,47 @@ final class RecipesPhase2ContractTests: XCTestCase {
             XCTAssertEqual(try context.editing.save(&session).ordinal.value, 2)
         }
     }
+
+    // MARK: Review at 708a0060
+
+    /// Review BB: Update with no edits keeps a saved line saved for an approved-estimate line with a
+    /// carried food details fill and a leave-out, not only for a plain count line.
+    func testAnUnchangedUpdateKeepsAnApprovedEstimateLineSaved() throws {
+        try Self.forEachStore { context in
+            var state = try A.state(context.confirmations, [A.crisps], grams: 150, ids: context.ids)
+            FoodConfirmationReducer.reduce(state: &state, action: .leaveOutEstimate(.fiber))
+            var session = Self.session("Crisp salad", [try context.confirmations.prepareIngredient(state)])
+            let saved = try context.editing.save(&session)
+            var edit = RecipeEditorSession(editing: saved)
+            var reopened = try context.editing.ingredientState(edit.lines[0])
+            FoodConfirmationReducer.reduce(state: &reopened, action: .accept)
+            let again = try context.confirmations.prepareIngredient(reopened)
+            context.editing.update(&edit, at: 0, with: again)
+            XCTAssertEqual(edit.lines[0], RecipeEditorLine(saved: saved.lines[0]), "\(context.harness.name): the saved line stays saved")
+            XCTAssertFalse(edit.hasChanges, context.harness.name)
+        }
+    }
+
+    /// Review EE: every capture mints a new product version and a new resolution, the assumption
+    /// `requireRecipeIngredients` relies on to find a group's product version.
+    func testEveryCaptureMintsANewProductVersionAndResolution() throws {
+        try Self.forEachStore { context in
+            let input = try QuickAddFixtures.exactInput(331)
+            let first = try context.confirmations.prepareIngredient(Self.accepted(input))
+            var session = Self.session("Minted", [first])
+            let saved = try context.editing.save(&session)
+            let reopened = try context.editing.ingredientState(RecipeEditorLine(saved: saved.lines[0]))
+            var accepted = reopened
+            FoodConfirmationReducer.reduce(state: &accepted, action: .accept)
+            for capture in [first, try context.confirmations.prepareIngredient(Self.accepted(input)),
+                            try context.confirmations.prepareIngredient(accepted)] {
+                XCTAssertEqual(capture.records.resolutions.count, 1, context.harness.name)
+                XCTAssertEqual(capture.records.productVersions.count, 1)
+                XCTAssertEqual(capture.records.resolutions.first?.productVersionID, capture.binding.productVersionID)
+                XCTAssertEqual(capture.records.resolutionVersions.first?.resolutionVersionID, capture.binding.resolutionVersionID)
+            }
+            let again = try context.confirmations.prepareIngredient(accepted)
+            XCTAssertNotEqual(again.binding.resolutionVersionID, first.binding.resolutionVersionID, "never a reused resolution")
+        }
+    }
 }

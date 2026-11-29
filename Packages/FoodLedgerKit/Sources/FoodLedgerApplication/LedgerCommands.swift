@@ -397,6 +397,11 @@ public struct LedgerOperationRegistry: Sendable {
     /// are grouped by resolution version, then that resolution's product version, then the product
     /// version's assertions; each group must pass the rules of one single-food confirmation type, and
     /// nothing the rules restrict may sit outside a group.
+    ///
+    /// Assumption (review EE): a group's product version is found only through a resolution in the
+    /// same mutation. That holds because every ingredient capture mints a new product version and a
+    /// new resolution (`prepareIngredient` refuses a reopened log, the only path that reuses them).
+    /// A change that reuses a stored resolution must extend this lookup; a test pins the assumption.
     static func requireRecipeIngredients(_ mutation: LedgerMutation) throws {
         guard !mutation.isEmpty, mutation.logItems.isEmpty, mutation.logItemVersions.isEmpty, mutation.recipeLogBindings.isEmpty,
               mutation.libraryEntries.isEmpty, mutation.libraryEntryVersions.isEmpty, mutation.plates.isEmpty,
