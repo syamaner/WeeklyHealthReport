@@ -95,6 +95,23 @@ public struct RecipeIngredientCapture: Equatable, Sendable {
             && (ingredient.estimate == nil) == (records.estimate == nil)
             && (ingredient.estimate.map { sameCandidate($0.candidateDecision.candidate, records.estimate!.candidateDecision.candidate) } ?? true)
             && sameConversion(conversion, records.quantityConversion)
+            && Self.assertionContent(ingredient.assertions) == Self.assertionContent(records.assertions)
+    }
+
+    /// What a line's assertions say (review J): author, reason, claim, typed decisions and the label
+    /// estimate, in order. IDs, evidence IDs and times are not compared. Typed decisions drive
+    /// estimate status, so a changed answer is never kept behind the earlier line.
+    struct AssertionContent: Equatable {
+        let author: AssertionAuthor
+        let reason: LedgerText
+        let claim: LedgerText
+        let confirmation: FoodLogDecisionRecord?
+        let labelEstimate: LabelEstimateAssertion?
+    }
+
+    static func assertionContent(_ assertions: [UserAssertion]) -> [AssertionContent] {
+        assertions.map { AssertionContent(author: $0.author, reason: $0.reason, claim: $0.claim, confirmation: $0.confirmation,
+                                          labelEstimate: $0.labelEstimate) }
     }
 }
 

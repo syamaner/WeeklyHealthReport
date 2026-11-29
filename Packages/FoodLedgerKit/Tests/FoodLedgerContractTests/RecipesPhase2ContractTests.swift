@@ -543,17 +543,19 @@ final class RecipesPhase2ContractTests: XCTestCase {
             var session = Self.session("Draft name", [capture])
             context.committer.failAfter = .saveRecipe
             XCTAssertThrowsError(try context.editing.save(&session))
+            // Review M: version 1's line ID, taken before the edit.
+            let versionOneLineID = try XCTUnwrap(session.pending?.recipe.version.lines.first?.lineID)
             session.name = "Edited name"
             session.add(try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(242))))
             let saved = try context.editing.save(&session)
             XCTAssertEqual(saved.ordinal.value, 2, "\(context.harness.name): a revision of the recovered version")
             XCTAssertEqual(saved.name.value, "Edited name")
             XCTAssertEqual(saved.lines.count, 2)
-            let first = try XCTUnwrap(context.editing.projection().heads[saved.recipeID])
-            XCTAssertEqual(first, saved)
+            XCTAssertEqual(try context.editing.projection().heads[saved.recipeID]?.recipeVersionID, saved.recipeVersionID)
             XCTAssertEqual(try context.operations().map(\.operationType),
                            [.recordRecipeIngredients, .saveRecipe, .recordRecipeIngredients, .reviseRecipe], context.harness.name)
-            XCTAssertEqual(saved.lines[0].lineID, try XCTUnwrap(context.editing.projection().heads[saved.recipeID]).lines[0].lineID)
+            XCTAssertEqual(saved.lines[0].lineID, versionOneLineID, "the line keeps version 1's ID")
+            XCTAssertNotEqual(saved.lines[1].lineID, versionOneLineID)
             // A retry of the same draft after a durable save is reported saved, writing nothing.
             var unchanged = Self.session("Same", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(243)))])
             context.committer.failAfter = .saveRecipe
@@ -667,6 +669,66 @@ final class RecipesPhase2ContractTests: XCTestCase {
                 convertedQuantity: try PositiveQuantity(value: 360, unit: .grams), methodVersion: try XCTUnwrap(CountConversionMethod.kitchenScale.storedCode))))
             FoodConfirmationReducer.reduce(state: &reopened, action: .accept)
             context.editing.update(&edit, at: 0, with: try context.confirmations.prepareIngredient(reopened))
+            XCTAssertEqual(edit.lines[0].lineID, saved.lines[0].lineID)
+            XCTAssertTrue(edit.hasChanges)
+        }
+    }
+
+    // MARK: Second review round (78564c84)
+
+    /// Review K: a capture line reopened and replaced after a durable save that reported failure keeps
+    /// the line ID that save gave it; revise mints none.
+    func testAReplacedLineAfterADurableSaveKeepsItsLineID() throws {
+        try Self.forEachStore { context in
+            var session = Self.session("Replaced", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(281)))])
+            context.committer.failAfter = .saveRecipe
+            XCTAssertThrowsError(try context.editing.save(&session))
+            let versionOneLineID = try XCTUnwrap(session.pending?.recipe.version.lines.first?.lineID)
+            let key = session.lines[0].key
+            session.replace(at: 0, with: try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(282))))
+            XCTAssertEqual(session.lines[0].key, key, "replace keeps the line's key")
+            let saved = try context.editing.save(&session)
+            XCTAssertEqual(saved.ordinal.value, 2, context.harness.name)
+            XCTAssertEqual(saved.lines.map(\.lineID), [versionOneLineID], "\(context.harness.name): no new line ID")
+            XCTAssertEqual(saved.lines[0].ingredient.productVersionID, session.lines[0].binding.productVersionID)
+        }
+    }
+
+    /// Review L: Remove after a durable Save changes that reported failure removes the recovered
+    /// version instead of failing as stale.
+    func testRemoveAfterADurableSaveChangesRemovesTheRecoveredVersion() throws {
+        try Self.forEachStore { context in
+            var session = Self.session("Removed", [try context.confirmations.prepareIngredient(Self.accepted(try QuickAddFixtures.exactInput(291)))])
+            let first = try context.editing.save(&session)
+            var edit = RecipeEditorSession(editing: first)
+            edit.name = "Removed, renamed"
+            context.committer.failAfter = .reviseRecipe
+            XCTAssertThrowsError(try context.editing.save(&edit))
+            let removed = try context.editing.remove(&edit)
+            XCTAssertEqual(removed.state, .removed, context.harness.name)
+            XCTAssertEqual(removed.ordinal.value, 3, "\(context.harness.name): removes the recovered revision")
+            XCTAssertEqual(removed.name.value, "Removed, renamed")
+            XCTAssertTrue(try context.editing.projection().active.isEmpty)
+        }
+    }
+
+    /// Review J: a line saved with a typed answer ("not sure") is reopened against its own source, so
+    /// that question no longer stands; Update writes no such decision and the estimate status changes,
+    /// so the line is replaced (same line ID), never kept behind the earlier answer.
+    func testUpdateAfterTheAnswerChangesReplacesTheLine() throws {
+        try Self.forEachStore { context in
+            var session = Self.session("Answered", [try context.confirmations.prepareIngredient(try Self.typedState(301))])
+            let saved = try context.editing.save(&session)
+            let pinned = try XCTUnwrap(context.confirmations.pinnedIngredient(saved.lines[0]))
+            XCTAssertNotNil(pinned.assertions.first?.confirmation, "saved with a typed decision")
+            var edit = RecipeEditorSession(editing: saved)
+            var reopened = try context.editing.ingredientState(edit.lines[0])
+            FoodConfirmationReducer.reduce(state: &reopened, action: .accept)
+            let answered = try context.confirmations.prepareIngredient(reopened)
+            XCTAssertNil(answered.ingredient.assertions.first?.confirmation, "no typed decision this time")
+            XCTAssertFalse(answered.writesSame(as: pinned, amount: saved.lines[0].amount), "assertions are compared by content")
+            context.editing.update(&edit, at: 0, with: answered)
+            guard case .captured = edit.lines[0].source else { return XCTFail("\(context.harness.name): the line is replaced") }
             XCTAssertEqual(edit.lines[0].lineID, saved.lines[0].lineID)
             XCTAssertTrue(edit.hasChanges)
         }

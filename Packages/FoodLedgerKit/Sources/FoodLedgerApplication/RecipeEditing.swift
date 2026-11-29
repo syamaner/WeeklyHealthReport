@@ -16,9 +16,16 @@ public struct RecipeEditorLine: Equatable, Sendable {
     /// stays stated per line). Nil for a line added in this session.
     public let lineID: RecipeLineID?
     public let source: Source
+    /// A session-local key, stable from `add` through every `replace` (review K): rows, focus and the
+    /// recovery of a durable save follow the line, not its position or value. Not part of equality.
+    public internal(set) var key: Int = 0
 
     public init(saved line: RecipeLine) { lineID = line.lineID; source = .saved(line) }
     public init(captured capture: RecipeIngredientCapture, lineID: RecipeLineID? = nil) { self.lineID = lineID; source = .captured(capture) }
+
+    init(_ source: Source, lineID: RecipeLineID?, key: Int) { self.lineID = lineID; self.source = source; self.key = key }
+
+    public static func == (lhs: RecipeEditorLine, rhs: RecipeEditorLine) -> Bool { lhs.lineID == rhs.lineID && lhs.source == rhs.source }
 
     public var binding: RecipeIngredientBinding {
         switch source {
@@ -95,6 +102,7 @@ public struct RecipeEditorSession: Equatable, Sendable {
     public internal(set) var pendingRemoval: PendingRecipeRemoval?
     /// IDs of ingredient records an earlier durable first commit of this session wrote.
     public internal(set) var committedRecordIDs: Set<String> = []
+    private var nextKey = 0
 
     public init() { base = nil; name = ""; yieldServings = nil; lines = [] }
 
@@ -102,15 +110,20 @@ public struct RecipeEditorSession: Equatable, Sendable {
         base = version
         name = version.name.value
         yieldServings = version.yield.servings
-        lines = version.lines.map(RecipeEditorLine.init(saved:))
+        lines = version.lines.enumerated().map { RecipeEditorLine(.saved($1), lineID: $1.lineID, key: $0) }
+        nextKey = lines.count
     }
 
-    public mutating func add(_ capture: RecipeIngredientCapture) { lines.append(RecipeEditorLine(captured: capture)) }
+    public mutating func add(_ capture: RecipeIngredientCapture) {
+        lines.append(RecipeEditorLine(.captured(capture), lineID: nil, key: nextKey))
+        nextKey += 1
+    }
 
-    /// Update ingredient: the line keeps its ID; its earlier capture, if any, is discarded and never committed.
+    /// Update ingredient: the line keeps its ID and key; its earlier capture, if any, is discarded and
+    /// never committed.
     public mutating func replace(at index: Int, with capture: RecipeIngredientCapture) {
         guard lines.indices.contains(index) else { return }
-        lines[index] = RecipeEditorLine(captured: capture, lineID: lines[index].lineID)
+        lines[index] = RecipeEditorLine(.captured(capture), lineID: lines[index].lineID, key: lines[index].key)
     }
 
     public mutating func remove(at index: Int) {
@@ -131,10 +144,13 @@ public struct RecipeEditorSession: Equatable, Sendable {
     mutating func rebase(on recovered: RecipeVersion, from pending: PendingRecipeSave) {
         base = recovered
         self.pending = nil
+        // A removal prepared against the earlier base is stale once the base moves (review L).
+        pendingRemoval = nil
+        // By key, so a line reopened and replaced since the durable save keeps the ID it was given (K).
         lines = lines.map { line in
-            guard line.lineID == nil, case .captured = line.source,
-                  let index = pending.draft.lines.firstIndex(of: line), recovered.lines.indices.contains(index) else { return line }
-            return RecipeEditorLine(captured: line.capturedValue!, lineID: recovered.lines[index].lineID)
+            guard line.lineID == nil, let index = pending.draft.lines.firstIndex(where: { $0.key == line.key }),
+                  recovered.lines.indices.contains(index) else { return line }
+            return RecipeEditorLine(line.source, lineID: recovered.lines[index].lineID, key: line.key)
         }
     }
 
@@ -184,17 +200,7 @@ public final class RecipeEditingService: @unchecked Sendable {
     public func save(_ session: inout RecipeEditorSession) throws -> RecipeVersion {
         if let block = Self.block(session) { throw RecipeEditingError.blocked(block) }
         if let pending = session.pending, pending.draft != session.draft {
-            // A durable first commit that reported failure: its records are stored (review B).
-            if !pending.ingredients.isEmpty, try ledger.hasOperation(pending.ingredientsOperationID) {
-                session.committedRecordIDs.formUnion(pending.ingredients.affectedIDs)
-            }
-            if try ledger.hasOperation(pending.recipeOperationID) {
-                // A durable recipe commit that reported failure (review A): recover it, rebase on it and
-                // write the edited draft as a revision; nothing the user changed since is lost.
-                let recovered = try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
-                session.rebase(on: recovered, from: pending)
-                if session.matches(recovered) { return recovered }
-            }
+            if let recovered = try recoverDurable(&session), session.matches(recovered) { return recovered }
             session.pending = nil
         }
         if session.pending == nil { session.pending = try build(session) }
@@ -209,9 +215,26 @@ public final class RecipeEditingService: @unchecked Sendable {
         return try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
     }
 
+    /// Recovers what an earlier Save attempt of this session made durable although it reported
+    /// failure: a stored ingredient operation joins the committed records (review B), and a stored
+    /// recipe operation rebases the session on its version (review A). Nil when no recipe operation
+    /// is stored; the pending save is kept for a retry of the same draft.
+    private func recoverDurable(_ session: inout RecipeEditorSession) throws -> RecipeVersion? {
+        guard let pending = session.pending else { return nil }
+        if !pending.ingredients.isEmpty, try ledger.hasOperation(pending.ingredientsOperationID) {
+            session.committedRecordIDs.formUnion(pending.ingredients.affectedIDs)
+        }
+        guard try ledger.hasOperation(pending.recipeOperationID) else { return nil }
+        let recovered = try recipes.commit(pending.recipe, operationID: pending.recipeOperationID, idempotencyKey: pending.recipeKey)
+        session.rebase(on: recovered, from: pending)
+        return recovered
+    }
+
     /// Writes a removed version of the recipe being edited, refused when it changed since it opened.
+    /// A durable Save changes that reported failure is recovered first, so Remove acts on it (review L).
     @discardableResult
     public func remove(_ session: inout RecipeEditorSession) throws -> RecipeVersion {
+        _ = try recoverDurable(&session)
         guard let base = session.base else { throw RecipeEditingError.notSaved }
         if session.pendingRemoval == nil {
             let operationID = try ids.makeID(OperationTag.self)
