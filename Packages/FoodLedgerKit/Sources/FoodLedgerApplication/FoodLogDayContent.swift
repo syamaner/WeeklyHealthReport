@@ -42,6 +42,9 @@ public struct FoodLogDayContent: Sendable {
         /// "Open Food Facts estimate" instead of "Estimate" (docs/off-values-label-v1.md rule 2): the
         /// entry's only estimated values are the product's own. `isEstimate` stays true.
         public var namesOpenFoodFacts: Bool = false
+        /// A logged recipe's portion (recipes v1 phase 3, point 9): the row says "Whole batch" or
+        /// "1 of 4 servings" instead of the share as pieces. Nil for every other entry.
+        public var recipePortion: RecipePortion? = nil
     }
 
     public struct RemovedEntry: Sendable, Equatable {
@@ -103,6 +106,7 @@ public struct FoodLogDayContent: Sendable {
             entry.namesOpenFoodFacts = entry.isEstimate && !entry.isPartlyEstimated && OpenFoodFactsValues.namesSource(
                 valuesAreOnlyEstimates: openFoodFactsValues.contains(row.logItemID), isEstimate: estimates.contains(row.logItemID),
                 quantityIsEstimate: row.quantityMethod.isEstimate, energyBoundIsCalculated: row.energyUpperBound?.isCalculated == true)
+            entry.recipePortion = row.recipe?.binding.portion
             return entry
         }
         removed = projection.removedRows.map { row in

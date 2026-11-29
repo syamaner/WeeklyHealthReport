@@ -53,6 +53,51 @@ public struct FoodLogReadingService: Sendable {
         return entries.isPlainWater(entry)
     }
 
+    /// The D14 food item predicate over the entry's current saved version (recipes v1 phase 3): false for
+    /// plain water and for a recipe of plain water only. True when the entry is missing or removed, so
+    /// it never hides a food entry the day content holds.
+    public func countsAsFoodItem(_ logItemID: LogItemID) throws -> Bool {
+        guard let entry = try entries.entry(logItemID: logItemID) else { return true }
+        return entries.countsAsFoodItem(entry)
+    }
+
+    /// A logged recipe's entry (recipes v1 phase 3, point 8): its name, portion, When, totals and
+    /// estimate label as its food log row has them, and each ingredient line with its amount, mark
+    /// and estimate status. Nil when the entry is missing, removed or not a recipe.
+    public func savedRecipeEntry(_ logItemID: LogItemID) throws -> SavedRecipeEntryDetail? {
+        guard let entry = try entries.entry(logItemID: logItemID), case let .recipe(log) = entry,
+              let first = log.components.first?.logItemVersion else { return nil }
+        let state = try archive.archiveState()
+        let date = first.reportingDate.value
+        let projection = try FoodIntakeProjection(records: state.records, reportingDate: date, recipes: state.recipes)
+        guard let row = projection.rows.first(where: { $0.logItemID == logItemID }), let recipe = row.recipe,
+              recipe.components.count == log.components.count else { throw FoodIntakeProjectionError.missingReference }
+        // The row's estimate label exactly as the food log shows it.
+        let status = statuses([row])
+        let content = FoodLogDayContent(projection: projection, reportingDate: date, estimates: status.estimates,
+                                        partlyEstimated: status.partlyEstimated, openFoodFactsValues: status.openFoodFactsValues)
+        guard let shown = content.entries.first(where: { $0.logItemID == logItemID }) else {
+            throw FoodIntakeProjectionError.missingReference
+        }
+        let components = zip(recipe.binding.components, zip(recipe.components, log.components)).map { bound, pair in
+            let (componentRow, stored) = pair
+            let isEstimate = (try? confirmations.isEstimate(stored)).map {
+                $0 || FoodEntryEstimateStatus.isPartlyEstimated(stored) || componentRow.totals.contains(where: \.includesEstimates)
+                    || componentRow.quantityMethod.isEstimate
+            }
+            let entered = componentRow.enteredAmount ?? componentRow.quantity
+            return SavedRecipeEntryDetail.Component(
+                logItemVersionID: componentRow.logItemVersionID, name: componentRow.name, brand: stored.productVersion.brand?.value,
+                amount: entered, convertedQuantity: entered == componentRow.quantity ? nil : componentRow.quantity,
+                quantityMethod: componentRow.quantityMethod,
+                energyKcal: componentRow.totals.first { $0.key == .energyConsumed }?.knownAmount ?? nil,
+                changedFromRecipe: bound.changedFromRecipe, isAdded: bound.lineID == nil, isEstimate: isEstimate)
+        }
+        return SavedRecipeEntryDetail(logItemID: logItemID, logItemVersionID: row.logItemVersionID, name: row.name,
+                                      recipeVersion: log.recipeVersion, portion: log.binding.portion, occurredAt: first.occurredAt,
+                                      reportingDate: date, totals: row.totals, entry: shown, components: components)
+    }
+
     /// The one composition switch (recipes v1 section 4.4) over this service's readers.
     private var entries: FoodLogEntryReader {
         FoodLogEntryReader(reader: confirmationReader, confirmations: confirmations,
@@ -69,8 +114,8 @@ public struct FoodLogReadingService: Sendable {
     }
 
     /// Nil when the entry is missing or removed.
-    /// A logged recipe has no single-food detail; its detail arrives with recipe mode (phase 3), so
-    /// it fails as unsupported rather than reading as missing.
+    /// A logged recipe has no single-food detail: it fails as unsupported rather than reading as
+    /// missing, and its entry is read through `savedRecipeEntry(_:)` (recipes v1 phase 3).
     public func savedEntry(_ logItemID: LogItemID) throws -> SavedFoodEntryDetail? {
         guard let entry = try entries.entry(logItemID: logItemID) else { return nil }
         guard case let .food(stored) = entry else { throw FoodIntakeProjectionError.unsupportedMixture }

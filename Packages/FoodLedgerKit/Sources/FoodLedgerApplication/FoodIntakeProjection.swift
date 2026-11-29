@@ -30,6 +30,11 @@ public struct FoodIntakeLogRow: Sendable {
     public var amountIsServings: Bool = false
     /// A logged recipe (recipes v1): its recipe version, binding and components. Nil otherwise.
     public var recipe: FoodIntakeRecipeRow? = nil
+
+    /// The D14 food item predicate (`FoodIntakeContribution.countsAsFoodItem`) over this row.
+    public var countsAsFoodItem: Bool {
+        FoodIntakeContribution.countsAsFoodItem(isPlainWater: isPlainWater, recipeComponentsPlainWater: recipe?.components.map(\.isPlainWater))
+    }
 }
 
 /// The recipe facts of a recipe row. `quantity` on the row is the share as a count.
