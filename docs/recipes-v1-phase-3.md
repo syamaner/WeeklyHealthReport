@@ -1,6 +1,6 @@
 # Recipes v1 phase 3: log a recipe through Confirm; food log, Home and Health rows (#572)
 
-Status: **implemented, 29 November 2026; not pushed, no PR yet.** Gate PASS WITH CHANGES the same day, findings G1 to G13 folded (see the gate record below); the implementation notes below list where the code departs from or adds to the design, with reasons. Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 4, decisions D1 to D14). This page is the phase 3 architecture gate and its rework prediction; the contract stays the single source of the rules. Phases 1 and 2 are [recipes-v1-phase-1.md](recipes-v1-phase-1.md) and [recipes-v1-phase-2.md](recipes-v1-phase-2.md).
+Status: **implemented, 29 November 2026; PR #577.** Gate PASS WITH CHANGES the same day, findings G1 to G13 folded (see the gate record below); the implementation notes below list where the code departs from or adds to the design, with reasons. Contract: [recipes-v1-contract.md](recipes-v1-contract.md) (revision 4, decisions D1 to D14). This page is the phase 3 architecture gate and its rework prediction; the contract stays the single source of the rules. Phases 1 and 2 are [recipes-v1-phase-1.md](recipes-v1-phase-1.md) and [recipes-v1-phase-2.md](recipes-v1-phase-2.md).
 
 Code citations are to `main` at `2e7223e3`, before the change.
 
@@ -143,10 +143,14 @@ The design points, follow-ups and invariants hold as written. Where the code had
 
 - **D14 in contract section 5 (blocker).** The food item count effect of D14 (a recipe of plain water only is not a food item) must be written into contract section 5 for `food-intake-summary-v7` before phase 4 exports v7.
 - **Recipe rows in a Release build.** The recipe entry route is Debug only. In a Release build a recipe row (reachable only through an archive import, since no Release build can log one) opens the single-food route and shows its existing failed state ("Could not open saved food"), as before this change. Phase 4 must route it before lifting the Debug guard.
+- **Low review notes at `e577bf2b`** (both blind reviews passed there with no High or Medium finding):
+  - On the recovered path, a recipe update from the stored attempt (toggle on then and now) is written even while the current screen shows a block, for example after every line was removed. The person's toggle authorises it and the lines were checked when that attempt was committed; the stricter reading would offer "Update the recipe from this log" instead of writing while a block shows.
+  - After a failure that stored nothing, Log stays tappable on a blocked screen; each tap only asks whether the attempt was stored and shows the block again, and never commits. A "checked and not stored" flag would keep Log disabled until the draft is valid.
+  - The blocked-screen presentation test covers an attempt that stored nothing; the stored-attempt case is covered at the service level only.
 
 ## Rework prediction (before code)
 
-Existing core files (domain and application, outside tests) this phase is expected to modify. By last-change date only `FoodLogDayContent.swift` is settled (last changed 12 November 2026); the others changed in late November.
+Existing core files (domain and application, outside tests) this phase is expected to modify. By last-change date none is settled (over 30 days): `FoodLogDayContent.swift`, last changed 12 November 2026, is the oldest. The others changed in late November.
 
 | File | Why |
 |---|---|
@@ -165,6 +169,28 @@ Existing core files (domain and application, outside tests) this phase is expect
 | `FoodLedgerApplication/FoodConfirmation.swift` | Listed to check: a line state rebuilt from a stored component confirmation |
 
 New core files are expected for `RecipeLogSession`. Presentation, the composition root and stores are outside the core measure.
+
+## Outcome: predicted against actual
+
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `origin/main..e577bf2b` (core sources only, tests excluded), before the merge:
+
+| Measure | Phase 3 |
+|---|---|
+| Lines added in new files | 736 |
+| Lines added in existing files | 140 |
+| Lines removed from existing files | 12 |
+| ... of which settled | 2 |
+| Settled files modified | 0 |
+| Extension share | 84% |
+| Rework ratio | 1% |
+
+- **New files (2):** `RecipeLogSession.swift` (predicted) and `SavedRecipeEntryDetail.swift` (the recipe entry detail as its own type instead of a change to `SavedFoodEntryDetail.swift`).
+- **Predicted and modified (7):** `Recipes.swift`, `FoodIntakeSummary.swift`, `RecipeIngredients.swift`, `RecipeEditing.swift`, `FoodLogReadingService.swift`, `FoodLogDayContent.swift`, `FoodIntakeProjection.swift`.
+- **Predicted, not modified (1):** `SavedFoodEntryDetail.swift`; the detail became a new file.
+- **Listed to check, not modified (6):** `PlainWaterReference.swift`, `FoodLogPolicy.swift`, `FoodConfirmationPolicy.swift`, `FoodLogManagementService.swift`, `FoodLedgerService.swift`, `FoodConfirmation.swift`.
+- **Modified, not predicted:** none.
+
+Phase 3 mostly added: the logging service from phase 1 was reused as it was.
 
 ## Release gate
 
