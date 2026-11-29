@@ -188,6 +188,8 @@ installation/generation/hash/operation metadata in this-device-only Keychain sta
 and remotely reads metadata plus bytes before reporting verified. Keychain updates
 no longer delete the old item before replacement.
 
+**Amendment, 29 November 2026 ([background daily export v1](background-export-v1.md) section 2 addition 1 and section 12.1, #560; accepted by the owner as P0-Q4, in force from the #560 P2 pull request).** The rule below that "an unresolved submission blocks newer content" becomes: the person's next export of that identity, manual (and, from P3, automatic), first reconciles the unresolved submission by hash as part of that action, without needing its bytes; a committed submission is finalised, one that did not commit is released, and only a result that cannot be determined still blocks newer content. Every other rule in this slice is unchanged, and the background queue that #560 adds is governed by its own contract.
+
 The coordinator admits only the fixed invented morning/evening/bedtime fixtures.
 It serialises token refresh, submission, bounded same-byte retry and reconciliation;
 an unresolved submission blocks newer content and creates no offline queue. Pre-
