@@ -546,8 +546,11 @@ public struct LogItemVersion: Codable, Equatable, Sendable {
     public let weightDeclaration: EdibleWeightDeclaration?
     public let quantityConversionVersionID: QuantityConversionVersionID?
     public let plateWeightVersionID: PlateWeightVersionID?
-    public let originalResolutionVersionID: ResolutionVersionID
-    public let effectiveResolutionVersionID: ResolutionVersionID
+    /// Required for `.product`, absent for `.mixture` (recipes v1, G1 option b); a `.removed`
+    /// version carries exactly its original's IDs. Absent values are not encoded, so every
+    /// product payload keeps its exact bytes.
+    public let originalResolutionVersionID: ResolutionVersionID?
+    public let effectiveResolutionVersionID: ResolutionVersionID?
     public let correctionReason: LedgerText?
     public let createdAt: Date
 
@@ -563,13 +566,32 @@ public struct LogItemVersion: Codable, Equatable, Sendable {
         weightDeclaration: EdibleWeightDeclaration? = nil,
         quantityConversionVersionID: QuantityConversionVersionID? = nil,
         plateWeightVersionID: PlateWeightVersionID? = nil,
-        originalResolutionVersionID: ResolutionVersionID,
-        effectiveResolutionVersionID: ResolutionVersionID,
+        originalResolutionVersionID: ResolutionVersionID?,
+        effectiveResolutionVersionID: ResolutionVersionID?,
         correctionReason: LedgerText? = nil,
         createdAt: Date
     ) throws {
-        if case let .mixture(components) = composition, components.isEmpty {
-            throw FoodLedgerValidationError.empty("mixture components")
+        // The two resolution IDs are present together or absent together.
+        guard (originalResolutionVersionID == nil) == (effectiveResolutionVersionID == nil) else {
+            throw FoodLedgerValidationError.invalidBasis
+        }
+        switch composition {
+        case .product:
+            guard originalResolutionVersionID != nil else { throw FoodLedgerValidationError.invalidBasis }
+        case let .mixture(components):
+            guard !components.isEmpty else { throw FoodLedgerValidationError.empty("mixture components") }
+            guard Set(components).count == components.count else {
+                throw FoodLedgerValidationError.duplicateValue("mixture components")
+            }
+            // A mixture has no resolution of its own; its quantity is the share as a count (G2),
+            // and it takes no weight declaration, conversion or plate.
+            guard originalResolutionVersionID == nil else { throw FoodLedgerValidationError.invalidBasis }
+            guard edibleQuantity.unit == .count else { throw FoodLedgerValidationError.invalidUnit }
+            guard weightDeclaration == nil, quantityConversionVersionID == nil, plateWeightVersionID == nil else {
+                throw FoodLedgerValidationError.invalidBasis
+            }
+        case .removed:
+            break
         }
         if supersedesLogItemVersionID != nil, correctionReason == nil {
             throw FoodLedgerValidationError.empty("correction reason")
@@ -610,10 +632,10 @@ public extension LogItemVersion {
     func validateRemovalTransition(predecessor: LogItemVersion, removedOriginal: LogItemVersion? = nil) throws {
         let original: LogItemVersion
         switch (composition, predecessor.composition) {
-        case (.removed(let reference), .product):
+        case (.removed(let reference), .product), (.removed(let reference), .mixture):
             guard reference == predecessor.logItemVersionID else { throw FoodLedgerValidationError.invalidLogRemoval }
             original = predecessor
-        case (.product, .removed(let reference)):
+        case (.product, .removed(let reference)), (.mixture, .removed(let reference)):
             guard let removedOriginal, removedOriginal.logItemVersionID == reference,
                   composition == removedOriginal.composition else { throw FoodLedgerValidationError.invalidLogRemoval }
             original = removedOriginal

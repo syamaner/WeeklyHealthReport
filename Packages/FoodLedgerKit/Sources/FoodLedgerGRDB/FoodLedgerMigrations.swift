@@ -90,7 +90,129 @@ extension FoodLedgerGRDBStore {
             try db.execute(sql: "UPDATE ledger_metadata SET value = 'food-ledger-v13' WHERE key = 'schema_identity'")
             try db.execute(sql: "PRAGMA user_version = 13")
         }
+        migrator.registerMigration("v14_recipes") { db in
+            // Recipes v1 (docs/recipes-v1-contract.md section 8, food contract 14): recipe tables with
+            // immutability triggers, and a rebuild of log_item_version with nullable resolution
+            // columns so a mixture version can carry none. The rebuild creates the new table, copies
+            // every row and payload BLOB verbatim, drops the old table and renames the new one; the
+            // old table is never renamed, because SQLite rewrites foreign keys that reference a
+            // renamed table. GRDB runs a migration with foreign keys off and checks them all before
+            // commit, so log_item_component, favourite_version and supersedes_id stay valid.
+            try db.execute(sql: logItemVersionV14SQL)
+            try db.execute(sql: """
+                INSERT INTO log_item_version_v14(version_id, log_item_id, product_version_id, ordinal, supersedes_id,
+                    original_resolution_version_id, effective_resolution_version_id, quantity_conversion_version_id, payload)
+                SELECT version_id, log_item_id, product_version_id, ordinal, supersedes_id,
+                    original_resolution_version_id, effective_resolution_version_id, quantity_conversion_version_id, payload
+                FROM log_item_version ORDER BY rowid
+                """)
+            try db.execute(sql: "DROP TABLE log_item_version")
+            try db.execute(sql: "ALTER TABLE log_item_version_v14 RENAME TO log_item_version")
+            try installLogItemVersionTriggers(db)
+            try db.execute(sql: recipeSchemaSQL)
+            try installRecipeTriggers(db)
+            try db.execute(sql: "UPDATE ledger_metadata SET value = 'food-ledger-v14' WHERE key = 'schema_identity'")
+            try db.execute(sql: "PRAGMA user_version = 14")
+        }
         return migrator
+    }
+
+    /// The v14 `log_item_version`: the v1 columns, with the two resolution columns nullable. The
+    /// table sees only `product_version_id`, not the composition, so its CHECK states exactly that
+    /// a product version requires both resolution IDs and that the two are null or present
+    /// together; the domain rules (recipes v1 section 4.2) do the rest.
+    private static let logItemVersionV14SQL = """
+        CREATE TABLE log_item_version_v14 (
+            version_id TEXT PRIMARY KEY NOT NULL,
+            log_item_id TEXT NOT NULL REFERENCES log_item(log_item_id),
+            product_version_id TEXT REFERENCES product_version(version_id),
+            ordinal INTEGER NOT NULL CHECK (ordinal > 0),
+            supersedes_id TEXT REFERENCES log_item_version(version_id),
+            original_resolution_version_id TEXT REFERENCES resolution_version(version_id),
+            effective_resolution_version_id TEXT REFERENCES resolution_version(version_id),
+            quantity_conversion_version_id TEXT REFERENCES quantity_conversion_version(version_id),
+            payload BLOB NOT NULL,
+            CHECK ((original_resolution_version_id IS NULL) = (effective_resolution_version_id IS NULL)),
+            CHECK (product_version_id IS NULL OR original_resolution_version_id IS NOT NULL)
+        );
+        """
+
+    private static let recipeSchemaSQL = """
+        CREATE TABLE recipe (recipe_id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL);
+        CREATE TABLE recipe_version (
+            version_id TEXT PRIMARY KEY NOT NULL,
+            recipe_id TEXT NOT NULL REFERENCES recipe(recipe_id),
+            ordinal INTEGER NOT NULL CHECK (ordinal > 0),
+            supersedes_id TEXT REFERENCES recipe_version(version_id),
+            payload BLOB NOT NULL
+        );
+        CREATE INDEX recipe_version_recipe ON recipe_version(recipe_id, ordinal);
+        CREATE TABLE recipe_log_binding (
+            mixture_version_id TEXT PRIMARY KEY NOT NULL REFERENCES log_item_version(version_id),
+            recipe_version_id TEXT NOT NULL REFERENCES recipe_version(version_id),
+            payload BLOB NOT NULL
+        );
+        """
+
+    /// The lineage and immutable update and delete triggers of the rebuilt `log_item_version`,
+    /// exactly as `installLineageTriggers` and `installImmutableTriggers` created them in v1.
+    private static func installLogItemVersionTriggers(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TRIGGER log_item_version_lineage
+            BEFORE INSERT ON log_item_version
+            WHEN (
+                NEW.supersedes_id IS NULL AND (
+                    NEW.ordinal != 1 OR
+                    EXISTS (SELECT 1 FROM log_item_version WHERE log_item_id = NEW.log_item_id)
+                )
+            ) OR (
+                NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM log_item_version
+                    WHERE version_id = NEW.supersedes_id
+                      AND log_item_id = NEW.log_item_id
+                      AND ordinal < NEW.ordinal
+                )
+            )
+            BEGIN SELECT RAISE(ABORT, 'invalid lineage log_item_version'); END;
+            """)
+        try installImmutable(["log_item_version"], db)
+    }
+
+    private static func installRecipeTriggers(_ db: Database) throws {
+        try installImmutable(["recipe", "recipe_version", "recipe_log_binding"], db)
+        try db.execute(sql: """
+            CREATE TRIGGER recipe_version_lineage
+            BEFORE INSERT ON recipe_version
+            WHEN (
+                NEW.supersedes_id IS NULL AND (
+                    NEW.ordinal != 1 OR
+                    EXISTS (SELECT 1 FROM recipe_version WHERE recipe_id = NEW.recipe_id)
+                )
+            ) OR (
+                NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM recipe_version
+                    WHERE version_id = NEW.supersedes_id
+                      AND recipe_id = NEW.recipe_id
+                      AND ordinal < NEW.ordinal
+                )
+            )
+            BEGIN SELECT RAISE(ABORT, 'invalid lineage recipe_version'); END;
+            """)
+    }
+
+    private static func installImmutable(_ tables: [String], _ db: Database) throws {
+        for table in tables {
+            try db.execute(sql: """
+                CREATE TRIGGER \(table)_immutable_update
+                BEFORE UPDATE ON \(table)
+                BEGIN SELECT RAISE(ABORT, 'immutable \(table)'); END;
+                """)
+            try db.execute(sql: """
+                CREATE TRIGGER \(table)_immutable_delete
+                BEFORE DELETE ON \(table)
+                BEGIN SELECT RAISE(ABORT, 'immutable \(table)'); END;
+                """)
+        }
     }
 
     private static let schemaSQL = """

@@ -37,12 +37,13 @@ public struct CanonicalFoodNutritionSummary: Codable, Equatable, Sendable {
 }
 
 public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
-    /// The highest contract this binary reads and writes (13: Confirm enrichment, an
+    /// The highest contract this binary reads and writes (14: recipes v1, recipe records, recipe
+    /// log bindings or a mixture; 13: Confirm enrichment, an
     /// `openrouter_estimate` value or CE1 evidence; 12 is never written or read; 11: label photo estimates, a capture
     /// manifest citing `product_dataset_photo`; 10: approved estimates from Your food
     /// database, estimates on catalogue v2; 9: estimate layers on Open Food Facts products,
     /// off-label-estimate-v1; 8: label estimate layers).
-    public static let foodContractVersion = 13
+    public static let foodContractVersion = 14
     /// Contract 12 was reserved for assistant-pasted estimates and is never built: the store's
     /// migrations run in order, so once store 13 exists a `v12` migration cannot run (Confirm
     /// enrichment phase gate section 2.7). Every reader takes this set, never a range.
@@ -57,8 +58,9 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
 
     /// The contract an export of these records carries: contract 9 only with an estimate layer on
     /// an Open Food Facts product, contract 8 only with another estimate layer, contract 7 only when pasted-label evidence exists, otherwise the contract-6 floor as before.
-    public static func exportContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation()) -> Int {
-        max(exportFloorContractVersion, minimumContractVersion(for: records, favourites: favourites))
+    public static func exportContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation(),
+                                             recipes: RecipeMutation = RecipeMutation()) -> Int {
+        max(exportFloorContractVersion, minimumContractVersion(for: records, favourites: favourites, recipes: recipes))
     }
 
     public let foodContractVersion: Int
@@ -68,17 +70,22 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
     /// Favourite records (contract 6). Encoded only when non-empty, so a projection without
     /// favourites keeps exactly the bytes of earlier contracts.
     public let favourites: FavouriteMutation
+    /// Recipe definition records (contract 14). Encoded only when non-empty, like favourites.
+    public let recipes: RecipeMutation
 
     public init(
         records: LedgerMutation,
         summaries: [CanonicalFoodNutritionSummary] = [],
         favourites: FavouriteMutation = FavouriteMutation(),
+        recipes: RecipeMutation = RecipeMutation(),
         foodContractVersion: Int? = nil,
         encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder()
     ) throws {
-        let foodContractVersion = foodContractVersion ?? Self.exportContractVersion(for: records, favourites: favourites)
+        let foodContractVersion = foodContractVersion ?? Self.exportContractVersion(for: records, favourites: favourites, recipes: recipes)
         guard Self.isAcceptedFoodContract(foodContractVersion),
-              foodContractVersion >= Self.minimumContractVersion(for: records, favourites: favourites) else { throw FoodArchiveError.unsupportedFoodContract(foodContractVersion) }
+              foodContractVersion >= Self.minimumContractVersion(for: records, favourites: favourites, recipes: recipes) else {
+            throw FoodArchiveError.unsupportedFoodContract(foodContractVersion)
+        }
         self.foodContractVersion = foodContractVersion
         dailySchemaVersion = Self.dailySchemaVersion
         self.records = try Self.sorted(records, encoder: encoder)
@@ -87,9 +94,12 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
             favourites: try Self.sort(favourites.favourites, encoder: encoder),
             favouriteVersions: try Self.sort(favourites.favouriteVersions, encoder: encoder),
             arrangements: try Self.sort(favourites.arrangements, encoder: encoder))
+        self.recipes = RecipeMutation(
+            recipes: try Self.sort(recipes.recipes, encoder: encoder),
+            recipeVersions: try Self.sort(recipes.recipeVersions, encoder: encoder))
     }
 
-    enum CodingKeys: String, CodingKey { case foodContractVersion, dailySchemaVersion, records, summaries, favourites }
+    enum CodingKeys: String, CodingKey { case foodContractVersion, dailySchemaVersion, records, summaries, favourites, recipes }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -103,6 +113,17 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .favourites, in: values, debugDescription: "Empty favourites member")
         }
         self.favourites = favourites ?? FavouriteMutation()
+        let recipes = try values.decodeIfPresent(RecipeMutation.self, forKey: .recipes)
+        if let recipes, recipes.isEmpty {
+            throw DecodingError.dataCorruptedError(forKey: .recipes, in: values, debugDescription: "Empty recipes member")
+        }
+        self.recipes = recipes ?? RecipeMutation()
+        // Recipe content exists only from contract 14. Mixtures were decodable from contract 1, but
+        // no version of the app has ever written one, so narrowing old decoding is safe (section 8).
+        if foodContractVersion < 14, Self.holdsRecipeContent(records, recipes: self.recipes) {
+            throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
+                                                   debugDescription: "Recipe content below contract 14")
+        }
         // The per-contract token list (label photo phase gate section 1): a record citing a label
         // photo estimate exists only from contract 11, so an archive labelled lower that holds one is
         // not a valid archive.
@@ -114,6 +135,15 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
         if foodContractVersion < 13, Self.holdsConfirmEnrichment(records) {
             throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
                                                    debugDescription: "Confirm enrichment content below contract 13")
+        }
+    }
+
+    /// Whether the records hold a recipe record, a recipe log binding or a mixture: a mixture
+    /// version, or a removal without resolution IDs (only a mixture's removal has none).
+    public static func holdsRecipeContent(_ records: LedgerMutation, recipes: RecipeMutation = RecipeMutation()) -> Bool {
+        !recipes.isEmpty || !records.recipeLogBindings.isEmpty || records.logItemVersions.contains { log in
+            if case .mixture = log.composition { return true }
+            return log.effectiveResolutionVersionID == nil
         }
     }
 
@@ -155,13 +185,17 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
         try values.encode(records, forKey: .records)
         try values.encode(summaries, forKey: .summaries)
         if !favourites.isEmpty { try values.encode(favourites, forKey: .favourites) }
+        if !recipes.isEmpty { try values.encode(recipes, forKey: .recipes) }
     }
 
     /// Lowest contract that can carry these records. Contract 7 (pasted-label evidence) is
     /// checked first, before the contract 6 early returns, so an archive with both favourites
     /// and a pasted label is never reported as contract 6. Then contract 6: any favourite
     /// record, app reference provenance or reference definition evidence.
-    public static func minimumContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation()) -> Int {
+    public static func minimumContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation(),
+                                              recipes: RecipeMutation = RecipeMutation()) -> Int {
+        // Contract 14 (recipes v1): checked first; the earlier rules are left as they are.
+        if holdsRecipeContent(records, recipes: recipes) { return 14 }
         // Contract 13 (Confirm enrichment v1): checked first; the earlier rules are left as they are.
         if holdsConfirmEnrichment(records) { return 13 }
         // Contract 11 (label photo estimates v1): a capture manifest citing `product_dataset_photo`.
@@ -234,7 +268,8 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
             candidateDecisions: try sort(value.candidateDecisions, encoder: encoder),
             conflicts: try sort(value.conflicts, encoder: encoder),
             sourceReleases: try sort(value.sourceReleases, encoder: encoder),
-            sourceInstallations: try sort(value.sourceInstallations, encoder: encoder)
+            sourceInstallations: try sort(value.sourceInstallations, encoder: encoder),
+            recipeLogBindings: try sort(value.recipeLogBindings, encoder: encoder)
         )
     }
 
@@ -267,17 +302,20 @@ public struct FoodArchiveState: Equatable, Sendable {
     public let operations: [LedgerOperation]
     public let summaries: [CanonicalFoodNutritionSummary]
     public let favourites: FavouriteMutation
+    public let recipes: RecipeMutation
 
     public init(
         records: LedgerMutation,
         operations: [LedgerOperation],
         summaries: [CanonicalFoodNutritionSummary] = [],
-        favourites: FavouriteMutation = FavouriteMutation()
+        favourites: FavouriteMutation = FavouriteMutation(),
+        recipes: RecipeMutation = RecipeMutation()
     ) {
         self.records = records
         self.operations = operations
         self.summaries = summaries
         self.favourites = favourites
+        self.recipes = recipes
     }
 }
 
@@ -412,6 +450,7 @@ public struct FoodArchiveGenerator: Sendable {
             records: state.records,
             summaries: state.summaries,
             favourites: state.favourites,
+            recipes: state.recipes,
             encoder: encoder
         )
         let document = try CanonicalFoodDocument(
@@ -442,7 +481,7 @@ public struct FoodArchiveGenerator: Sendable {
             creatingActorID: creatingActorID,
             sourceReleaseIDs: projection.records.sourceReleases.map(\.sourceReleaseID),
             watermarks: watermarks,
-            recordCount: Self.recordCount(projection.records, favourites: projection.favourites),
+            recordCount: Self.recordCount(projection.records, favourites: projection.favourites, recipes: projection.recipes),
             operationCount: sortedOperations.count,
             members: members,
             foodContractVersion: projection.foodContractVersion
@@ -469,9 +508,9 @@ public struct FoodArchiveGenerator: Sendable {
         }.sorted { $0.actorID.rawValue < $1.actorID.rawValue }
     }
 
-    /// Every record of the projection: ledger records plus favourite records.
-    static func recordCount(_ records: LedgerMutation, favourites: FavouriteMutation) -> Int {
-        favourites.recordCount + records.evidence.count + records.assertions.count + records.products.count
+    /// Every record of the projection: ledger records plus favourite and recipe records.
+    static func recordCount(_ records: LedgerMutation, favourites: FavouriteMutation, recipes: RecipeMutation = RecipeMutation()) -> Int {
+        favourites.recordCount + recipes.recordCount + records.recipeLogBindings.count + records.evidence.count + records.assertions.count + records.products.count
             + records.productVersions.count + records.libraryEntries.count
             + records.libraryEntryVersions.count + records.resolutions.count
             + records.resolutionVersions.count + records.logItems.count
@@ -496,7 +535,7 @@ public struct FoodArchiveVerifier: Sendable {
     public init(
         encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder(),
         digester: any Digesting = SHA256Digester(),
-        operationRegistry: LedgerOperationRegistry = .builtInV8
+        operationRegistry: LedgerOperationRegistry = .builtInV14
     ) {
         self.encoder = encoder
         self.digester = digester
@@ -547,7 +586,7 @@ public struct FoodArchiveVerifier: Sendable {
             )
         }
         guard manifest.foodContractVersion >= CanonicalFoodProjection.minimumContractVersion(
-            for: document.projection.records, favourites: document.projection.favourites)
+            for: document.projection.records, favourites: document.projection.favourites, recipes: document.projection.recipes)
         else { throw FoodArchiveError.unsupportedFoodContract(manifest.foodContractVersion) }
         let expectedDocument = try CanonicalFoodDocument(
             projection: document.projection,
@@ -559,7 +598,8 @@ public struct FoodArchiveVerifier: Sendable {
             .sorted(by: { $0.value < $1.value })
         guard expectedDocument.snapshotID == document.snapshotID,
               document.snapshotID == manifest.snapshotID,
-              FoodArchiveGenerator.recordCount(document.projection.records, favourites: document.projection.favourites)
+              FoodArchiveGenerator.recordCount(document.projection.records, favourites: document.projection.favourites,
+                                               recipes: document.projection.recipes)
                 == manifest.recordCount,
               sourceReleaseIDs == manifest.sourceReleaseIDs,
               try encoder.encode(document) == bundle.snapshot else {
@@ -582,13 +622,14 @@ public struct FoodArchiveVerifier: Sendable {
         }
         if transactions.contains(where: { transaction in
             let type = transaction.operation.operationType
-            let required = LedgerOperationType.favouriteTypes.contains(type) ? 6
+            let required = LedgerOperationType.recipeLogTypes.union(LedgerOperationType.recipeDefinitionTypes).contains(type) ? 14
+                : LedgerOperationType.favouriteTypes.contains(type) ? 6
                 : type == .confirmFoodV4 ? 8
                 : type == .confirmFoodV3 ? 4
                 : LedgerOperationType.declaredQuantityTypes.contains(type) ? 3
                 : [.removeLogItem, .restoreLogItem].contains(type) ? 2 : 1
             return max(required, CanonicalFoodProjection.minimumContractVersion(
-                for: transaction.mutation, favourites: transaction.favourites)) > manifest.foodContractVersion
+                for: transaction.mutation, favourites: transaction.favourites, recipes: transaction.recipes)) > manifest.foodContractVersion
         }) { throw FoodArchiveError.unsupportedFoodContract(manifest.foodContractVersion) }
         try verifyActorChains(operations, watermarks: manifest.watermarks)
         return VerifiedFoodArchive(manifest: manifest, document: document, transactions: transactions)
@@ -701,6 +742,7 @@ public struct FoodArchiveImportService: Sendable {
             records: stagedState.records,
             summaries: verified.document.projection.summaries,
             favourites: stagedState.favourites,
+            recipes: stagedState.recipes,
             foodContractVersion: verified.document.projection.foodContractVersion,
             encoder: encoder
         )

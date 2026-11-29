@@ -383,8 +383,8 @@ extension LogItemVersion {
             weightDeclaration: values.decodeIfPresent(EdibleWeightDeclaration.self, forKey: .weightDeclaration),
             quantityConversionVersionID: values.decodeIfPresent(QuantityConversionVersionID.self, forKey: .quantityConversionVersionID),
             plateWeightVersionID: values.decodeIfPresent(PlateWeightVersionID.self, forKey: .plateWeightVersionID),
-            originalResolutionVersionID: values.decode(ResolutionVersionID.self, forKey: .originalResolutionVersionID),
-            effectiveResolutionVersionID: values.decode(ResolutionVersionID.self, forKey: .effectiveResolutionVersionID),
+            originalResolutionVersionID: values.decodeIfPresent(ResolutionVersionID.self, forKey: .originalResolutionVersionID),
+            effectiveResolutionVersionID: values.decodeIfPresent(ResolutionVersionID.self, forKey: .effectiveResolutionVersionID),
             correctionReason: values.decodeIfPresent(LedgerText.self, forKey: .correctionReason),
             createdAt: values.decode(Date.self, forKey: .createdAt)
         )
@@ -558,6 +558,128 @@ extension FavouriteArrangement {
             supersedesArrangementVersionID: values.decodeIfPresent(FavouriteArrangementVersionID.self, forKey: .supersedesArrangementVersionID),
             order: values.decode([FavouriteID].self, forKey: .order),
             createdAt: values.decode(Date.self, forKey: .createdAt)
+        )
+    }
+}
+
+// MARK: Recipes (recipes v1, #572)
+
+extension RecipeIngredientBinding {
+    enum CodingKeys: String, CodingKey { case productVersionID, resolutionVersionID, evidenceIDs, assertionIDs }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            productVersionID: values.decode(ProductVersionID.self, forKey: .productVersionID),
+            resolutionVersionID: values.decode(ResolutionVersionID.self, forKey: .resolutionVersionID),
+            evidenceIDs: values.decode([EvidenceID].self, forKey: .evidenceIDs),
+            assertionIDs: values.decode([AssertionID].self, forKey: .assertionIDs)
+        )
+    }
+}
+
+extension RecipeLine {
+    enum CodingKeys: String, CodingKey { case lineID, position, ingredient, amount, countConversionVersionID }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            lineID: values.decode(RecipeLineID.self, forKey: .lineID),
+            position: values.decode(Int.self, forKey: .position),
+            ingredient: values.decode(RecipeIngredientBinding.self, forKey: .ingredient),
+            amount: values.decode(PositiveQuantity.self, forKey: .amount),
+            countConversionVersionID: values.decodeIfPresent(QuantityConversionVersionID.self, forKey: .countConversionVersionID)
+        )
+    }
+}
+
+extension RecipeYield: Codable {
+    enum CodingKeys: String, CodingKey { case kind, servings }
+    enum Kind: String, Codable { case none, servings }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(Kind.self, forKey: .kind) {
+        case .none:
+            guard !values.contains(.servings) else {
+                throw DecodingError.dataCorruptedError(forKey: .servings, in: values, debugDescription: "A yield of none has no servings")
+            }
+            self = .none
+        case .servings:
+            let servings = try values.decode(PositiveQuantity.self, forKey: .servings)
+            guard servings.unit == .count else { throw FoodLedgerValidationError.invalidUnit }
+            self = .servings(servings)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .none: try values.encode(Kind.none, forKey: .kind)
+        case let .servings(quantity):
+            try values.encode(Kind.servings, forKey: .kind)
+            try values.encode(quantity, forKey: .servings)
+        }
+    }
+}
+
+extension RecipeVersion {
+    enum CodingKeys: String, CodingKey {
+        case recipeVersionID, recipeID, ordinal, supersedesRecipeVersionID, name, lines, yield, state, createdAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            recipeVersionID: values.decode(RecipeVersionID.self, forKey: .recipeVersionID),
+            recipeID: values.decode(RecipeID.self, forKey: .recipeID),
+            ordinal: values.decode(VersionOrdinal.self, forKey: .ordinal),
+            supersedesRecipeVersionID: values.decodeIfPresent(RecipeVersionID.self, forKey: .supersedesRecipeVersionID),
+            name: values.decode(LedgerText.self, forKey: .name),
+            lines: values.decode([RecipeLine].self, forKey: .lines),
+            yield: values.decode(RecipeYield.self, forKey: .yield),
+            state: values.decode(RecipeState.self, forKey: .state),
+            createdAt: values.decode(Date.self, forKey: .createdAt)
+        )
+    }
+}
+
+extension RecipePortion {
+    enum CodingKeys: String, CodingKey { case basis, servingsEaten, yieldServings }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            basis: values.decode(RecipePortionBasis.self, forKey: .basis),
+            servingsEaten: values.decodeIfPresent(Double.self, forKey: .servingsEaten),
+            yieldServings: values.decodeIfPresent(Double.self, forKey: .yieldServings)
+        )
+    }
+}
+
+extension RecipeLogComponent {
+    enum CodingKeys: String, CodingKey { case componentLogItemVersionID, lineID, changedFromRecipe }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            componentLogItemVersionID: values.decode(LogItemVersionID.self, forKey: .componentLogItemVersionID),
+            lineID: values.decodeIfPresent(RecipeLineID.self, forKey: .lineID),
+            changedFromRecipe: values.decode(Bool.self, forKey: .changedFromRecipe)
+        )
+    }
+}
+
+extension RecipeLogBinding {
+    enum CodingKeys: String, CodingKey { case mixtureLogItemVersionID, recipeVersionID, portion, components }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            mixtureLogItemVersionID: values.decode(LogItemVersionID.self, forKey: .mixtureLogItemVersionID),
+            recipeVersionID: values.decode(RecipeVersionID.self, forKey: .recipeVersionID),
+            portion: values.decode(RecipePortion.self, forKey: .portion),
+            components: values.decode([RecipeLogComponent].self, forKey: .components)
         )
     }
 }

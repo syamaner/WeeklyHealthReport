@@ -14,8 +14,8 @@ final class ApprovedEstimateStorageContractTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/fixtures")
 
     func testFoodContractTenAndSchemaTen() {
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 13)
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 13)
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 14)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 14)
         // An archive or store holding no estimate keeps the contract-6 floor and so its bytes.
         XCTAssertEqual(CanonicalFoodProjection.exportFloorContractVersion, 6)
         XCTAssertEqual(CanonicalFoodProjection.minimumContractVersion(for: LedgerMutation()), 1)
@@ -44,6 +44,8 @@ final class ApprovedEstimateStorageContractTests: XCTestCase {
                                                          operationID: LedgerFixtures.operationID(10_511))
         }
         let queue = try DatabaseQueue(path: database.path)
+        // Schema 14 rebuilt log_item_version and added the recipe tables: undo it first (#572).
+        try RecipesMigrationFixture.revertToV13(queue)
         try queue.write { db in
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v10_approved_estimate'")
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v11_label_photo_estimate'")
@@ -52,19 +54,19 @@ final class ApprovedEstimateStorageContractTests: XCTestCase {
             try db.execute(sql: "PRAGMA user_version = 9")
         }
         let before = try Self.tableRows(queue)
-        let schemaBefore = try queue.read { try String.fetchAll($0, sql: "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name") }
+        let schemaBefore = try queue.read { try RecipesMigrationFixture.schemaOutsideV14($0) }
         try queue.close()
         let migrated = try FoodLedgerGRDBStore.temporary(directory: directory)
         try migrated.verifyIntegrity()
         let check = try DatabaseQueue(path: database.path)
         let after = try Self.tableRows(check)
         XCTAssertEqual(Set(before.keys.filter { before[$0] != after[$0] }), ["ledger_metadata"], "Only ledger_metadata may change")
-        XCTAssertEqual(try check.read { try String.fetchAll($0, sql: "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name") },
+        XCTAssertEqual(try check.read { try RecipesMigrationFixture.schemaOutsideV14($0) },
                        schemaBefore, "No table, index or trigger definition changes")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 13)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v13")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v13_confirm_enrichment")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 14)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v14_recipes")
         }
         // A contract 9 binary applies the pre-migration rule (user_version above its schema 9) and
         // declines this store: `unknownSchema(10)` there, shown here with the next number.

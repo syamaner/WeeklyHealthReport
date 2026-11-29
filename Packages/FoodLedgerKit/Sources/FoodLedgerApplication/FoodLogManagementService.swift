@@ -4,6 +4,8 @@ import FoodLedgerDomain
 public protocol FoodLogHistoryReading: Sendable {
     func versions(for logItemID: LogItemID) throws -> [LogItemVersion]
     func change(operationID: OperationID) throws -> LedgerOperation?
+    /// Every recipe component log item (`RecipeComponentExclusion`): never removed or restored alone.
+    func componentLogItemIDs() throws -> Set<LogItemID>
 }
 
 public struct ArchiveFoodLogHistoryReader: FoodLogHistoryReading {
@@ -14,6 +16,9 @@ public struct ArchiveFoodLogHistoryReader: FoodLogHistoryReading {
     }
     public func change(operationID: OperationID) throws -> LedgerOperation? {
         try archive.operation(id: operationID)
+    }
+    public func componentLogItemIDs() throws -> Set<LogItemID> {
+        RecipeComponentExclusion.componentLogItemIDs(try archive.archiveState().records.logItemVersions)
     }
 }
 
@@ -56,6 +61,8 @@ public struct FoodLogManagementService: Sendable {
                   saved.correctionReason == reason else { throw FoodLogManagementError.invalidTransition }
             return saved
         }
+        // A recipe component is reachable only through its recipe (recipes v1 section 4.2).
+        guard try !reader.componentLogItemIDs().contains(logItemID) else { throw FoodLogManagementError.invalidTransition }
         let versions = try reader.versions(for: logItemID)
         let superseded = Set(versions.compactMap(\.supersedesLogItemVersionID))
         let heads = versions.filter { !superseded.contains($0.logItemVersionID) }
@@ -67,10 +74,10 @@ public struct FoodLogManagementService: Sendable {
         if restoring {
             guard case let .removed(reference) = head.composition,
                   let retained = versions.first(where: { $0.logItemVersionID == reference }),
-                  case .product = retained.composition else { throw FoodLogManagementError.invalidTransition }
+                  Self.isRemovable(retained) else { throw FoodLogManagementError.invalidTransition }
             original = retained; composition = retained.composition
         } else {
-            guard case .product = head.composition else { throw FoodLogManagementError.invalidTransition }
+            guard Self.isRemovable(head) else { throw FoodLogManagementError.invalidTransition }
             original = head; composition = .removed(head.logItemVersionID)
         }
         let next = try LogItemVersion(logItemVersionID: ids.makeID(LogItemVersionTag.self),
@@ -87,5 +94,14 @@ public struct FoodLogManagementService: Sendable {
         try next.validateRemovalTransition(predecessor: head, removedOriginal: restoring ? original : nil)
         _ = try ledger.commit(LedgerMutation(logItemVersions: [next]), type: original.weightDeclaration == nil ? type : (restoring ? .restoreLogItemV2 : .removeLogItemV2), operationID: operationID)
         return next
+    }
+
+    /// A product entry or a logged recipe (a mixture, recipes v1): removal and restoration copy
+    /// the original exactly, so a mixture's removal carries no resolution IDs.
+    private static func isRemovable(_ version: LogItemVersion) -> Bool {
+        switch version.composition {
+        case .product, .mixture: true
+        case .removed: false
+        }
     }
 }

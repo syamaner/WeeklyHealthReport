@@ -36,7 +36,9 @@ public enum FoodRecentItemsProjection {
                              limit: Int = defaultLimit, windowDays: Int = defaultWindowDays) -> [FoodRecentItem] {
         guard limit > 0, let start = calendar.date(byAdding: .day, value: -windowDays, to: calendar.startOfDay(for: now)) else { return [] }
         let superseded = Set(records.logItemVersions.compactMap(\.supersedesLogItemVersionID))
-        let heads = records.logItemVersions.filter { !superseded.contains($0.logItemVersionID) }
+        // A recipe component is reachable only through its recipe: never a recent food or relog.
+        let components = RecipeComponentExclusion.componentLogItemIDs(records.logItemVersions)
+        let heads = records.logItemVersions.filter { !superseded.contains($0.logItemVersionID) && !components.contains($0.logItemID) }
         var byLogItem: [LogItemID: LogItemVersion] = [:]
         for head in heads {
             // Competing heads for one log item are ambiguous: skip the item rather than guess.

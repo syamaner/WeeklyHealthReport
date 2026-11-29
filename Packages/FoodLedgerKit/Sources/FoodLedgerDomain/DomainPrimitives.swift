@@ -21,6 +21,10 @@ public enum FoodLedgerValidationError: Error, Equatable, Sendable {
     case invalidConfirmationDecision
     /// A cocoa percentage outside 1 to 100 or with more than one decimal place.
     case invalidCocoaPercent
+    /// A recipe definition, portion or recipe log binding breaks a recipes v1 rule.
+    case invalidRecipe(String)
+    /// A mixture component breaks one of the closed component rules (recipes v1 section 4.2).
+    case invalidMixtureComponent(String)
 }
 
 public struct LedgerText: Codable, Hashable, Sendable {

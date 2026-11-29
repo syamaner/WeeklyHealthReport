@@ -510,6 +510,8 @@ final class PastedLabelContractTests: XCTestCase {
         }
         // Reconstruct schema 6 exactly as a v6 binary left it: metadata and migration log only.
         let queue = try DatabaseQueue(path: database.path)
+        // Schema 14 rebuilt log_item_version and added the recipe tables: undo it first (#572).
+        try RecipesMigrationFixture.revertToV13(queue)
         try queue.write { db in
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v7_pasted_label'")
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v8_label_estimate'")
@@ -535,12 +537,12 @@ final class PastedLabelContractTests: XCTestCase {
         let check = try DatabaseQueue(path: database.path)
         XCTAssertEqual(try Self.schema(check), schemaBefore, "No table, index or trigger definition changes")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 13)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v13")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 14)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
             // GRDB's own migration log records the metadata migrations (v7, v8, then v9).
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(6),
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(7),
                            ["v7_pasted_label", "v8_label_estimate", "v9_off_label_estimate", "v10_approved_estimate",
-                            "v11_label_photo_estimate", "v13_confirm_enrichment"])
+                            "v11_label_photo_estimate", "v13_confirm_enrichment", "v14_recipes"])
         }
     }
 
@@ -601,7 +603,8 @@ final class PastedLabelContractTests: XCTestCase {
         try queue.read { db in
             let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations' ORDER BY name")
             var result: [String: String] = [:]
-            for table in tables {
+            // The recipe tables (schema 14, #572) are checked by the recipes migration test.
+            for table in tables where !["recipe", "recipe_version", "recipe_log_binding"].contains(table) {
                 let rows = try Row.fetchAll(db, sql: "SELECT * FROM \"\(table)\"").map { row in
                     row.columnNames.map { "\($0)=\(row[$0] as DatabaseValue)" }.joined(separator: "|")
                 }.sorted()
@@ -613,7 +616,9 @@ final class PastedLabelContractTests: XCTestCase {
 
     private static func schema(_ queue: DatabaseQueue) throws -> [String] {
         try queue.read { db in
-            try String.fetchAll(db, sql: "SELECT type || ':' || name || ':' || COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+            // Objects created or rebuilt by schema 14 (#572) are checked by the recipes migration test.
+            try Row.fetchAll(db, sql: "SELECT name, type || ':' || name || ':' || COALESCE(sql, '') AS entry FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
+                .filter { !RecipesMigrationFixture.v14Objects.contains($0["name"] as String) }.map { $0["entry"] as String }
         }
     }
 
