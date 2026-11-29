@@ -34,12 +34,15 @@ public enum RecipesText {
     public static let estimate = "Estimate"
     public static let estimateUnknown = "Estimate status not available"
     public static let unreadableLine = "This ingredient's saved source could not be read. You can remove it, or keep it as saved."
-    public static let saveFailed = "The recipe was not saved. Your changes are still here; try again."
-    public static let staleVersion = "This recipe changed since you opened it. Go back and open it again; nothing was saved."
-    public static let removeFailed = "The recipe was not removed. Try again."
+    /// After a failure whose outcome is unknown (review V): never a definite "not saved".
+    public static let saveFailed = "The recipe may not have been saved. Your changes are still here; try again."
+    public static let staleVersion = "The recipe was not changed: it changed since you opened it. Go back and open it again."
+    public static let removeFailed = "The recipe may not have been removed. Try again."
     public static let back = "Back"
     public static let cancel = "Cancel"
     public static let discardQuestion = "Discard your changes to this recipe? Nothing has been saved."
+    /// After a failed save, whose outcome is unknown (review V).
+    public static let discardAfterFailureQuestion = "Discard your changes to this recipe? They may not have been saved."
     public static let discardChanges = "Discard changes"
     public static let keepEditing = "Keep editing"
     public static let nothingLogged = "Saving a recipe logs nothing. Recipes are logged in a later version."
@@ -219,11 +222,18 @@ public final class RecipeEditorViewModel: ObservableObject {
 
     public func setName(_ name: String) { session.name = name }
 
-    /// Empty text is no yield; anything that is not a number greater than zero blocks saving.
-    public func setYieldText(_ text: String) {
+    /// Empty text is no yield; anything that is not a number greater than zero blocks saving. Read in
+    /// the reader's locale, as Confirm's amount fields are (review W), so "1,5" is 1.5 in de_DE.
+    public func setYieldText(_ text: String, locale: Locale = .autoupdatingCurrent) {
         yieldText = text
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        session.yieldServings = trimmed.isEmpty ? nil : (FoodAmountTextParser.parse(trimmed) ?? -1)
+        session.yieldServings = trimmed.isEmpty ? nil : (FoodAmountFieldText.parse(trimmed, locale: locale) ?? -1)
+    }
+
+    /// The discard alert's question: softened after a failed save, whose outcome is unknown.
+    public var discardQuestion: String {
+        if case .failed = phase { return RecipesText.discardAfterFailureQuestion }
+        return RecipesText.discardQuestion
     }
 
     /// The rule that blocks Save, from the application's one check; then "no changes" for an edit.
@@ -345,6 +355,8 @@ public struct RecipeEditorView: View {
     private let finished: () -> Void
     @State private var confirmsRemoval = false
     @State private var confirmsDiscard = false
+    @FocusState private var editingAmount: AmountFieldFocus?
+    @Environment(\.locale) private var locale
 
     public init(model: RecipeEditorViewModel, addIngredient: @escaping () -> Void, pasteList: @escaping () -> Void,
                 openLine: @escaping (Int) -> Void, finished: @escaping () -> Void) {
@@ -358,10 +370,8 @@ public struct RecipeEditorView: View {
                 TextField(RecipesText.nameField, text: Binding(get: { model.name }, set: { model.setName($0) }))
                     .accessibilityLabel(RecipesText.nameField)
                 if let text = model.nameBlockText { blockLabel(text) }
-                TextField(RecipesText.yieldField, text: Binding(get: { model.yieldText }, set: { model.setYieldText($0) }))
-                    #if os(iOS)
-                    .keyboardType(.decimalPad)
-                    #endif
+                TextField(RecipesText.yieldField, text: Binding(get: { model.yieldText }, set: { model.setYieldText($0, locale: locale) }))
+                    .amountKeyboard($editingAmount, .recipeServings)
                     .accessibilityLabel("Servings the recipe makes, optional")
                 if let text = model.yieldBlockText { blockLabel(text) }
             } header: { Text("Recipe") } footer: { Text(RecipesText.yieldFooter) }
@@ -424,6 +434,7 @@ public struct RecipeEditorView: View {
                 }
             }
         }
+        .amountKeyboardDismissal($editingAmount)
         .navigationTitle(model.title)
         #if os(iOS)
         .navigationBarBackButtonHidden(model.asksBeforeLeaving)
@@ -436,7 +447,7 @@ public struct RecipeEditorView: View {
             }
         }
         // Alerts, never popovers, so both choices are always shown (journey QA R); a cancel writes nothing.
-        .alert(RecipesText.discardQuestion, isPresented: $confirmsDiscard) {
+        .alert(model.discardQuestion, isPresented: $confirmsDiscard) {
             Button(RecipesText.discardChanges, role: .destructive) { finished() }
             Button(RecipesText.keepEditing, role: .cancel) {}
         }

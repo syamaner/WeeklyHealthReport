@@ -18,8 +18,33 @@ final class RecipesPresentationTests: XCTestCase {
         }
     }
 
+    /// Commits through the store, optionally reporting a landed commit as failed, and optionally
+    /// unreadable once afterwards so the outcome stays unknown.
+    final class Flaky: LedgerCommandCommitting, @unchecked Sendable {
+        let store: InMemoryFoodLedgerStore
+        var failAfter: LedgerOperationType?
+        var blind = false
+        private var blindReads = 0
+        init(_ store: InMemoryFoodLedgerStore) { self.store = store }
+        func actorHead(for actorID: ActorID) throws -> ActorHead { try store.actorHead(for: actorID) }
+        func operation(id: OperationID) throws -> LedgerOperation? {
+            if blindReads > 0 { blindReads -= 1; throw FoodLedgerStoreError.protectedDataUnavailable }
+            return try store.operation(id: id)
+        }
+        func commit(_ transaction: LedgerTransaction) throws -> CommitOutcome {
+            let outcome = try store.commit(transaction)
+            if transaction.operation.operationType == failAfter {
+                failAfter = nil
+                if blind { blindReads = 1 }
+                throw FoodLedgerStoreError.integrityFailure("synthetic failure after a durable commit")
+            }
+            return outcome
+        }
+    }
+
     @MainActor struct Fixture {
         let store: InMemoryFoodLedgerStore
+        let flaky: Flaky
         let confirmations: FoodConfirmationService
         let recipes: RecipeService
         let editing: RecipeEditingService
@@ -27,7 +52,8 @@ final class RecipesPresentationTests: XCTestCase {
         init() throws {
             let ids = IDs()
             store = InMemoryFoodLedgerStore()
-            let ledger = FoodLedgerService(actorID: try ids.makeID(ActorTag.self), committer: store, clock: Clock(),
+            flaky = Flaky(store)
+            let ledger = FoodLedgerService(actorID: try ids.makeID(ActorTag.self), committer: flaky, clock: Clock(),
                                            encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester())
             confirmations = FoodConfirmationService(ledger: ledger, reader: store, clock: Clock(), ids: ids, digester: SHA256Digester())
             recipes = RecipeService(ledger: ledger, reader: store, clock: Clock(), ids: ids)
@@ -368,6 +394,63 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 1)
         XCTAssertTrue(editor.asksBeforeLeaving)
         XCTAssertTrue(editor.canRemove)
+    }
+
+    /// Review V: a save that lands but reports failure shows as saved; a failure whose outcome is
+    /// unknown says the recipe may not have been saved, and so does Back.
+    func testALandedSaveShowsSavedAndAnUnknownFailureIsWordedSoftly() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        editor.setName("Landed")
+        editor.add(try fixture.capture(31))
+        fixture.flaky.failAfter = .saveRecipe
+        editor.save()
+        guard case let .saved(version) = editor.phase else { return XCTFail("\(editor.phase)") }
+        XCTAssertEqual(version.ordinal.value, 1)
+        let unknown = RecipeEditorViewModel(service: fixture.editing)
+        unknown.setName("Unknown")
+        unknown.add(try fixture.capture(32))
+        fixture.flaky.blind = true
+        fixture.flaky.failAfter = .saveRecipe
+        unknown.save()
+        XCTAssertEqual(unknown.failureMessage, "The recipe may not have been saved. Your changes are still here; try again.")
+        XCTAssertTrue(unknown.asksBeforeLeaving)
+        XCTAssertEqual(unknown.discardQuestion, "Discard your changes to this recipe? They may not have been saved.")
+        XCTAssertEqual(editor.discardQuestion, RecipesText.discardQuestion, "the definite wording only when nothing failed")
+        let fresh = RecipeEditorViewModel(service: fixture.editing)
+        XCTAssertEqual(fresh.discardQuestion, "Discard your changes to this recipe? Nothing has been saved.")
+        // Review Z: the stale-version copy says the recipe was not changed.
+        XCTAssertEqual(RecipesText.staleVersion, "The recipe was not changed: it changed since you opened it. Go back and open it again.")
+    }
+
+    /// Review W: the servings field reads the reader's locale, as Confirm's amount fields do.
+    func testServingsAreReadInTheReadersLocale() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        editor.setYieldText("1,5", locale: Locale(identifier: "de_DE"))
+        XCTAssertEqual(editor.session.yieldServings, 1.5)
+        XCTAssertNil(editor.yieldBlockText)
+        editor.setYieldText("1.5", locale: Locale(identifier: "en_GB"))
+        XCTAssertEqual(editor.session.yieldServings, 1.5)
+        // Exactly Confirm's reading of the same text in each locale.
+        for (text, identifier) in [("1,5", "en_GB"), ("2", "de_DE"), ("1.500", "de_DE")] {
+            let locale = Locale(identifier: identifier)
+            editor.setYieldText(text, locale: locale)
+            XCTAssertEqual(editor.session.yieldServings, FoodAmountFieldText.parse(text, locale: locale) ?? -1, "\(identifier) \(text)")
+        }
+    }
+
+    /// Review Y: Start another list says what stays on the ingredient target; the import is unchanged.
+    func testStartAnotherListCopyFollowsTheTarget() throws {
+        let fixture = try Fixture()
+        let target = FoodListImportViewModel(ingredientsFor: FoodListImportService(searcher: OneFoodSearch()), locale: try LedgerText("en_GB"),
+            ids: IDs(), target: FoodListIngredientTarget(capture: { [confirmations = fixture.confirmations] in
+                try confirmations.prepareIngredient($0, estimate: $1)
+            }, added: { _ in }))
+        XCTAssertEqual(target.startAnotherListQuestion, "Discard this list and start another? Lines already added stay in the recipe.")
+        let list = FoodListImportViewModel(service: FoodListImportService(searcher: OneFoodSearch()), locale: try LedgerText("en_GB"),
+                                           ids: IDs()) { _, _ in throw FoodLedgerValidationError.invalidProvenance }
+        XCTAssertEqual(list.startAnotherListQuestion, "Discard this review queue and start another list? Saved items will remain.")
     }
 
     // MARK: Ingredient-mode Confirm

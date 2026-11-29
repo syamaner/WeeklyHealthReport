@@ -84,6 +84,11 @@ public final class FoodListImportViewModel: ObservableObject {
 
     /// Review copy with recipe wording on the ingredient target (journey QA T); the food list import's
     /// own copy is unchanged.
+    /// "Start another list": the food list import's copy, or the recipe target's (review Y).
+    public var startAnotherListQuestion: String {
+        isIngredientTarget ? "Discard this list and start another? Lines already added stay in the recipe."
+            : "Discard this review queue and start another list? Saved items will remain."
+    }
     public var declineLineTitle: String { isIngredientTarget ? "Don’t add this line" : "Don’t log this line" }
     public var amountFieldTitle: String { isIngredientTarget ? "Amount" : "Consumed amount" }
     public func noticeText(_ notice: FoodListNotice) -> String {
@@ -494,8 +499,10 @@ public struct FoodListImportView: View {
         }
         .amountKeyboardDismissal($editingAmount)
         .navigationTitle(model.isIngredientTarget ? "Paste a list" : "Paste food list")
-        .confirmationDialog("Discard this review queue and start another list? Saved items will remain.", isPresented: $confirmsNewList) {
+        // An alert, so both choices always show (review Y).
+        .alert(model.startAnotherListQuestion, isPresented: $confirmsNewList) {
             Button("Start another list", role: .destructive) { model.startNewList() }
+            Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.finishReview() } })) {
             if let confirmation = model.confirmation {
