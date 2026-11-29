@@ -15,6 +15,8 @@ public struct SavedRecipeEntryDetail: Sendable {
         public let quantityMethod: FoodQuantityMethod
         /// The line's energy at the share eaten; nil when unknown or not scalable.
         public let energyKcal: Double?
+        /// Its energy as an upper bound at the share, when the source states only "less than".
+        public let energyUpperBound: FoodEnergyUpperBound?
         /// "Changed for this log".
         public let changedFromRecipe: Bool
         /// Added for this log only (no recipe line).

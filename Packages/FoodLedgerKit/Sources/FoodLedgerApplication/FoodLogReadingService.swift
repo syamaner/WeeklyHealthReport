@@ -91,6 +91,7 @@ public struct FoodLogReadingService: Sendable {
                 amount: entered, convertedQuantity: entered == componentRow.quantity ? nil : componentRow.quantity,
                 quantityMethod: componentRow.quantityMethod,
                 energyKcal: componentRow.totals.first { $0.key == .energyConsumed }?.knownAmount ?? nil,
+                energyUpperBound: componentRow.energyUpperBound,
                 changedFromRecipe: bound.changedFromRecipe, isAdded: bound.lineID == nil, isEstimate: isEstimate)
         }
         return SavedRecipeEntryDetail(logItemID: logItemID, logItemVersionID: row.logItemVersionID, name: row.name,

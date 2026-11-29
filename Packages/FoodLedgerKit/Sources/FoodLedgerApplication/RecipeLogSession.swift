@@ -135,9 +135,17 @@ public struct RecipeLogOutcome: Equatable, Sendable {
     /// failure: the entry is logged as that attempt had it, and the later change was not written.
     public let fromEarlierAttempt: Bool
     public let recipeUpdate: RecipeUpdate
+    /// The stored entry's reporting day (yyyy-MM-dd), for the Food Log after Done: the committed
+    /// draft's, or the recovered entry's. Nil only when the stored entry could not be read back.
+    public let reportingDate: String?
 
-    public init(logItemID: LogItemID, fromEarlierAttempt: Bool, recipeUpdate: RecipeUpdate) {
+    public init(logItemID: LogItemID, fromEarlierAttempt: Bool, recipeUpdate: RecipeUpdate, reportingDate: String? = nil) {
         self.logItemID = logItemID; self.fromEarlierAttempt = fromEarlierAttempt; self.recipeUpdate = recipeUpdate
+        self.reportingDate = reportingDate
+    }
+
+    func with(_ update: RecipeUpdate) -> RecipeLogOutcome {
+        RecipeLogOutcome(logItemID: logItemID, fromEarlierAttempt: fromEarlierAttempt, recipeUpdate: update, reportingDate: reportingDate)
     }
 }
 
@@ -177,6 +185,8 @@ public struct RecipeLogSession: Equatable, Sendable {
     public internal(set) var pending: PendingRecipeLog?
     /// Set once the log is stored; a later Log writes nothing more.
     public internal(set) var loggedLogItemID: LogItemID?
+    /// The stored entry's reporting day, set with `loggedLogItemID`.
+    public internal(set) var loggedReportingDate: String?
     /// A recipe update that failed after the log committed, kept with its operation ID for a retry.
     public internal(set) var pendingUpdate: RecipeEditorSession?
     var nextKey: Int
@@ -327,9 +337,14 @@ public final class RecipeLoggingService: @unchecked Sendable {
     public func replace(_ session: inout RecipeLogSession, key: Int, capture: RecipeIngredientCapture, state: FoodConfirmationState) {
         guard let index = session.lines.firstIndex(where: { $0.key == key }) else { return }
         var line = session.lines[index]
-        if let pinned = line.pinned, let records = pinned.records, capture.writesSame(as: records, amount: pinned.amount) {
+        // Content is compared apart from the amount (review finding 1): a line changed inline and then
+        // reopened unchanged keeps its pinned records and takes the confirmed amount, so it writes no
+        // new records and Also update keeps its binding. A unit change keeps the capture.
+        if let pinned = line.pinned, let records = pinned.records, capture.amount.unit == pinned.amount.unit,
+           capture.writesSame(as: records, amount: capture.amount),
+           capture.conversion == nil || capture.amount == pinned.amount {
             line.capture = nil
-            line.amount = pinned.amount
+            line.amount = capture.amount
         } else {
             line.capture = capture
             line.amount = capture.amount
@@ -394,10 +409,16 @@ public final class RecipeLoggingService: @unchecked Sendable {
     /// "Changed for this log" (point 1): the binding, amount or conversion differs from the recipe line
     /// it came from, or the line was added.
     func isChanged(_ line: RecipeLogLine, from recipe: RecipeVersion) -> Bool {
-        guard let lineID = line.lineID, let recipeLine = recipe.line(lineID), let binding = line.binding else { return true }
+        Self.isChanged(lineID: line.lineID, binding: line.binding, amount: line.amount, conversionVersionID: line.conversionVersionID,
+                       from: recipe)
+    }
+
+    static func isChanged(lineID: RecipeLineID?, binding: RecipeIngredientBinding?, amount: PositiveQuantity,
+                          conversionVersionID: QuantityConversionVersionID?, from recipe: RecipeVersion) -> Bool {
+        guard let lineID, let recipeLine = recipe.line(lineID), let binding else { return true }
         return binding.productVersionID != recipeLine.ingredient.productVersionID
             || binding.resolutionVersionID != recipeLine.ingredient.resolutionVersionID
-            || line.amount != recipeLine.amount || line.conversionVersionID != recipeLine.countConversionVersionID
+            || amount != recipeLine.amount || conversionVersionID != recipeLine.countConversionVersionID
     }
 
     /// The When rule a single-food Log applies (`FoodLogPolicy.timeRequirement`): a chosen time must
@@ -433,7 +454,8 @@ public final class RecipeLoggingService: @unchecked Sendable {
     @discardableResult
     public func log(_ session: inout RecipeLogSession) throws -> RecipeLogOutcome {
         if let logged = session.loggedLogItemID {
-            return RecipeLogOutcome(logItemID: logged, fromEarlierAttempt: false, recipeUpdate: .notRequested)
+            return RecipeLogOutcome(logItemID: logged, fromEarlierAttempt: false, recipeUpdate: .notRequested,
+                                    reportingDate: session.loggedReportingDate)
         }
         let review = review(session)
         if let block = review.block { throw RecipeLogSessionError.blocked(block) }
@@ -446,7 +468,12 @@ public final class RecipeLoggingService: @unchecked Sendable {
                let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
                                                                 idempotencyKey: pending.idempotencyKey) {
                 session.loggedLogItemID = stored
-                return RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: true, recipeUpdate: .notRequested)
+                session.loggedReportingDate = storedReportingDate(stored)
+                let outcome = RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: true, recipeUpdate: .notRequested,
+                                               reportingDate: session.loggedReportingDate)
+                // Also update runs for the stored attempt's lines, never the later draft's (finding 4).
+                guard session.alsoUpdateRecipe, review.offersAlsoUpdate else { return outcome }
+                return outcome.with(update(&session, lines: pending.draft))
             }
             session.pending = nil
         }
@@ -458,32 +485,43 @@ public final class RecipeLoggingService: @unchecked Sendable {
         }
         guard let pending = session.pending else { throw RecipeLogSessionError.blocked(.noLines) }
         let logItemID: LogItemID
+        let reportingDate: String?
         do {
-            logItemID = try commit(session, portion: portion, pending: pending)
+            (logItemID, reportingDate) = try commit(session, portion: portion, pending: pending)
         } catch {
             // A commit that landed but reported failure is recovered, never logged twice.
             guard try ledger.hasOperation(pending.operationID),
                   let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
                                                                    idempotencyKey: pending.idempotencyKey) else { throw error }
             logItemID = stored
+            reportingDate = storedReportingDate(stored)
         }
         session.loggedLogItemID = logItemID
-        guard session.alsoUpdateRecipe, review.offersAlsoUpdate else {
-            return RecipeLogOutcome(logItemID: logItemID, fromEarlierAttempt: false, recipeUpdate: .notRequested)
-        }
-        return RecipeLogOutcome(logItemID: logItemID, fromEarlierAttempt: false, recipeUpdate: update(&session, review: review))
+        session.loggedReportingDate = reportingDate
+        let outcome = RecipeLogOutcome(logItemID: logItemID, fromEarlierAttempt: false, recipeUpdate: .notRequested,
+                                       reportingDate: reportingDate)
+        guard session.alsoUpdateRecipe, review.offersAlsoUpdate else { return outcome }
+        return outcome.with(update(&session, lines: draft))
+    }
+
+    /// The reporting day of a stored recipe entry, read back from its components (rule 5).
+    private func storedReportingDate(_ logItemID: LogItemID) -> String? {
+        (try? logReader.recipeLog(logItemID: logItemID))??.components.first?.logItemVersion.reportingDate.value
     }
 
     /// Try the update again, alone, with the same operation ID and key; the log is never repeated.
     public func retryUpdate(_ session: inout RecipeLogSession) throws -> RecipeLogOutcome.RecipeUpdate {
-        guard session.loggedLogItemID != nil, session.pendingUpdate != nil else { throw RecipeLogSessionError.noPendingUpdate }
-        return update(&session, review: review(session))
+        guard session.loggedLogItemID != nil, let pending = session.pending, session.pendingUpdate != nil else {
+            throw RecipeLogSessionError.noPendingUpdate
+        }
+        return update(&session, lines: pending.draft)
     }
 
-    private func commit(_ session: RecipeLogSession, portion: RecipePortion, pending: PendingRecipeLog) throws -> LogItemID {
+    private func commit(_ session: RecipeLogSession, portion: RecipePortion,
+                        pending: PendingRecipeLog) throws -> (LogItemID, String?) {
         // A stored attempt returns its mixture before anything is rebuilt.
         if let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
-                                                            idempotencyKey: pending.idempotencyKey) { return stored }
+                                                            idempotencyKey: pending.idempotencyKey) { return (stored, storedReportingDate(stored)) }
         let now = clock.now()
         let occurredAt = session.occurredAt ?? now
         try checkPinnedLines(session, occurredAt: occurredAt)
@@ -510,10 +548,10 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                    reportingDate: reportingDate, components: components)
         switch session.mode {
         case .logging:
-            return try logs.log(draft, operationID: pending.operationID, idempotencyKey: pending.idempotencyKey)
+            return (try logs.log(draft, operationID: pending.operationID, idempotencyKey: pending.idempotencyKey), reportingDate.value)
         case let .correcting(logItemID, expected, _, _):
-            return try logs.correct(logItemID: logItemID, expectedVersion: expected, draft: draft, operationID: pending.operationID,
-                                    idempotencyKey: pending.idempotencyKey)
+            return (try logs.correct(logItemID: logItemID, expectedVersion: expected, draft: draft, operationID: pending.operationID,
+                                     idempotencyKey: pending.idempotencyKey), reportingDate.value)
         }
     }
 
@@ -536,11 +574,17 @@ public final class RecipeLoggingService: @unchecked Sendable {
 
     // MARK: Also update the recipe (point 6)
 
-    private func update(_ session: inout RecipeLogSession, review: RecipeLogReview) -> RecipeLogOutcome.RecipeUpdate {
+    /// `lines` is the draft the stored log was written from, so the recipe is updated to what was logged.
+    private func update(_ session: inout RecipeLogSession, lines: PendingRecipeLog.Draft) -> RecipeLogOutcome.RecipeUpdate {
         if session.pendingUpdate == nil {
-            let removed = session.lines.contains(where: \.isRemoved)
-            guard removed || !review.changedLines.isEmpty else { return .unchanged }
-            session.pendingUpdate = updateSession(session)
+            let recipe = session.recipeVersion
+            let removed = lines.lines.contains { $0.isRemoved && $0.lineID != nil }
+            let changed = lines.lines.contains {
+                !$0.isRemoved && Self.isChanged(lineID: $0.lineID, binding: $0.binding, amount: $0.amount,
+                                                conversionVersionID: $0.conversionVersionID, from: recipe)
+            }
+            guard removed || changed else { return .unchanged }
+            session.pendingUpdate = updateSession(recipe, lines: lines)
         }
         guard var editor = session.pendingUpdate else { return .unchanged }
         do {
@@ -562,9 +606,8 @@ public final class RecipeLoggingService: @unchecked Sendable {
     /// The recipe as logged: changed amounts and sources, lines removed for this log left out and added
     /// lines appended (G10). Every captured record is stored by the log already, so the editing
     /// service's re-filter writes no ingredient operation (G9).
-    private func updateSession(_ session: RecipeLogSession) -> RecipeEditorSession {
-        let recipe = session.recipeVersion
-        let lines = session.activeLines.compactMap { line -> (RecipeEditorLine.Source, RecipeLineID?)? in
+    private func updateSession(_ recipe: RecipeVersion, lines draft: PendingRecipeLog.Draft) -> RecipeEditorSession {
+        let lines = draft.lines.filter { !$0.isRemoved }.compactMap { line -> (RecipeEditorLine.Source, RecipeLineID?)? in
             if let capture = line.capture { return (.captured(capture), line.lineID) }
             guard let lineID = line.lineID, let saved = recipe.line(lineID) else { return nil }
             guard saved.amount != line.amount else { return (.saved(saved), lineID) }

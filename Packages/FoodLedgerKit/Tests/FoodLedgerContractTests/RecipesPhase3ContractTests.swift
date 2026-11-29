@@ -93,6 +93,12 @@ final class RecipesPhase3ContractTests: XCTestCase {
         }
 
         func day() throws -> FoodLogDayContent { try foodLog.day(reportingDate: RecipesPhase3ContractTests.day) }
+
+        func lastMutationOf(_ type: LedgerOperationType) throws -> LedgerMutation {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .millisecondsSince1970
+            return try decoder.decode(LedgerMutation.self, from: XCTUnwrap(operations().last { $0.operationType == type }).payload)
+        }
     }
 
     static let day = FoodReportingDay.key(for: LedgerFixtures.date, calendar: A.utc)
@@ -101,6 +107,11 @@ final class RecipesPhase3ContractTests: XCTestCase {
         let harnesses = try LedgerFixtures.harnesses()
         defer { harnesses.forEach { $0.cleanup() } }
         for harness in harnesses { try body(Context(harness)) }
+    }
+
+    /// Another route's write: its records less those the store already holds (a shared source release).
+    static func unstored(_ records: LedgerMutation, _ context: Context) throws -> LedgerMutation {
+        try RecipeRecordMerge.leavingOutStored(records, reader: context.harness.reader, storedIDs: [], encoder: LedgerFixtures.encoder)
     }
 
     static func hasSourceRecords(_ mutation: LedgerMutation) -> Bool {
@@ -284,52 +295,117 @@ final class RecipesPhase3ContractTests: XCTestCase {
         }
     }
 
-    func testARecordStoredByAnotherRouteBetweenAttemptsIsLeftOutOnRetryForLogAndForSaveRecipe() throws {
+    func testAnIdenticalRetryLeavesOutASharedRecordAnotherRouteStoredInBetweenForLogAndForSaveRecipe() throws {
         try Self.forEachStore { context in
-            // Log: an added line's records are stored by another route between two attempts.
+            // Log: the added line shares its evidence and source release with a capture another route
+            // stores between two attempts of the same draft.
             let recipe = try context.recipe("Shared", [361])
             var session = context.logging.session(logging: recipe)
             let added = try context.capture(362)
+            let sharing = try context.capture(362)
+            XCTAssertEqual(added.records.evidence.map(\.evidenceID), sharing.records.evidence.map(\.evidenceID), "shared evidence")
+            XCTAssertNotEqual(added.binding.productVersionID, sharing.binding.productVersionID)
             context.logging.add(&session, capture: added)
             context.committer.failBefore = .confirmRecipe
-            XCTAssertThrowsError(try context.logging.log(&session))
-            _ = try context.ledger.commit(added.records, type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(36_200))
+            XCTAssertThrowsError(try context.logging.log(&session), "the first attempt stores nothing")
+            let first = try XCTUnwrap(session.pending)
+            _ = try context.ledger.commit(sharing.records, type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(36_200))
             _ = try context.logging.log(&session)
-            XCTAssertFalse(Self.hasSourceRecords(try context.lastMutation()), "\(context.harness.name): stored records are left out")
-            XCTAssertEqual(try context.lastMutation().recipeLogBindings.first?.components.count, 2)
-            // Save recipe: the same rule in RecipeEditingService (phase 2 follow-up 1).
+            XCTAssertEqual(session.pending?.operationID, first.operationID, "\(context.harness.name): the same draft, operation and key")
+            let mutation = try context.lastMutation()
+            XCTAssertTrue(mutation.evidence.isEmpty, "\(context.harness.name): the shared evidence is left out on retry")
+            XCTAssertEqual(mutation.productVersions.map(\.productVersionID), [added.binding.productVersionID], "the rest is written")
+            // Save recipe: the same rule in RecipeEditingService (phase 2 follow-up 1), on its cached operation.
             let capture = try context.capture(363)
+            let other = try context.capture(363)
             var editor = P2.session("Shared too", [capture])
             context.committer.failBefore = .recordRecipeIngredients
             XCTAssertThrowsError(try context.editing.save(&editor))
-            _ = try context.ledger.commit(capture.records, type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(36_300))
+            let cached = try XCTUnwrap(editor.pending)
+            _ = try context.ledger.commit(other.records, type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(36_300))
             let saved = try context.editing.save(&editor)
+            XCTAssertTrue(try context.ledger.hasOperation(cached.ingredientsOperationID), "the cached operation is retried")
             XCTAssertEqual(saved.ordinal.value, 1, context.harness.name)
-            XCTAssertEqual(try context.operations().suffix(2).map(\.operationType), [.recordRecipeIngredients, .saveRecipe],
-                           "the cached ingredient operation is not sent again once nothing is left")
+            XCTAssertTrue(try context.lastMutationOf(.recordRecipeIngredients).evidence.isEmpty, "\(context.harness.name): left out")
         }
     }
 
-    func testTheRefilterKeepsAByteDifferentRecordUnderOneIDAsAFailure() throws {
+    func testARetryMeetingAByteDifferentRecordUnderOneIDStillFails() throws {
         let harnesses = try LedgerFixtures.harnesses()
         defer { harnesses.forEach { $0.cleanup() } }
         for harness in harnesses {
+            // Two services whose identifiers repeat each other: the twin's captures carry the same IDs
+            // as the first service's, with other bytes.
             let context = try Context(harness, ids: QuickAddSequenceIDs(start: 95_000))
-            let recipe = try context.recipe("Diverging", [371])
-            // A second service whose identifiers repeat the first's: its capture names stored IDs with other bytes.
             let twin = try Context(harness, ids: QuickAddSequenceIDs(start: 95_000))
-            let clash = try twin.capture(372)
-            XCTAssertTrue(try context.records().productVersions.contains { $0.productVersionID == clash.binding.productVersionID },
-                          "the fixture reuses a stored ID")
+            let mine = try context.capture(372), theirs = try twin.capture(373)
+            let mineToo = try context.capture(374), theirsToo = try twin.capture(375)
+            XCTAssertEqual(mine.binding.productVersionID, theirs.binding.productVersionID, "the fixture repeats an ID")
+            let recipe = try context.recipe("Diverging", [371])
             var session = context.logging.session(logging: recipe)
-            context.logging.add(&session, capture: clash)
-            XCTAssertThrowsError(try context.logging.log(&session)) {
+            context.logging.add(&session, capture: mine)
+            context.committer.failBefore = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session), "the first attempt stores nothing")
+            _ = try context.ledger.commit(try Self.unstored(theirs.records, context), type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(37_200))
+            XCTAssertThrowsError(try context.logging.log(&session), "the second attempt meets the divergent record") {
                 guard case .divergentRecord = $0 as? RecipeIngredientError else { return XCTFail("\(harness.name): \($0)") }
             }
-            var editor = P2.session("Diverging too", [clash])
+            var editor = P2.session("Diverging too", [mineToo])
+            context.committer.failBefore = .recordRecipeIngredients
+            XCTAssertThrowsError(try context.editing.save(&editor))
+            _ = try context.ledger.commit(try Self.unstored(theirsToo.records, context), type: .recordRecipeIngredients, operationID: LedgerFixtures.operationID(37_400))
             XCTAssertThrowsError(try context.editing.save(&editor)) {
                 guard case .divergentRecord = $0 as? RecipeIngredientError else { return XCTFail("\(harness.name): \($0)") }
             }
+        }
+    }
+
+    /// Review finding 1: a line changed inline and then reopened and confirmed unchanged keeps its pinned
+    /// records with the new amount, so it writes no records and Also update keeps its binding.
+    func testAnInlineAmountThenAnUnchangedReopenKeepsThePinnedRecords() throws {
+        try Self.forEachStore { context in
+            let recipe = try context.recipe("Inline", [385])
+            var session = context.logging.session(logging: recipe)
+            try context.logging.setAmount(&session, key: 0, value: 200)
+            var state = try context.logging.lineState(session, key: 0)
+            XCTAssertEqual(state.quantity.value, 200)
+            FoodConfirmationReducer.reduce(state: &state, action: .accept)
+            context.logging.replace(&session, key: 0, capture: try context.confirmations.prepareIngredient(state), state: state)
+            XCTAssertNil(session.lines[0].capture, "\(context.harness.name): put back to the pinned records")
+            XCTAssertEqual(session.lines[0].amount, try PositiveQuantity(value: 200, unit: .grams), "with the confirmed amount")
+            XCTAssertEqual(context.logging.review(session).changedLines, [0])
+            session.alsoUpdateRecipe = true
+            guard case let .updated(version) = try context.logging.log(&session).recipeUpdate else { return XCTFail("not updated") }
+            let logged = try context.lastMutationOf(.confirmRecipe)
+            XCTAssertFalse(Self.hasSourceRecords(logged), "\(context.harness.name): no duplicate product version or resolution")
+            XCTAssertEqual(version.lines[0].ingredient, recipe.lines[0].ingredient, "Also update keeps the line's binding")
+            XCTAssertEqual(version.lines[0].amount, try PositiveQuantity(value: 200, unit: .grams))
+        }
+    }
+
+    /// Review findings 2 and 4: the outcome names the stored entry's day, and on the recovered path the
+    /// update runs for the stored attempt's lines.
+    func testTheOutcomeNamesTheStoredDayAndTheRecoveredPathStillUpdatesTheRecipe() throws {
+        try Self.forEachStore { context in
+            let recipe = try context.recipe("Recovered", [386])
+            var session = context.logging.session(logging: recipe)
+            let yesterday = LedgerFixtures.date.addingTimeInterval(-86_400)
+            session.occurredAt = yesterday
+            try context.logging.setAmount(&session, key: 0, value: 210)
+            session.alsoUpdateRecipe = true
+            context.committer.failAfter = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session), "durable but reported failed")
+            // A later change of When and amount: the stored attempt stands.
+            session.occurredAt = LedgerFixtures.date.addingTimeInterval(-60)
+            try context.logging.setAmount(&session, key: 0, value: 999)
+            let outcome = try context.logging.log(&session)
+            XCTAssertTrue(outcome.fromEarlierAttempt)
+            XCTAssertEqual(outcome.reportingDate, FoodReportingDay.key(for: yesterday, calendar: A.utc), context.harness.name)
+            guard case let .updated(version) = outcome.recipeUpdate else { return XCTFail("\(context.harness.name): \(outcome.recipeUpdate)") }
+            XCTAssertEqual(version.lines[0].amount, try PositiveQuantity(value: 210, unit: .grams), "the stored attempt's lines")
+            // An ordinary Log names its day too.
+            var plain = context.logging.session(logging: version)
+            XCTAssertEqual(try context.logging.log(&plain).reportingDate, Self.day)
         }
     }
 
@@ -554,7 +630,8 @@ final class RecipesPhase3ContractTests: XCTestCase {
             let projection = try FoodIntakeProjection(records: state.records, reportingDate: Self.day, recipes: state.recipes)
             XCTAssertEqual(projection.summary.itemCount, 1)
             XCTAssertEqual(projection.summary.foodItemCount, 0, "\(context.harness.name): summary path")
-            XCTAssertFalse(try XCTUnwrap(projection.rows.first).countsAsFoodItem, "the Home rows path")
+            XCTAssertFalse(try XCTUnwrap(projection.rows.first).countsAsFoodItem,
+                           "the row predicate Home filters on; the Home card itself is built in RecipesRouteTests")
             XCTAssertFalse(try XCTUnwrap(projection.rows.first).isPlainWater, "a recipe is never marked plain water")
             XCTAssertFalse(try context.foodLog.countsAsFoodItem(logItemID), "the Health period facts path")
             let day = try context.day()
