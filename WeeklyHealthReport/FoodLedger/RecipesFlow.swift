@@ -1,13 +1,11 @@
-#if DEBUG
 import FoodLedgerApplication
 import FoodLedgerDomain
 import FoodLedgerPresentation
 import SwiftUI
 
 // Recipes v1 phases 2 and 3 (docs/recipes-v1-phase-2.md, docs/recipes-v1-phase-3.md): the Recipes list,
-// the editor and its ingredient routes, Confirm in recipe mode and a logged recipe's entry. Compiled in
-// Debug builds only until phase 4 lands (G21), so no Release or TestFlight build can create or log
-// recipes. The editor writes nothing before Save recipe; a recipe logs only through its Log action.
+// the editor and its ingredient routes, Confirm in recipe mode and a logged recipe's entry, in every
+// build since phase 4 (docs/recipes-v1-phase-4.md, design point 10). The editor writes nothing before Save recipe; a recipe logs only through its Log action.
 
 /// The Recipes route (`AppRoute.recipes`): the list, New recipe, an existing recipe's editor and, from
 /// phase 3, each recipe's Log action into Confirm in recipe mode. Nothing logs on a tap from the list.
@@ -259,4 +257,3 @@ struct AddIngredientFlowView: View {
         showsConfirmation = true
     }
 }
-#endif

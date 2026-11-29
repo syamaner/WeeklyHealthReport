@@ -850,9 +850,13 @@ final class FoodLedgerCompositionRoot {
     }
 }
 
-/// The food daily export's ledger snapshot (#287): the archive's records, read once per refresh.
+/// The food daily export's ledger snapshot (#287): the archive's records and the recipe versions
+/// logged recipes name (recipes v1 phase 4), read together once per refresh.
 extension FoodLedgerCompositionRoot: DailyFoodLedgerSnapshotReading {
-    func dailyFoodExportSnapshot() throws -> LedgerMutation { try store.archiveState().records }
+    func dailyFoodExportSnapshot() throws -> FoodDailyExportSnapshot {
+        let state = try store.archiveState()
+        return FoodDailyExportSnapshot(records: state.records, recipes: state.recipes)
+    }
 }
 
 /// Maps `FoodLogReadingService.day(reportingDate:)` to the Health report's plain day facts
@@ -1005,14 +1009,12 @@ struct GenericFoodSearchFlowView: View {
                               reviewWebNutrition: Self.offersWebLookup(ingredient: ingredient) ? { showsWebReview = true } : nil,
                               scanBarcode: offersBarcode ? { showsBarcode = true } : nil,
                               recordDiagnostics: { [diagnostics = root.searchDiagnostics] in diagnostics.recordSearch($0) }) { input in
-            #if DEBUG
             if let ingredient {
                 confirmationModel = root.ingredientModel(for: input, queryQuantity: searchModel.effectiveAmount,
                                                          searchInterpretation: searchModel.interpretation, add: ingredient.add)
                 showsConfirmation = true
                 return
             }
-            #endif
             // Snapshot selection and amount once; navigation renders reuse this model.
             confirmationModel = root.model(for: input, queryQuantity: searchModel.effectiveAmount, searchInterpretation: searchModel.interpretation,
                                            prefillSourceQuantity: false, savesFavourite: savesFavourite, entryDay: finish?.entryDay,
@@ -1048,7 +1050,7 @@ struct GenericFoodSearchFlowView: View {
 }
 
 /// Where an ingredient-mode Confirm hands its capture (recipes v1 phase 2): the recipe editor, which
-/// closes the Add ingredient journey. Never set outside a Debug build until phase 4 (G21).
+/// closes the Add ingredient journey.
 struct RecipeIngredientTarget {
     let add: @MainActor (RecipeIngredientCapture) -> Void
 }
@@ -1545,9 +1547,7 @@ struct BarcodeFoodFlowView: View {
 
     /// Confirm for a barcode result: ingredient mode when adding to a recipe, otherwise Log.
     private func confirmation(for input: PopulatedFoodConfirmation) -> FoodConfirmationViewModel {
-        #if DEBUG
         if let ingredient { return root.ingredientModel(for: input, add: ingredient.add) }
-        #endif
         return root.model(for: input, savesFavourite: savesFavourite, entryDay: finish?.entryDay, saveEstimate: root.saveEstimate)
     }
 
@@ -2396,8 +2396,7 @@ struct ConfirmEnrichmentDiagnosticsForwarder: ConfirmEnrichmentDiagnosticsRecord
     }
 }
 
-#if DEBUG
-// MARK: Recipes v1 phase 2 (docs/recipes-v1-phase-2.md): Debug builds only until phase 4 (G21)
+// MARK: Recipes v1 phase 2 (docs/recipes-v1-phase-2.md), in every build since phase 4
 
 extension FoodLedgerCompositionRoot {
     /// The recipe editor's two commits over the app's one ledger and store.
@@ -2517,4 +2516,3 @@ extension FoodLedgerCompositionRoot {
             }, added: added))
     }
 }
-#endif

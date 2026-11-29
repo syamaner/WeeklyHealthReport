@@ -25,6 +25,7 @@ public enum RecipeLogText {
     public static let useLoggedTime = "Use logged time"
     public static let notUpdatedByLoggedAttempt = "The recipe was not updated: Also update was off when you first chose Log."
     public static let notUpdatedAnyMore = "The recipe was not updated: Also update is off now."
+    public static let notUpdatedWhileBlocked = "The recipe was not updated while this screen shows a problem."
     public static let updateFromLoggedLines = "Update the recipe from this log"
     public static let updateRefused = "Logged. The recipe was not updated: it cannot take these ingredients as logged."
     public static let changedForThisLog = "Changed for this log"
@@ -181,8 +182,16 @@ public final class RecipeLogViewModel: ObservableObject {
     public var ingredientsFooter: String { isCorrection ? RecipeLogText.correctionIngredientsFooter : RecipeLogText.ingredientsFooter }
 
     /// An attempt reported a failure whose outcome is unknown: Log stays tappable so the session can ask
-    /// whether it was stored, even when the draft has changed since and is blocked (item 2).
-    public var hasUnconfirmedAttempt: Bool { session.pending != nil && session.loggedLogItemID == nil }
+    /// whether it was stored, even when the draft has changed since and is blocked (item 2). Once it was
+    /// checked and found not stored, nothing is unknown, so a blocked screen keeps Log disabled until
+    /// the draft is valid (recipes v1 phase 4, design point 12).
+    public var hasUnconfirmedAttempt: Bool {
+        session.pending != nil && session.loggedLogItemID == nil && !session.pendingCheckedNotStored
+    }
+
+    /// Add ingredient is offered until the log is stored, then disabled and dimmed with the other
+    /// editing controls (recipes v1 phase 4, design point 12).
+    public var offersAddIngredient: Bool { !isLogged }
 
     // Servings eaten as typed (item 9): any number above 0; the domain validates the share.
     @Published public private(set) var servingsText: String = ""
@@ -237,6 +246,7 @@ public final class RecipeLogViewModel: ObservableObject {
         case .refused: update = RecipeLogText.updateRefused
         case .notRequestedByLoggedAttempt: update = RecipeLogText.notUpdatedByLoggedAttempt
         case .notRequestedAnyMore: update = RecipeLogText.notUpdatedAnyMore
+        case .heldWhileBlocked: update = RecipeLogText.notUpdatedWhileBlocked
         }
         if outcome.fromEarlierAttempt {
             let first = isCorrection ? RecipeLogText.earlierCorrection : RecipeLogText.earlierAttempt
@@ -246,7 +256,8 @@ public final class RecipeLogViewModel: ObservableObject {
         case .notRequested: return isCorrection ? RecipeLogText.saved : RecipeLogText.logged
         case .updated: return [RecipeLogText.logged, RecipeLogText.recipeUpdated].joined(separator: ". ")
         // These two always say the entry was logged first (round 4, item 3).
-        case .notRequestedByLoggedAttempt, .notRequestedAnyMore: return [RecipeLogText.logged, update].compactMap { $0 }.joined(separator: ". ")
+        case .notRequestedByLoggedAttempt, .notRequestedAnyMore, .heldWhileBlocked:
+            return [RecipeLogText.logged, update].compactMap { $0 }.joined(separator: ". ")
         default: return update
         }
     }
@@ -259,7 +270,9 @@ public final class RecipeLogViewModel: ObservableObject {
     /// updated from the logged lines, under the same rules as Also update.
     public var offersUpdateFromLoggedLines: Bool {
         if case let .logged(outcome) = phase,
-           outcome.recipeUpdate == .notRequestedByLoggedAttempt || outcome.recipeUpdate == .notRequestedAnyMore { return review.offersAlsoUpdate }
+           [.notRequestedByLoggedAttempt, .notRequestedAnyMore, .heldWhileBlocked].contains(outcome.recipeUpdate) {
+            return review.offersAlsoUpdate
+        }
         return false
     }
 
@@ -395,7 +408,7 @@ public final class RecipeLogViewModel: ObservableObject {
             // whether the earlier attempt was stored; it never commits what the screen does not show
             // (review round 3, item 1).
             if let blocked {
-                if let outcome = try service.recoverPending(&copy) {
+                if let outcome = try service.recoverPending(&copy, screenBlocked: true) {
                     session = copy
                     phase = .logged(outcome)
                 } else {
@@ -628,7 +641,9 @@ public struct RecipeLogView: View {
             }
             Button(action: addIngredient) {
                 Label(RecipeLogText.addIngredient, systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .foregroundStyle(model.offersAddIngredient ? Color.accentColor : Color.secondary)
             }
+            .disabled(!model.offersAddIngredient)
             .accessibilityHint("Search, scan a barcode or choose a saved food, for this log only")
         } header: { Text(RecipeLogText.ingredientsHeader) } footer: { Text(model.ingredientsFooter) }
     }
