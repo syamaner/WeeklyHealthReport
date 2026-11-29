@@ -664,6 +664,7 @@ private extension CanonicalExportFailure {
         case .unresolvedRequest: return "The submitted request remains unresolved. Newer writes are blocked; no retry is queued."
         case .persistenceFailure: return "Secure export identity state could not be persisted. No new file will be created."
         case .transportFailure: return "The Drive request failed. Upload is unverified and no background retry was queued."
+        case .protectedDataUnavailable: return "Protected data was unavailable because the device was locked. Unlock it and try again."
         }
     }
 }

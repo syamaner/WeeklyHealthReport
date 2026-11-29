@@ -8,7 +8,15 @@ public protocol DailyDriveSecurePersisting: Sendable {
 }
 
 public struct DailyDriveKeychainStore: DailyDriveSecurePersisting, Sendable {
-    public enum Failure: Error { case unexpectedStatus(OSStatus) }
+    public enum Failure: Error, Equatable {
+        /// `errSecInteractionNotAllowed`: the item is protected and the device is locked.
+        case interactionNotAllowed
+        case unexpectedStatus(OSStatus)
+
+        static func status(_ status: OSStatus) -> Failure {
+            status == errSecInteractionNotAllowed ? .interactionNotAllowed : .unexpectedStatus(status)
+        }
+    }
 
     private let service: String
 
@@ -24,13 +32,13 @@ public struct DailyDriveKeychainStore: DailyDriveSecurePersisting, Sendable {
         )
         if updateStatus == errSecSuccess { return }
         guard updateStatus == errSecItemNotFound else {
-            throw Failure.unexpectedStatus(updateStatus)
+            throw Failure.status(updateStatus)
         }
         var addition = query
         addition[kSecValueData as String] = data
         addition[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(addition as CFDictionary, nil)
-        guard status == errSecSuccess else { throw Failure.unexpectedStatus(status) }
+        guard status == errSecSuccess else { throw Failure.status(status) }
     }
 
     public func load(account: String) throws -> Data? {
@@ -41,7 +49,7 @@ public struct DailyDriveKeychainStore: DailyDriveSecurePersisting, Sendable {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else {
-            throw Failure.unexpectedStatus(status)
+            throw Failure.status(status)
         }
         return data
     }
@@ -49,7 +57,7 @@ public struct DailyDriveKeychainStore: DailyDriveSecurePersisting, Sendable {
     public func delete(account: String) throws {
         let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw Failure.unexpectedStatus(status)
+            throw Failure.status(status)
         }
     }
 

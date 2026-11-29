@@ -227,6 +227,9 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     /// Set by Cancel export for the whole Export action, so a food file that has not started
     /// yet is never sent after the person cancelled (the food coordinator is idle until then).
     private var exportCancellationRequested = false
+    /// The operation token of the running Export action, shared by its health and food calls,
+    /// so Cancel export cancels only this action's work on each coordinator (#560 P2 D1).
+    private var exportOperationToken: String?
 
     /// What Export sends as the food file: off, unavailable in this build, blocked or prepared.
     var foodPreparation: DailyFoodExportPreparation {
@@ -695,16 +698,20 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             return
         }
         await run("Submitting the reviewed preview and verifying Drive…") {
+            let operationToken = UUID().uuidString
             self.exporting = true
             self.exportCancellationRequested = false
+            self.exportOperationToken = operationToken
             defer {
                 self.exporting = false
                 self.exportCancellationRequested = false
+                self.exportOperationToken = nil
             }
             var healthError: Error?
             if let health {
                 do {
-                    try await self.exportHealth(health, account: account, destination: destination)
+                    try await self.exportHealth(health, account: account, destination: destination,
+                                                operationToken: operationToken)
                 } catch {
                     healthError = error
                 }
@@ -714,9 +721,12 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
                     self.applyFoodExportOutcome(.success(.cancelledBeforeSubmission), exportedFood: food,
                                                 accountID: account.id, folderID: destination.folderID)
                 } else {
-                    await self.exportFood(food, account: account, destination: destination)
+                    await self.exportFood(food, account: account, destination: destination,
+                                          operationToken: operationToken)
                 }
             }
+            await self.exportCoordinator.forgetCancellation(operationToken: operationToken)
+            await self.foodExportCoordinator.forgetCancellation(operationToken: operationToken)
             if let healthError { throw healthError }
         }
     }
@@ -724,7 +734,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     private func exportHealth(
         _ preview: DailyHealthExportResult,
         account: DailyDriveAccount,
-        destination: DailyDestinationBinding
+        destination: DailyDestinationBinding,
+        operationToken: String
     ) async throws {
         let result: DailyDriveExportResult
         do {
@@ -733,6 +744,7 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
                 reportDate: preview.envelope.reportDate,
                 accountID: account.id,
                 folderID: destination.folderID,
+                operationToken: operationToken,
                 tokenProvider: { forceRefresh in
                     try await self.freshAccessToken(forceRefresh: forceRefresh)
                 }
@@ -774,7 +786,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     private func exportFood(
         _ food: DailyFoodExportPreview,
         account: DailyDriveAccount,
-        destination: DailyDestinationBinding
+        destination: DailyDestinationBinding,
+        operationToken: String
     ) async {
         let outcome: Result<DailyDriveExportResult, Error>
         do {
@@ -783,6 +796,7 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
                 reportDate: food.reportDate,
                 accountID: account.id,
                 folderID: destination.folderID,
+                operationToken: operationToken,
                 tokenProvider: { forceRefresh in
                     try await self.freshAccessToken(forceRefresh: forceRefresh)
                 }
@@ -918,12 +932,12 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     func cancelExport() {
-        guard exporting else { return }
+        guard exporting, let operationToken = exportOperationToken else { return }
         exportCancellationRequested = true
         status = "Cancellation requested. If submission began, verification must finish before the result is known."
         Task {
-            await exportCoordinator.requestCancellation()
-            await foodExportCoordinator.requestCancellation()
+            await exportCoordinator.requestCancellation(operationToken: operationToken)
+            await foodExportCoordinator.requestCancellation(operationToken: operationToken)
         }
     }
 

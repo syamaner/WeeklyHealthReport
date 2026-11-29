@@ -10,6 +10,9 @@
 #   DriveExportKit, DriveExportOAuth or AppAuth and never names a transport or provider type;
 #   the diagnostics screen has no share, copy or Full Page action; and the coordinator imports
 #   only Foundation, Combine and BackgroundExportDomain.
+# - Cancellation by operation token (#560 P2, docs/background-export-v1-p2.md D1): no file
+#   under WeeklyHealthReport calls the tokenless `requestCancellation()`, which cancels
+#   whatever a shared Drive coordinator is running; app code passes its own operation token.
 # Every rule has fixture self-tests, run before the real tree (set
 # CHECK_APP_BOUNDARIES_ROOT to check another tree; the self-tests use it).
 set -euo pipefail
@@ -44,13 +47,16 @@ self_test_background_export() {
   printf 'import Foundation\nstruct Helper {}\n' > "$base/WeeklyHealthReport/BackgroundExport/Nested/Helper.swift"
   printf 'import SwiftUI\nstruct BackgroundExportDiagnosticsView: View { var body: some View { Text("Shared nothing") } }\n' \
     > "$base/WeeklyHealthReport/Views/BackgroundExportDiagnosticsView.swift"
+  mkdir -p "$base/WeeklyHealthReport/GoogleDrive"
+  printf 'func cancel() async { await coordinator.requestCancellation(operationToken: token) }\n' \
+    > "$base/WeeklyHealthReport/GoogleDrive/Cancel.swift"
   if ! CHECK_APP_BOUNDARIES_ROOT="$base" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
     echo "check-app-boundaries self-test: the baseline fixture must pass" >&2; status=1
   fi
   for fixture in network_import drive_import oauth_import appauth_testable nested_import url_session url_request \
     drive_api session_controller export_coordinator appauth_session open_food_facts open_router \
     share_link pasteboard activity_controller full_page coordinator_healthkit coordinator_uikit \
-    coordinator_background_tasks coordinator_attribute; do
+    coordinator_background_tasks coordinator_attribute tokenless_cancel tokenless_cancel_spaced; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
@@ -78,6 +84,9 @@ self_test_background_export() {
       coordinator_uikit) printf 'import UIKit\n' >> "$coord" ;;
       coordinator_background_tasks) printf 'import BackgroundTasks\n' >> "$coord" ;;
       coordinator_attribute) printf '@preconcurrency import SwiftUI\n' >> "$coord" ;;
+      tokenless_cancel) printf 'func cancelAll() async { await coordinator.requestCancellation() }\n' \
+        >> "$app/GoogleDrive/Cancel.swift" ;;
+      tokenless_cancel_spaced) printf 'Task { await coordinator.requestCancellation( ) }\n' >> "$app/Models/Model.swift" ;;
     esac
     if CHECK_APP_BOUNDARIES_ROOT="$scratch/$fixture" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
       echo "check-app-boundaries self-test: the $fixture fixture must fail" >&2; status=1
@@ -89,7 +98,7 @@ self_test_background_export() {
 
 if [[ -z "${CHECK_APP_BOUNDARIES_SKIP_SELF_TEST:-}" ]]; then
   self_test_background_export || exit 1
-  echo "Background export boundary self-tests: baseline passes, 21 fixtures fail"
+  echo "Background export boundary self-tests: baseline passes, 23 fixtures fail"
 fi
 
 files=()
@@ -203,6 +212,21 @@ if [[ -n "$coordinator_unexpected" ]]; then
   exit 1
 fi
 
+app_sources="$repo_root/WeeklyHealthReport"
+tokenless_cancel=""
+while IFS= read -r -d '' file; do
+  while IFS= read -r line; do
+    tokenless_cancel+="$file:$line"$'\n'
+  done < <(grep -nE '(^|[^A-Za-z0-9_])requestCancellation[[:space:]]*\([[:space:]]*\)' "$file" || true)
+done < <(swift_files "$app_sources")
+
+if [[ -n "$tokenless_cancel" ]]; then
+  echo "WeeklyHealthReport may not call the tokenless requestCancellation(); pass the operation token:" >&2
+  printf '%s' "$tokenless_cancel" >&2
+  exit 1
+fi
+
 echo "App presentation boundary: ${#files[@]} files import Foundation only"
 echo "App model boundary: ${#model_files[@]} files import no HealthKit, SwiftUI or UIKit"
 echo "Background export boundary: ${#export_files[@]} files name no transport; the diagnostics screen shares nothing; the coordinator imports Foundation, Combine and BackgroundExportDomain only"
+echo "Drive cancellation boundary: no app file calls the tokenless requestCancellation()"

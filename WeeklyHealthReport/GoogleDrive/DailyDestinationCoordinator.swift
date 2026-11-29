@@ -97,6 +97,10 @@ final class DailyDestinationCoordinator {
         } catch DailyDriveAPI.Failure.httpStatus(403, _),
                 DailyDriveAPI.Failure.httpStatus(404, _) {
             throw DailyExportPreparationFailure.destinationMissingOrInaccessible
+        } catch is DailyDriveRateLimitResponse {
+            // A rate-limited folder read (429, or 403 `userRateLimitExceeded`) arrives on the
+            // Retry-After carrier and keeps the outcome a plain 403 or 429 had before.
+            throw DailyExportPreparationFailure.destinationMissingOrInaccessible
         } catch let failure as DailyDriveConsentPolicy.Failure {
             if failure == .trashed {
                 throw DailyExportPreparationFailure.destinationTrashed

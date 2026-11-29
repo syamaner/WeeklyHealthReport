@@ -28,6 +28,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "DriveExportKitTests",
+            dependencies: ["DriveExportKit"]
+        ),
+        .testTarget(
             name: "DriveExportOAuthTests",
             dependencies: ["DriveExportOAuth"]
         )

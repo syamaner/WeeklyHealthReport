@@ -85,6 +85,7 @@ extension DailyDriveExportFailure {
         case .unresolvedRequest: "The submitted request is unresolved. New writes are blocked; no retry is queued."
         case .persistenceFailure: "Secure export identity state could not be persisted."
         case .transportFailure: "The Drive request failed. Upload is unverified and no retry was queued."
+        case .protectedDataUnavailable: "Protected data was unavailable because the iPhone was locked. Unlock it and try again."
         }
     }
 }
