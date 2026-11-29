@@ -147,6 +147,14 @@ struct DailyFoodExportPreview: Equatable {
     var orderingToken: String {
         "\(DailyFoodExportIdentityPolicy.orderingVersion)|\(document.dataAsOf)|\(document.exportedAt)"
     }
+    /// Recipes v1 phase 4 (design point 9): the recipe entries of a schema 8 file, nil for any
+    /// other schema, so Developer tools need not read the package's types.
+    var recipeEntryCount: Int? {
+        guard document.foodDailySchemaVersion == FoodDailyExportDocument.recipesSchemaVersion else { return nil }
+        return document.entries.filter { $0.recipe != nil }.count
+    }
+    /// Whether the file's recipe entries pass the one parity check (`FoodDailyExportRecipeParity`).
+    var recipeParityHolds: Bool { FoodDailyExportRecipeParity.holds(document) }
 }
 
 /// Why no food file was prepared. A blocked day never becomes an empty-day file.

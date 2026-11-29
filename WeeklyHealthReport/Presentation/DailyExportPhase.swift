@@ -1,4 +1,3 @@
-import FoodLedgerApplication
 import Foundation
 
 /// The typed result of the most recent export attempt in this session. It is
@@ -236,10 +235,9 @@ enum FoodDailyExportDeveloperFields {
             ]
             // Recipes v1 phase 4 (design point 9): a schema 8 file's recipe entries and the parity
             // check, the one function the builder and the identity policy also run.
-            if food.document.foodDailySchemaVersion == FoodDailyExportDocument.recipesSchemaVersion {
-                fields.append(Field(label: "Recipe entries", value: "\(food.document.entries.filter { $0.recipe != nil }.count)"))
-                fields.append(Field(label: "Recipe parity",
-                                    value: FoodDailyExportRecipeParity.holds(food.document) ? "Matches" : "Does not match"))
+            if let recipeEntries = food.recipeEntryCount {
+                fields.append(Field(label: "Recipe entries", value: "\(recipeEntries)"))
+                fields.append(Field(label: "Recipe parity", value: food.recipeParityHolds ? "Matches" : "Does not match"))
             }
         case .blocked(let block):
             fields = [Field(label: "Prepared file", value: "Blocked: \(block.line)")]
