@@ -317,6 +317,10 @@ final class RecipesPhase2ContractTests: XCTestCase {
                 components: [RecipeLogComponent(componentLogItemVersionID: LedgerFixtures.id(1_507, LogItemVersionTag.self), lineID: nil,
                                                 changedFromRecipe: true)])]
             refused.append(withBinding)
+            // Incomplete groups (PR head review at 4154b550, finding 6): evidence only, and a product
+            // version no resolution in the mutation belongs to.
+            refused.append(LedgerMutation(evidence: typed.records.evidence))
+            var unresolved = merged; unresolved.resolutions = []; unresolved.resolutionVersions = []; refused.append(unresolved)
             // A loose restricted record: a cocoa assertion no resolution claims.
             var loose = typed.records
             loose.assertions.append(UserAssertion(assertionID: try LedgerFixtures.id(1_508, AssertionTag.self), author: .user,

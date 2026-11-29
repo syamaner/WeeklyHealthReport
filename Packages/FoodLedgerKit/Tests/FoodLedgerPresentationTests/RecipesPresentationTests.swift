@@ -327,6 +327,25 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 1, "asking writes nothing")
     }
 
+    /// PR head review at 4154b550, finding 1: whitespace alone in the name is not a change, so Save
+    /// changes stays blocked and no identical version can be written.
+    func testWhitespaceInTheNameIsNotAChange() throws {
+        let fixture = try Fixture()
+        let editor = RecipeEditorViewModel(service: fixture.editing)
+        editor.setName("   ")
+        XCTAssertFalse(editor.asksBeforeLeaving, "a name of spaces only is no draft")
+        editor.setName("Soup")
+        editor.add(try fixture.capture(25))
+        editor.save()
+        guard case let .saved(version) = editor.phase else { return XCTFail("\(editor.phase)") }
+        let edit = RecipeEditorViewModel(service: fixture.editing, editing: version)
+        edit.setName("Soup ")
+        XCTAssertFalse(edit.asksBeforeLeaving)
+        XCTAssertEqual(edit.saveBlock, RecipeEditingService.block(RecipeEditorSession(editing: version)))
+        edit.save()
+        XCTAssertEqual(try fixture.store.recipeRecords().recipeVersions.count, 1, "no identical version written")
+    }
+
     /// Journey QA S: ingredient-mode Confirm uses recipe wording; Log keeps its copy byte for byte.
     func testIngredientModeUsesRecipeWordingAndLogCopyIsUnchanged() throws {
         let fixture = try Fixture()
@@ -340,6 +359,7 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(ingredient.nutritionReviewBasis, "For 100 g")
         XCTAssertFalse(ingredient.nutritionReviewBasis.contains("eaten"))
         XCTAssertEqual(ingredient.sourceFooter, "Need to correct the food itself? Choose a different match.")
+        XCTAssertEqual(ingredient.actionHint, "Adds this food and amount to the recipe. Nothing is logged.")
         XCTAssertEqual(AddFoodView.searchFooter(ingredientMode: true),
                        "Type the ingredient in your own words. Amounts and raw or cooked are picked up from the text.")
         var state = FoodConfirmationState(input: try Self.input(27), prefillSourceQuantity: false)
@@ -378,8 +398,9 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(FoodListNotice.missingQuantity.message, "Enter the amount you consumed.")
     }
 
-    /// Journey QA R: both editor dialogs offer a cancel, and choosing it writes nothing.
-    func testTheEditorDialogsOfferACancelThatWritesNothing() throws {
+    /// Journey QA R: the editor dialogs' copy names a cancel, and editing alone writes nothing. The
+    /// alerts themselves are checked in journey QA, not here.
+    func testTheEditorDialogCopyNamesACancelAndEditingAloneWritesNothing() throws {
         XCTAssertEqual(RecipesText.keepEditing, "Keep editing")
         XCTAssertEqual(RecipesText.cancel, "Cancel")
         XCTAssertEqual(RecipesText.discardChanges, "Discard changes")
@@ -535,6 +556,7 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertFalse(model.canLog, "captured once")
         XCTAssertEqual(try fixture.store.counts().operations, 0, "nothing is logged")
         XCTAssertEqual(try fixture.ingredientConfirm(7, purpose: .update).logButtonTitle, "Update ingredient")
+        XCTAssertEqual(try fixture.ingredientConfirm(7, purpose: .update).actionHint, "Updates this ingredient in the recipe. Nothing is logged.")
     }
 
     func testConfirmEnrichmentIsNotWiredInIngredientMode() throws {

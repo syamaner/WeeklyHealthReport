@@ -177,7 +177,10 @@ public final class FoodConfirmationViewModel: ObservableObject {
         return state.reopened == nil ? "Confirm food" : "Edit food"
     }
     public var actionHint: String {
-        if ingredientMode != nil { return "Adds this food and amount to the recipe. Nothing is logged." }
+        if let ingredientMode {
+            return ingredientMode.purpose == .add ? "Adds this food and amount to the recipe. Nothing is logged."
+                : "Updates this ingredient in the recipe. Nothing is logged."
+        }
         return state.reopened == nil ? "Logs this food with the amount and time shown" : "Saves your changes and keeps the original as history"
     }
 

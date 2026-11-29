@@ -132,8 +132,10 @@ public struct RecipeEditorSession: Equatable, Sendable {
     }
 
     public var hasChanges: Bool {
-        guard let base else { return !name.isEmpty || yieldServings != nil || !lines.isEmpty }
-        return name != base.name.value || yieldServings != base.yield.servings || lines != base.lines.map(RecipeEditorLine.init(saved:))
+        // The name as it would be saved (LedgerText trims), so whitespace alone is never a change.
+        let savedName = (try? LedgerText(name))?.value
+        guard let base else { return savedName != nil || yieldServings != nil || !lines.isEmpty }
+        return savedName != base.name.value || yieldServings != base.yield.servings || lines != base.lines.map(RecipeEditorLine.init(saved:))
     }
 
     var draft: PendingRecipeSave.Draft { .init(name: name, yieldServings: yieldServings, lines: lines) }

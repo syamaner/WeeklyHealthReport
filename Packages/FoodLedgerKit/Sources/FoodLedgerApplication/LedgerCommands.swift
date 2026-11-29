@@ -408,6 +408,13 @@ public struct LedgerOperationRegistry: Sendable {
               mutation.plateWeightVersions.isEmpty, mutation.conflicts.isEmpty, mutation.sourceInstallations.isEmpty else {
             throw FoodLedgerStoreError.unsupportedOperation
         }
+        // Ingredient records come in complete groups: at least one resolution version, and every
+        // product version belongs to a resolution in the same mutation.
+        let resolvedProducts = Set(mutation.resolutions.map(\.productVersionID))
+        guard !mutation.resolutionVersions.isEmpty,
+              mutation.productVersions.allSatisfy({ resolvedProducts.contains($0.productVersionID) }) else {
+            throw FoodLedgerStoreError.unsupportedOperation
+        }
         var claimedResolutions: Set<ResolutionVersionID> = [], claimedAssertions: Set<AssertionID> = []
         var claimedDecisions: Set<CandidateDecisionID> = []
         for version in mutation.resolutionVersions {

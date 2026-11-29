@@ -234,7 +234,7 @@ public final class RecipeEditorViewModel: ObservableObject {
     public var canRemove: Bool { !isNew && phase != .saving && phase != .removed }
     public var name: String { session.name }
 
-    public func setName(_ name: String) { session.name = name }
+    public func setName(_ name: String) { session.name = name; resetFailure() }
 
     /// Empty text is no yield; anything that is not a number greater than zero blocks saving. Read in
     /// the reader's locale, as Confirm's amount fields are (review W), so "1,5" is 1.5 in de_DE.
@@ -244,12 +244,12 @@ public final class RecipeEditorViewModel: ObservableObject {
         yieldText = text
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         session.yieldServings = trimmed.isEmpty ? nil : (FoodAmountFieldText.parse(trimmed, locale: locale) ?? -1)
+        resetFailure()
     }
 
     /// The discard alert's question: softened while a Save attempt's outcome is unconfirmed (review
-    /// AA), including after a line was edited since that attempt.
+    /// AA), including after a line was edited since that attempt. A failed Remove alone is not a save.
     public var discardQuestion: String {
-        if case .failed = phase { return RecipesText.discardAfterFailureQuestion }
         if session.pending != nil { return RecipesText.discardAfterFailureQuestion }
         return RecipesText.discardQuestion
     }
