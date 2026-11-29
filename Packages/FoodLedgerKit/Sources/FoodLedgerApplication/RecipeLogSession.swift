@@ -134,6 +134,9 @@ public struct RecipeLogOutcome: Equatable, Sendable {
         /// The recipe cannot take these lines (a blocked or unreadable line, or a diverging source
         /// record): refused, with no retry.
         case refused
+        /// The stored attempt was sent with Also update off, though the toggle is on now: the recipe was
+        /// not updated, and it can be updated from the logged lines (review round 3, item 2).
+        case notRequestedByLoggedAttempt
     }
 
     public let logItemID: LogItemID
@@ -463,22 +466,8 @@ public final class RecipeLoggingService: @unchecked Sendable {
             return RecipeLogOutcome(logItemID: logged, fromEarlierAttempt: false, recipeUpdate: .notRequested,
                                     reportingDate: session.loggedReportingDate)
         }
+        if let recovered = try recoverPending(&session) { return recovered }
         let review = review(session)
-        // An attempt that reported failure is asked about first, before the current draft's rules
-        // (review round 2, item 2): if it was stored, the entry is logged as it had it and nothing more
-        // is written, even when the draft changed since and is now blocked.
-        if let pending = session.pending, try ledger.hasOperation(pending.operationID),
-           let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
-                                                            idempotencyKey: pending.idempotencyKey) {
-            session.loggedLogItemID = stored
-            session.loggedReportingDate = storedReportingDate(stored)
-            let current = (try? session.portion()).map { session.draft(portion: $0) }
-            let outcome = RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: current != pending.draft, recipeUpdate: .notRequested,
-                                           reportingDate: session.loggedReportingDate)
-            // Also update runs as that attempt asked, for its lines, never the later draft's (finding 4, item 7).
-            guard pending.alsoUpdateRecipe, review.offersAlsoUpdate else { return outcome }
-            return outcome.with(update(&session, lines: pending.draft))
-        }
         if let block = review.block { throw RecipeLogSessionError.blocked(block) }
         let portion = try session.portion()
         let draft = session.draft(portion: portion)
@@ -500,7 +489,12 @@ public final class RecipeLoggingService: @unchecked Sendable {
             // A commit that landed but reported failure is recovered, never logged twice.
             guard try ledger.hasOperation(pending.operationID),
                   let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
-                                                                   idempotencyKey: pending.idempotencyKey) else { throw error }
+                                                                   idempotencyKey: pending.idempotencyKey) else {
+                // A deterministic refusal stored nothing and will refuse again: there is no attempt
+                // whose outcome is unknown (review round 3, item 6).
+                if Self.isDeterministic(error) { session.pending = nil }
+                throw error
+            }
             logItemID = stored
             reportingDate = storedReportingDate(stored)
         }
@@ -510,6 +504,48 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                        reportingDate: reportingDate)
         guard session.alsoUpdateRecipe, review.offersAlsoUpdate else { return outcome }
         return outcome.with(update(&session, lines: draft))
+    }
+
+    /// The recovery check alone (review round 3, item 1): whether an attempt that reported failure was
+    /// stored. If it was, the entry is logged as that attempt had it and nothing more is written, even
+    /// when the draft changed since and is now blocked. Nil when there is no pending attempt or it was
+    /// not stored; nothing is committed either way.
+    public func recoverPending(_ session: inout RecipeLogSession) throws -> RecipeLogOutcome? {
+        if let logged = session.loggedLogItemID {
+            return RecipeLogOutcome(logItemID: logged, fromEarlierAttempt: false, recipeUpdate: .notRequested,
+                                    reportingDate: session.loggedReportingDate)
+        }
+        guard let pending = session.pending, try ledger.hasOperation(pending.operationID),
+              let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
+                                                               idempotencyKey: pending.idempotencyKey) else { return nil }
+        let review = review(session)
+        session.loggedLogItemID = stored
+        session.loggedReportingDate = storedReportingDate(stored)
+        let current = (try? session.portion()).map { session.draft(portion: $0) }
+        let outcome = RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: current != pending.draft, recipeUpdate: .notRequested,
+                                       reportingDate: session.loggedReportingDate)
+        // Also update runs as that attempt asked, for its lines, never the later draft's (finding 4, item 7).
+        if pending.alsoUpdateRecipe, review.offersAlsoUpdate { return outcome.with(update(&session, lines: pending.draft)) }
+        // Switched on since that attempt: say so, never drop it silently (round 3, item 2).
+        if session.alsoUpdateRecipe { return outcome.with(.notRequestedByLoggedAttempt) }
+        return outcome
+    }
+
+    /// Update the recipe from the logged lines, after `.notRequestedByLoggedAttempt`: the same rules as
+    /// Also update (logging from the head of an active recipe), for the stored attempt's lines.
+    public func updateRecipeFromLoggedLines(_ session: inout RecipeLogSession) throws -> RecipeLogOutcome.RecipeUpdate {
+        guard session.loggedLogItemID != nil, let pending = session.pending else { throw RecipeLogSessionError.noPendingUpdate }
+        guard review(session).offersAlsoUpdate else { return .refused }
+        return update(&session, lines: pending.draft)
+    }
+
+    /// Refusals that store nothing and repeat on every attempt.
+    public static func isDeterministic(_ error: Error) -> Bool {
+        switch error {
+        case is RecipeLogSessionError, is RecipeIngredientError, is FoodConfirmationSaveError, is FoodLedgerValidationError: true
+        case RecipeLogServiceError.staleVersion, RecipeLogServiceError.missingLog, RecipeLogServiceError.unknownComponent: true
+        default: false
+        }
     }
 
     /// The reporting day of a stored recipe entry, read back from its components (rule 5).
@@ -592,7 +628,9 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                                 conversionVersionID: $0.conversionVersionID, from: recipe)
             }
             guard removed || changed else { return .unchanged }
-            session.pendingUpdate = updateSession(recipe, lines: lines)
+            // A logged line the recipe cannot take fails the update; it is never dropped (round 3, item 7).
+            guard let editor = updateSession(recipe, lines: lines) else { return .refused }
+            session.pendingUpdate = editor
         }
         guard var editor = session.pendingUpdate else { return .unchanged }
         do {
@@ -624,8 +662,9 @@ public final class RecipeLoggingService: @unchecked Sendable {
     /// The recipe as logged: changed amounts and sources, lines removed for this log left out and added
     /// lines appended (G10). Every captured record is stored by the log already, so the editing
     /// service's re-filter writes no ingredient operation (G9).
-    private func updateSession(_ recipe: RecipeVersion, lines draft: PendingRecipeLog.Draft) -> RecipeEditorSession {
-        let lines = draft.lines.filter { !$0.isRemoved }.compactMap { line -> (RecipeEditorLine.Source, RecipeLineID?)? in
+    private func updateSession(_ recipe: RecipeVersion, lines draft: PendingRecipeLog.Draft) -> RecipeEditorSession? {
+        let logged = draft.lines.filter { !$0.isRemoved }
+        let lines = logged.compactMap { line -> (RecipeEditorLine.Source, RecipeLineID?)? in
             if let capture = line.capture { return (.captured(capture), line.lineID) }
             guard let lineID = line.lineID, let saved = recipe.line(lineID) else { return nil }
             guard saved.amount != line.amount else { return (.saved(saved), lineID) }
@@ -633,6 +672,7 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                                 countConversionVersionID: saved.countConversionVersionID) else { return nil }
             return (.saved(changed), lineID)
         }
+        guard lines.count == logged.count else { return nil }
         return RecipeEditorSession(revising: recipe, lines: lines)
     }
 }

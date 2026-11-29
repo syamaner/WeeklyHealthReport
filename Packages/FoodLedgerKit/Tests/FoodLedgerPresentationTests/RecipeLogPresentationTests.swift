@@ -14,6 +14,7 @@ final class RecipeLogPresentationTests: XCTestCase {
     final class Committer: LedgerCommandCommitting, @unchecked Sendable {
         let store: InMemoryFoodLedgerStore
         var failAfter: LedgerOperationType?
+        var failBefore: LedgerOperationType?
         private var blindReads = 0
         init(_ store: InMemoryFoodLedgerStore) { self.store = store }
         func actorHead(for actorID: ActorID) throws -> ActorHead { try store.actorHead(for: actorID) }
@@ -22,6 +23,10 @@ final class RecipeLogPresentationTests: XCTestCase {
             return try store.operation(id: id)
         }
         func commit(_ transaction: LedgerTransaction) throws -> CommitOutcome {
+            if transaction.operation.operationType == failBefore {
+                failBefore = nil
+                throw FoodLedgerStoreError.integrityFailure("synthetic failure before the commit")
+            }
             let outcome = try store.commit(transaction)
             if transaction.operation.operationType == failAfter {
                 failAfter = nil
@@ -32,8 +37,15 @@ final class RecipeLogPresentationTests: XCTestCase {
         }
     }
 
+    /// A clock the test can move forward, shared by every service of the fixture.
+    final class MovableClock: LedgerClock, @unchecked Sendable {
+        var value = Date(timeIntervalSince1970: 1_700_000_000)
+        func now() -> Date { value }
+    }
+
     @MainActor struct Fixture {
         let store = InMemoryFoodLedgerStore()
+        let clock = MovableClock()
         let committer: Committer
         let editing: RecipeEditingService
         let logging: RecipeLoggingService
@@ -43,21 +55,21 @@ final class RecipeLogPresentationTests: XCTestCase {
         init() throws {
             let ids = R.IDs()
             committer = Committer(store)
-            let ledger = FoodLedgerService(actorID: try ids.makeID(ActorTag.self), committer: committer, clock: R.Clock(),
+            let ledger = FoodLedgerService(actorID: try ids.makeID(ActorTag.self), committer: committer, clock: clock,
                                            encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester())
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = TimeZone(identifier: "UTC")!
-            let confirmations = FoodConfirmationService(ledger: ledger, reader: store, clock: R.Clock(), ids: ids,
+            let confirmations = FoodConfirmationService(ledger: ledger, reader: store, clock: clock, ids: ids,
                                                         digester: SHA256Digester(), calendar: utc)
-            let recipeService = RecipeService(ledger: ledger, reader: store, clock: R.Clock(), ids: ids)
+            let recipeService = RecipeService(ledger: ledger, reader: store, clock: clock, ids: ids)
             editing = RecipeEditingService(ledger: ledger, recipes: recipeService, confirmations: confirmations, ids: ids)
             let reader = ArchiveRecipeLogReader(archive: store, confirmations: store)
-            logging = RecipeLoggingService(ledger: ledger, logs: RecipeLogService(ledger: ledger, reader: reader, clock: R.Clock(), ids: ids),
-                                           logReader: reader, editing: editing, confirmations: confirmations, clock: R.Clock(), ids: ids,
+            logging = RecipeLoggingService(ledger: ledger, logs: RecipeLogService(ledger: ledger, reader: reader, clock: clock, ids: ids),
+                                           logReader: reader, editing: editing, confirmations: confirmations, clock: clock, ids: ids,
                                            calendar: utc)
             foodLog = FoodLogReadingService(ledger: ledger, archive: store, confirmationReader: store,
                                             history: ArchiveFoodLogHistoryReader(archive: store), confirmations: confirmations,
-                                            clock: R.Clock(), ids: ids)
+                                            clock: clock, ids: ids)
             self.confirmations = confirmations
         }
 
@@ -340,15 +352,22 @@ final class RecipeLogPresentationTests: XCTestCase {
         XCTAssertEqual(model.ingredientsFooter, RecipeLogText.ingredientsFooter)
         model.log()
         guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        // Ten days later the logged time is before the backdating window (review round 3, item 5).
+        fixture.clock.value = fixture.clock.value.addingTimeInterval(10 * 86_400)
         let edit = RecipeLogViewModel(service: fixture.logging, session: try XCTUnwrap(try fixture.logging.session(correcting: outcome.logItemID)))
         XCTAssertEqual(edit.ingredientsFooter, RecipeLogText.correctionIngredientsFooter)
         let logged = try XCTUnwrap(edit.loggedOccurredAt)
+        XCTAssertLessThan(logged, FoodLogPolicy.windowStart(now: fixture.clock.value, calendar: fixture.logging.calendar))
         XCTAssertTrue(edit.occurredAtRange.contains(logged))
+        XCTAssertNil(edit.review.whenRequirement, "the kept logged time asks no time rule")
+        XCTAssertTrue(edit.canLog, edit.blockedReason ?? "")
         XCTAssertFalse(edit.offersLoggedTime)
         edit.setOccurredAt(logged.addingTimeInterval(-60))
         XCTAssertTrue(edit.offersLoggedTime)
+        XCTAssertEqual(edit.review.whenRequirement, .occurredAtTooEarly, "another time before the window is still refused")
         edit.useLoggedTime()
         XCTAssertEqual(edit.session.occurredAt, logged)
+        XCTAssertNil(edit.review.whenRequirement)
     }
 
     /// Item 2: while an attempt's outcome is unknown, Log stays tappable so a stored attempt is
@@ -366,5 +385,80 @@ final class RecipeLogPresentationTests: XCTestCase {
         guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
         XCTAssertTrue(outcome.fromEarlierAttempt)
         XCTAssertEqual(model.outcomeMessage, RecipeLogText.earlierAttempt)
+    }
+
+    // MARK: Review round 3
+
+    /// Item 1: after a failure that stored nothing, amount text that is not a valid amount keeps Log from
+    /// committing; Log only asks whether the earlier attempt was stored.
+    func testABlockedScreenNeverCommitsAfterAFailedAttempt() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Invalid amount", [90]))
+        fixture.committer.failBefore = .confirmRecipe
+        model.log()
+        XCTAssertNotNil(model.failureMessage)
+        let before = try fixture.store.archiveState().operations.count
+        model.setAmountText(0, "0")
+        XCTAssertEqual(model.blockedReason, RecipeLogText.amountInvalid)
+        model.log()
+        XCTAssertEqual(try fixture.store.archiveState().operations.count, before, "nothing committed")
+        XCTAssertEqual(model.failureMessage, RecipeLogText.amountInvalid)
+        model.setAmountText(0, "120")
+        model.log()
+        guard case .logged = model.phase else { return XCTFail("\(model.phase)") }
+        let logged = try fixture.store.archiveState().records.logItemVersions.filter { if case .product = $0.composition { return true }; return false }
+        XCTAssertEqual(logged.map(\.edibleQuantity), [try PositiveQuantity(value: 120, unit: .grams)], "the amount the screen shows")
+    }
+
+    /// Item 2: Also update switched on after a stored attempt is said, not dropped, and offered from the log.
+    func testAlsoUpdateSwitchedOnAfterAStoredAttemptIsOfferedNotDropped() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Late toggle", [91]))
+        model.setAmountText(0, "130")
+        fixture.committer.failAfter = .confirmRecipe
+        model.log()
+        model.setAlsoUpdateRecipe(true)
+        model.log()
+        guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(outcome.recipeUpdate, .notRequestedByLoggedAttempt)
+        XCTAssertTrue(model.outcomeMessage?.contains(RecipeLogText.notUpdatedByLoggedAttempt) == true, model.outcomeMessage ?? "")
+        XCTAssertTrue(model.offersUpdateFromLoggedLines)
+        model.updateFromLoggedLines()
+        guard case let .logged(updated) = model.phase, case let .updated(version) = updated.recipeUpdate else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(version.lines.first?.amount, try PositiveQuantity(value: 130, unit: .grams), "the logged lines")
+        XCTAssertFalse(model.offersUpdateFromLoggedLines)
+    }
+
+    /// Item 3: switching the portion basis shows the session's servings, never stale typed text.
+    func testSwitchingThePortionBasisResyncsTheServingsField() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Resync", [92], yield: 4))
+        model.setPortionBasis(.servings)
+        model.setServingsText("abc")
+        XCTAssertEqual(model.servingsFieldText(), "abc")
+        model.setPortionBasis(.wholeBatch)
+        model.setPortionBasis(.servings)
+        XCTAssertEqual(model.servingsFieldText(), "1")
+        XCTAssertTrue(model.canLog, model.blockedReason ?? "")
+    }
+
+    /// Item 4: the entry header reads a known minimum as "at least" for VoiceOver.
+    func testTheEntryHeaderReadsAKnownMinimumAsAtLeast() throws {
+        let fixture = try Fixture()
+        var known = FoodConfirmationState(input: try Self.input(93, energy: 200), prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &known, action: .setQuantity(100, .grams))
+        FoodConfirmationReducer.reduce(state: &known, action: .accept)
+        var editor = RecipeEditorSession()
+        editor.name = "Half known"
+        editor.add(try fixture.confirmations.prepareIngredient(known))
+        editor.add(try fixture.capture(94, grams: 50))
+        let model = fixture.model(try fixture.editing.save(&editor))
+        model.log()
+        guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        let entry = SavedRecipeEntryViewModel(read: { try fixture.foodLog.savedRecipeEntry(outcome.logItemID) }, remove: { _, _ in .applied })
+        entry.load()
+        XCTAssertTrue(entry.energy.hasSuffix("kcal+"), entry.energy)
+        XCTAssertTrue(entry.headerAccessibilityLabel(when: "Today").contains("at least 200 kilocalories"),
+                      entry.headerAccessibilityLabel(when: "Today"))
     }
 }

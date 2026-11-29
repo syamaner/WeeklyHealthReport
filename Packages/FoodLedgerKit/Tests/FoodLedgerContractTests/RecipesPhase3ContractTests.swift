@@ -350,6 +350,7 @@ final class RecipesPhase3ContractTests: XCTestCase {
             XCTAssertThrowsError(try context.logging.log(&session), "the second attempt meets the divergent record") {
                 guard case .divergentRecord = $0 as? RecipeIngredientError else { return XCTFail("\(harness.name): \($0)") }
             }
+            XCTAssertNil(session.pending, "\(harness.name): a deterministic refusal leaves no attempt of unknown outcome (round 3, item 6)")
             var editor = P2.session("Diverging too", [mineToo])
             context.committer.failBefore = .recordRecipeIngredients
             XCTAssertThrowsError(try context.editing.save(&editor))
@@ -793,7 +794,7 @@ final class RecipesPhase3ContractTests: XCTestCase {
             context.committer.failAfter = .confirmRecipe
             XCTAssertThrowsError(try context.logging.log(&off))
             off.alsoUpdateRecipe = true
-            XCTAssertEqual(try context.logging.log(&off).recipeUpdate, .notRequested, "the stored attempt had it off")
+            XCTAssertEqual(try context.logging.log(&off).recipeUpdate, .notRequestedByLoggedAttempt, "the stored attempt had it off: not updated, and said so")
         }
     }
 
@@ -801,5 +802,39 @@ final class RecipesPhase3ContractTests: XCTestCase {
     func testAnEmptyComponentListCountsAsAFoodItem() {
         XCTAssertTrue(FoodIntakeContribution.countsAsFoodItem(isPlainWater: false, recipeComponentsPlainWater: []))
         XCTAssertFalse(FoodIntakeContribution.countsAsFoodItem(isPlainWater: false, recipeComponentsPlainWater: [true]))
+    }
+
+    /// Round 3, item 2: the toggle switched on after a stored attempt is reported, and the recipe can be
+    /// updated from the logged lines.
+    func testAlsoUpdateSwitchedOnAfterAStoredAttemptIsReportedAndCanBeApplied() throws {
+        try Self.forEachStore { context in
+            let recipe = try context.recipe("Late toggle", [531])
+            var session = context.logging.session(logging: recipe)
+            try context.logging.setAmount(&session, key: 0, value: 175)
+            context.committer.failAfter = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session))
+            session.alsoUpdateRecipe = true
+            XCTAssertEqual(try context.logging.log(&session).recipeUpdate, .notRequestedByLoggedAttempt, context.harness.name)
+            XCTAssertFalse(try context.operations().contains { $0.operationType == .reviseRecipe }, "nothing written yet")
+            guard case let .updated(version) = try context.logging.updateRecipeFromLoggedLines(&session) else {
+                return XCTFail(context.harness.name)
+            }
+            XCTAssertEqual(version.lines[0].amount, try PositiveQuantity(value: 175, unit: .grams))
+        }
+    }
+
+    /// Round 3, item 1: the recovery check alone commits nothing.
+    func testTheRecoveryCheckAloneCommitsNothing() throws {
+        try Self.forEachStore { context in
+            let recipe = try context.recipe("Check only", [532])
+            var session = context.logging.session(logging: recipe)
+            XCTAssertNil(try context.logging.recoverPending(&session), "no pending attempt")
+            context.committer.failBefore = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session))
+            let before = try context.operations().count
+            XCTAssertNil(try context.logging.recoverPending(&session), "\(context.harness.name): not stored")
+            XCTAssertEqual(try context.operations().count, before)
+            XCTAssertNotNil(session.pending, "an unknown failure keeps its attempt")
+        }
     }
 }

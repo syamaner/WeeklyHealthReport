@@ -23,6 +23,8 @@ public enum RecipeLogText {
     /// Edit of a logged recipe has no Also update (review round 2, QA-G).
     public static let correctionIngredientsFooter = "Changes here apply to this logged entry only. The recipe does not change."
     public static let useLoggedTime = "Use logged time"
+    public static let notUpdatedByLoggedAttempt = "The recipe was not updated: Also update was off when you first chose Log."
+    public static let updateFromLoggedLines = "Update the recipe from this log"
     public static let updateRefused = "Logged. The recipe was not updated: it cannot take these ingredients as logged."
     public static let changedForThisLog = "Changed for this log"
     public static let addedForThisLog = "Added for this log"
@@ -102,6 +104,8 @@ public final class RecipeLogViewModel: ObservableObject {
     private var invalidAmounts: Set<Int> = []
     /// Lines the last Log refused at prepare for a reason their requirements do not name.
     private var refusedLines: Set<Int> = []
+    /// The last Log was a deterministic refusal and nothing has changed since.
+    @Published public private(set) var refusalStands = false
     private let service: RecipeLoggingService
     private let locale: Locale
     private var summaries: [String: RecipeEditorLineSummary] = [:]
@@ -195,6 +199,8 @@ public final class RecipeLogViewModel: ObservableObject {
     }
 
     public var canLog: Bool {
+        // A deterministic refusal repeats on every tap: Log waits for a change (review round 3, item 6).
+        guard !refusalStands else { return false }
         guard blockedReason == nil || hasUnconfirmedAttempt else { return false }
         switch phase {
         case .editing, .failed: return true
@@ -216,6 +222,7 @@ public final class RecipeLogViewModel: ObservableObject {
         case .staleVersion: update = RecipeLogText.updateStale
         case .removedRecipe: update = RecipeLogText.updateRemoved
         case .refused: update = RecipeLogText.updateRefused
+        case .notRequestedByLoggedAttempt: update = RecipeLogText.notUpdatedByLoggedAttempt
         }
         if outcome.fromEarlierAttempt { return [RecipeLogText.earlierAttempt, update].compactMap { $0 }.joined(separator: " ") }
         switch outcome.recipeUpdate {
@@ -228,6 +235,22 @@ public final class RecipeLogViewModel: ObservableObject {
     /// Once logged, the screen is a record of what was written: every edit is ignored and the editing
     /// controls are disabled (review finding 3), so a retried update never meets a changed screen.
     public var isLogged: Bool { if case .logged = phase { return true }; return session.loggedLogItemID != nil }
+
+    /// Also update was switched on after the stored attempt (review round 3, item 2): the recipe can be
+    /// updated from the logged lines, under the same rules as Also update.
+    public var offersUpdateFromLoggedLines: Bool {
+        if case let .logged(outcome) = phase, outcome.recipeUpdate == .notRequestedByLoggedAttempt { return review.offersAlsoUpdate }
+        return false
+    }
+
+    public func updateFromLoggedLines() {
+        guard offersUpdateFromLoggedLines, case let .logged(outcome) = phase else { return }
+        var copy = session
+        let update = (try? service.updateRecipeFromLoggedLines(&copy)) ?? .failed
+        session = copy
+        phase = .logged(RecipeLogOutcome(logItemID: outcome.logItemID, fromEarlierAttempt: outcome.fromEarlierAttempt, recipeUpdate: update,
+                                         reportingDate: outcome.reportingDate))
+    }
 
     /// Only an update whose outcome is unknown offers a retry; a stale or removed recipe does not.
     public var offersUpdateRetry: Bool {
@@ -249,6 +272,8 @@ public final class RecipeLogViewModel: ObservableObject {
         var copy = session
         copy.portionBasis = basis
         if basis == .servings, copy.servingsEaten == nil { copy.servingsEaten = 1 }
+        // The field shows the session's servings again, never text typed before the switch (item 3).
+        servingsText = ""
         update(copy)
     }
 
@@ -340,16 +365,32 @@ public final class RecipeLogViewModel: ObservableObject {
 
     public func log() {
         guard canLog else { return }
+        let blocked = blockedReason
         phase = .saving
         var copy = session
         do {
+            // While the screen is blocked (a rule, or amount text that is not a number), Log only asks
+            // whether the earlier attempt was stored; it never commits what the screen does not show
+            // (review round 3, item 1).
+            if let blocked {
+                if let outcome = try service.recoverPending(&copy) {
+                    session = copy
+                    phase = .logged(outcome)
+                } else {
+                    session = copy
+                    phase = .failed(blocked)
+                }
+                return
+            }
             let outcome = try service.log(&copy)
             session = copy
             phase = .logged(outcome)
         } catch {
             if case let RecipeLogSessionError.blocked(.lineRefused(key)) = error { refusedLines.insert(key) }
+            let deterministic = RecipeLoggingService.isDeterministic(error) && copy.pending == nil
             phase = .failed(Self.message(error, correcting: isCorrection, rows: rows))
             session = copy
+            refusalStands = deterministic
         }
     }
 
@@ -393,6 +434,7 @@ public final class RecipeLogViewModel: ObservableObject {
     private func update(_ copy: RecipeLogSession) {
         // Every change of the session clears a refusal shown from the last Log (item 6).
         refusedLines = []
+        refusalStands = false
         session = copy
         if case .failed = phase { phase = .editing }
     }
@@ -589,6 +631,9 @@ public struct RecipeLogView: View {
         Section {
             if let message = model.outcomeMessage {
                 Label(message, systemImage: "checkmark.circle").fixedSize(horizontal: false, vertical: true)
+                if model.offersUpdateFromLoggedLines {
+                    Button { model.updateFromLoggedLines() } label: { tapArea(Text(RecipeLogText.updateFromLoggedLines)) }
+                }
                 if model.offersUpdateRetry {
                     Button { model.retryUpdate() } label: { tapArea(Text(RecipeLogText.tryUpdateAgain)) }
                 }
@@ -705,6 +750,12 @@ public final class SavedRecipeEntryViewModel: ObservableObject {
     public var name: String { detail?.name ?? "" }
     public var portion: String { detail.map { FoodLogText.recipePortion($0.portion) } ?? "" }
     public var energy: String { detail.map { FoodLogText.entryEnergy($0.entry) } ?? "" }
+    public var energyAccessibility: String { detail.map { FoodLogText.entryEnergyAccessibility($0.entry) } ?? "" }
+
+    /// The header for VoiceOver: name, portion, When, energy ("at least" for a known minimum) and flags.
+    public func headerAccessibilityLabel(when: String) -> String {
+        [name, portion, when, energyAccessibility, flags].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
     /// The recipe's label: "Estimate" when any component is one (contract 4.4), with its unknown flags.
     public var flags: String { detail.map { FoodLogText.flags($0.entry) } ?? "" }
 
@@ -803,7 +854,9 @@ public struct SavedRecipeEntryView: View {
                     if !model.flags.isEmpty { Text(model.flags).font(.subheadline).foregroundStyle(.secondary) }
                 }
                 .padding(.vertical, 4)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                // An explicit label, so a known minimum is read as "at least" (review round 3, item 4).
+                .accessibilityLabel(model.headerAccessibilityLabel(when: when(detail.occurredAt)))
             }
             Section {
                 ForEach(model.componentRows) { row in

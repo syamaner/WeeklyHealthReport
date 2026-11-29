@@ -135,6 +135,8 @@ The design points, follow-ups and invariants hold as written. Where the code had
   - a correction's When can return to its logged time ("Use logged time"); other times before the window are still refused by the When rule;
   - touch targets, a disclosure chevron, the inline amount layout at accessibility sizes, the dimmed state after Log, edit mode's own footer, the editor's servings label and the Remove control's colour.
 
+- **Third fold round (29 November 2026),** from blind reviews at the PR head: while the screen is blocked, Log only asks whether an earlier attempt was stored and never commits; Also update switched on after a stored attempt is reported (`notRequestedByLoggedAttempt`) and offered from the logged lines; a deterministic refusal clears its attempt and keeps Log disabled until something changes; a logged line the recipe cannot take fails the update as refused instead of being dropped; the servings field resyncs on a basis switch; and the recipe entry header reads a known minimum as "at least" for VoiceOver.
+
 ## Open for phase 4
 
 - **D14 in contract section 5 (blocker).** The food item count effect of D14 (a recipe of plain water only is not a food item) must be written into contract section 5 for `food-intake-summary-v7` before phase 4 exports v7.
