@@ -148,4 +148,21 @@ Blind architecture-gate review, 29 November 2026, on the first draft of this pag
 
 ## Outcome: predicted against actual
 
-To be filled from `Tools/CoreRework/core_rework.py` definitions on the merge base to head.
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..83a257eb` (merge base to head, core sources only, tests excluded):
+
+| Measure | Phase 2 |
+|---|---|
+| Lines added in new files | 698 |
+| Lines added in existing files | 213 |
+| Lines removed from existing files | 45 |
+| ... of which settled | 13 |
+| Settled files modified | 0 |
+| Extension share | 77% |
+| Rework ratio | 5% |
+
+- **Predicted and modified (5):** `FoodConfirmation.swift` (the prepare and commit split; 12 of its 16 removed lines are settled, as predicted), `LedgerCommands.swift`, `CanonicalFoodArchive.swift`, `Recipes.swift` and `FoodLedgerService.swift`.
+- **Listed to check, not modified (3):** `FoodLogPolicy.swift`, `FoodConfirmationPolicy.swift` and `FoodListImport.swift`. Ingredient mode reuses the existing requirements unchanged, hiding the When row in presentation, and the pasted list's ingredient target lives in presentation (gate finding G11).
+- **Modified, not predicted:** none.
+- **New files (2):** `RecipeEditing.swift` and `RecipeIngredients.swift`.
+
+The shape is the one the contract expected for phase 2: mostly additive, with the only settled rework in the one place the gate named (the private save body).
