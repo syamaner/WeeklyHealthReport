@@ -807,9 +807,15 @@ final class RecipesPhase3ContractTests: XCTestCase {
             }
             XCTAssertEqual(version.lines[0].amount, try PositiveQuantity(value: 205, unit: .grams))
             XCTAssertEqual(try revisions(context), revised + 1)
-            // The same through the blocked-screen recovery path.
-            guard case .updated = try recover(context, 522, stored: true, now: true, blocked: true).0.recipeUpdate else {
-                return XCTFail("\(name): on, on, blocked")
+            // Through the blocked-screen recovery path (recipes v1 phase 4, design point 12): nothing is
+            // written while the screen holds a block; it is said, and offered from the logged lines.
+            revised = try revisions(context)
+            let held = try recover(context, 522, stored: true, now: true, blocked: true)
+            var heldSession = held.1
+            XCTAssertEqual(held.0.recipeUpdate, .heldWhileBlocked, "\(name): on, on, blocked")
+            XCTAssertEqual(try revisions(context), revised, "\(name): no recipe update while a block shows")
+            guard case .updated = try context.logging.updateRecipeFromLoggedLines(&heldSession) else {
+                return XCTFail("\(name): offered from the logged lines")
             }
             // Stored on, now off: nothing written, said so, and offered from the logged lines.
             revised = try revisions(context)

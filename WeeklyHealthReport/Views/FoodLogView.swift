@@ -12,7 +12,7 @@ struct FoodLogView: View {
     @StateObject private var model: FoodLogViewModel
     @ObservedObject private var navigation: AppNavigationCoordinator
     @State private var openedEntry: LogItemID?
-    /// A logged recipe's entry (recipes v1 phase 3), Debug builds only until phase 4.
+    /// A logged recipe's entry (recipes v1 phase 3), in every build since phase 4.
     @State private var openedRecipe: LogItemID?
     @State private var showsRemoved = false
     @State private var showsDatePicker = false
@@ -87,10 +87,8 @@ struct FoodLogView: View {
                                estimateRows: { root.savedEstimateRows(id) })
         }
         .onChange(of: openedEntry) { _, entry in if entry == nil { Task { await model.load() } } }
-        #if DEBUG
         .navigationDestination(item: $openedRecipe) { id in SavedRecipeEntryFlowView(root: root, logItemID: id) }
         .onChange(of: openedRecipe) { _, entry in if entry == nil { Task { await model.load() } } }
-        #endif
         // `presenting` captures the entry when the alert appears; dismissal clears pendingRemoval
         // before the Remove task runs, so the action must not read it (#211, D9).
         .alert(FoodLogText.removeAlertTitle, isPresented: Binding(get: { model.pendingRemoval != nil },
@@ -250,11 +248,9 @@ struct FoodLogView: View {
         } header: { Text("Entries") } footer: { Text(FoodLogText.swipeFootnote) }
     }
 
-    /// A recipe row opens its recipe entry (Debug builds until phase 4); every other row the saved entry.
+    /// A recipe row opens its recipe entry; every other row the saved entry.
     private func open(_ entry: FoodLogDayContent.Entry) {
-        #if DEBUG
         if entry.recipePortion != nil { openedRecipe = entry.logItemID; return }
-        #endif
         openedEntry = entry.logItemID
     }
 

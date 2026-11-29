@@ -23,6 +23,10 @@ public struct FoodDailyExportDocument: Codable, Equatable, Sendable {
     /// Versions 4 and 6 are reserved for assistant-pasted estimates and not built; version 7 admits no
     /// assistant field, so a later union takes a new number.
     public static let openRouterEstimatesSchemaVersion = 7
+    /// The schema of a document holding at least one recipe entry (recipes v1 section 7, D12): everything
+    /// version 7 admits, without requiring an OpenRouter value, plus the `recipe` member of an entry and
+    /// its tokens. Checked first; every other document keeps its version and bytes.
+    public static let recipesSchemaVersion = 8
 
     public let foodDailySchemaVersion: Int
     public let reportDate: String
@@ -72,13 +76,28 @@ public struct FoodDailyExportNotes: Codable, Equatable, Sendable {
     /// Schema 7 only (Confirm enrichment v1, CE1.7): the constant sentence about the
     /// `openrouter_estimate` origin. Encoded only when present, so earlier schemas keep their bytes.
     public let openRouterEstimates: String?
+    /// Schema 8 only (recipes v1 section 7): the constant sentence about recipe ingredients. Encoded
+    /// only when present, so earlier schemas keep their bytes.
+    public let recipeIngredients: String?
+
+    public static let recipeIngredientsSentence = "Recipe ingredients are parts of their recipe entry. Their values are already in the entry and in summary; do not add them again."
 
     public static let openRouterEstimatesSentence = "origin openrouter_estimate marks a value estimated by an OpenRouter model from a description of the food and kept by the user for that entry. It is not measured and does not come from a label or a food composition table."
 
     init(occurredAt: String, unknownValues: String, plainWater: String, quantityEstimates: String? = nil,
-         openRouterEstimates: String? = nil) {
+         openRouterEstimates: String? = nil, recipeIngredients: String? = nil) {
         self.occurredAt = occurredAt; self.unknownValues = unknownValues; self.plainWater = plainWater
         self.quantityEstimates = quantityEstimates; self.openRouterEstimates = openRouterEstimates
+        self.recipeIngredients = recipeIngredients
+    }
+
+    /// The notes of a schema 8 document: the current notes, the OpenRouter sentence exactly when an
+    /// OpenRouter value is present (ingredients included), and the recipe sentence.
+    public static func withRecipes(openRouterEstimates: Bool) -> FoodDailyExportNotes {
+        FoodDailyExportNotes(occurredAt: current.occurredAt, unknownValues: current.unknownValues,
+                             plainWater: current.plainWater, quantityEstimates: current.quantityEstimates,
+                             openRouterEstimates: openRouterEstimates ? openRouterEstimatesSentence : nil,
+                             recipeIngredients: recipeIngredientsSentence)
     }
 
     /// The notes of a schema 7 document: the current notes plus the origin sentence.
@@ -94,6 +113,7 @@ public struct FoodDailyExportNotes: Codable, Equatable, Sendable {
         case plainWater = "plain_water"
         case quantityEstimates = "quantity_estimates"
         case openRouterEstimates = "openrouter_estimates"
+        case recipeIngredients = "recipe_ingredients"
     }
 }
 
@@ -125,6 +145,9 @@ public struct FoodDailyExportEntry: Codable, Equatable, Sendable {
     /// `chosen_by_you` when the stored pasted-label manifest records an assisted basis choice.
     public let basisOrigin: String?
     public let nutrients: [FoodDailyExportNutrientValue]
+    /// Schema 8 only (recipes v1 section 7): the recipe facts of a recipe entry. Absent on every other
+    /// entry, so it is encoded only when present and a `"recipe": null` does not re-encode.
+    public let recipe: FoodDailyExportRecipe?
 
     enum CodingKeys: String, CodingKey {
         case logItemID = "log_item_id"
@@ -138,6 +161,7 @@ public struct FoodDailyExportEntry: Codable, Equatable, Sendable {
         case scaleFactor = "scale_factor"
         case basisOrigin = "basis_origin"
         case nutrients
+        case recipe
     }
 
     public init(from decoder: any Decoder) throws {
@@ -153,6 +177,7 @@ public struct FoodDailyExportEntry: Codable, Equatable, Sendable {
         scaleFactor = try values.decodeIfPresent(Double.self, forKey: .scaleFactor)
         basisOrigin = try values.decodeIfPresent(String.self, forKey: .basisOrigin)
         nutrients = try values.decode([FoodDailyExportNutrientValue].self, forKey: .nutrients)
+        recipe = try values.decodeIfPresent(FoodDailyExportRecipe.self, forKey: .recipe)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -169,15 +194,17 @@ public struct FoodDailyExportEntry: Codable, Equatable, Sendable {
         try values.encode(scaleFactor, forKey: .scaleFactor)
         try values.encodeIfPresent(basisOrigin, forKey: .basisOrigin)
         try values.encode(nutrients, forKey: .nutrients)
+        try values.encodeIfPresent(recipe, forKey: .recipe)
     }
 
     init(logItemID: String, headVersionID: String, occurredAt: String, displayName: String, itemClass: String,
          quantity: FoodDailyExportQuantity, versions: [FoodDailyExportVersion], basis: FoodDailyExportBasis,
-         scaleFactor: Double?, basisOrigin: String?, nutrients: [FoodDailyExportNutrientValue]) {
+         scaleFactor: Double?, basisOrigin: String?, nutrients: [FoodDailyExportNutrientValue],
+         recipe: FoodDailyExportRecipe? = nil) {
         self.logItemID = logItemID; self.headVersionID = headVersionID; self.occurredAt = occurredAt
         self.displayName = displayName; self.itemClass = itemClass; self.quantity = quantity
         self.versions = versions; self.basis = basis; self.scaleFactor = scaleFactor
-        self.basisOrigin = basisOrigin; self.nutrients = nutrients
+        self.basisOrigin = basisOrigin; self.nutrients = nutrients; self.recipe = recipe
     }
 }
 
@@ -281,7 +308,7 @@ public struct FoodDailyExportAmountMethod: Codable, Equatable, Sendable {
     }
 }
 
-private extension KeyedDecodingContainer {
+extension KeyedDecodingContainer {
     /// A value or an explicit `null`; a missing key throws, unlike `decodeIfPresent`.
     func decodeExplicit<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
         guard contains(key) else {
@@ -533,6 +560,9 @@ public enum FoodDailyExportError: Error, Equatable, Sendable {
     /// An entry's stored amount has no row in the closed `amount_method` table (contract v2 3.2),
     /// or the finished document fails the shape rule its readers apply. No file is produced.
     case unsupportedAmount
+    /// A recipe entry's values do not follow from its ingredients under the summary's rule (the parity
+    /// check, recipes v1 section 7), or the schema 8 document fails its recipe shape rule. No file.
+    case recipeTotalsMismatch
 }
 
 /// The closed origin rule (contract, Entries). Keyed by the stored raw value so an unmapped kind
@@ -578,38 +608,53 @@ public struct FoodDailyExportRequest: Sendable {
     /// exported from it. Without it a snapshot holding an approved estimate produces no file
     /// (closed by default); a snapshot without one needs no digester and exports as before.
     public let digester: (any Digesting)?
+    /// The recipe versions logged recipes name (recipes v1). A day holding a recipe entry needs its
+    /// recipe version, or no file is produced (`missingReference`); every other day ignores it.
+    public let recipes: RecipeMutation
 
     public init(records: LedgerMutation, reportDate: String, timeZone: TimeZone, dataAsOf: Date, exportedAt: Date,
-                appContext: FoodDailyExportAppContext, digester: (any Digesting)? = nil) {
+                appContext: FoodDailyExportAppContext, digester: (any Digesting)? = nil, recipes: RecipeMutation = RecipeMutation()) {
         self.records = records; self.reportDate = reportDate; self.timeZone = timeZone
         self.dataAsOf = dataAsOf; self.exportedAt = exportedAt; self.appContext = appContext
-        self.digester = digester
+        self.digester = digester; self.recipes = recipes
+    }
+}
+
+/// What the food daily export reads from the ledger, read once: the records and the recipe versions
+/// logged recipes name (recipes v1 phase 4).
+public struct FoodDailyExportSnapshot: Sendable {
+    public let records: LedgerMutation
+    public let recipes: RecipeMutation
+
+    public init(records: LedgerMutation, recipes: RecipeMutation = RecipeMutation()) {
+        self.records = records; self.recipes = recipes
     }
 }
 
 /// Projects one reporting date of a ledger snapshot into the export document. Pure: the snapshot,
 /// zone and instants are injected. Head-version selection and totals come from
-/// `FoodIntakeProjection` (`food-intake-summary-v6`) and plain water from `PlainWaterDayTotal`, so
+/// `FoodIntakeProjection` (`food-intake-summary-v6`, or v7 for a day holding a recipe entry) and plain water from `PlainWaterDayTotal`, so
 /// Home, the Health food section and the file cannot disagree. Any error means no document.
 public enum FoodDailyExportBuilder {
     public static func make(_ request: FoodDailyExportRequest) throws -> FoodDailyExportDocument {
         guard request.exportedAt >= request.dataAsOf else { throw FoodDailyExportError.exportedBeforeDataAsOf }
         guard !request.timeZone.identifier.isEmpty else { throw FoodDailyExportError.invalidTimeZone }
         let records = request.records
-        // Recipes v1 phase 1: a day holding a recipe entry (any mixture) is still blocked, as a
-        // mixture always was, until the recipe export version exists (phase 4). No bytes change.
-        guard !FoodIntakeProjection.holdsMixtureEntry(records: records, reportingDate: request.reportDate) else {
-            throw FoodIntakeProjectionError.unsupportedMixture
-        }
-        let projection = try FoodIntakeProjection(records: records, reportingDate: request.reportDate)
+        // A mixture without a recipe binding still fails inside the projection (`unsupportedMixture`).
+        let projection = try FoodIntakeProjection(records: records, reportingDate: request.reportDate, recipes: request.recipes)
         let water = try PlainWaterDayTotal.total(records: records, reportingDate: request.reportDate)
         let timestamp = FoodDailyExportTimestamp(timeZone: request.timeZone)
 
         var contributors: [NutrientKey: [String]] = [:]
         let entries = try projection.rows.map { row -> FoodDailyExportEntry in
-            // v5 (#304): plain water contributes to the summary's water only, as in the summary.
-            for total in row.totals where total.knownAmount != nil && (!row.isPlainWater || total.key == .water) {
+            // v5 (#304): plain water contributes to the summary's water only, as in the summary; so
+            // does a recipe of plain water only (D14). A recipe is named by its mixture head, never a
+            // component.
+            for total in row.totals where total.knownAmount != nil && (row.countsAsFoodItem || total.key == .water) {
                 contributors[total.key, default: []].append(row.logItemVersionID.rawValue)
+            }
+            if row.recipe != nil {
+                return try recipeEntry(row, records: records, timestamp: timestamp, digester: request.digester)
             }
             return try entry(row, records: records, timestamp: timestamp, digester: request.digester)
         }
@@ -630,25 +675,36 @@ public enum FoodDailyExportBuilder {
         let holdsPhoto = entries.contains { FoodDailyExportShape.holdsPhotoEstimate($0) }
         // Schema 7 only for a document holding an OpenRouter estimate (CE1.7), checked first.
         let holdsOpenRouter = entries.contains { FoodDailyExportShape.holdsOpenRouterEstimate($0) }
+        // Schema 8 for a document holding a recipe entry (recipes v1 section 7), checked before all.
+        let holdsRecipe = entries.contains { $0.recipe != nil }
+        let notes: FoodDailyExportNotes = holdsRecipe ? .withRecipes(openRouterEstimates: holdsOpenRouter)
+            : holdsOpenRouter ? .withOpenRouterEstimates : .current
         let document = FoodDailyExportDocument(
-            foodDailySchemaVersion: holdsOpenRouter ? FoodDailyExportDocument.openRouterEstimatesSchemaVersion
+            foodDailySchemaVersion: holdsRecipe ? FoodDailyExportDocument.recipesSchemaVersion
+                : holdsOpenRouter ? FoodDailyExportDocument.openRouterEstimatesSchemaVersion
                 : holdsPhoto ? FoodDailyExportDocument.photoEstimatesSchemaVersion
                 : holdsEstimate ? FoodDailyExportDocument.estimatesSchemaVersion
                 : FoodDailyExportDocument.schemaVersion, reportDate: request.reportDate,
             timeZone: request.timeZone.identifier, dataAsOf: timestamp.string(request.dataAsOf),
             exportedAt: timestamp.string(request.exportedAt), nutrientCatalogueVersion: NutrientSet.catalogueVersion,
-            summaryVersion: FoodIntakeSummary.version, entries: entries, summary: summary, plainWater: plainWater,
-            notes: holdsOpenRouter ? .withOpenRouterEstimates : .current, appContext: request.appContext)
+            // v6 exactly when no recipe entry is present, so every other day keeps its bytes.
+            summaryVersion: projection.summary.summaryVersion, entries: entries, summary: summary, plainWater: plainWater,
+            notes: notes, appContext: request.appContext)
         // Fail closed: the writer never emits a file its own readers would reject (for example a
         // stored combination where the method and the estimate rule disagree). No document then.
-        // The summary version and notes are constants here, and the schema number follows from the
-        // entries, so an entry's `amount_method` or (schema 3) an approved estimate's fields are the
-        // only things that can fail the rule. Only the first is an amount the file cannot describe.
+        // The summary version, notes and schema number all follow from the entries, so an entry's
+        // `amount_method`, an approved estimate's fields or (schema 8) a recipe entry's rule are the
+        // only things that can fail it. Only the first is an amount the file cannot describe.
         do { try FoodDailyExportShape.validate(document) } catch let error as FoodDailyExportShapeError {
             switch error {
+            case .unexpectedRecipe, .missingRecipe, .invalidRecipe: throw FoodDailyExportError.recipeTotalsMismatch
             case .unexpectedEstimate, .missingEstimate, .invalidEstimateFields: throw FoodDailyExportError.missingReference
             default: throw FoodDailyExportError.unsupportedAmount
             }
+        }
+        // Every recipe entry's values follow from its ingredients, from the file alone (point 7).
+        do { try FoodDailyExportRecipeParity.check(document) } catch is FoodDailyExportRecipeParityMismatch {
+            throw FoodDailyExportError.recipeTotalsMismatch
         }
         return document
     }
@@ -661,8 +717,34 @@ public enum FoodDailyExportBuilder {
 
     private static func entry(_ row: FoodIntakeLogRow, records: LedgerMutation,
                               timestamp: FoodDailyExportTimestamp, digester: (any Digesting)?) throws -> FoodDailyExportEntry {
-        guard let head = records.logItemVersions.first(where: { $0.logItemVersionID == row.logItemVersionID }),
-              case let .product(productID) = head.composition,
+        guard let head = records.logItemVersions.first(where: { $0.logItemVersionID == row.logItemVersionID }) else {
+            throw FoodDailyExportError.missingReference
+        }
+        let parts = try productParts(row, head: head, records: records, digester: digester, share: nil)
+        return FoodDailyExportEntry(
+            logItemID: head.logItemID.rawValue, headVersionID: head.logItemVersionID.rawValue,
+            occurredAt: timestamp.string(head.occurredAt), displayName: parts.displayName,
+            itemClass: parts.itemClass, quantity: parts.quantity,
+            versions: versions(head, records: records, timestamp: timestamp), basis: parts.basis, scaleFactor: parts.scale,
+            basisOrigin: parts.basisOrigin, nutrients: parts.nutrients)
+    }
+
+    /// What an ordinary entry and a recipe ingredient both export for one product log version: its
+    /// name, class, quantity with `amount_method`, basis, scale and values. `share` multiplies the
+    /// scale of the values only (an ingredient's contribution at the share eaten); nil for an entry.
+    struct ProductParts {
+        let displayName: String
+        let itemClass: String
+        let quantity: FoodDailyExportQuantity
+        let basis: FoodDailyExportBasis
+        let scale: Double?
+        let basisOrigin: String?
+        let nutrients: [FoodDailyExportNutrientValue]
+    }
+
+    static func productParts(_ row: FoodIntakeLogRow, head: LogItemVersion, records: LedgerMutation,
+                             digester: (any Digesting)?, share: Double?) throws -> ProductParts {
+        guard case let .product(productID) = head.composition,
               let product = records.productVersions.first(where: { $0.productVersionID == productID }),
               let version = records.resolutionVersions.first(where: { $0.resolutionVersionID == head.effectiveResolutionVersionID }),
               let resolution = records.resolutions.first(where: { $0.resolutionID == version.resolutionID }) else {
@@ -683,19 +765,15 @@ public enum FoodDailyExportBuilder {
             throw FoodDailyExportError.unsupportedAmount
         }
         let scale = FoodIntakeSummary.scale(quantity: head.edibleQuantity, basis: resolution.basis)
+        let valueScale = share.flatMap { share in scale.map { $0 * share } } ?? scale
         let manifest = pastedLabelManifest(version, records: records)
         let rowOrigin = try sourceRowOrigin(version.nutrients, manifest: manifest)
         let estimates = EstimateManifests(records: records, digester: digester)
         let nutrients = try version.nutrients.entries.map { entry in
-            try value(entry.value, key: entry.key, includeKey: true, scale: scale, manifest: manifest,
+            try value(entry.value, key: entry.key, includeKey: true, scale: valueScale, manifest: manifest,
                       rowOrigin: rowOrigin, conflict: entry.status == .conflict ? entry.conflictCandidates : nil,
                       estimates: estimates)
         }
-        let versions = records.logItemVersions.filter { $0.logItemID == head.logItemID }
-            .sorted { $0.ordinal.value < $1.ordinal.value }
-            .map { FoodDailyExportVersion(versionID: $0.logItemVersionID.rawValue, ordinal: $0.ordinal.value,
-                                          supersedesVersionID: $0.supersedesLogItemVersionID?.rawValue,
-                                          correctionReason: $0.correctionReason?.value, occurredAt: timestamp.string($0.occurredAt)) }
         let weightBasis = switch head.weightDeclaration?.basis {
         case .measured: "declared"
         case .estimated: "estimated"
@@ -703,14 +781,21 @@ public enum FoodDailyExportBuilder {
         }
         var basisOrigin: String?
         if let manifest, case .chosenByYou = manifest.basisOrigin { basisOrigin = "chosen_by_you" }
-        return FoodDailyExportEntry(
-            logItemID: head.logItemID.rawValue, headVersionID: head.logItemVersionID.rawValue,
-            occurredAt: timestamp.string(head.occurredAt), displayName: product.name.value,
-            itemClass: product.itemClass.rawValue,
+        return ProductParts(
+            displayName: product.name.value, itemClass: product.itemClass.rawValue,
             quantity: FoodDailyExportQuantity(amount: head.edibleQuantity.value, unit: head.edibleQuantity.unit.rawValue,
                                               weightBasis: weightBasis, amountMethod: amountMethod),
-            versions: versions, basis: basis(resolution.basis), scaleFactor: scale, basisOrigin: basisOrigin,
-            nutrients: nutrients)
+            basis: basis(resolution.basis), scale: scale, basisOrigin: basisOrigin, nutrients: nutrients)
+    }
+
+    /// Every version of the head's log item, in ordinal order.
+    static func versions(_ head: LogItemVersion, records: LedgerMutation,
+                         timestamp: FoodDailyExportTimestamp) -> [FoodDailyExportVersion] {
+        records.logItemVersions.filter { $0.logItemID == head.logItemID }
+            .sorted { $0.ordinal.value < $1.ordinal.value }
+            .map { FoodDailyExportVersion(versionID: $0.logItemVersionID.rawValue, ordinal: $0.ordinal.value,
+                                          supersedesVersionID: $0.supersedesLogItemVersionID?.rawValue,
+                                          correctionReason: $0.correctionReason?.value, occurredAt: timestamp.string($0.occurredAt)) }
     }
 
     /// `quantity.amount_method` (contract v2 3.1 and 3.2): the export spelling of the projection

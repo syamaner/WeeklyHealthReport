@@ -4168,9 +4168,10 @@ extension DailyHealthExportTests {
 /// A food ledger snapshot for Export: fixed records, or a read failure.
 private struct FixedFoodLedger: DailyFoodLedgerSnapshotReading {
     let records: LedgerMutation?
-    func dailyFoodExportSnapshot() throws -> LedgerMutation {
+    var recipes = RecipeMutation()
+    func dailyFoodExportSnapshot() throws -> FoodDailyExportSnapshot {
         guard let records else { throw ProbeError.queryFailed }
-        return records
+        return FoodDailyExportSnapshot(records: records, recipes: recipes)
     }
 }
 

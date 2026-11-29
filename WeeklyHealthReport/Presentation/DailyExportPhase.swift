@@ -210,7 +210,8 @@ enum DailyExportFoodSummary {
 }
 
 /// The Developer tools fields for the food daily export (#287): schema version, byte count,
-/// SHA-256 and entry count of the prepared file, and the Drive record's file ID and token.
+/// SHA-256 and entry count of the prepared file (with, for schema 8, the recipe entry count and the
+/// parity result), and the Drive record's file ID and token.
 /// The food file's local Drive record, as plain values.
 struct DailyFoodDriveRecord: Equatable {
     let fileID: String
@@ -232,6 +233,12 @@ enum FoodDailyExportDeveloperFields {
                 Field(label: "Entry count", value: "\(food.document.entries.count)"),
                 Field(label: "Ordering token", value: food.orderingToken)
             ]
+            // Recipes v1 phase 4 (design point 9): a schema 8 file's recipe entries and the parity
+            // check, the one function the builder and the identity policy also run.
+            if let recipeEntries = food.recipeEntryCount {
+                fields.append(Field(label: "Recipe entries", value: "\(recipeEntries)"))
+                fields.append(Field(label: "Recipe parity", value: food.recipeParityHolds ? "Matches" : "Does not match"))
+            }
         case .blocked(let block):
             fields = [Field(label: "Prepared file", value: "Blocked: \(block.line)")]
         case .off:

@@ -28,6 +28,13 @@ public enum FoodDailyExportShapeError: Error, Equatable, Sendable {
     /// An `approved_estimate` value without its four tokens, or with one outside its closed list,
     /// or an estimate field on a value of another source kind.
     case invalidEstimateFields
+    /// A recipe token (the `recipe` member, the recipe sentence, `recipe_sum`, `recipe_entry`,
+    /// `recipe_share`, `recipe_batch` or `recipe_serving`) below schema 8, or off a recipe entry.
+    case unexpectedRecipe
+    /// A schema 8 file with no recipe entry, or without the recipe sentence.
+    case missingRecipe
+    /// A schema 8 recipe entry that breaks its rule (tokens, portion, share, eaten amounts, values).
+    case invalidRecipe
 }
 
 /// The per-version shape rule of the food daily file (`docs/food-daily-export-contract-v2.md`
@@ -48,7 +55,9 @@ public enum FoodDailyExportShape {
         2: ["food-intake-summary-v6"],
         3: ["food-intake-summary-v6"],
         5: ["food-intake-summary-v6"],
-        7: ["food-intake-summary-v6"]
+        7: ["food-intake-summary-v6"],
+        // Recipes v1 section 5: v7 only in schema 8, and schema 8 only with v7.
+        8: ["food-intake-summary-v7"]
     ]
 
     /// The closed estimate source-type list of each schema (label photo phase gate section 1): never
@@ -56,7 +65,7 @@ public enum FoodDailyExportShape {
     static func estimateSourceTypes(schema: Int) -> Set<PersonalFoodDatabaseEstimateSourceType> {
         switch schema {
         case 3: Set(PersonalFoodDatabaseEstimateSourceType.estimatesV2List)
-        case 5, 7: Set(PersonalFoodDatabaseEstimateSourceType.estimatesV2List + [.productDatasetPhoto])
+        case 5, 7, 8: Set(PersonalFoodDatabaseEstimateSourceType.estimatesV2List + [.productDatasetPhoto])
         default: []
         }
     }
@@ -119,8 +128,11 @@ public enum FoodDailyExportShape {
         values(entry).flatMap { $0.provenance ?? [] }
     }
 
+    /// Every value of the entry, conflict candidates and (schema 8) recipe ingredients included, so
+    /// an ingredient cannot carry a token its schema does not admit.
     static func values(_ entry: FoodDailyExportEntry) -> [FoodDailyExportNutrientValue] {
-        entry.nutrients.flatMap { [$0] + ($0.candidates ?? []) }
+        let ingredients = entry.recipe?.ingredients.flatMap(\.nutrients) ?? []
+        return (entry.nutrients + ingredients).flatMap { [$0] + ($0.candidates ?? []) }
     }
 
     static let approvedEstimateOrigin = "approved_estimate"
@@ -197,8 +209,15 @@ public enum FoodDailyExportShape {
         }
         let provenance = document.entries.flatMap(provenance)
         let values = document.entries.flatMap(values)
-        // The OpenRouter estimate origin and its three fields exist only in schema 7, which requires one.
-        if schema == 7 {
+        if schema == 8 {
+            try validateRecipes(document)
+        } else if document.notes.recipeIngredients != nil || document.entries.contains(where: holdsRecipeToken) {
+            throw FoodDailyExportShapeError.unexpectedRecipe
+        }
+        let holdsOpenRouter = provenance.contains(where: \.isOpenRouterEstimate)
+        // The OpenRouter estimate origin and its three fields exist only in schema 7, which requires one,
+        // and in schema 8, which admits one and then needs its sentence.
+        if schema == 7 || (schema == 8 && holdsOpenRouter) {
             guard provenance.contains(where: \.isOpenRouterEstimate) else { throw FoodDailyExportShapeError.missingEstimate }
             guard document.notes.openRouterEstimates == FoodDailyExportNotes.openRouterEstimatesSentence else {
                 throw FoodDailyExportShapeError.invalidEstimateFields
@@ -212,6 +231,10 @@ public enum FoodDailyExportShape {
                     || values.contains(where: { $0.origin == Self.openRouterEstimateOrigin })
                     || document.notes.openRouterEstimates != nil {
             throw FoodDailyExportShapeError.unexpectedEstimate
+        } else if schema == 8 {
+            // Approved and photo estimates are admitted, as version 7 admits them, without requiring any.
+            try provenance.forEach { try validateEstimateFields($0, schema: schema) }
+            try values.forEach { try validateEstimateValue($0, schema: schema) }
         } else if schema == 3 || schema == 5 {
             guard provenance.contains(where: \.isApprovedEstimate) else { throw FoodDailyExportShapeError.missingEstimate }
             // Schema 5 exactly when a photo estimate is present (label photo estimates v1 section 4).
@@ -231,15 +254,80 @@ public enum FoodDailyExportShape {
                 throw FoodDailyExportShapeError.unexpectedAmountMethod
             }
             guard document.notes.quantityEstimates == nil else { throw FoodDailyExportShapeError.unexpectedQuantityEstimates }
-        case 2, 3, 5, 7:
+        case 2, 3, 5, 7, 8:
             for entry in document.entries {
                 guard let method = entry.quantity.amountMethod else { throw FoodDailyExportShapeError.missingAmountMethod }
                 try validate(method)
+                // Schema 8: every ingredient's batch amount against the same closed table.
+                for ingredient in entry.recipe?.ingredients ?? [] {
+                    guard let method = ingredient.batchQuantity.amountMethod else { throw FoodDailyExportShapeError.missingAmountMethod }
+                    try validate(method)
+                }
             }
             guard document.notes.quantityEstimates != nil else { throw FoodDailyExportShapeError.missingQuantityEstimates }
         default:
             // A schema added to the map without its presence rule fails closed.
             throw FoodDailyExportShapeError.unknownSchemaVersion(schema)
+        }
+    }
+
+    typealias Tokens = FoodDailyExportRecipeTokens
+
+    /// Whether the entry carries any recipe token: the `recipe` member, the recipe item class, basis
+    /// or units, or a `recipe_sum` value. The origin `recipe` is not one.
+    static func holdsRecipeToken(_ entry: FoodDailyExportEntry) -> Bool {
+        entry.recipe != nil || holdsRecipeEntryToken(itemClass: entry.itemClass, basis: entry.basis, unit: entry.quantity.unit)
+            || values(entry).contains { $0.origin == Tokens.origin }
+    }
+
+    static func holdsRecipeEntryToken(itemClass: String, basis: FoodDailyExportBasis, unit: String) -> Bool {
+        itemClass == Tokens.itemClass || basis.kind == Tokens.basisKind || unit == Tokens.batchUnit || unit == Tokens.servingUnit
+    }
+
+    /// Schema 8 (phase 4 design point 6): at least one recipe entry and the recipe sentence; each
+    /// recipe entry exactly as the builder writes one; no recipe token anywhere else.
+    static func validateRecipes(_ document: FoodDailyExportDocument) throws {
+        guard document.entries.contains(where: { $0.recipe != nil }) else { throw FoodDailyExportShapeError.missingRecipe }
+        guard document.notes.recipeIngredients == FoodDailyExportNotes.recipeIngredientsSentence else {
+            throw FoodDailyExportShapeError.missingRecipe
+        }
+        for entry in document.entries {
+            guard let recipe = entry.recipe else {
+                guard !holdsRecipeToken(entry) else { throw FoodDailyExportShapeError.unexpectedRecipe }
+                continue
+            }
+            try validateRecipeEntry(entry, recipe)
+        }
+    }
+
+    static func validateRecipeEntry(_ entry: FoodDailyExportEntry, _ recipe: FoodDailyExportRecipe) throws {
+        let fail = FoodDailyExportShapeError.invalidRecipe
+        let portion = recipe.portion
+        guard entry.itemClass == Tokens.itemClass, entry.basis == FoodDailyExportBasis(kind: Tokens.basisKind, name: nil, portion: nil),
+              entry.basisOrigin == nil, entry.quantity.weightBasis == "unknown",
+              entry.quantity.amountMethod == FoodDailyExportBuilder.recipeAmountMethod else { throw fail }
+        switch portion.basis {
+        case RecipePortionBasis.wholeBatch.rawValue:
+            guard portion.servingsEaten == nil, portion.yieldServings == nil, portion.share == 1,
+                  entry.quantity.unit == Tokens.batchUnit, entry.quantity.amount == 1 else { throw fail }
+        case RecipePortionBasis.servings.rawValue:
+            guard let eaten = portion.servingsEaten, let yield = portion.yieldServings, eaten.isFinite, yield.isFinite,
+                  eaten > 0, yield > 0, portion.share == eaten / yield,
+                  entry.quantity.unit == Tokens.servingUnit, entry.quantity.amount == eaten else { throw fail }
+        default:
+            throw fail
+        }
+        guard entry.scaleFactor == portion.share, !recipe.ingredients.isEmpty else { throw fail }
+        // Every own value is a recipe sum: no provenance, no conflict, no calculated flag.
+        guard entry.nutrients.allSatisfy({ $0.origin == Tokens.origin && $0.provenance == nil && $0.conflict == nil
+            && $0.candidates == nil && $0.calculated == nil }) else { throw fail }
+        for ingredient in recipe.ingredients {
+            guard !holdsRecipeEntryToken(itemClass: ingredient.itemClass, basis: ingredient.basis, unit: ingredient.batchQuantity.unit),
+                  !ingredient.nutrients.flatMap({ [$0] + ($0.candidates ?? []) }).contains(where: { $0.origin == Tokens.origin }) else {
+                throw FoodDailyExportShapeError.unexpectedRecipe
+            }
+            guard ingredient.eatenQuantity.unit == ingredient.batchQuantity.unit,
+                  ingredient.eatenQuantity.amount == ingredient.batchQuantity.amount * portion.share else { throw fail }
         }
     }
 

@@ -21,11 +21,16 @@ struct DailyFoodExportIdentityPolicy: DrivePayloadIdentityPolicy {
     let orderingPropertyKey = "whrDataAsOf"
 
     /// Files already on Drive must still pass reconcile and recovery, as the health policy
-    /// accepts earlier schemas: `FoodDailyExportShape` admits schema 1 (summary v4, v5, v6) and
+    /// accepts earlier schemas: `FoodDailyExportShape` admits schema 1 (summary v4, v5, v6),
     /// schema 2 (summary v6, with `amount_method` on every entry; contract v2 section 5, #312),
     /// schema 3 (schema 2's shape plus the estimate fields, only with an approved estimate;
-    /// estimates on catalogue v2), and rejects any other schema number and any mixed file. The exact-byte re-encode below
-    /// completes that rule: it rejects a null where a key must be absent and any unknown key.
+    /// estimates on catalogue v2), schema 5 (schema 3's shape plus a label photo estimate),
+    /// schema 7 (schema 5's shape plus an OpenRouter estimate; Confirm enrichment v1) and schema 8
+    /// (a day holding a recipe entry, summary v7 only; recipes v1 phase 4), each with summary v6
+    /// unless stated, and rejects any other schema number and any mixed file. The exact-byte re-encode below
+    /// completes that rule: it rejects a null where a key must be absent (so `"recipe": null` on
+    /// schema 7) and any unknown key. Every recipe ingredient's nutrients keep catalogue order, and a
+    /// schema 8 file must pass the recipe parity check, so a hand-altered file is not reconciled as ours.
     func validate(payload: Data, reportDate: String) throws -> DrivePayloadIdentity {
         guard let document = try? FoodDailyExportSerializer.decode(payload),
               (try? FoodDailyExportShape.validate(document)) != nil,
@@ -33,6 +38,9 @@ struct DailyFoodExportIdentityPolicy: DrivePayloadIdentityPolicy {
               document.nutrientCatalogueVersion == NutrientSet.catalogueVersion,
               document.summary.map(\.key) == NutrientKey.allCases.map(\.rawValue),
               document.entries.allSatisfy({ $0.nutrients.map(\.key) == NutrientKey.allCases.map(\.rawValue) }),
+              document.entries.allSatisfy(Self.ingredientKeysInOrder),
+              document.foodDailySchemaVersion != FoodDailyExportDocument.recipesSchemaVersion
+                || FoodDailyExportRecipeParity.holds(document),
               TimeZone(identifier: document.timeZone) != nil,
               (try? FoodDailyExportSerializer.encode(document)) == payload else {
             throw DailyDriveExportFailure.invalidPayload
@@ -43,6 +51,11 @@ struct DailyFoodExportIdentityPolicy: DrivePayloadIdentityPolicy {
             orderingToken: token,
             payloadSHA256: DailyDriveExportCoordinator.sha256(payload)
         )
+    }
+
+    /// Every recipe ingredient's nutrients in catalogue order (an entry without a recipe passes).
+    private static func ingredientKeysInOrder(_ entry: FoodDailyExportEntry) -> Bool {
+        (entry.recipe?.ingredients ?? []).allSatisfy { $0.nutrients.map(\.key) == NutrientKey.allCases.map(\.rawValue) }
     }
 
     func compare(_ lhs: String, _ rhs: String) throws -> ComparisonResult {
@@ -92,7 +105,7 @@ extension KeychainDailyDriveExportIdentityStore {
 /// adapts the food ledger store to it.
 @MainActor
 protocol DailyFoodLedgerSnapshotReading {
-    func dailyFoodExportSnapshot() throws -> LedgerMutation
+    func dailyFoodExportSnapshot() throws -> FoodDailyExportSnapshot
 }
 
 /// Whether Food log is on. Persisted so switching it off survives a relaunch.
@@ -134,6 +147,14 @@ struct DailyFoodExportPreview: Equatable {
     var orderingToken: String {
         "\(DailyFoodExportIdentityPolicy.orderingVersion)|\(document.dataAsOf)|\(document.exportedAt)"
     }
+    /// Recipes v1 phase 4 (design point 9): the recipe entries of a schema 8 file, nil for any
+    /// other schema, so Developer tools need not read the package's types.
+    var recipeEntryCount: Int? {
+        guard document.foodDailySchemaVersion == FoodDailyExportDocument.recipesSchemaVersion else { return nil }
+        return document.entries.filter { $0.recipe != nil }.count
+    }
+    /// Whether the file's recipe entries pass the one parity check (`FoodDailyExportRecipeParity`).
+    var recipeParityHolds: Bool { FoodDailyExportRecipeParity.holds(document) }
 }
 
 /// Why no food file was prepared. A blocked day never becomes an empty-day file.
@@ -145,6 +166,9 @@ enum DailyFoodExportBlock: Equatable {
     case unsupportedSource
     /// An entry's stored amount has no row in the file's closed amount-method table.
     case unsupportedAmount
+    /// A recipe entry's totals do not follow from its ingredients (the parity check), or the
+    /// schema 8 document fails its recipe shape rule (recipes v1 phase 4, design point 8).
+    case recipeTotalsMismatch
     case unreadable
 
     var line: String {
@@ -159,6 +183,8 @@ enum DailyFoodExportBlock: Equatable {
             "An entry on this day has a nutrient source this file cannot describe yet, so no food file was prepared."
         case .unsupportedAmount:
             "An entry on this day has an amount this file cannot describe yet, so no food file was prepared."
+        case .recipeTotalsMismatch:
+            "A recipe on this day could not be totalled for the file, so no food file was prepared."
         case .unreadable:
             "The food log could not be read, so no food file was prepared."
         }
@@ -203,13 +229,28 @@ struct DailyFoodExportService {
               let exportedAt = Self.healthInstant(health.exportedAt) else {
             return .blocked(.unreadable)
         }
+        return prepare(reader: reader, reportDate: health.reportDate, timeZone: zone, dataAsOf: dataAsOf, exportedAt: exportedAt)
+    }
+
+    /// The food file for one report date and the refresh's two instants (the envelope's, above).
+    /// Internal seam: the envelope path above calls it, and tests call it directly with a fixed date,
+    /// zone and instants; no other production caller.
+    @MainActor
+    func prepare(reportDate: String, timeZone zone: TimeZone, dataAsOf: Date, exportedAt: Date) -> DailyFoodExportPreparation {
+        guard let reader else { return .unavailable }
+        return prepare(reader: reader, reportDate: reportDate, timeZone: zone, dataAsOf: dataAsOf, exportedAt: exportedAt)
+    }
+
+    @MainActor
+    private func prepare(reader: any DailyFoodLedgerSnapshotReading, reportDate: String, timeZone zone: TimeZone,
+                         dataAsOf: Date, exportedAt: Date) -> DailyFoodExportPreparation {
         do {
-            let records = try reader.dailyFoodExportSnapshot()
+            let snapshot = try reader.dailyFoodExportSnapshot()
             let document = try FoodDailyExportBuilder.make(FoodDailyExportRequest(
-                records: records, reportDate: health.reportDate, timeZone: zone, dataAsOf: dataAsOf,
+                records: snapshot.records, reportDate: reportDate, timeZone: zone, dataAsOf: dataAsOf,
                 exportedAt: exportedAt, appContext: appContext,
                 // An approved estimate's capture manifest is rehashed before its tokens are exported.
-                digester: SHA256Digester()))
+                digester: SHA256Digester(), recipes: snapshot.recipes))
             return .prepared(DailyFoodExportPreview(document: document, bytes: try FoodDailyExportSerializer.encode(document)))
         } catch let error as FoodIntakeProjectionError {
             switch error {
@@ -222,6 +263,7 @@ struct DailyFoodExportService {
             case .missingReference: return .blocked(.missingReference)
             case .unmappedSource, .unattributedEntry: return .blocked(.unsupportedSource)
             case .unsupportedAmount: return .blocked(.unsupportedAmount)
+            case .recipeTotalsMismatch: return .blocked(.recipeTotalsMismatch)
             case .exportedBeforeDataAsOf, .invalidTimeZone: return .blocked(.unreadable)
             }
         } catch {

@@ -32,11 +32,9 @@ enum AppRoute: String, Codable, Hashable, CaseIterable {
     case personalFoodDatabase
     /// Settings › OpenRouter: the Privacy policy screen at its OpenRouter section (O1.1).
     case openRouterPrivacy
-    #if DEBUG
-    /// The Recipes list (recipes v1 phase 2, D7), reached from Add food and Favourites. Debug builds
-    /// only until phase 4 (G21): a Release build has no such route, so a stored value restores Home.
+    /// The Recipes list (recipes v1 phase 2, D7), reached from Add food and Favourites, in every build
+    /// since phase 4.
     case recipes
-    #endif
 
     /// Settings children that exist only when their feature is composed.
     static let composedSettingsRoutes: Set<AppRoute> = [
@@ -77,11 +75,9 @@ enum AppRoute: String, Codable, Hashable, CaseIterable {
         case .foodLog, .healthReport, .genericFoodSearch,
              .foodListImport, .barcodeFoodCapture, .commonFoods, .addFood, .favourites:
             return [destination]
-        #if DEBUG
         // The list restores; an editor draft lives in memory only and is never restored.
         case .recipes:
             return [.recipes]
-        #endif
         case .todayNotes:
             return [.todayNotes]
         case .todayNoteEditor:
@@ -105,22 +101,4 @@ enum AppRoute: String, Codable, Hashable, CaseIterable {
             return availableRoutes.contains(destination) ? [.settings, destination] : [.settings]
         }
     }
-}
-
-/// The recipes release switch (recipes v1 phase 2, G21): the Recipes routes are compiled and offered
-/// in Debug builds only until phase 4 lands, so no Release or TestFlight build cut from `main` can
-/// create recipes early.
-enum RecipesReleaseSwitch {
-    /// The rule: offered only in a Debug build.
-    static func offersRecipes(isDebugBuild: Bool) -> Bool { isDebugBuild }
-
-    static var isDebugBuild: Bool {
-        #if DEBUG
-        true
-        #else
-        false
-        #endif
-    }
-
-    static var offersRecipes: Bool { offersRecipes(isDebugBuild: isDebugBuild) }
 }

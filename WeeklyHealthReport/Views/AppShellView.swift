@@ -297,7 +297,6 @@ struct AppShellView: View {
         case .favourites:
             if let foodLedger { FavouritesFlowView(root: foodLedger, openRecipes: openRecipes) }
             else { ContentUnavailableView("Favourites unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
-        #if DEBUG
         case .recipes:
             // Inside Add food, a recipe Log ends as a single-food Log does (recipes v1 phase 3);
             // reached from Favourites it returns to the Recipes list.
@@ -306,17 +305,12 @@ struct AppShellView: View {
                     ? FoodEntryFinish(entryDay: navigation.addFoodEntryDay) { day in navigation.finishFoodEntry(reportingDay: day) } : nil)
             }
             else { ContentUnavailableView("Recipes unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
-        #endif
         }
     }
 
-    /// The Recipes route row on Add food and link on Favourites; nil in a Release build (G21).
+    /// The Recipes route row on Add food and link on Favourites, in every build (recipes v1 phase 4).
     private var openRecipes: (() -> Void)? {
-        #if DEBUG
-        RecipesReleaseSwitch.offersRecipes ? { navigation.append(.recipes) } : nil
-        #else
-        nil
-        #endif
+        { navigation.append(.recipes) }
     }
 
     private func configureScreenshotProvider() {

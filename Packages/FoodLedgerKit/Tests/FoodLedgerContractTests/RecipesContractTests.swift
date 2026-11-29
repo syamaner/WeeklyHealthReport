@@ -764,28 +764,31 @@ final class RecipesContractTests: XCTestCase {
         }
     }
 
-    // MARK: Food daily export (unchanged in phase 1)
+    // MARK: Food daily export (phase 4: a recipe day is schema 8; other days unchanged)
 
-    func testARecipeDayStillBlocksTheFoodDailyExportAndOtherDaysAreByteIdentical() throws {
+    func testARecipeDayExportsAsSchemaEightAndOtherDaysAreByteIdentical() throws {
         try F.forEachStore { harness, ledger, ids in
             try F.installIngredients(ledger)
             let entry = try F.productLog(item: 9_981, version: 9_982, reportingDate: "2023-11-13")
             _ = try ledger.commit(LedgerMutation(logItems: [LogItem(logItemID: entry.logItemID, createdAt: LedgerFixtures.date)], logItemVersions: [entry]),
                                   type: .recordLogItem, operationID: LedgerFixtures.operationID(9_983))
-            let before = try F.archive(harness).archiveState().records
-            let request = { (records: LedgerMutation, day: String) in
-                FoodDailyExportRequest(records: records, reportDate: day, timeZone: TimeZone(identifier: "Europe/London")!,
+            let before = try F.archive(harness).archiveState()
+            let request = { (state: FoodArchiveState, day: String) in
+                FoodDailyExportRequest(records: state.records, reportDate: day, timeZone: TimeZone(identifier: "Europe/London")!,
                                        dataAsOf: Date(timeIntervalSince1970: 1_700_006_400), exportedAt: Date(timeIntervalSince1970: 1_700_038_800),
-                                       appContext: FoodDailyExportAppContext(appVersion: "0.1.1", appBuild: "42"))
+                                       appContext: FoodDailyExportAppContext(appVersion: "0.1.1", appBuild: "42"), recipes: state.recipes)
             }
             let expected = try FoodDailyExportSerializer.encode(FoodDailyExportBuilder.make(request(before, "2023-11-13")))
             let (recipe, service) = try F.recipe(harness, ledger, ids, installs: false)
             _ = try service.log(F.draft(recipe), operationID: LedgerFixtures.operationID(9_984))
-            let after = try F.archive(harness).archiveState().records
-            XCTAssertThrowsError(try FoodDailyExportBuilder.make(request(after, Self.day))) {
-                XCTAssertEqual($0 as? FoodIntakeProjectionError, .unsupportedMixture, harness.name)
-            }
-            XCTAssertEqual(try FoodDailyExportSerializer.encode(FoodDailyExportBuilder.make(request(after, "2023-11-13"))), expected, harness.name)
+            let after = try F.archive(harness).archiveState()
+            let recipeDay = try FoodDailyExportBuilder.make(request(after, Self.day))
+            XCTAssertEqual(recipeDay.foodDailySchemaVersion, FoodDailyExportDocument.recipesSchemaVersion, harness.name)
+            XCTAssertEqual(recipeDay.summaryVersion, FoodIntakeSummary.recipeVersion, harness.name)
+            XCTAssertEqual(recipeDay.entries.map(\.displayName), ["Green smoothie"])
+            let other = try FoodDailyExportBuilder.make(request(after, "2023-11-13"))
+            XCTAssertEqual(other.summaryVersion, FoodIntakeSummary.version)
+            XCTAssertEqual(try FoodDailyExportSerializer.encode(other), expected, harness.name)
         }
     }
 

@@ -527,6 +527,52 @@ final class FoodLogHealthSectionTests: XCTestCase {
         }
     }
 
+    /// Recipes v1 phase 4 (contract 6.3, owner decision 29 November 2026): Copy all for a period holding
+    /// a recipe counts it once in the period facts and lists no entry or ingredient lines.
+    func testCopyAllCountsARecipeOnceAndListsNoIngredientLines() async throws {
+        let ledger = try makeLedger()
+        let root = ledger.root
+        let yesterday = try ledger.key(-1)
+        let editor = root.recipeEditorModel(editing: nil)
+        editor.setName("Synthetic copy bowl")
+        let list = try root.ingredientListModel(added: { editor.add($0) }, locale: Locale(identifier: "en_GB"))
+        list.input = "150 g white rice, boiled"
+        list.prepare()
+        list.search()
+        list.review(candidate: 0)
+        let confirm = try XCTUnwrap(list.confirmation)
+        for facet in FoodLogPolicy.pendingDifferences(confirm.state) {
+            if let choice = confirm.offeredChoices(facet).first { confirm.send(.decideDifference(facet, choice)) }
+        }
+        confirm.log()
+        list.finishReview()
+        editor.save()
+        guard case let .saved(recipe) = editor.phase else { return XCTFail("\(editor.phase)") }
+        let log = root.recipeLogModel(logging: recipe, entryDay: yesterday)
+        log.log()
+        guard case .logged = log.phase else { return XCTFail("\(log.phase)") }
+
+        let facts = try await root.foodLogPeriodReader.dayFacts(for: [yesterday])
+        XCTAssertEqual(facts.map(\.entryCount), [1], "one entry: components are never day entries")
+        XCTAssertEqual(facts.map(\.foodEntryCount), [1], "counted once")
+        let day = try root.foodLogService.day(reportingDate: yesterday)
+        XCTAssertEqual(day.entries.count, 1)
+        let recipeEnergy = try XCTUnwrap(day.entries.first?.energyKcal)
+        XCTAssertEqual(facts[0].energy?.knownAmount ?? -1, recipeEnergy, accuracy: 1e-9, "the recipe's energy, once")
+        let summary = FoodLogPeriodSummary.make(days: facts, reportingDates: [yesterday])
+        XCTAssertEqual(summary.loggedDayCount, 1)
+        let block = Self.copyAllBlock(.available(summary))
+        XCTAssertTrue(block.hasPrefix("Food and water\n"), block)
+        // The same facts from a fake port give the same block: the period facts are all it copies.
+        let fake = FoodLogPeriodSummary.make(days: try await FakeFoodLogReader(facts: facts).dayFacts(for: [yesterday]),
+                                             reportingDates: [yesterday])
+        XCTAssertEqual(Self.copyAllBlock(.available(fake)), block)
+        let lowered = block.lowercased()
+        for absent in ["synthetic copy bowl", "rice", "ingredient", "recipe", "serving", "batch"] {
+            XCTAssertFalse(lowered.contains(absent), "no entry or ingredient line (\(absent)): \(block)")
+        }
+    }
+
     /// Food and plain water on one day and water only on another, through the real adapter.
     func testRealAdapterMixesFoodDaysAndWaterOnlyDays() async throws {
         let ledger = try makeLedger()

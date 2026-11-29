@@ -121,6 +121,14 @@ final class RecipeLogPresentationTests: XCTestCase {
         model.setAmountText(0, "lots")
         XCTAssertFalse(model.canLog)
         XCTAssertEqual(model.rows[0].problem, RecipeLogText.amountInvalid)
+        // The subtitle never keeps the earlier amount or its mark while the field is not a number.
+        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered)
+        XCTAssertNil(model.rows[0].mark)
+        model.setAmountText(0, "")
+        XCTAssertEqual(model.rows[0].amount, RecipeLogText.amountNotEntered, "a cleared field")
+        XCTAssertNil(model.rows[0].mark)
+        XCTAssertEqual(model.rows[0].problem, RecipeLogText.amountInvalid)
+        XCTAssertFalse(model.rows[0].accessibilityLabel.contains("200 g"))
         model.setAmountText(0, "200")
         XCTAssertTrue(model.canLog)
         // A line whose state blocks Log shows its rule on that line and keeps Log disabled.
@@ -400,14 +408,77 @@ final class RecipeLogPresentationTests: XCTestCase {
         let before = try fixture.store.archiveState().operations.count
         model.setAmountText(0, "0")
         XCTAssertEqual(model.blockedReason, RecipeLogText.amountInvalid)
+        // Phase 4, design point 12: the failed attempt was checked and stored nothing, so no outcome is
+        // unknown and Log stays disabled while the screen holds a block.
+        XCTAssertTrue(model.session.pendingCheckedNotStored)
+        XCTAssertFalse(model.canLog, "Log is disabled while a line blocks after a failure that stored nothing")
         model.log()
         XCTAssertEqual(try fixture.store.archiveState().operations.count, before, "nothing committed")
-        XCTAssertEqual(model.failureMessage, RecipeLogText.amountInvalid)
         model.setAmountText(0, "120")
         model.log()
         guard case .logged = model.phase else { return XCTFail("\(model.phase)") }
         let logged = try fixture.store.archiveState().records.logItemVersions.filter { if case .product = $0.composition { return true }; return false }
         XCTAssertEqual(logged.map(\.edibleQuantity), [try PositiveQuantity(value: 120, unit: .grams)], "the amount the screen shows")
+    }
+
+    /// Phase 4, design point 12: Log disabled while a line blocks after a failure that stored nothing,
+    /// with a rule block (every line removed) as well as with amount text.
+    func testLogIsDisabledOnABlockedScreenAfterAFailureThatStoredNothing() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Stored nothing", [93]))
+        fixture.committer.failBefore = .confirmRecipe
+        model.log()
+        XCTAssertNotNil(model.failureMessage)
+        XCTAssertFalse(model.hasUnconfirmedAttempt, "checked: nothing was stored")
+        model.remove(0)
+        XCTAssertNotNil(model.blockedReason)
+        XCTAssertFalse(model.canLog)
+        model.putBack(0)
+        XCTAssertNil(model.blockedReason)
+        XCTAssertTrue(model.canLog, "a valid draft can be logged again")
+        model.log()
+        guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertFalse(outcome.fromEarlierAttempt)
+    }
+
+    /// Phase 4, design point 12 (the phase 3 presentation gap): a stored earlier attempt found from a
+    /// blocked screen is logged as that attempt had it, and Also update, on then and now, is held
+    /// rather than written while the block shows; it is said and offered from the logged lines.
+    func testAStoredEarlierAttemptOnABlockedScreenHoldsAlsoUpdate() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Stored then blocked", [94]))
+        model.setAmountText(0, "140")
+        model.setAlsoUpdateRecipe(true)
+        fixture.committer.failAfter = .confirmRecipe
+        model.log()
+        XCTAssertNotNil(model.failureMessage)
+        XCTAssertTrue(model.hasUnconfirmedAttempt, "the outcome is unknown")
+        model.remove(0)
+        XCTAssertNotNil(model.blockedReason, "the draft is blocked now")
+        XCTAssertTrue(model.canLog, "Log can still ask whether the attempt was stored")
+        let revisions = { try fixture.store.archiveState().operations.filter { $0.operationType == .reviseRecipe }.count }
+        let before = try revisions()
+        model.log()
+        guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertTrue(outcome.fromEarlierAttempt)
+        XCTAssertEqual(outcome.recipeUpdate, .heldWhileBlocked)
+        XCTAssertEqual(try revisions(), before, "nothing written while the screen shows a block")
+        XCTAssertEqual(model.outcomeMessage, "\(RecipeLogText.earlierAttempt) \(RecipeLogText.notUpdatedWhileBlocked)")
+        XCTAssertTrue(model.offersUpdateFromLoggedLines)
+        XCTAssertFalse(model.offersAddIngredient)
+        model.updateFromLoggedLines()
+        guard case let .logged(updated) = model.phase, case let .updated(version) = updated.recipeUpdate else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(version.lines.first?.amount, try PositiveQuantity(value: 140, unit: .grams), "the stored attempt's lines")
+    }
+
+    /// Phase 4, design point 12: Add ingredient is offered while editing and not after Log.
+    func testAddIngredientIsDisabledAfterLog() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Add after log", [95]))
+        XCTAssertTrue(model.offersAddIngredient)
+        model.log()
+        XCTAssertTrue(model.isLogged)
+        XCTAssertFalse(model.offersAddIngredient)
     }
 
     /// Item 2: Also update switched on after a stored attempt is said, not dropped, and offered from the log.

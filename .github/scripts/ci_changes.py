@@ -39,6 +39,7 @@ CODE_READ_DOCS = {
     "docs/recipes-v1-phase-1.md",
     "docs/recipes-v1-phase-2.md",
     "docs/recipes-v1-phase-3.md",
+    "docs/recipes-v1-phase-4.md",
     # Metric semantics cited by model and presentation doc comments (#402).
     "docs/app-reference.md",
     "docs/food-healthkit-write-plan.md",

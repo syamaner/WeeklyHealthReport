@@ -80,7 +80,8 @@ final class DailyFoodDriveExportTests: XCTestCase {
             2: ["food-intake-summary-v6"],
             3: ["food-intake-summary-v6"],  // estimates on catalogue v2: schema 2's shape plus the estimate fields
             5: ["food-intake-summary-v6"],  // label photo estimates (#518): schema 3's shape plus the photo token
-            7: ["food-intake-summary-v6"]   // Confirm enrichment (#549): schema 5's shape plus the OpenRouter estimate fields
+            7: ["food-intake-summary-v6"],  // Confirm enrichment (#549): schema 5's shape plus the OpenRouter estimate fields
+            8: ["food-intake-summary-v7"]   // Recipes v1 phase 4 (#572): schema 7's shape plus recipe entries
         ])
         XCTAssertEqual(FoodDailyExportShape.acceptedSummaryVersions[FoodDailyExportDocument.schemaVersion]?
             .contains(DailyFoodExportIdentityPolicy.summaryVersion), true, "what this build writes is accepted")
@@ -278,6 +279,132 @@ final class DailyFoodDriveExportTests: XCTestCase {
         let noTier = Data(String(decoding: v3, as: UTF8.self).replacingOccurrences(of: "\"estimate_quality\":\"high\",", with: "").utf8)
         XCTAssertNotEqual(noTier, v3)
         XCTAssertThrowsError(try policy.validate(payload: noTier, reportDate: "2023-11-14"))
+    }
+
+    // MARK: Schema 8, recipes v1 phase 4 (#572)
+
+    private static let v8Golden = "food-daily-v8/food-daily-whole-batch.json"
+    private static let v8Day = "2023-11-14"
+
+    /// The golden's JSON tree, edited, and re-encoded by the serializer as canonical bytes, so only the
+    /// policy's own checks can reject it.
+    private func editedGolden(_ edit: (inout [String: Any]) throws -> Void) throws -> (document: FoodDailyExportDocument, bytes: Data) {
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: try fixture(Self.v8Golden)) as? [String: Any])
+        try edit(&root)
+        let document = try FoodDailyExportSerializer.decode(try JSONSerialization.data(withJSONObject: root))
+        return (document, try FoodDailyExportSerializer.encode(document))
+    }
+
+    /// The recipe entry of the tree (the golden holds one).
+    private func editRecipeEntry(_ root: inout [String: Any], _ edit: (inout [String: Any]) throws -> Void) throws {
+        var entries = try XCTUnwrap(root["entries"] as? [[String: Any]])
+        let index = try XCTUnwrap(entries.firstIndex { $0["recipe"] is [String: Any] })
+        try edit(&entries[index])
+        root["entries"] = entries
+    }
+
+    /// A hand-altered recipe entry value: the first own value with an amount, plus one.
+    private func alteredRecipeTotal(_ root: inout [String: Any]) throws {
+        try editRecipeEntry(&root) { entry in
+            var nutrients = try XCTUnwrap(entry["nutrients"] as? [[String: Any]])
+            let index = try XCTUnwrap(nutrients.firstIndex { $0["amount"] is NSNumber })
+            nutrients[index]["amount"] = try XCTUnwrap(nutrients[index]["amount"] as? Double) + 1
+            entry["nutrients"] = nutrients
+        }
+    }
+
+    /// Every schema 8 golden is reconciled as ours and re-encodes byte for byte.
+    func testPolicyAcceptsEverySchemaEightGolden() throws {
+        let policy = DailyFoodExportIdentityPolicy()
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../docs/fixtures/food-daily-v8").standardizedFileURL
+        var count = 0
+        for file in try FileManager.default.contentsOfDirectory(atPath: directory.path).filter({ $0.hasSuffix(".json") }) {
+            let payload = try Data(contentsOf: directory.appendingPathComponent(file))
+            let document = try FoodDailyExportSerializer.decode(payload)
+            XCTAssertEqual(document.foodDailySchemaVersion, 8, file)
+            XCTAssertEqual(try FoodDailyExportSerializer.encode(document), payload, "\(file) re-encodes byte for byte")
+            let identity = try policy.validate(payload: payload, reportDate: Self.v8Day)
+            XCTAssertTrue(identity.orderingToken.hasPrefix("food-v1|"), file)
+            count += 1
+        }
+        XCTAssertEqual(count, 7)
+    }
+
+    /// Ingredient nutrients out of catalogue order, and a recipe total that fails the parity check, are
+    /// not reconciled as ours, though each re-encodes canonically.
+    func testPolicyRejectsBadIngredientKeyOrderAndAParityFailure() throws {
+        XCTAssertNoThrow(try DailyFoodExportIdentityPolicy().validate(payload: try editedGolden { _ in }.bytes, reportDate: Self.v8Day),
+                         "the untouched tree round trips")
+        let swapped = try editedGolden { root in
+            try editRecipeEntry(&root) { entry in
+                var recipe = try XCTUnwrap(entry["recipe"] as? [String: Any])
+                var ingredients = try XCTUnwrap(recipe["ingredients"] as? [[String: Any]])
+                var nutrients = try XCTUnwrap(ingredients[0]["nutrients"] as? [[String: Any]])
+                nutrients.swapAt(0, 1)
+                ingredients[0]["nutrients"] = nutrients
+                recipe["ingredients"] = ingredients
+                entry["recipe"] = recipe
+            }
+        }
+        XCTAssertNotEqual(swapped.document.entries.first { $0.recipe != nil }?.recipe?.ingredients[0].nutrients.map(\.key),
+                          NutrientKey.allCases.map(\.rawValue))
+        assertInvalid(swapped.bytes, reportDate: Self.v8Day, "ingredient nutrients out of catalogue order")
+        let altered = try editedGolden(alteredRecipeTotal)
+        XCTAssertFalse(FoodDailyExportRecipeParity.holds(altered.document))
+        assertInvalid(altered.bytes, reportDate: Self.v8Day, "a recipe total that does not follow from its ingredients")
+    }
+
+    /// `"recipe": null` on a schema 7 entry decodes, but the exact-byte re-encode leaves it out, so the
+    /// file is rejected.
+    func testPolicyRejectsANullRecipeOnSchemaSeven() throws {
+        let path = "confirm-enrichment-v1/daily-export-schema7-mixed-day.json"
+        let payload = try fixture(path)
+        let document = try FoodDailyExportSerializer.decode(payload)
+        XCTAssertEqual(document.foodDailySchemaVersion, 7)
+        let reportDate = document.reportDate
+        XCTAssertNoThrow(try DailyFoodExportIdentityPolicy().validate(payload: payload, reportDate: reportDate))
+        let text = String(decoding: payload, as: UTF8.self)
+        let withNull = Data(text.replacingOccurrences(of: #"[{"basis":"#, with: #"[{"recipe":null,"basis":"#).utf8)
+        XCTAssertNotEqual(withNull, payload, "the fixture has an entry to edit")
+        XCTAssertNil(try FoodDailyExportSerializer.decode(withNull).entries.first?.recipe, "it decodes as no recipe")
+        assertInvalid(withNull, reportDate: reportDate, "a null recipe on schema 7")
+    }
+
+    /// Developer tools (design point 9): a prepared schema 8 file adds the recipe entry count and the
+    /// parity result; a hand-altered document shows "Does not match"; the new blocked reason has its line.
+    func testDeveloperToolsShowRecipeEntriesAndParityForSchemaEight() throws {
+        let bytes = try fixture(Self.v8Golden)
+        let golden = DailyFoodExportPreview(document: try FoodDailyExportSerializer.decode(bytes), bytes: bytes)
+        let fields = FoodDailyExportDeveloperFields.fields(.prepared(golden), record: nil)
+        XCTAssertEqual(fields.map(\.label), ["Schema version", "Report date", "Byte count", "SHA-256", "Entry count", "Ordering token",
+                                             "Recipe entries", "Recipe parity", "Drive file ID", "Last verified token"])
+        XCTAssertEqual(fields[0].value, "8")
+        XCTAssertEqual(fields[6].value, "1")
+        XCTAssertEqual(fields[7].value, "Matches")
+        let altered = try editedGolden(alteredRecipeTotal)
+        let alteredFields = FoodDailyExportDeveloperFields.fields(
+            .prepared(DailyFoodExportPreview(document: altered.document, bytes: altered.bytes)), record: nil)
+        XCTAssertEqual(alteredFields.first { $0.label == "Recipe parity" }?.value, "Does not match")
+        // A file without a recipe keeps its fields exactly (see the presentation test below).
+        let plain = DailyFoodExportPreview(document: try FoodDailyExportSerializer.decode(try foodBytes()), bytes: try foodBytes())
+        XCTAssertFalse(FoodDailyExportDeveloperFields.fields(.prepared(plain), record: nil).contains { $0.label.hasPrefix("Recipe") })
+        XCTAssertEqual(DailyFoodExportBlock.recipeTotalsMismatch.line,
+                       "A recipe on this day could not be totalled for the file, so no food file was prepared.")
+        XCTAssertEqual(FoodDailyExportDeveloperFields.fields(.blocked(.recipeTotalsMismatch), record: nil).first?.value,
+                       "Blocked: A recipe on this day could not be totalled for the file, so no food file was prepared.")
+    }
+
+    /// Design point 8: the export's recipe error maps to its own blocked reason, not the amount message.
+    @MainActor
+    func testARecipeTotalsMismatchBlocksTheDayWithItsOwnReason() {
+        struct Refusing: DailyFoodLedgerSnapshotReading {
+            func dailyFoodExportSnapshot() throws -> FoodDailyExportSnapshot { throw FoodDailyExportError.recipeTotalsMismatch }
+        }
+        let service = DailyFoodExportService(reader: Refusing(), appContext: FoodDailyExportAppContext(appVersion: "0.0.0", appBuild: "0"))
+        let preparation = service.prepare(reportDate: reportDate, timeZone: zone, dataAsOf: cutoff, exportedAt: cutoff.addingTimeInterval(1))
+        XCTAssertEqual(preparation, .blocked(.recipeTotalsMismatch))
+        XCTAssertNotEqual(DailyFoodExportBlock.recipeTotalsMismatch.line, DailyFoodExportBlock.unsupportedAmount.line)
     }
 
     func testEachPolicyRejectsTheOtherFilesPayload() throws {

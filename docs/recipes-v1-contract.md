@@ -1,6 +1,6 @@
 # Recipes v1: contract and architecture gate
 
-Status: **revision 4, accepted by the owner on 29 November 2026** ([#572](https://github.com/syamaner/WeeklyHealthReport/issues/572)). Revision 3 was accepted on 28 November 2026 and phases 0 and 1 are merged (PRs #573 and #574). Revision 4 amends sections 4.3 and 8 only, to say where an ingredient-mode Confirm writes its records (phase 2 gate, [recipes-v1-phase-2.md](recipes-v1-phase-2.md)), and adds D14. Owner decisions D1 to D14 are settled. Gate reviews 1 and 2 are recorded in section 12, with the phase 2 gate summarised there.
+Status: **revision 5, 29 November 2026: the owner accepted the Copy all amendment; the other revision 5 text records settled decisions or comes from the phase 4 gate and was not separately accepted** ([#572](https://github.com/syamaner/WeeklyHealthReport/issues/572)). Revision 5 amends sections 5, 6.3, 7 and 9.4. The Copy all change in sections 6.3 and 9.4 is the owner's decision of 29 November 2026. The new section 5 bullet records the owner's decision D14 of 29 November 2026 as it applies to `food-intake-summary-v7`. The rewording of the existing section 5 v7 bullet's shape-check sentence comes from phase 4 gate finding G5. The section 7 field definitions, value mapping, notes sentence and parity rule come from the phase 4 architecture gate ([recipes-v1-phase-4.md](recipes-v1-phase-4.md)). Revision 4 was accepted on 29 November 2026. Revision 3 was accepted on 28 November 2026 and phases 0 and 1 are merged (PRs #573 and #574). Revision 4 amends sections 4.3 and 8 only, to say where an ingredient-mode Confirm writes its records (phase 2 gate, [recipes-v1-phase-2.md](recipes-v1-phase-2.md)), and adds D14. Owner decisions D1 to D14 are settled. Gate reviews 1 and 2 are recorded in section 12, with the phase 2 and phase 4 gates summarised there.
 
 ## 1. Outcome
 
@@ -118,7 +118,8 @@ A logged recipe is a log item whose version is `.mixture(componentIDs)`:
 - Each component's nutrients are scaled from its batch amount exactly as `FoodIntakeLogRow.totals` scales an ordinary entry today, then multiplied by the share.
 - The recipe value per nutrient is the interval-preserving sum of its components, exactly as the identity contract defines it: a component value that is unknown, unscalable or conflicting keeps that component's contribution unknown, and the recipe exposes the accounted subtotal flagged as having an unknown contribution (the same incomplete, known-minimum state day totals already use). It is never shown as a complete value and never as zero. This follows the existing rule; no amendment to the identity contract is needed.
 - A recipe entry **includes estimates** when any component does (count portion guides, approved, label photo or OpenRouter estimates, generic composition estimates). The label is shown on the recipe line and on the affected component.
-- Day totals add the recipe entry once and never add its components separately. A day without a recipe is computed exactly as today and keeps `food-intake-summary-v6`. `food-intake-summary-v7` is v6 plus recipe entries, each contributing its component sum once at its share, with components never contributing on their own. The summary version becomes selected by content rather than one constant, and `acceptedSummaryVersions` gains `8: [v7]`. v7 is written **only** for a day holding a recipe entry, and only in the recipe export version (section 7), so no existing day's bytes change and the shape checks for schemas 2, 3, 5 and 7 stay as they are. Every published summary version stays readable.
+- Day totals add the recipe entry once and never add its components separately. A day without a recipe is computed exactly as today and keeps `food-intake-summary-v6`. `food-intake-summary-v7` is v6 plus recipe entries, each contributing its component sum once at its share, with components never contributing on their own. The summary version becomes selected by content rather than one constant, and `acceptedSummaryVersions` gains `8: [v7]`. v7 is written **only** for a day holding a recipe entry, and only in the recipe export version (section 7), so no existing day's bytes change and the shape checks for schemas 2, 3, 5 and 7 admit exactly the files they admit today, and reject every recipe token. Every published summary version stays readable.
+- A recipe whose components are all plain water is not a food item (D14): in v7 it adds nothing to the food item count and nothing to any nutrient total other than `water`, as a plain water entry does; its own entry values are its components' values by the single-entry rule; its water never adds to the plain water total (D11).
 - Plain water as an ingredient (D11) adds to the recipe's `water` nutrient only; the plain water total ignores components.
 - No medical classification, targets or interpretation of a recipe.
 
@@ -151,7 +152,7 @@ Recipes list or Add food → pick a recipe → **Confirm in recipe mode**:
 | Surface | Shows |
 |---|---|
 | Food log and Home | One row: recipe name, portion ("1 of 4 servings" or "Whole batch"), energy and the estimate label. Tapping opens the entry with its ingredient lines. |
-| Health food section and Copy all | Counted once in totals. Copy all lists the recipe line with its ingredients indented beneath it. |
+| Health food section and Copy all | Counted once in the period facts (days logged, energy and fibre). Copy all copies the Health screen and lists no entry or ingredient lines (owner decision, 29 November 2026). |
 | Developer tools | Mixture and component version IDs, recipe version, share, each component's scaled values and the parity check (section 7). |
 
 ## 7. Food daily export (D2)
@@ -161,8 +162,12 @@ A new content-selected `food_daily_schema_version` **8** (D12) is written **only
 ```json
 {
   "display_name": "Morning green smoothie",
-  "quantity": { "amount": 1, "unit": "recipe_batch", "amount_method": { "...": "..." } },
-  "nutrients": { "energy_kcal": { "state": "...", "...": "..." } },
+  "item_class": "recipe_entry",
+  "quantity": { "amount": 1, "unit": "recipe_batch", "weight_basis": "unknown",
+                "amount_method": { "code": "direct", "is_estimate": false, "entered": null, "source": null } },
+  "basis": { "kind": "recipe_share" },
+  "scale_factor": 1,
+  "nutrients": [ { "key": "energy_consumed", "state": "measured", "amount": 310, "unit": "kcal", "origin": "recipe_sum" } ],
   "recipe": {
     "recipe_id": "...",
     "recipe_version_id": "...",
@@ -173,20 +178,30 @@ A new content-selected `food_daily_schema_version` **8** (D12) is written **only
         "component_log_item_version_id": "...",
         "display_name": "Banana",
         "item_class": "food",
-        "batch_quantity": { "amount": 240, "unit": "g", "amount_method": { "...": "..." } },
+        "plain_water": false,
+        "batch_quantity": { "amount": 240, "unit": "g", "weight_basis": "unknown", "amount_method": { "...": "..." } },
+        "basis": { "kind": "per_100_g" },
+        "scale_factor": 2.4,
         "eaten_quantity": { "amount": 240, "unit": "g" },
         "changed_from_recipe": true,
-        "nutrients": { "...": "..." }
+        "nutrients": [ { "...": "..." } ]
       }
     ]
   }
 }
 ```
 
+The entry also carries `log_item_id`, `head_version_id`, `occurred_at` and `versions` (the mixture's lineage) as any entry does. `nutrients` is the usual array in catalogue order, on the entry and on each ingredient.
+
 - **Version precedence.** Schema 8 is checked first in the writer's content-based choice: a day with any recipe entry is written as 8, which admits everything 7 admits (and so 5 and 3) without requiring an OpenRouter value. Every other day keeps today's choice of 2, 3, 5 or 7. `notes` follow content as they do now, plus one constant sentence saying recipe ingredients are parts of their entry and are not added to the day again. Schema 8 therefore has two notes forms (with and without the OpenRouter sentence), and the shape check admits exactly those two.
 - **Quantity.** For a whole batch, `quantity` is `{"amount": 1, "unit": "recipe_batch"}`. For servings it is `{"amount": <servings eaten>, "unit": "recipe_serving"}`, with the yield in `recipe.portion`. Neither unit converts to grams.
 - **Closed token checks recurse.** The estimate-holding checks (approved, label photo, OpenRouter) and the shape check's provenance and value walk read `recipe.ingredients[].nutrients` as well as entry nutrients, so an ingredient cannot carry a token its schema does not admit.
-- `nutrients` on the entry is the recipe total for the share eaten. Its values carry state and bounds only, with provenance `recipe_sum`; the provenance chains stay on each ingredient. Each ingredient's `nutrients` is its contribution at the share eaten, with the same value-state objects, provenance and estimate fields as an ordinary entry.
+- **Entry fields.** `display_name` is the recipe version's name; `item_class` is `recipe_entry` and `basis` is `{"kind": "recipe_share"}` (export-only tokens, schema 8 only, distinct from the existing origin `recipe`); `scale_factor` is the share; `quantity.weight_basis` is `unknown` and `amount_method` is `direct`, not an estimate, with `entered` and `source` null. `recipe.portion` states `basis`, `servings_eaten`, `yield_servings` (explicit nulls for a whole batch) and `share`.
+- **Ingredient fields.** In binding order, each ingredient states its component log version, `display_name`, `item_class`, `plain_water`, `batch_quantity` with its `amount_method` (the same rule an ordinary entry uses), its own `basis` and batch `scale_factor` (null when the amount does not scale), `eaten_quantity`, `changed_from_recipe` and `nutrients`.
+- `nutrients` on the entry is the recipe total for the share eaten, one value per catalogue key with origin `recipe_sum` and no provenance; the provenance chains stay on each ingredient. Each ingredient's `nutrients` is its contribution at the share eaten (batch scale times share), with the same value-state objects, provenance and estimate fields as an ordinary entry.
+- **Value mapping.** Under the summary's interval rule only measured and estimated amounts are counted, and the estimate flag covers estimated values, calculated values and estimated quantities. A complete total with no estimate is `measured`; complete with an estimate, `estimated`; incomplete with a known part, `bounded` with `lower` the known amount (closed), no upper, and `estimated` the estimate flag (a known minimum); nothing known, `unknown` with reason `no_compatible_source`; an overflowed total, `unknown` with reason `missing_conversion`.
+- **Notes.** Schema 8 notes are the current notes plus `recipe_ingredients`: "Recipe ingredients are parts of their recipe entry. Their values are already in the entry and in summary; do not add them again."
+- **Parity.** One pure check recomputes every recipe entry value from its exported ingredients alone: when some ingredient has `plain_water` false, a plain water ingredient's measured or estimated value of a key other than `water` is skipped; when none does (D14), nothing is skipped. A null `scale_factor` or a bounded or unknown value is incomplete; the estimate flag is set by `amount_method.is_estimate` on any scalable ingredient, by any `estimated` value and by any `calculated` value; measured and estimated amounts are summed. The expected value follows the value mapping, and the check compares state, amount or lower bound (relative tolerance 1e-9), `estimated` and reason. A plain water ingredient whose amount does not scale shows a stored known value as `unknown` `missing_conversion`, and that value is skipped too, as the summary skips it. An entry value is `unknown` `missing_conversion` only when the recomputed sum is not finite; one ingredient value that overflows when scaled cannot be seen in the file, so such a day produces no file. The check also compares the unit (the key's canonical unit when an amount or bound is stated) and, for a bound, a closed lower end and no upper end. The builder fails closed on a mismatch (`recipeTotalsMismatch`), and the Drive identity policy and Developer tools run the same check.
 - `eaten_quantity` = `batch_quantity` × share, in the same unit; it is stated, not left for a reader to work out.
 - `summary` counts the recipe entry once. `log_item_version_ids` lists the mixture head, not its components.
 - A builder parity test checks that, per nutrient, the ingredient contributions combine to the entry value under the interval rule.
@@ -270,7 +285,7 @@ Portion basis (weighed portion later), ingredient creation routes (from a logged
   - mixture removal and restore with no resolution IDs, in both stores;
   - a malformed product or mixture payload is rejected on read;
   - the registry admits two weighed or estimate-layered ingredients only under the recipe operations;
-  - a recipe with an estimated component is labelled in the food log, Home and Copy all;
+  - a recipe with an estimated component is labelled in the food log and Home, and counted in Copy all's estimate flags;
   - a recipe correction retry;
   - components-first mutation order, identical in both stores;
   - schema 8 with both notes forms, and a golden file for a recipe day that also holds an OpenRouter estimate;
@@ -345,6 +360,8 @@ Second review, 28 November 2026, on revision 2: **PASS WITH CHANGES**, folded in
 | R11 section order and "recipe" wording | Nit | Sections renumbered; copy rule (4, 6.1) |
 
 Phase 2 gate, 29 November 2026, on the first draft of the phase 2 page: **PASS WITH CHANGES**, 21 findings, folded into the phase page and into revision 4 here (section 4.3: the ingredient records operation, its grouping, merge and retry rules, and orphan semantics; section 8: the operation-aware archive contract). The full table is in [recipes-v1-phase-2.md](recipes-v1-phase-2.md).
+
+Phase 4 gate, 29 November 2026, on the first draft of the phase 4 page: **PASS WITH CHANGES**, findings G1 to G11, folded into the phase page and into revision 5 here (sections 5, 6.3, 7 and 9.4). The full table is in [recipes-v1-phase-4.md](recipes-v1-phase-4.md).
 
 ## 13. Measurement plan
 

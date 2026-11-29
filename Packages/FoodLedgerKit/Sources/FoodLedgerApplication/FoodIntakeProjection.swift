@@ -223,22 +223,6 @@ public struct FoodIntakeProjection: Sendable {
         return FoodEnergyUpperBound(kcal: kcal, closed: closed, isCalculated: calculated)
     }
 
-    /// Whether any head on the date (current or removed) is a mixture: the food daily export keeps
-    /// blocking such a day until its recipe version (phase 4), exactly as it blocks a mixture today.
-    public static func holdsMixtureEntry(records: LedgerMutation, reportingDate: String) -> Bool {
-        let superseded = Set(records.logItemVersions.compactMap(\.supersedesLogItemVersionID))
-        let components = RecipeComponentExclusion.componentLogItemIDs(records.logItemVersions)
-        return records.logItemVersions.contains { head in
-            guard !superseded.contains(head.logItemVersionID), !components.contains(head.logItemID),
-                  head.reportingDate.value == reportingDate else { return false }
-            if case .mixture = head.composition { return true }
-            if case let .removed(reference) = head.composition,
-               let original = records.logItemVersions.first(where: { $0.logItemVersionID == reference }),
-               case .mixture = original.composition { return true }
-            return false
-        }
-    }
-
     /// The source ID of the entry's nutrition release, for the shared servings predicate.
     /// The decision candidate's release, as Recent and the saved entry read it: the selected
     /// decision of the effective resolution, else its first decision.

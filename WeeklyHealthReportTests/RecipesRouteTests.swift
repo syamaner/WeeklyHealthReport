@@ -7,10 +7,9 @@ import FoodLedgerPresentation
 
 /// Recipes v1 phase 2 at app level (docs/recipes-v1-phase-2.md, app-hosted route tests): the Recipes
 /// list and editor through the composition root, ingredient-mode Confirm, the pasted list, the route's
-/// restoration and the Debug-only release switch (G21). Synthetic data only.
+/// restoration, and (phase 4) the Recipes routes in every build. Synthetic data only.
 @MainActor
 final class RecipesRouteTests: XCTestCase {
-    #if DEBUG
     func testCreateARecipeByHandThroughIngredientModeConfirm() throws {
         let root = try makeRoot()
         let editor = root.recipeEditorModel(editing: nil)
@@ -95,14 +94,14 @@ final class RecipesRouteTests: XCTestCase {
         render(NavigationStack { FoodConfirmationView(model: confirm) {} }, "Recipes - blocked ingredient")
     }
 
-    func testTheRecipesRouteRestoresAndIsOfferedInDebugBuildsOnly() {
+    /// Phase 4 (design point 10): the route exists, restores and is offered in every build, so a
+    /// recipe row reached through an archive import opens its recipe entry in Release too.
+    func testTheRecipesRouteRestoresAndIsOfferedInEveryBuild() {
         XCTAssertEqual(AppRoute.recipes.rawValue, "recipes")
+        XCTAssertEqual(AppRoute(rawValue: "recipes"), .recipes)
         XCTAssertEqual(AppRoute.restoredPath(from: "recipes", hasDraft: true, availableRoutes: Set(AppRoute.allCases)), [.recipes])
         XCTAssertEqual(AppRoute.restoredPath(from: "recipes", hasDraft: false, availableRoutes: AppRoute.fixedRoutes), [.recipes])
         XCTAssertTrue(AppRoute.fixedRoutes.contains(.recipes))
-        XCTAssertTrue(RecipesReleaseSwitch.offersRecipes, "a Debug build offers Recipes")
-        XCTAssertFalse(RecipesReleaseSwitch.offersRecipes(isDebugBuild: false), "a Release build offers none")
-        XCTAssertTrue(RecipesReleaseSwitch.offersRecipes(isDebugBuild: true))
     }
 
     /// Review I: ingredient-mode search never offers web lookup (an egress route of its own), and a
@@ -147,16 +146,6 @@ final class RecipesRouteTests: XCTestCase {
             if let choice = confirm.offeredChoices(facet).first { confirm.send(.decideDifference(facet, choice)) }
         }
     }
-    #endif
-
-    /// The rule itself is compiled in every build: Release never offers Recipes.
-    func testTheReleaseSwitchPredicate() {
-        XCTAssertFalse(RecipesReleaseSwitch.offersRecipes(isDebugBuild: false))
-        #if !DEBUG
-        XCTAssertFalse(RecipesReleaseSwitch.offersRecipes)
-        XCTAssertNil(AppRoute(rawValue: "recipes"))
-        #endif
-    }
 
     private func makeRoot() throws -> FoodLedgerCompositionRoot {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -187,7 +176,6 @@ final class RecipesRouteTests: XCTestCase {
 /// Add food on a past day, a blocking line rule, a correction, and Home and the Health food section
 /// counting a recipe day once (with D14 for a water-only recipe). Synthetic data only.
 extension RecipesRouteTests {
-    #if DEBUG
     func testCreateLogWithOneChangedLineAndReopenFromTheFoodLog() throws {
         let root = try makeRoot()
         let recipe = try phase3Recipe(root, name: "Synthetic porridge", yield: 2, millilitres: [250, 100])
@@ -322,6 +310,38 @@ extension RecipesRouteTests {
         XCTAssertEqual(entry.flags, "")
     }
 
+    // MARK: Phase 4: the food daily export
+
+    /// Recipes v1 phase 4 (design point 1): Export reads the archive's records and recipes together, so a
+    /// recipe day is prepared as food daily export version 8, not blocked, and its Developer tools fields
+    /// show the recipe entry count and a matching parity check.
+    func testExportPreparationOfARecipeDayIsPreparedAsSchemaEight() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic export bowl", grams: 150)
+        let log = root.recipeLogModel(logging: recipe)
+        log.log()
+        guard case .logged = log.phase else { return XCTFail("\(log.phase)") }
+        let snapshot = try root.dailyFoodExportSnapshot()
+        XCTAssertEqual(snapshot.recipes.recipeVersions.count, 1, "the recipe version is read with the records")
+        let day = try XCTUnwrap(log.reportingDay)
+        let now = root.confirmationNow
+        let service = DailyFoodExportService(reader: root, appContext: FoodDailyExportAppContext(appVersion: "0.0.0", appBuild: "0"))
+        let preparation = service.prepare(reportDate: day, timeZone: root.confirmationDayCalendar.timeZone,
+                                          dataAsOf: now.addingTimeInterval(60), exportedAt: now.addingTimeInterval(120))
+        guard case let .prepared(preview) = preparation else { return XCTFail("\(preparation)") }
+        XCTAssertEqual(preview.document.foodDailySchemaVersion, FoodDailyExportDocument.recipesSchemaVersion)
+        XCTAssertEqual(preview.document.summaryVersion, FoodIntakeSummary.recipeVersion)
+        XCTAssertEqual(preview.document.entries.count, 1)
+        let entry = try XCTUnwrap(preview.document.entries.first)
+        XCTAssertEqual(entry.displayName, "Synthetic export bowl")
+        XCTAssertEqual(entry.recipe?.ingredients.count, 1)
+        XCTAssertNoThrow(try DailyFoodExportIdentityPolicy().validate(payload: preview.bytes, reportDate: day),
+                         "the file Export sends is reconciled as ours")
+        let fields = FoodDailyExportDeveloperFields.fields(preparation, record: nil)
+        XCTAssertEqual(fields.first { $0.label == "Recipe entries" }?.value, "1")
+        XCTAssertEqual(fields.first { $0.label == "Recipe parity" }?.value, "Matches")
+    }
+
     // MARK: Helpers
 
     /// A recipe of plain water lines (the built-in water favourite) or one generic gram line.
@@ -356,5 +376,4 @@ extension RecipesRouteTests {
         confirm.log()
         return captured
     }
-    #endif
 }

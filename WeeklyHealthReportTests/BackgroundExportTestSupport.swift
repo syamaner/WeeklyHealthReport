@@ -354,8 +354,8 @@ final class StubHealthExportProvider: DailyHealthExportDataProviding, @unchecked
 @MainActor
 final class EmptyFoodLedgerSnapshot: DailyFoodLedgerSnapshotReading {
     private(set) var reads = 0
-    func dailyFoodExportSnapshot() throws -> LedgerMutation {
+    func dailyFoodExportSnapshot() throws -> FoodDailyExportSnapshot {
         reads += 1
-        return LedgerMutation()
+        return FoodDailyExportSnapshot(records: LedgerMutation(), recipes: RecipeMutation())
     }
 }

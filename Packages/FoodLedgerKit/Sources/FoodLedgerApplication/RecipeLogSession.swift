@@ -141,6 +141,10 @@ public struct RecipeLogOutcome: Equatable, Sendable {
         /// written, since the recipe changes only on the person's toggle (review round 4, item 1), and it
         /// can still be updated from the logged lines.
         case notRequestedAnyMore
+        /// The stored attempt was sent with Also update on and the toggle is still on, but the screen
+        /// showed a block when the attempt was found stored: nothing was written while a block shows,
+        /// and the recipe can be updated from the logged lines (recipes v1 phase 4, design point 12).
+        case heldWhileBlocked
     }
 
     public let logItemID: LogItemID
@@ -196,6 +200,10 @@ public struct RecipeLogSession: Equatable, Sendable {
     /// Also update the recipe (D3): off by default, offered only when logging from the head.
     public var alsoUpdateRecipe = false
     public internal(set) var pending: PendingRecipeLog?
+    /// The pending attempt was checked and found not stored (recipes v1 phase 4, design point 12): no
+    /// attempt's outcome is unknown, so a blocked screen keeps Log disabled until the draft is valid.
+    /// Cleared when a commit is tried again.
+    public internal(set) var pendingCheckedNotStored = false
     /// Set once the log is stored; a later Log writes nothing more.
     public internal(set) var loggedLogItemID: LogItemID?
     /// The stored entry's reporting day, set with `loggedLogItemID`.
@@ -484,6 +492,7 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                                idempotencyKey: try LedgerText("\(type.rawValue):\(operationID.rawValue)"), type: type)
         }
         session.pending?.alsoUpdateRecipe = session.alsoUpdateRecipe
+        session.pendingCheckedNotStored = false
         guard let pending = session.pending else { throw RecipeLogSessionError.blocked(.noLines) }
         let logItemID: LogItemID
         let reportingDate: String?
@@ -496,7 +505,7 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                                                    idempotencyKey: pending.idempotencyKey) else {
                 // A deterministic refusal stored nothing and will refuse again: there is no attempt
                 // whose outcome is unknown (review round 3, item 6).
-                if Self.isDeterministic(error) { session.pending = nil }
+                if Self.isDeterministic(error) { session.pending = nil } else { session.pendingCheckedNotStored = true }
                 throw error
             }
             logItemID = stored
@@ -513,16 +522,23 @@ public final class RecipeLoggingService: @unchecked Sendable {
     /// The recovery check alone (review round 3, item 1): whether an attempt that reported failure was
     /// stored. If it was, the entry is logged as that attempt had it and nothing more is written, even
     /// when the draft changed since and is now blocked. Nil when there is no pending attempt or it was
-    /// not stored; nothing is committed either way.
-    public func recoverPending(_ session: inout RecipeLogSession) throws -> RecipeLogOutcome? {
+    /// not stored; nothing is committed either way. `screenBlocked` is a block the screen holds beyond
+    /// this service's review (an amount typed that is not a number): with either, Also update is held
+    /// (`heldWhileBlocked`) rather than written (recipes v1 phase 4, design point 12).
+    public func recoverPending(_ session: inout RecipeLogSession, screenBlocked: Bool = false) throws -> RecipeLogOutcome? {
         if let logged = session.loggedLogItemID {
             return RecipeLogOutcome(logItemID: logged, fromEarlierAttempt: false, recipeUpdate: .notRequested,
                                     reportingDate: session.loggedReportingDate)
         }
-        guard let pending = session.pending, try ledger.hasOperation(pending.operationID),
+        guard let pending = session.pending else { return nil }
+        guard try ledger.hasOperation(pending.operationID),
               let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
-                                                               idempotencyKey: pending.idempotencyKey) else { return nil }
+                                                               idempotencyKey: pending.idempotencyKey) else {
+            session.pendingCheckedNotStored = true
+            return nil
+        }
         let review = review(session)
+        let blocked = screenBlocked || review.block != nil
         session.loggedLogItemID = stored
         session.loggedReportingDate = storedReportingDate(stored)
         let current = (try? session.portion()).map { session.draft(portion: $0) }
@@ -530,9 +546,12 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                        reportingDate: session.loggedReportingDate)
         // The recipe is updated only when that attempt asked for it and the toggle is still on (round 4,
         // item 1), for the attempt's lines, never the later draft's (finding 4, item 7). Any other
-        // difference is said, never dropped silently (round 3, item 2).
+        // difference is said, never dropped silently (round 3, item 2). While the screen holds a block,
+        // nothing is written; the update is offered from the logged lines instead (phase 4, point 12).
         switch (pending.alsoUpdateRecipe, session.alsoUpdateRecipe) {
-        case (true, true): return review.offersAlsoUpdate ? outcome.with(update(&session, lines: pending.draft)) : outcome
+        case (true, true):
+            guard review.offersAlsoUpdate else { return outcome }
+            return blocked ? outcome.with(.heldWhileBlocked) : outcome.with(update(&session, lines: pending.draft))
         case (true, false): return review.offersAlsoUpdate ? outcome.with(.notRequestedAnyMore) : outcome
         case (false, true): return outcome.with(.notRequestedByLoggedAttempt)
         case (false, false): return outcome
