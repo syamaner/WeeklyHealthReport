@@ -20,6 +20,10 @@ public enum RecipeLogText {
     public static let servingsNeedYield = "This recipe has no set number of servings. Choose Whole batch."
     public static let ingredientsHeader = "Ingredients"
     public static let ingredientsFooter = "Changes here apply to this log only, unless you also update the recipe."
+    /// Edit of a logged recipe has no Also update (review round 2, QA-G).
+    public static let correctionIngredientsFooter = "Changes here apply to this logged entry only. The recipe does not change."
+    public static let useLoggedTime = "Use logged time"
+    public static let updateRefused = "Logged. The recipe was not updated: it cannot take these ingredients as logged."
     public static let changedForThisLog = "Changed for this log"
     public static let addedForThisLog = "Added for this log"
     public static let removeForThisLog = "Remove for this log"
@@ -140,7 +144,44 @@ public final class RecipeLogViewModel: ObservableObject {
     public var displayedOccurredAt: Date { session.occurredAt ?? service.now }
     public var occurredAtRange: ClosedRange<Date> {
         let now = service.now
-        return FoodLogPolicy.windowStart(now: now, calendar: service.calendar)...now
+        let start = FoodLogPolicy.windowStart(now: now, calendar: service.calendar)
+        // A correction can return to its logged time, even before the window (review round 2, item 10);
+        // any other time before the window is still refused by the When rule, as for a new log.
+        return min(start, loggedOccurredAt ?? start)...max(now, loggedOccurredAt ?? now)
+    }
+
+    /// The logged time of the entry being corrected; nil when logging.
+    public var loggedOccurredAt: Date? {
+        if case let .correcting(_, _, logged, _) = session.mode { return logged }
+        return nil
+    }
+
+    /// "Use logged time" is offered once a correction's When has moved.
+    public var offersLoggedTime: Bool { loggedOccurredAt.map { $0 != session.occurredAt } ?? false }
+
+    public func useLoggedTime() { if let loggedOccurredAt { setOccurredAt(loggedOccurredAt) } }
+
+    public var ingredientsFooter: String { isCorrection ? RecipeLogText.correctionIngredientsFooter : RecipeLogText.ingredientsFooter }
+
+    /// An attempt reported a failure whose outcome is unknown: Log stays tappable so the session can ask
+    /// whether it was stored, even when the draft has changed since and is blocked (item 2).
+    public var hasUnconfirmedAttempt: Bool { session.pending != nil && session.loggedLogItemID == nil }
+
+    // Servings eaten as typed (item 9): any number above 0; the domain validates the share.
+    @Published public private(set) var servingsText: String = ""
+
+    public func servingsFieldText() -> String {
+        if !servingsText.isEmpty { return servingsText }
+        return session.servingsEaten.map { FoodAmountFieldText.text($0, locale: locale) } ?? ""
+    }
+
+    public func setServingsText(_ text: String, locale: Locale? = nil) {
+        guard !isLogged else { return }
+        servingsText = text
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var copy = session
+        copy.servingsEaten = FoodAmountFieldText.parse(trimmed, locale: locale ?? self.locale)
+        update(copy)
     }
     public var removedRows: [RecipeLogLineRow] { rows.filter(\.isRemoved) }
     public var activeRows: [RecipeLogLineRow] { rows.filter { !$0.isRemoved } }
@@ -154,7 +195,7 @@ public final class RecipeLogViewModel: ObservableObject {
     }
 
     public var canLog: Bool {
-        guard blockedReason == nil else { return false }
+        guard blockedReason == nil || hasUnconfirmedAttempt else { return false }
         switch phase {
         case .editing, .failed: return true
         case .saving, .logged: return false
@@ -174,6 +215,7 @@ public final class RecipeLogViewModel: ObservableObject {
         case .failed: update = RecipeLogText.updateFailed
         case .staleVersion: update = RecipeLogText.updateStale
         case .removedRecipe: update = RecipeLogText.updateRemoved
+        case .refused: update = RecipeLogText.updateRefused
         }
         if outcome.fromEarlierAttempt { return [RecipeLogText.earlierAttempt, update].compactMap { $0 }.joined(separator: " ") }
         switch outcome.recipeUpdate {
@@ -214,6 +256,7 @@ public final class RecipeLogViewModel: ObservableObject {
         guard !isLogged else { return }
         var copy = session
         copy.servingsEaten = value
+        servingsText = ""
         update(copy)
     }
 
@@ -348,6 +391,8 @@ public final class RecipeLogViewModel: ObservableObject {
     }
 
     private func update(_ copy: RecipeLogSession) {
+        // Every change of the session clears a refusal shown from the last Log (item 6).
+        refusedLines = []
         session = copy
         if case .failed = phase { phase = .editing }
     }
@@ -434,7 +479,10 @@ public struct RecipeLogView: View {
                    in: model.occurredAtRange)
         if let requirement = model.whenRequirementText { blockLabel(requirement) }
         if !model.occursNow && !model.isCorrection {
-            Button(RecipeLogText.useNow) { model.setOccurredAt(nil) }.frame(minHeight: 44)
+            Button { model.setOccurredAt(nil) } label: { tapArea(Text(RecipeLogText.useNow)) }
+        }
+        if model.offersLoggedTime {
+            Button { model.useLoggedTime() } label: { tapArea(Text(RecipeLogText.useLoggedTime)) }
         }
     }
 
@@ -448,11 +496,11 @@ public struct RecipeLogView: View {
                 .pickerStyle(.segmented)
                 .frame(minHeight: 44)
                 if model.portionBasis == .servings {
-                    Stepper(value: Binding(get: { model.servingsEaten }, set: { model.setServingsEaten($0) }), in: 0.5...999, step: 0.5) {
-                        Text(model.portionText)
-                    }
-                    .frame(minHeight: 44)
-                    .accessibilityValue(model.portionText)
+                    // A decimal field, so any fraction of the yield can be entered (D4, item 9).
+                    labelledField(RecipeLogText.servingsEatenField, unit: nil,
+                                  text: Binding(get: { model.servingsFieldText() }, set: { model.setServingsText($0, locale: locale) }),
+                                  focusField: .recipeServingsEaten, accessibility: "Servings eaten, of \(model.yieldServings.map { RecipeLogText.makes($0) } ?? "")")
+                    Text(model.portionText).font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
                 Text(RecipeLogText.wholeBatch)
@@ -471,10 +519,16 @@ public struct RecipeLogView: View {
             ForEach(model.activeRows) { row in
                 VStack(alignment: .leading, spacing: 4) {
                     Button { openLine(row.id) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).foregroundStyle(.primary)
-                            Text(([row.amount] + [row.mark, row.estimateLabel].compactMap { $0 }).joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title).foregroundStyle(model.isLogged ? .secondary : .primary)
+                                Text(([row.amount] + [row.mark, row.estimateLabel].compactMap { $0 }).joined(separator: " · "))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            // A visible disclosure (QA-D): the line opens its Confirm.
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -485,22 +539,18 @@ public struct RecipeLogView: View {
                     .accessibilityHint("Opens the ingredient to change its amount, unit or food for this log")
                     .accessibilityAction(named: RecipeLogText.removeForThisLog) { model.remove(row.id) }
                     if let unit = row.inlineUnit {
-                        HStack {
-                            Text(RecipeLogText.amountField)
-                            TextField(RecipeLogText.amountField, text: Binding(get: { model.amountText(row.id) },
-                                                                              set: { model.setAmountText(row.id, $0, locale: locale) }))
-                                .multilineTextAlignment(.trailing)
-                                .amountKeyboard($focus, .recipeLogLine(row.id))
-                                .accessibilityLabel("\(row.title), amount in \(unit == "mL" ? "millilitres" : "grams")")
-                            Text(unit).foregroundStyle(.secondary)
-                        }
-                        .frame(minHeight: 44)
+                        labelledField(RecipeLogText.amountField, unit: unit,
+                                      text: Binding(get: { model.amountText(row.id) }, set: { model.setAmountText(row.id, $0, locale: locale) }),
+                                      focusField: .recipeLogLine(row.id),
+                                      accessibility: "\(row.title), amount in \(unit == "mL" ? "millilitres" : "grams")")
                     }
                     if let problem = row.problem { blockLabel(problem) }
                     // A visible control (review finding 9); swipe and the menu stay as shortcuts.
                     Button(role: .destructive) { model.remove(row.id) } label: {
+                        // Icon and text in one colour (QA-I), dimmed with the rest once logged (QA-F).
                         Label(RecipeLogText.removeForThisLog, systemImage: "minus.circle")
-                            .font(.footnote).frame(minHeight: 44, alignment: .leading)
+                            .font(.footnote).foregroundStyle(model.isLogged ? Color.secondary : Color.red)
+                            .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("\(RecipeLogText.removeForThisLog), \(row.title)")
@@ -516,7 +566,7 @@ public struct RecipeLogView: View {
                 Label(RecipeLogText.addIngredient, systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             .accessibilityHint("Search, scan a barcode or choose a saved food, for this log only")
-        } header: { Text(RecipeLogText.ingredientsHeader) } footer: { Text(RecipeLogText.ingredientsFooter) }
+        } header: { Text(RecipeLogText.ingredientsHeader) } footer: { Text(model.ingredientsFooter) }
     }
 
     private var removedSection: some View {
@@ -525,9 +575,11 @@ public struct RecipeLogView: View {
                 HStack {
                     Text(row.title)
                     Spacer()
-                    Button(RecipeLogText.putBack) { model.putBack(row.id) }
-                        .buttonStyle(.borderless).frame(minWidth: 44, minHeight: 44)
-                        .accessibilityLabel("\(RecipeLogText.putBack) \(row.title)")
+                    Button { model.putBack(row.id) } label: {
+                        Text(RecipeLogText.putBack).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("\(RecipeLogText.putBack) \(row.title)")
                 }
             }
         }
@@ -538,10 +590,12 @@ public struct RecipeLogView: View {
             if let message = model.outcomeMessage {
                 Label(message, systemImage: "checkmark.circle").fixedSize(horizontal: false, vertical: true)
                 if model.offersUpdateRetry {
-                    Button(RecipeLogText.tryUpdateAgain) { model.retryUpdate() }.frame(minHeight: 44)
+                    Button { model.retryUpdate() } label: { tapArea(Text(RecipeLogText.tryUpdateAgain)) }
                 }
-                Button("Done") { finished(model.reportingDay) }
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44)
+                Button { finished(model.reportingDay) } label: {
+                    Text("Done").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderedProminent)
             } else {
                 Button {
                     model.log()
@@ -561,6 +615,41 @@ public struct RecipeLogView: View {
                 if let failure = model.failureMessage, failure != model.blockedReason { blockLabel(failure) }
             }
         }
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// A full-width 44 pt tap area for a text button (item 8).
+    private func tapArea(_ text: Text) -> some View {
+        text.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+    }
+
+    /// A number field with its visible label: side by side, or stacked at accessibility sizes so the
+    /// label never breaks mid-word (QA-E). Dimmed once logged (QA-F).
+    private func labelledField(_ label: String, unit: String?, text: Binding<String>, focusField: AmountFieldFocus,
+                               accessibility: String) -> some View {
+        let field = HStack {
+            TextField(label, text: text)
+                .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                .foregroundStyle(model.isLogged ? .secondary : .primary)
+                .amountKeyboard($focus, focusField)
+                .accessibilityLabel(accessibility)
+            if let unit { Text(unit).foregroundStyle(.secondary) }
+        }
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).accessibilityHidden(true)
+                    field
+                }
+            } else {
+                HStack {
+                    Text(label).lineLimit(1).fixedSize().accessibilityHidden(true)
+                    field
+                }
+            }
+        }
+        .frame(minHeight: 44)
     }
 
     private func blockLabel(_ text: String) -> some View {

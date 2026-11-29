@@ -202,7 +202,8 @@ public enum FoodLogText {
     /// A logged recipe's portion (contract 6.3): "Whole batch", or "1 of 4 servings".
     public static func recipePortion(_ portion: RecipePortion) -> String {
         guard portion.basis == .servings, let eaten = portion.servingsEaten, let yield = portion.yieldServings else { return "Whole batch" }
-        return "\(FoodDisplayNumber.amount(eaten)) of \(FoodDisplayNumber.amount(yield)) \(yield == 1 ? "serving" : "servings")"
+        // Two decimals, so a quarter serving reads "0.25", never a rounded "0.3".
+        return "\(FoodDisplayNumber.amount(eaten, fraction: 0...2)) of \(FoodDisplayNumber.amount(yield, fraction: 0...2)) \(yield == 1 ? "serving" : "servings")"
     }
 
     /// The method's short label (Food Log flags, saved entry, history), or nil for an amount
@@ -242,7 +243,16 @@ public enum FoodLogText {
     /// bound, rounded up so the shown bound still contains it; or "Energy unknown" (never blank,
     /// never zero).
     public static func entryEnergy(_ entry: FoodLogDayContent.Entry, locale: Locale = .current) -> String {
-        energy(entry.energyKcal, bound: entry.energyUpperBound, locale: locale)
+        // A known minimum (a recipe with an unknown component) carries "+", as day totals do; it is
+        // never shown as complete (contract section 5).
+        if let value = entry.energyKcal, entry.energyIsKnownMinimum { return "\(kcal(value, locale: locale)) kcal+" }
+        return energy(entry.energyKcal, bound: entry.energyUpperBound, locale: locale)
+    }
+
+    /// The entry's energy for VoiceOver: "at least" for a known minimum, as the day totals say it.
+    public static func entryEnergyAccessibility(_ entry: FoodLogDayContent.Entry, locale: Locale = .current) -> String {
+        if let value = entry.energyKcal, entry.energyIsKnownMinimum { return "at least \(kcal(value, locale: locale)) kilocalories" }
+        return entryEnergy(entry, locale: locale)
     }
 
     /// Energy as a row shows it: the amount, an upper bound when only one is stated, or unknown.
@@ -263,12 +273,13 @@ public enum FoodLogText {
             : entry.namesOpenFoodFacts ? [openFoodFactsValues] : entry.isEstimate ? ["Estimate"] : []
         if let method = methodLabel(entry.quantityMethod) { parts.append(method) }
         parts += entry.unknownKeys.filter { $0 != .energyConsumed }.map { "\(label($0)) unknown" }
+        parts += entry.partlyKnownKeys.filter { $0 != .energyConsumed }.map { "\(label($0)) partly known" }
         return parts.joined(separator: " · ")
     }
 
     public static func entryAccessibility(_ entry: FoodLogDayContent.Entry, time: String, locale: Locale = .current) -> String {
         let flags = flags(entry)
-        return [time, entry.name, entryAmount(entry, locale: locale), entryEnergy(entry, locale: locale), flags]
+        return [time, entry.name, entryAmount(entry, locale: locale), entryEnergyAccessibility(entry, locale: locale), flags]
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 

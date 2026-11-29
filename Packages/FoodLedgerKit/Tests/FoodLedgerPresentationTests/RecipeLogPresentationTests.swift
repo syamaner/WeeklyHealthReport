@@ -276,4 +276,95 @@ final class RecipeLogPresentationTests: XCTestCase {
         XCTAssertEqual(FoodLogText.energy(nil, bound: FoodEnergyUpperBound(kcal: 4, closed: true, isCalculated: false)), "4 kcal or less")
         XCTAssertEqual(FoodLogText.energy(nil, bound: nil), "Energy unknown")
     }
+
+    // MARK: Review round 2
+
+    /// R.input with energy declared (or not) beside its protein.
+    nonisolated static func input(_ number: Int, energy: Double?) throws -> PopulatedFoodConfirmation {
+        let base = try R.input(number)
+        let source = base.candidates[0]
+        let provenance = try XCTUnwrap(source.candidate.nutrients.entries.first { $0.key == .protein }?.value.provenance)
+        let nutrients = try NutrientSet(entries: source.candidate.nutrients.entries.map { entry in
+            guard entry.key == .energyConsumed, let energy else { return entry }
+            return try NutrientEntry(key: entry.key, value: .measured(ExactNutrientValue(amount: energy, unit: entry.key.canonicalUnit,
+                sourceValue: .exact(SourceExactNutrientValue(amount: energy, unit: LedgerText(entry.key.canonicalUnit.rawValue), basis: .per100Grams)),
+                provenance: provenance)))
+        })
+        let candidate = try ProviderNeutralCandidate(sourceReleaseID: source.candidate.sourceReleaseID, recordID: source.candidate.recordID,
+                                                     identity: source.candidate.identity, edibleQuantity: source.candidate.edibleQuantity,
+                                                     nutrients: nutrients, evidenceIDs: source.candidate.evidenceIDs)
+        return try PopulatedFoodConfirmation(evidence: base.evidence, sourceReleases: base.sourceReleases,
+            candidates: [PopulatedFoodCandidate(candidate: candidate, name: source.name, itemClass: .food)],
+            expectedIdentity: base.expectedIdentity, expectedEdibleQuantity: base.expectedEdibleQuantity)
+    }
+
+    /// Item 1 (High): a recipe with one unknown-energy line reads its energy as a known minimum, in text
+    /// and for VoiceOver, and a non-recipe row's text is unchanged.
+    func testAPartlyKnownRecipeEnergyReadsAsAKnownMinimum() throws {
+        let fixture = try Fixture()
+        var plain = FoodConfirmationState(input: try Self.input(60, energy: 200), prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &plain, action: .setQuantity(100, .grams))
+        FoodConfirmationReducer.reduce(state: &plain, action: .accept)
+        _ = try fixture.confirmations.save(plain, operationID: try LedgerID("00000000-0000-0000-0009-000000000060"))
+        var known = FoodConfirmationState(input: try Self.input(61, energy: 200), prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &known, action: .setQuantity(100, .grams))
+        FoodConfirmationReducer.reduce(state: &known, action: .accept)
+        var editor = RecipeEditorSession()
+        editor.name = "Half known"
+        editor.add(try fixture.confirmations.prepareIngredient(known))
+        editor.add(try fixture.capture(62, grams: 50))
+        let model = fixture.model(try fixture.editing.save(&editor))
+        model.log()
+        let day = try fixture.foodLog.day(reportingDate: "2023-11-14")
+        let en = Locale(identifier: "en_GB")
+        XCTAssertEqual(day.entries.map { FoodLogText.entryEnergy($0, locale: en) }, ["200 kcal", "200 kcal+"])
+        XCTAssertEqual(FoodLogText.entryEnergyAccessibility(day.entries[1], locale: en), "at least 200 kilocalories")
+        XCTAssertTrue(FoodLogText.entryAccessibility(day.entries[1], time: "12:00", locale: en).contains("at least 200 kilocalories"))
+        XCTAssertEqual(FoodLogText.flags(day.entries[0]), "Carbohydrates unknown · Fat unknown", "a single food is unchanged")
+    }
+
+    /// Item 9: servings eaten takes any fraction above 0; item 10: a correction can return to its time;
+    /// QA-G: edit mode has its own footer.
+    func testServingsTakeAnyFractionAndACorrectionReturnsToItsLoggedTime() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Quarters", [70], yield: 4))
+        model.setPortionBasis(.servings)
+        model.setServingsText("0.25")
+        XCTAssertEqual(model.review.share, 0.0625)
+        XCTAssertEqual(model.portionText, "0.25 of 4 servings")
+        model.setServingsText("0")
+        XCTAssertFalse(model.canLog)
+        XCTAssertEqual(model.portionBlockText, RecipeLogText.servingsMissing)
+        model.setServingsText("1,5", locale: Locale(identifier: "de_DE"))
+        XCTAssertEqual(model.review.share, 0.375)
+        XCTAssertEqual(model.ingredientsFooter, RecipeLogText.ingredientsFooter)
+        model.log()
+        guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        let edit = RecipeLogViewModel(service: fixture.logging, session: try XCTUnwrap(try fixture.logging.session(correcting: outcome.logItemID)))
+        XCTAssertEqual(edit.ingredientsFooter, RecipeLogText.correctionIngredientsFooter)
+        let logged = try XCTUnwrap(edit.loggedOccurredAt)
+        XCTAssertTrue(edit.occurredAtRange.contains(logged))
+        XCTAssertFalse(edit.offersLoggedTime)
+        edit.setOccurredAt(logged.addingTimeInterval(-60))
+        XCTAssertTrue(edit.offersLoggedTime)
+        edit.useLoggedTime()
+        XCTAssertEqual(edit.session.occurredAt, logged)
+    }
+
+    /// Item 2: while an attempt's outcome is unknown, Log stays tappable so a stored attempt is
+    /// recovered even when the changed draft is blocked.
+    func testLogStaysTappableWhileAnAttemptsOutcomeIsUnknown() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Unknown outcome", [80]))
+        fixture.committer.failAfter = .confirmRecipe
+        model.log()
+        XCTAssertNotNil(model.failureMessage)
+        model.remove(0)
+        XCTAssertNotNil(model.blockedReason, "the draft is blocked now")
+        XCTAssertTrue(model.canLog, "but Log can still ask whether the attempt was stored")
+        model.log()
+        guard case let .logged(outcome) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertTrue(outcome.fromEarlierAttempt)
+        XCTAssertEqual(model.outcomeMessage, RecipeLogText.earlierAttempt)
+    }
 }

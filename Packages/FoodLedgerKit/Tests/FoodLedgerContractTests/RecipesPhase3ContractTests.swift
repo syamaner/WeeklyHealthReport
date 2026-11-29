@@ -675,4 +675,131 @@ final class RecipesPhase3ContractTests: XCTestCase {
             XCTAssertEqual(carbohydrates.incompleteContributions, 2, "\(context.harness.name): the recipe and the food are both incomplete")
         }
     }
+
+    // MARK: Review round 2
+
+    /// An exact fixture food whose energy is not declared.
+    static func withoutEnergy(_ number: Int) throws -> PopulatedFoodConfirmation {
+        let input = try QuickAddFixtures.exactInput(number)
+        let source = input.candidates[0]
+        let nutrients = try NutrientSet(entries: source.candidate.nutrients.entries.map {
+            $0.key == .energyConsumed ? try NutrientEntry(key: $0.key, value: .unknown(.notDeclared)) : $0
+        })
+        let candidate = try ProviderNeutralCandidate(sourceReleaseID: source.candidate.sourceReleaseID, recordID: source.candidate.recordID,
+                                                     identity: source.candidate.identity, edibleQuantity: source.candidate.edibleQuantity,
+                                                     nutrients: nutrients, evidenceIDs: source.candidate.evidenceIDs,
+                                                     matchMetadata: source.candidate.matchMetadata)
+        return try PopulatedFoodConfirmation(evidence: input.evidence, sourceReleases: input.sourceReleases,
+            candidates: [PopulatedFoodCandidate(candidate: candidate, name: source.name, brand: source.brand, variant: source.variant,
+                                                barcode: source.barcode, itemClass: source.itemClass, packFacts: source.packFacts)],
+            expectedIdentity: input.expectedIdentity, expectedEdibleQuantity: input.expectedEdibleQuantity)
+    }
+
+    /// Item 1 (High): a recipe with one unknown-energy component has energy as a known minimum, never
+    /// complete; a single food is never partly known.
+    func testAPartlyKnownRecipeValueIsAKnownMinimumAndASingleFoodNeverIs() throws {
+        try Self.forEachStore { context in
+            let saved = try context.confirmations.save(P2.accepted(try QuickAddFixtures.exactInput(501)),
+                                                       operationID: LedgerFixtures.operationID(50_100))
+            let known = try context.capture(502)
+            let unknown = try context.confirmations.prepareIngredient(P2.accepted(try Self.withoutEnergy(503)))
+            var editor = P2.session("Half known", [known, unknown])
+            let recipe = try context.editing.save(&editor)
+            var session = context.logging.session(logging: recipe)
+            let logItemID = try context.logging.log(&session).logItemID
+            let day = try context.day()
+            let row = try XCTUnwrap(day.entries.first { $0.logItemID == logItemID })
+            XCTAssertNotNil(row.energyKcal, context.harness.name)
+            XCTAssertEqual(row.partlyKnownKeys, [.energyConsumed], "\(context.harness.name): energy is a known minimum")
+            XCTAssertTrue(row.energyIsKnownMinimum)
+            XCTAssertEqual(try context.foodLog.savedRecipeEntry(logItemID)?.entry.partlyKnownKeys, [.energyConsumed], "the entry header too")
+            let food = try XCTUnwrap(day.entries.first { $0.logItemID == saved.logItem.logItemID })
+            XCTAssertEqual(food.partlyKnownKeys, [], "a single food is known or unknown, never partly")
+        }
+    }
+
+    /// Item 2: a stored earlier attempt is recovered even when the changed draft is now blocked.
+    func testAStoredAttemptIsRecoveredEvenWhenTheChangedDraftIsBlocked() throws {
+        try Self.forEachStore { context in
+            let recipe = try context.recipe("Blocked later", [511])
+            var session = context.logging.session(logging: recipe)
+            context.committer.failAfter = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session))
+            session.remove(key: 0)
+            XCTAssertEqual(context.logging.review(session).block, .noLines)
+            let outcome = try context.logging.log(&session)
+            XCTAssertTrue(outcome.fromEarlierAttempt, context.harness.name)
+            XCTAssertEqual(try context.operations().filter { $0.operationType == .confirmRecipe }.count, 1)
+        }
+    }
+
+    /// Item 3: refusals a retry can never save are final, with the editor's mapping.
+    func testUpdateRefusalsThatCanNeverSaveAreFinal() {
+        XCTAssertEqual(RecipeLoggingService.finalUpdateOutcome(RecipeServiceError.unknownRecipe), .removedRecipe)
+        XCTAssertEqual(RecipeLoggingService.finalUpdateOutcome(RecipeServiceError.removedRecipe), .removedRecipe)
+        XCTAssertEqual(RecipeLoggingService.finalUpdateOutcome(RecipeServiceError.staleVersion), .staleVersion)
+        XCTAssertEqual(RecipeLoggingService.finalUpdateOutcome(RecipeEditingError.blocked(.noLines)), .refused)
+        XCTAssertEqual(RecipeLoggingService.finalUpdateOutcome(RecipeEditingError.unreadableLine), .refused)
+        XCTAssertEqual(RecipeLoggingService.finalUpdateOutcome(RecipeIngredientError.divergentRecord("x")), .refused)
+        XCTAssertNil(RecipeLoggingService.finalUpdateOutcome(FoodLedgerStoreError.protectedDataUnavailable), "unknown: keeps its retry")
+    }
+
+    /// Item 4: a pinned line's estimate status follows the rule its logged component is labelled with.
+    func testAnEstimatedPinnedLineIsLabelledAsItsLoggedComponentIs() throws {
+        try Self.forEachStore { context in
+            let state = try A.state(context.confirmations, [A.crisps], grams: 150, ids: context.ids)
+            var editor = P2.session("Crisp bowl", [try context.confirmations.prepareIngredient(state)])
+            let recipe = try context.editing.save(&editor)
+            var session = context.logging.session(logging: recipe)
+            XCTAssertEqual(context.logging.summary(session.lines[0])?.isEstimate, true, "\(context.harness.name): the line")
+            let logItemID = try context.logging.log(&session).logItemID
+            XCTAssertEqual(try context.foodLog.savedRecipeEntry(logItemID)?.components.first?.isEstimate, true, "the logged component")
+        }
+    }
+
+    /// Item 5: a water-only recipe row shows what a plain water row shows; totals are unchanged.
+    func testAWaterOnlyRecipeRowShowsWhatAPlainWaterRowShows() throws {
+        try Self.forEachStore { context in
+            let quick = try QuickAddContext(context.harness, ids: QuickAddSequenceIDs(start: 98_000))
+            var water = try quick.favourites.prepare(.builtInWater).state
+            FoodConfirmationReducer.reduce(state: &water, action: .setQuantity(250, .millilitres))
+            FoodConfirmationReducer.reduce(state: &water, action: .accept)
+            var editor = P2.session("Water jug", [try context.confirmations.prepareIngredient(water)])
+            var session = context.logging.session(logging: try context.editing.save(&editor))
+            let logItemID = try context.logging.log(&session).logItemID
+            let day = try context.day()
+            let row = try XCTUnwrap(day.entries.first)
+            XCTAssertEqual(row.energyKcal, 0, "\(context.harness.name): the reference's exact zero, as a plain water row")
+            XCTAssertEqual(row.unknownKeys, [], "no unknown nutrients")
+            XCTAssertNil(day.totals?.first { $0.key == .energyConsumed }?.knownAmount, "the day total is unchanged: never a known 0")
+            XCTAssertNil(day.plainWater, "and the plain water total is unchanged")
+            XCTAssertEqual(try context.foodLog.savedRecipeEntry(logItemID)?.entry.energyKcal, 0)
+        }
+    }
+
+    /// Item 7: the recovered path updates the recipe as the stored attempt asked, not as the toggle now says.
+    func testTheRecoveredPathUsesTheStoredAttemptsAlsoUpdate() throws {
+        try Self.forEachStore { context in
+            let recipe = try context.recipe("Toggled", [521])
+            var session = context.logging.session(logging: recipe)
+            try context.logging.setAmount(&session, key: 0, value: 205)
+            session.alsoUpdateRecipe = true
+            context.committer.failAfter = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&session))
+            session.alsoUpdateRecipe = false
+            guard case .updated = try context.logging.log(&session).recipeUpdate else { return XCTFail("\(context.harness.name)") }
+            var off = context.logging.session(logging: try XCTUnwrap(try context.editing.projection().heads[recipe.recipeID]))
+            try context.logging.setAmount(&off, key: 0, value: 190)
+            context.committer.failAfter = .confirmRecipe
+            XCTAssertThrowsError(try context.logging.log(&off))
+            off.alsoUpdateRecipe = true
+            XCTAssertEqual(try context.logging.log(&off).recipeUpdate, .notRequested, "the stored attempt had it off")
+        }
+    }
+
+    /// Item 11: an empty component list is never hidden as water.
+    func testAnEmptyComponentListCountsAsAFoodItem() {
+        XCTAssertTrue(FoodIntakeContribution.countsAsFoodItem(isPlainWater: false, recipeComponentsPlainWater: []))
+        XCTAssertFalse(FoodIntakeContribution.countsAsFoodItem(isPlainWater: false, recipeComponentsPlainWater: [true]))
+    }
 }

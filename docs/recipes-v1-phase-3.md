@@ -124,6 +124,17 @@ The design points, follow-ups and invariants hold as written. Where the code had
   - Remove for this log has a visible control on each line;
   - a line's energy upper bound reaches the recipe entry.
 
+- **Second fold round (29 November 2026),** from a product rules re-review, a defect re-review and journey QA at `e7ab0c4d`:
+  - a recipe value known for only some lines is a known minimum on its row and entry: energy reads "N kcal+" ("at least" for VoiceOver) and strip nutrients read "partly known"; a single food is never partly known, so its rows are unchanged (contract section 5);
+  - a water-only recipe's own row and entry show what a plain water row shows (its exact zeros, by the single-entry rule); day totals and the plain water total are unchanged, and the recipe is never marked plain water;
+  - a pending attempt is asked about before the current draft's rules, so a stored attempt is recovered even when the draft has since been blocked, and Log stays tappable while an attempt's outcome is unknown;
+  - the recovered path updates the recipe as the stored attempt's own toggle said;
+  - Also update refusals that can never save (an unknown recipe, a blocked or unreadable line, a diverging record) are final, with no retry;
+  - a line's estimate label follows the rule its logged component is labelled with, also in the editor;
+  - servings eaten is a decimal field (any value above 0, checked by the domain) instead of a half-serving stepper;
+  - a correction's When can return to its logged time ("Use logged time"); other times before the window are still refused by the When rule;
+  - touch targets, a disclosure chevron, the inline amount layout at accessibility sizes, the dimmed state after Log, edit mode's own footer, the editor's servings label and the Remove control's colour.
+
 ## Open for phase 4
 
 - **D14 in contract section 5 (blocker).** The food item count effect of D14 (a recipe of plain water only is not a food item) must be written into contract section 5 for `food-intake-summary-v7` before phase 4 exports v7.

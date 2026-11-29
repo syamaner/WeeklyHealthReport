@@ -300,6 +300,28 @@ extension RecipesRouteTests {
         }
     }
 
+    /// Review round 2, item 5 (QA-B): a water-only recipe's row reads as a plain water row does,
+    /// "0 kcal" with no unknown nutrients; Home and Health still count it as no food (D14).
+    func testAWaterOnlyRecipeRowReadsAsAPlainWaterRow() throws {
+        let root = try makeRoot()
+        let recipe = try phase3Recipe(root, name: "Synthetic water glass", millilitres: [250])
+        let log = root.recipeLogModel(logging: recipe)
+        log.log()
+        let water = root.quickAddSheetModel(try root.quickAddPreparation(.builtInWater))
+        water.log()
+        let day = try root.foodLogService.day(reportingDate: try XCTUnwrap(log.reportingDay))
+        let recipeRow = try XCTUnwrap(day.entries.first { $0.recipePortion != nil })
+        let waterRow = try XCTUnwrap(day.entries.first { $0.recipePortion == nil })
+        XCTAssertEqual(FoodLogText.entryEnergy(recipeRow), FoodLogText.entryEnergy(waterRow))
+        XCTAssertEqual(FoodLogText.entryEnergy(recipeRow), "0 kcal")
+        XCTAssertEqual(FoodLogText.flags(recipeRow), FoodLogText.flags(waterRow))
+        XCTAssertFalse(day.showsFoodTotals, "still no food on the day")
+        let entry = root.savedRecipeEntryModel(recipeRow.logItemID)
+        entry.load()
+        XCTAssertEqual(entry.energy, "0 kcal")
+        XCTAssertEqual(entry.flags, "")
+    }
+
     // MARK: Helpers
 
     /// A recipe of plain water lines (the built-in water favourite) or one generic gram line.

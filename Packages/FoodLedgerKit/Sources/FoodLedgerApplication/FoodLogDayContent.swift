@@ -45,6 +45,13 @@ public struct FoodLogDayContent: Sendable {
         /// A logged recipe's portion (recipes v1 phase 3, point 9): the row says "Whole batch" or
         /// "1 of 4 servings" instead of the share as pieces. Nil for every other entry.
         public var recipePortion: RecipePortion? = nil
+        /// Flagged nutrients (`entryFlagKeys`) whose value is a known minimum: known for part of the
+        /// entry and unknown for the rest (a recipe with an unknown component, contract section 5). Shown
+        /// with "+", never as complete. Always empty for a single food, whose value is known or not.
+        public var partlyKnownKeys: [NutrientKey] = []
+
+        /// Energy is a known minimum.
+        public var energyIsKnownMinimum: Bool { partlyKnownKeys.contains(.energyConsumed) }
     }
 
     public struct RemovedEntry: Sendable, Equatable {
@@ -107,6 +114,9 @@ public struct FoodLogDayContent: Sendable {
                 valuesAreOnlyEstimates: openFoodFactsValues.contains(row.logItemID), isEstimate: estimates.contains(row.logItemID),
                 quantityIsEstimate: row.quantityMethod.isEstimate, energyBoundIsCalculated: row.energyUpperBound?.isCalculated == true)
             entry.recipePortion = row.recipe?.binding.portion
+            entry.partlyKnownKeys = Self.entryFlagKeys.filter { key in
+                row.totals.contains { $0.key == key && $0.knownAmount != nil && $0.incompleteContributions > 0 }
+            }
             return entry
         }
         removed = projection.removedRows.map { row in

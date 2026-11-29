@@ -43,6 +43,9 @@ public struct FoodIntakeContribution: Sendable {
     /// contributions: an entry's plain water flag, or for a recipe each component's.
     public static func countsAsFoodItem(isPlainWater: Bool, recipeComponentsPlainWater: [Bool]?) -> Bool {
         guard let components = recipeComponentsPlainWater else { return !isPlainWater }
+        // The domain already refuses an empty mixture (`RecipeLogBinding` needs components); an empty
+        // list still counts as a food item, so it is never hidden as water.
+        guard !components.isEmpty else { return true }
         return !components.allSatisfy { $0 }
     }
 

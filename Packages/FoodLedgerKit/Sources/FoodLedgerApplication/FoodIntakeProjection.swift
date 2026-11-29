@@ -185,9 +185,14 @@ public struct FoodIntakeProjection: Sendable {
             componentRows.append(row)
         }
         let contribution = FoodIntakeContribution.recipe(components: parts, share: share)
+        // A recipe of plain water only is not a food item (D14): its own row shows what a plain water
+        // row shows, the reference's exact zeros, by the single-entry rule. The day contribution is
+        // unchanged, so totals and the plain water total are as before.
+        let ownTotals = contribution.countsAsFoodItem ? contribution
+            : FoodIntakeContribution.recipe(components: parts.map(Self.singleEntry), share: share)
         var row = FoodIntakeLogRow(logItemID: log.logItemID, logItemVersionID: head.logItemVersionID, occurredAt: log.occurredAt,
                                    name: recipe.name.value, quantity: share, sourceIDs: Array(Set(componentRows.flatMap(\.sourceIDs))).sorted(),
-                                   totals: FoodIntakeSummary(contributions: [contribution]).totals,
+                                   totals: FoodIntakeSummary(contributions: [ownTotals]).totals,
                                    removedAt: removed ? head.createdAt : nil, energyUpperBound: Self.recipeEnergyUpperBound(componentRows),
                                    enteredAmount: share)
         row.recipe = FoodIntakeRecipeRow(recipeVersion: recipe, binding: binding, components: componentRows)

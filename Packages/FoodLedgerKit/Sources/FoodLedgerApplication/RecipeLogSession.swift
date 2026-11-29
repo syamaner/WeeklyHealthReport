@@ -112,6 +112,9 @@ public struct PendingRecipeLog: Equatable, Sendable {
     public let operationID: OperationID
     public let idempotencyKey: LedgerText
     public let type: LedgerOperationType
+    /// Also update as it stood at this attempt's latest commit try, so a recovered attempt updates the
+    /// recipe exactly when that attempt asked for it (review round 2, item 7).
+    public internal(set) var alsoUpdateRecipe = false
 }
 
 /// What a Log or Save changes did.
@@ -128,6 +131,9 @@ public struct RecipeLogOutcome: Equatable, Sendable {
         case staleVersion
         /// The recipe was removed: refused, with no retry.
         case removedRecipe
+        /// The recipe cannot take these lines (a blocked or unreadable line, or a diverging source
+        /// record): refused, with no retry.
+        case refused
     }
 
     public let logItemID: LogItemID
@@ -458,31 +464,33 @@ public final class RecipeLoggingService: @unchecked Sendable {
                                     reportingDate: session.loggedReportingDate)
         }
         let review = review(session)
+        // An attempt that reported failure is asked about first, before the current draft's rules
+        // (review round 2, item 2): if it was stored, the entry is logged as it had it and nothing more
+        // is written, even when the draft changed since and is now blocked.
+        if let pending = session.pending, try ledger.hasOperation(pending.operationID),
+           let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
+                                                            idempotencyKey: pending.idempotencyKey) {
+            session.loggedLogItemID = stored
+            session.loggedReportingDate = storedReportingDate(stored)
+            let current = (try? session.portion()).map { session.draft(portion: $0) }
+            let outcome = RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: current != pending.draft, recipeUpdate: .notRequested,
+                                           reportingDate: session.loggedReportingDate)
+            // Also update runs as that attempt asked, for its lines, never the later draft's (finding 4, item 7).
+            guard pending.alsoUpdateRecipe, review.offersAlsoUpdate else { return outcome }
+            return outcome.with(update(&session, lines: pending.draft))
+        }
         if let block = review.block { throw RecipeLogSessionError.blocked(block) }
         let portion = try session.portion()
         let draft = session.draft(portion: portion)
-        if let pending = session.pending, pending.draft != draft {
-            // The draft changed after a reported failure: if that attempt was stored, the entry is
-            // logged as it had it and nothing more is written (no second log, no change hidden).
-            if try ledger.hasOperation(pending.operationID),
-               let stored = try ledger.confirmedRecipeLogItemID(operationID: pending.operationID, type: pending.type,
-                                                                idempotencyKey: pending.idempotencyKey) {
-                session.loggedLogItemID = stored
-                session.loggedReportingDate = storedReportingDate(stored)
-                let outcome = RecipeLogOutcome(logItemID: stored, fromEarlierAttempt: true, recipeUpdate: .notRequested,
-                                               reportingDate: session.loggedReportingDate)
-                // Also update runs for the stored attempt's lines, never the later draft's (finding 4).
-                guard session.alsoUpdateRecipe, review.offersAlsoUpdate else { return outcome }
-                return outcome.with(update(&session, lines: pending.draft))
-            }
-            session.pending = nil
-        }
+        // Not stored: a changed draft takes a fresh operation ID and key.
+        if let pending = session.pending, pending.draft != draft { session.pending = nil }
         if session.pending == nil {
             let operationID = try ids.makeID(OperationTag.self)
             let type: LedgerOperationType = session.isCorrection ? .correctRecipe : .confirmRecipe
             session.pending = PendingRecipeLog(draft: draft, operationID: operationID,
                                                idempotencyKey: try LedgerText("\(type.rawValue):\(operationID.rawValue)"), type: type)
         }
+        session.pending?.alsoUpdateRecipe = session.alsoUpdateRecipe
         guard let pending = session.pending else { throw RecipeLogSessionError.blocked(.noLines) }
         let logItemID: LogItemID
         let reportingDate: String?
@@ -591,15 +599,25 @@ public final class RecipeLoggingService: @unchecked Sendable {
             let version = try editing.save(&editor)
             session.pendingUpdate = nil
             return .updated(version)
-        } catch RecipeServiceError.staleVersion {
-            session.pendingUpdate = nil
-            return .staleVersion
-        } catch RecipeServiceError.removedRecipe {
-            session.pendingUpdate = nil
-            return .removedRecipe
         } catch {
+            if let final = Self.finalUpdateOutcome(error) {
+                session.pendingUpdate = nil
+                return final
+            }
             session.pendingUpdate = editor
             return .failed
+        }
+    }
+
+    /// Refusals a retry can never turn into a save, with the editor's own mapping (review round 2,
+    /// item 3); nil for a failure whose outcome is unknown, which keeps its retry.
+    static func finalUpdateOutcome(_ error: Error) -> RecipeLogOutcome.RecipeUpdate? {
+        switch error {
+        case RecipeServiceError.staleVersion: .staleVersion
+        case RecipeServiceError.removedRecipe, RecipeServiceError.unknownRecipe: .removedRecipe
+        case RecipeEditingError.blocked, RecipeEditingError.unreadableLine, RecipeEditingError.notSaved: .refused
+        case is RecipeIngredientError: .refused
+        default: nil
         }
     }
 

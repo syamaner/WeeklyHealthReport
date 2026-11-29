@@ -18,6 +18,8 @@ public enum RecipesText {
     public static let editRecipeTitle = "Edit recipe"
     public static let nameField = "Recipe name"
     public static let yieldField = "Servings it makes (optional)"
+    public static let yieldLabel = "Servings it makes"
+    public static let yieldPlaceholder = "Optional"
     public static let yieldFooter = "For example 4. Leave empty when the recipe has no set number of servings."
     public static let ingredientsHeader = "Ingredients"
     public static let addIngredient = "Add ingredient"
@@ -170,9 +172,10 @@ public struct RecipesListView: View {
                             .accessibilityElement(children: .combine)
                             .accessibilityHint("Opens the recipe to edit it")
                             if let log {
-                                Button(RecipesText.log) { log(row.version) }
+                                Button { log(row.version) } label: {
+                                    Text(RecipesText.log).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                }
                                     .buttonStyle(.bordered)
-                                    .frame(minWidth: 44, minHeight: 44)
                                     .accessibilityLabel("\(RecipesText.log) \(row.title)")
                                     .accessibilityHint("Opens the recipe to check its ingredients and portion before logging")
                             }
@@ -359,6 +362,7 @@ public final class RecipeEditorViewModel: ObservableObject {
         case RecipeServiceError.staleVersion: RecipesText.staleVersion
         case RecipeServiceError.removedRecipe, RecipeServiceError.unknownRecipe: RecipesText.removedRecipe
         case RecipeIngredientError.divergentRecord: RecipesText.divergentSource
+        case RecipeEditingError.unreadableLine: RecipesText.unreadableLine
         case is RecipeIngredientError: RecipesText.refusedLine
         default: RecipesText.saveFailed
         }
@@ -420,9 +424,14 @@ public struct RecipeEditorView: View {
                 TextField(RecipesText.nameField, text: Binding(get: { model.name }, set: { model.setName($0) }))
                     .accessibilityLabel(RecipesText.nameField)
                 if let text = model.nameBlockText { blockLabel(text) }
-                TextField(RecipesText.yieldField, text: Binding(get: { model.yieldText }, set: { model.setYieldText($0, locale: locale) }))
-                    .amountKeyboard($editingAmount, .recipeServings)
-                    .accessibilityLabel("Servings the recipe makes, optional")
+                // A visible label once the field is filled (QA-H), not only a placeholder.
+                LabeledContent {
+                    TextField(RecipesText.yieldPlaceholder, text: Binding(get: { model.yieldText }, set: { model.setYieldText($0, locale: locale) }))
+                        .multilineTextAlignment(.trailing)
+                        .amountKeyboard($editingAmount, .recipeServings)
+                        .accessibilityLabel("Servings the recipe makes, optional")
+                } label: { Text(RecipesText.yieldLabel) }
+                .frame(minHeight: 44)
                 if let text = model.yieldBlockText { blockLabel(text) }
             } header: { Text("Recipe") } footer: { Text(RecipesText.yieldFooter) }
             Section {
