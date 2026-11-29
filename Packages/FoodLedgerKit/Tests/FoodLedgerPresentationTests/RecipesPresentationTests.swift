@@ -226,6 +226,41 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertEqual(try fixture.store.counts().operations, 0)
     }
 
+    /// Review F: a name or yield keystroke never re-reads a line's records; only a change of lines does.
+    func testLineSummariesAreReadOnceAndNotOnEveryKeystroke() throws {
+        let fixture = try Fixture()
+        var session = RecipeEditorSession()
+        session.name = "Cached"
+        session.add(try fixture.capture(21))
+        let saved = try fixture.editing.save(&session)
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: saved)
+        XCTAssertEqual(editor.summaryReads, 1)
+        for text in ["C", "Ca", "Cached soup"] { editor.setName(text) }
+        for text in ["2", "24", "4"] { editor.setYieldText(text) }
+        XCTAssertEqual(editor.summaryReads, 1, "keystrokes read nothing")
+        editor.add(try fixture.capture(22))
+        XCTAssertEqual(editor.summaryReads, 2, "only the new line is read")
+        editor.removeLine(at: 1)
+        XCTAssertEqual(editor.summaryReads, 2)
+    }
+
+    /// Review H: reopening a saved line and choosing Update ingredient with no edits changes nothing.
+    func testUpdateIngredientWithNoEditsLeavesTheRecipeUnchanged() throws {
+        let fixture = try Fixture()
+        var session = RecipeEditorSession()
+        session.name = "Unchanged"
+        session.add(try fixture.capture(23))
+        let saved = try fixture.editing.save(&session)
+        let editor = RecipeEditorViewModel(service: fixture.editing, editing: saved)
+        let confirm = FoodConfirmationViewModel(state: try editor.ingredientState(at: 0), ingredientMode: FoodConfirmationIngredientMode(purpose: .update) {
+            [confirmations = fixture.confirmations] in try confirmations.prepareIngredient($0, estimate: $1)
+        }) { _ in throw FoodLedgerValidationError.invalidRecipe("never logged") }
+        confirm.log()
+        editor.replace(at: 0, with: try XCTUnwrap(confirm.capturedIngredient))
+        XCTAssertEqual(editor.blockedReason, RecipesText.noChanges)
+        XCTAssertFalse(editor.canSave)
+    }
+
     // MARK: Ingredient-mode Confirm
 
     func testIngredientModeConfirmHasOneActionAndHidesLogFavouriteWhenPlateAndWeighing() throws {

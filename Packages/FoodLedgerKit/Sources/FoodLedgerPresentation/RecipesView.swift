@@ -183,12 +183,17 @@ public final class RecipeEditorViewModel: ObservableObject {
         case failed(String)
     }
 
-    @Published public private(set) var session: RecipeEditorSession { didSet { refreshRows() } }
+    /// Rows are rebuilt only when the lines change, never on a name or yield keystroke (review F).
+    @Published public private(set) var session: RecipeEditorSession { didSet { if session.lines != oldValue.lines { refreshRows() } } }
     @Published public private(set) var lineRows: [RecipeEditorLineRow] = []
     @Published public private(set) var phase: Phase = .editing
     /// The yield field's text: empty for no yield.
     @Published public private(set) var yieldText: String
     private let service: RecipeEditingService
+    /// Each line's summary, read once: by line ID for a saved line, by product version for a capture.
+    private var summaries: [String: RecipeEditorLineSummary?] = [:]
+    /// How many times a line's records were read, for the view-model tests.
+    public private(set) var summaryReads = 0
 
     public init(service: RecipeEditingService, editing version: RecipeVersion? = nil) {
         self.service = service
@@ -233,7 +238,13 @@ public final class RecipeEditorViewModel: ObservableObject {
     }
 
     public func add(_ capture: RecipeIngredientCapture) { session.add(capture); resetFailure() }
-    public func replace(at index: Int, with capture: RecipeIngredientCapture) { session.replace(at: index, with: capture); resetFailure() }
+    /// Update ingredient: an unchanged saved line stays saved (no new source records or version).
+    public func replace(at index: Int, with capture: RecipeIngredientCapture) {
+        var session = self.session
+        service.update(&session, at: index, with: capture)
+        self.session = session
+        resetFailure()
+    }
     public func removeLine(at index: Int) { session.remove(at: index); resetFailure() }
 
     /// Ingredient-mode Confirm for one line, from its capture or its pinned records.
@@ -281,7 +292,18 @@ public final class RecipeEditorViewModel: ObservableObject {
 
     private func refreshRows() {
         lineRows = session.lines.enumerated().map { index, line in
-            guard let summary = service.summary(line) else {
+            let key: String
+            switch line.source {
+            case let .saved(saved): key = "saved:\(saved.lineID.rawValue):\(saved.ingredient.productVersionID.rawValue)"
+            case let .captured(capture): key = "capture:\(capture.binding.productVersionID.rawValue)"
+            }
+            let cached: RecipeEditorLineSummary?
+            if let hit = summaries[key] { cached = hit } else {
+                summaryReads += 1
+                cached = service.summary(line)
+                summaries[key] = cached
+            }
+            guard let summary = cached else {
                 return RecipeEditorLineRow(id: index, title: "Ingredient \(index + 1)",
                                            amount: RecipesText.amount(line.amount, converted: nil), estimateLabel: nil,
                                            problem: RecipesText.unreadableLine)
