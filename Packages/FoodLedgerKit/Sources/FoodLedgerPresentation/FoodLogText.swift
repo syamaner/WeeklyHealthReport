@@ -242,8 +242,13 @@ public enum FoodLogText {
     /// bound, rounded up so the shown bound still contains it; or "Energy unknown" (never blank,
     /// never zero).
     public static func entryEnergy(_ entry: FoodLogDayContent.Entry, locale: Locale = .current) -> String {
-        if let value = entry.energyKcal { return "\(kcal(value, locale: locale)) kcal" }
-        if let bound = entry.energyUpperBound {
+        energy(entry.energyKcal, bound: entry.energyUpperBound, locale: locale)
+    }
+
+    /// Energy as a row shows it: the amount, an upper bound when only one is stated, or unknown.
+    public static func energy(_ energyKcal: Double?, bound: FoodEnergyUpperBound?, locale: Locale = .current) -> String {
+        if let value = energyKcal { return "\(kcal(value, locale: locale)) kcal" }
+        if let bound {
             let shown = kcal(bound.kcal.rounded(.up), locale: locale)
             return bound.closed ? "\(shown) kcal or less" : "Less than \(shown) kcal"
         }

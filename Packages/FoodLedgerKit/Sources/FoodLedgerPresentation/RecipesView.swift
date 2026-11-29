@@ -39,6 +39,7 @@ public enum RecipesText {
     public static let staleVersion = "The recipe was not changed: it changed since you opened it. Go back and open it again."
     /// Deterministic refusals (phase 3 follow-up): their own message, never "try again".
     public static let removedRecipe = "The recipe was not changed: it was removed. Go back to your recipes."
+    public static let divergentSource = "The recipe was not saved: an ingredient's source does not match what is already stored. Remove it, or add the food again."
     public static let refusedLine = "The recipe was not saved: an ingredient's amount cannot be kept in a recipe. Open it and enter the amount again."
     public static let removeFailed = "The recipe may not have been removed. Try again."
     public static let back = "Back"
@@ -357,6 +358,7 @@ public final class RecipeEditorViewModel: ObservableObject {
         case let RecipeEditingError.blocked(block): RecipesText.blockText(block)
         case RecipeServiceError.staleVersion: RecipesText.staleVersion
         case RecipeServiceError.removedRecipe, RecipeServiceError.unknownRecipe: RecipesText.removedRecipe
+        case RecipeIngredientError.divergentRecord: RecipesText.divergentSource
         case is RecipeIngredientError: RecipesText.refusedLine
         default: RecipesText.saveFailed
         }

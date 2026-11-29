@@ -48,6 +48,8 @@ public enum RecipeLogText {
     public static let updateRemoved = "Logged. The recipe was not updated: it was removed."
     public static let updateUnchanged = "Logged. The recipe already matched, so it was not changed."
     public static let logged = "Logged"
+    /// A source record that differs from the stored one under the same ID: deterministic, no retry.
+    public static let divergentSource = "An ingredient's source does not match what is already stored, so nothing was saved. Remove it for this log, or add the food again."
     public static let saved = "Changes saved"
 
     public static func servings(_ eaten: Double, of yield: Double) -> String {
@@ -164,16 +166,26 @@ public final class RecipeLogViewModel: ObservableObject {
     /// What Log did, in words; nil before it ran.
     public var outcomeMessage: String? {
         guard case let .logged(outcome) = phase else { return nil }
-        if outcome.fromEarlierAttempt { return RecipeLogText.earlierAttempt }
+        let update: String?
+        switch outcome.recipeUpdate {
+        case .notRequested: update = nil
+        case .updated: update = RecipeLogText.recipeUpdated
+        case .unchanged: update = RecipeLogText.updateUnchanged
+        case .failed: update = RecipeLogText.updateFailed
+        case .staleVersion: update = RecipeLogText.updateStale
+        case .removedRecipe: update = RecipeLogText.updateRemoved
+        }
+        if outcome.fromEarlierAttempt { return [RecipeLogText.earlierAttempt, update].compactMap { $0 }.joined(separator: " ") }
         switch outcome.recipeUpdate {
         case .notRequested: return isCorrection ? RecipeLogText.saved : RecipeLogText.logged
         case .updated: return [RecipeLogText.logged, RecipeLogText.recipeUpdated].joined(separator: ". ")
-        case .unchanged: return RecipeLogText.updateUnchanged
-        case .failed: return RecipeLogText.updateFailed
-        case .staleVersion: return RecipeLogText.updateStale
-        case .removedRecipe: return RecipeLogText.updateRemoved
+        default: return update
         }
     }
+
+    /// Once logged, the screen is a record of what was written: every edit is ignored and the editing
+    /// controls are disabled (review finding 3), so a retried update never meets a changed screen.
+    public var isLogged: Bool { if case .logged = phase { return true }; return session.loggedLogItemID != nil }
 
     /// Only an update whose outcome is unknown offers a retry; a stale or removed recipe does not.
     public var offersUpdateRetry: Bool {
@@ -183,14 +195,15 @@ public final class RecipeLogViewModel: ObservableObject {
 
     /// The day the entry was logged on, for the Food Log after Log.
     public var reportingDay: String? {
-        guard case .logged = phase else { return nil }
-        let date = session.occurredAt ?? service.now
-        return FoodReportingDay.key(for: date, calendar: service.calendar)
+        guard case let .logged(outcome) = phase else { return nil }
+        // The stored entry's own day (review finding 2), never one worked out again at Done.
+        return outcome.reportingDate
     }
 
     // MARK: Edits
 
     public func setPortionBasis(_ basis: RecipePortionBasis) {
+        guard !isLogged else { return }
         var copy = session
         copy.portionBasis = basis
         if basis == .servings, copy.servingsEaten == nil { copy.servingsEaten = 1 }
@@ -198,37 +211,45 @@ public final class RecipeLogViewModel: ObservableObject {
     }
 
     public func setServingsEaten(_ value: Double?) {
+        guard !isLogged else { return }
         var copy = session
         copy.servingsEaten = value
         update(copy)
     }
 
     public func setOccurredAt(_ date: Date?) {
+        guard !isLogged else { return }
         var copy = session
         copy.occurredAt = date
         update(copy)
     }
 
     public func setAlsoUpdateRecipe(_ on: Bool) {
+        guard !isLogged else { return }
         var copy = session
         copy.alsoUpdateRecipe = on && review.offersAlsoUpdate
         update(copy)
     }
 
     public func remove(_ key: Int) {
+        guard !isLogged else { return }
         var copy = session
         copy.remove(key: key)
+        refusedLines.remove(key)
         update(copy)
     }
 
     public func putBack(_ key: Int) {
+        guard !isLogged else { return }
         var copy = session
         copy.restore(key: key)
+        refusedLines.remove(key)
         update(copy)
     }
 
     /// Add ingredient, from ingredient-mode Confirm.
     public func add(_ capture: RecipeIngredientCapture, state: FoodConfirmationState? = nil) {
+        guard !isLogged else { return }
         var copy = session
         service.add(&copy, capture: capture, state: state)
         update(copy)
@@ -236,6 +257,7 @@ public final class RecipeLogViewModel: ObservableObject {
 
     /// A line reopened in ingredient mode and confirmed again.
     public func replace(_ key: Int, with capture: RecipeIngredientCapture, state: FoodConfirmationState) {
+        guard !isLogged else { return }
         var copy = session
         service.replace(&copy, key: key, capture: capture, state: state)
         amountTexts[key] = nil
@@ -256,7 +278,9 @@ public final class RecipeLogViewModel: ObservableObject {
 
     /// The inline amount field (G6): a number greater than zero changes the line's amount for this log.
     public func setAmountText(_ key: Int, _ text: String, locale: Locale? = nil) {
+        guard !isLogged else { return }
         amountTexts[key] = text
+        refusedLines.remove(key)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var copy = session
         if let value = FoodAmountFieldText.parse(trimmed, locale: locale ?? self.locale), value.isFinite, value > 0,
@@ -291,7 +315,8 @@ public final class RecipeLogViewModel: ObservableObject {
         var copy = session
         let update = (try? service.retryUpdate(&copy)) ?? .failed
         session = copy
-        phase = .logged(RecipeLogOutcome(logItemID: outcome.logItemID, fromEarlierAttempt: false, recipeUpdate: update))
+        phase = .logged(RecipeLogOutcome(logItemID: outcome.logItemID, fromEarlierAttempt: outcome.fromEarlierAttempt, recipeUpdate: update,
+                                         reportingDate: outcome.reportingDate))
     }
 
     /// Deterministic refusals have their own message with no "try again"; only a failure that may have
@@ -301,6 +326,7 @@ public final class RecipeLogViewModel: ObservableObject {
         case let RecipeLogSessionError.blocked(block): text(block, rows: rows)
         case RecipeLogServiceError.staleVersion, RecipeLogServiceError.missingLog, RecipeLogServiceError.unknownComponent:
             RecipeLogText.changedElsewhere
+        case RecipeIngredientError.divergentRecord: RecipeLogText.divergentSource
         default: correcting ? RecipeLogText.saveFailed : RecipeLogText.logFailed
         }
     }
@@ -328,8 +354,13 @@ public final class RecipeLogViewModel: ObservableObject {
 
     private func refresh() {
         review = service.review(session)
+        let positions = Dictionary(session.activeLines.enumerated().map { ($1.key, $0 + 1) }, uniquingKeysWith: { first, _ in first })
         rows = session.lines.map { line in
-            let key = "\(line.capture?.binding.productVersionID.rawValue ?? line.binding?.productVersionID.rawValue ?? "none"):\(line.amount.value):\(String(describing: line.amount.unit))"
+            // Everything the summary reads (review finding 6): product and resolution version, conversion
+            // and amount, so a changed source or conversion never shows an earlier line's name or label.
+            let key = [line.binding?.productVersionID.rawValue ?? "none", line.binding?.resolutionVersionID.rawValue ?? "none",
+                       line.conversionVersionID?.rawValue ?? "none", "\(line.amount.value)", String(describing: line.amount.unit)]
+                .joined(separator: ":")
             let summary: RecipeEditorLineSummary?
             if let hit = summaries[key] { summary = hit } else {
                 summary = service.summary(line)
@@ -349,7 +380,7 @@ public final class RecipeLogViewModel: ObservableObject {
                 else if invalidAmounts.contains(line.key) { problem = RecipeLogText.amountInvalid }
                 else if refusedLines.contains(line.key) { problem = RecipeLogText.lineRefused }
             }
-            let title = summary.map { [$0.name, $0.brand].compactMap { $0 }.joined(separator: " · ") } ?? "Ingredient \(line.key + 1)"
+            let title = summary.map { [$0.name, $0.brand].compactMap { $0 }.joined(separator: " · ") } ?? "Ingredient \(positions[line.key] ?? line.key + 1)"
             return RecipeLogLineRow(id: line.key, title: title,
                                     amount: RecipesText.amount(line.amount, converted: line.conversion?.convertedQuantity),
                                     inlineUnit: line.offersInlineAmount ? (line.amount.unit == .millilitres ? "mL" : "g") : nil,
@@ -377,17 +408,20 @@ public struct RecipeLogView: View {
             Section {
                 Text(model.title).font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                whenRow
+                whenRow.disabled(model.isLogged)
             }
-            portionSection
-            ingredientsSection
-            if !model.removedRows.isEmpty { removedSection }
-            if model.showsAlsoUpdate {
-                Section {
-                    Toggle(RecipeLogText.alsoUpdate, isOn: Binding(get: { model.alsoUpdateRecipe }, set: { model.setAlsoUpdateRecipe($0) }))
-                        .frame(minHeight: 44)
-                } footer: { Text(RecipeLogText.alsoUpdateFooter) }
+            Group {
+                portionSection
+                ingredientsSection
+                if !model.removedRows.isEmpty { removedSection }
+                if model.showsAlsoUpdate {
+                    Section {
+                        Toggle(RecipeLogText.alsoUpdate, isOn: Binding(get: { model.alsoUpdateRecipe }, set: { model.setAlsoUpdateRecipe($0) }))
+                            .frame(minHeight: 44)
+                    } footer: { Text(RecipeLogText.alsoUpdateFooter) }
+                }
             }
+            .disabled(model.isLogged)
             actionSection
         }
         .amountKeyboardDismissal($focus)
@@ -463,6 +497,13 @@ public struct RecipeLogView: View {
                         .frame(minHeight: 44)
                     }
                     if let problem = row.problem { blockLabel(problem) }
+                    // A visible control (review finding 9); swipe and the menu stay as shortcuts.
+                    Button(role: .destructive) { model.remove(row.id) } label: {
+                        Label(RecipeLogText.removeForThisLog, systemImage: "minus.circle")
+                            .font(.footnote).frame(minHeight: 44, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("\(RecipeLogText.removeForThisLog), \(row.title)")
                 }
                 .swipeActions {
                     Button(RecipeLogText.removeForThisLog, role: .destructive) { model.remove(row.id) }
@@ -585,7 +626,7 @@ public final class SavedRecipeEntryViewModel: ObservableObject {
             case .some(false): nil
             case .none: RecipeLogText.estimateUnknown
             }
-            let energy = component.energyKcal.map { "\(FoodLogText.kcal($0)) kcal" } ?? "Energy unknown"
+            let energy = FoodLogText.energy(component.energyKcal, bound: component.energyUpperBound)
             return SavedRecipeComponentRow(
                 id: component.logItemVersionID.rawValue,
                 title: [component.name, component.brand].compactMap { $0 }.joined(separator: " · "),

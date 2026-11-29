@@ -1,6 +1,6 @@
 import FoodLedgerApplication
 import FoodLedgerDomain
-import FoodLedgerPresentation
+@testable import FoodLedgerPresentation
 import FoodLedgerTestSupport
 import XCTest
 
@@ -234,5 +234,46 @@ final class RecipeLogPresentationTests: XCTestCase {
         XCTAssertEqual(editor.failureMessage, RecipesText.staleVersion, "the head moved: stale, no try again")
         XCTAssertFalse(RecipesText.removedRecipe.localizedCaseInsensitiveContains("try again"))
         XCTAssertFalse(RecipesText.refusedLine.localizedCaseInsensitiveContains("try again"))
+    }
+
+    // MARK: Review findings
+
+    /// Finding 3: once logged, every edit is ignored, so a retried update never meets a changed screen.
+    /// Finding 2: Done opens the stored entry's day, not one worked out again from the screen.
+    func testEditsAfterLogAreIgnoredAndDoneUsesTheStoredDay() throws {
+        let fixture = try Fixture()
+        let model = fixture.model(try fixture.recipe("Fixed", [51, 52], yield: 2))
+        let logged = Date(timeIntervalSince1970: 1_700_000_000 - 86_400)
+        model.setOccurredAt(logged)
+        model.log()
+        XCTAssertTrue(model.isLogged)
+        let session = model.session
+        model.setOccurredAt(nil)
+        model.setPortionBasis(.servings)
+        model.setServingsEaten(2)
+        model.setAmountText(0, "999")
+        model.remove(1)
+        model.putBack(1)
+        model.setAlsoUpdateRecipe(true)
+        model.add(try fixture.capture(53))
+        XCTAssertEqual(model.session, session, "every edit after Log is ignored")
+        XCTAssertEqual(model.reportingDay, "2023-11-13", "the stored entry's day")
+    }
+
+    /// Finding 5: a diverging source record has its own message, with no retry, in both screens.
+    func testADivergingRecordHasItsOwnMessageWithNoTryAgain() {
+        let error = RecipeIngredientError.divergentRecord("00000000-0000-0000-0000-000000000001")
+        XCTAssertEqual(RecipeLogViewModel.message(error, correcting: false, rows: []), RecipeLogText.divergentSource)
+        XCTAssertEqual(RecipeEditorViewModel.message(error), RecipesText.divergentSource)
+        XCTAssertFalse(RecipeLogText.divergentSource.localizedCaseInsensitiveContains("try again"))
+        XCTAssertFalse(RecipesText.divergentSource.localizedCaseInsensitiveContains("try again"))
+    }
+
+    /// Finding 10: a component's "less than" energy reads as a bound, as a food log row's does.
+    func testAnEnergyUpperBoundReadsAsABound() {
+        XCTAssertEqual(FoodLogText.energy(nil, bound: FoodEnergyUpperBound(kcal: 12.2, closed: false, isCalculated: false)),
+                       "Less than 13 kcal")
+        XCTAssertEqual(FoodLogText.energy(nil, bound: FoodEnergyUpperBound(kcal: 4, closed: true, isCalculated: false)), "4 kcal or less")
+        XCTAssertEqual(FoodLogText.energy(nil, bound: nil), "Energy unknown")
     }
 }

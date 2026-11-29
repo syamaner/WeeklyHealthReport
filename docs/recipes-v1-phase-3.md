@@ -115,6 +115,20 @@ The design points, follow-ups and invariants hold as written. Where the code had
 - **Routes.** The Recipes list rows gain a Log button (the row itself still opens the editor). Inside Add food a recipe Log ends through `FoodEntryFinish` as a single-food Log does; from Favourites it returns to the list. A recipe row in the Food Log opens the recipe entry in Debug builds only; a Release build keeps today's saved-entry route.
 - **Deterministic refusals.** The editor maps a removed recipe and a refused line rule to their own messages; ingredient mode does the same for an unadmitted quantity, a reopened log and a diverging record. Only failures whose outcome is unknown say "try again".
 
+- **Head review folds (29 November 2026).** Two blind reviews at `8397d84b` were folded:
+  - a line changed inline, then reopened and confirmed unchanged, keeps its pinned records with the confirmed amount (content is compared apart from the amount);
+  - the outcome carries the stored entry's reporting day, so Done opens that day;
+  - once logged, the screen ignores every edit and disables its editing controls;
+  - on the recovered path Also update runs for the stored attempt's lines;
+  - a diverging source record has its own message with no retry, in the editor and in recipe mode;
+  - Remove for this log has a visible control on each line;
+  - a line's energy upper bound reaches the recipe entry.
+
+## Open for phase 4
+
+- **D14 in contract section 5 (blocker).** The food item count effect of D14 (a recipe of plain water only is not a food item) must be written into contract section 5 for `food-intake-summary-v7` before phase 4 exports v7.
+- **Recipe rows in a Release build.** The recipe entry route is Debug only. In a Release build a recipe row (reachable only through an archive import, since no Release build can log one) opens the single-food route and shows its existing failed state ("Could not open saved food"), as before this change. Phase 4 must route it before lifting the Debug guard.
+
 ## Rework prediction (before code)
 
 Existing core files (domain and application, outside tests) this phase is expected to modify. By last-change date only `FoodLogDayContent.swift` is settled (last changed 12 November 2026); the others changed in late November.
