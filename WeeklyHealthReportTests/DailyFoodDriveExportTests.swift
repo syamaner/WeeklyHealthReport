@@ -396,6 +396,10 @@ final class DailyFoodDriveExportTests: XCTestCase {
     }
 
     /// Design point 8: the export's recipe error maps to its own blocked reason, not the amount message.
+    /// The reader throws it here because the app tests have no recipe ledger fixture; `prepare` reads the
+    /// snapshot and builds the file inside one `do` block with one error mapping, so a refusal by the
+    /// builder takes the same path. The builder's own refusal of such a day is pinned in FoodLedgerKit
+    /// (`RecipesPhase4ExportContractTests`, the overflow tests).
     @MainActor
     func testARecipeTotalsMismatchBlocksTheDayWithItsOwnReason() {
         struct Refusing: DailyFoodLedgerSnapshotReading {
