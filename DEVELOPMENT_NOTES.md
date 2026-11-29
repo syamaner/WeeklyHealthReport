@@ -5483,3 +5483,39 @@ The accounting turn between the rows (2026-11-29T04:39:37Z to 04:39:59Z) is excl
 Method: `phase_usage.py --format claude --since 2026-11-29T05:02:54Z --until 2026-11-29T05:24:31Z --include-subagents`, from the commit of the row above to just before this edit (exact USD 7.3748536; 372,572 5-minute and 27,169 1-hour cache writes). The window covers the blind invariant review at `c1d68a0d` (PASS, one hardening note and two questions, the egress question checked and closed: the estimate pool searches bundled and personal records only), the blind defect review at the same head (four low findings), the fold of three of them with tests (a Release build step in CI is left as a follow-up), and every gate re-run verbatim at `f9368fad` (package tests, boundary check, analyze with only the warning older than this branch, app tests with 783 passed, 0 failed and 1 skipped).
 
 The accounting turn between the rows (2026-11-29T05:02:27Z to 05:02:54Z) is excluded. The subtotal adds the five recorded rows. Excluded: this edit, the re-review at the new head, the merge and hosted checks. Pricing and labelling are as in the first phase 2 row.
+
+## WHR-560-2026-11-29-P0: Claude Code background daily export v1, P0 specification (#560)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P0 of background daily export in its own worktree:
+- the source reading behind the specification (contracts, the Drive transport, identity and ordering, the Keychain store and the unlock handler);
+- synthetic payload measurements from the repository's goldens and fixtures;
+- four owner questions, P0-Q1 to P0-Q4, asked one at a time;
+- seven revisions of `docs/background-export-v1.md` and the accepted, not-in-force amendments to the daily, food, Drive plan and egress documents;
+- four blind architecture gate reviews (FAIL, FAIL, FAIL, then PASS WITH CHANGES) and four blind invariant reviews (each PASS WITH CHANGES), with every finding folded;
+- the pull request.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P0, specification, reviews and folds | 43,717,689 (42,116,212) | 1,600,881 | 332,781 | 44,050,470 | $25.42 |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T00:22:54Z --until 2026-11-29T10:43:39Z --include-subagents`, from the session's first message (the owner's P0 request) to just before this ledger edit (exact USD 25.4169004; 823,798 5-minute and 777,083 1-hour cache writes). All eight review subagents are included. The cache-write tokens are part of the input figure. The wall-clock window includes idle time waiting for the owner's answers, which uses no tokens.
+
+Excluded: this ledger edit and everything after it (the invariant reviews at `b6b21270` and later, their folds in revisions 8 onwards, the `origin/main` merge, CI, the merge, the issue comments and the worktree clean-up).
+
+Core rework: none. The phase changes only `docs/` and this ledger, with no source.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), unchanged from the WHR-572-2026-11-28 rows. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+### P0 review rounds after the first row, 29 November 2026
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Invariant reviews at `b6b21270` to `602a8c5e` and folds (revisions 8 to 17) | 64,448,888 (63,233,727) | 1,214,413 | 265,702 | 64,714,590 | $24.35 |
+| **P0 subtotal** | 108,166,577 (105,349,939) | 2,815,294 | 598,483 | 108,765,060 | **$49.76** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T10:43:39Z --until 2026-11-29T11:34:47Z --include-subagents`, from the end of the row above to just before this edit (exact USD 24.3472214; 1,110,620 5-minute and 103,793 1-hour cache writes). The window covers:
+- the merge of `origin/main` with both sides' ledger rows kept;
+- ten blind invariant reviews, each PASS WITH CHANGES with no blocking finding, and their folds;
+- CI watching.
+
+All review subagents are included. This window starts where the row above ends, so it includes that row's ledger edit turn; nothing is counted twice. The subtotal adds the two recorded rows. Excluded: this edit, the review at the final head, the merge, the issue comments and the worktree clean-up. Pricing and labelling are as in the row above.

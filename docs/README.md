@@ -9,6 +9,7 @@ Start with [`../AGENTS.md`](../AGENTS.md) for working rules and [privacy and egr
 - [App reference](app-reference.md): screens, export workflow, privacy, setup and the metric-by-metric calculation and validation rules (moved from the repository README)
 - [UX revamp v1](ux-revamp-v1.md): journeys, screen states, contract changes and architecture gate; wireframes in [`designs/ux-revamp-v1/`](designs/ux-revamp-v1/README.md)
 - [Privacy and egress](privacy-and-egress.md) and the user-facing [privacy policy](privacy-policy.txt) (bundled in the app)
+- [Background daily export v1](background-export-v1.md) (#560): automatic best-effort upload of the chosen daily files to the bound Drive folder; P0 specification and architecture gate, owner decisions BE1 to BE5 and P0-Q1 to P0-Q4 (29 November 2026); amendments accepted: part A (on-device HealthKit background delivery) in force from P1 in internal builds, the Drive plan's slice B note from P2 (owner decision P0-Q4), automatic Drive upload and the other contract amendments from P3
 
 ## Food ledger and confirmation
 
