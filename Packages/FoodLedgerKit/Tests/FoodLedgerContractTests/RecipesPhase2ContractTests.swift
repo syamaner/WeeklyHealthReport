@@ -321,6 +321,11 @@ final class RecipesPhase2ContractTests: XCTestCase {
             // version no resolution in the mutation belongs to.
             refused.append(LedgerMutation(evidence: typed.records.evidence))
             var unresolved = merged; unresolved.resolutions = []; unresolved.resolutionVersions = []; refused.append(unresolved)
+            // The reverse direction (head review at c1d68a0d): a resolution version on a resolution
+            // outside the mutation, and a resolution whose product version is outside it.
+            var versionOnly = merged; versionOnly.resolutions = []; versionOnly.products = []; versionOnly.productVersions = []
+            refused.append(versionOnly)
+            var noProduct = merged; noProduct.products = []; noProduct.productVersions = []; refused.append(noProduct)
             // A loose restricted record: a cocoa assertion no resolution claims.
             var loose = typed.records
             loose.assertions.append(UserAssertion(assertionID: try LedgerFixtures.id(1_508, AssertionTag.self), author: .user,

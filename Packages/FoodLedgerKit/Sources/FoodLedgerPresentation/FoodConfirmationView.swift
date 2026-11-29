@@ -1811,10 +1811,15 @@ public struct FoodConfirmationView: View {
     /// The pinned line beside a disabled Log. An unchanged reopened entry says "No changes to save"
     /// at every size, as the default-size bar does; the "Not ready to log" lines are only for a
     /// requirement or source that blocks Log (#347).
-    public static func pinnedReason(isAccessibilitySize: Bool, blockedOnlyByNoChanges: Bool) -> String {
+    public static func pinnedReason(isAccessibilitySize: Bool, blockedOnlyByNoChanges: Bool, ingredientMode: Bool = false) -> String {
         if blockedOnlyByNoChanges { return FoodConfirmationViewModel.noChangesReason }
+        if ingredientMode { return isAccessibilitySize ? ingredientPinnedBlockedReasonCompact : ingredientPinnedBlockedReason }
         return isAccessibilitySize ? pinnedBlockedReasonCompact : pinnedBlockedReason
     }
+    /// Ingredient mode's pinned lines and section title: nothing is logged there.
+    public static let ingredientPinnedBlockedReason = "Not ready to add yet. See “Before you add” below."
+    public static let ingredientPinnedBlockedReasonCompact = "Not ready to add"
+    public static func beforeSectionTitle(ingredientMode: Bool) -> String { ingredientMode ? "Before you add" : "Before you log" }
 
     /// Whether "Before you log" has anything to show; an empty section is never rendered.
     public static func showsBeforeLog(pinsOnlyLog: Bool, warningCount: Int, hasBlockedReason: Bool, hasEstimate: Bool) -> Bool {
@@ -1832,7 +1837,7 @@ public struct FoodConfirmationView: View {
     /// The bar's warnings, hint and estimate as the last content section when only Log is pinned.
     /// The hint is styled like the warnings: left-aligned, with an icon.
     private var beforeLogSection: some View {
-        Section("Before you log") {
+        Section(Self.beforeSectionTitle(ingredientMode: model.isIngredientMode)) {
             logWarnings
             estimateButton
             if let reason = beforeLogReason {
@@ -1877,7 +1882,8 @@ public struct FoodConfirmationView: View {
                 } else if model.blockedReason != nil {
                     // Beside the disabled Log, one short line (it may wrap); the full hint scrolls.
                     Text(Self.pinnedReason(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
-                                           blockedOnlyByNoChanges: model.isBlockedOnlyByNoChanges)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                           blockedOnlyByNoChanges: model.isBlockedOnlyByNoChanges,
+                                           ingredientMode: model.isIngredientMode)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

@@ -360,6 +360,14 @@ final class RecipesPresentationTests: XCTestCase {
         XCTAssertFalse(ingredient.nutritionReviewBasis.contains("eaten"))
         XCTAssertEqual(ingredient.sourceFooter, "Need to correct the food itself? Choose a different match.")
         XCTAssertEqual(ingredient.actionHint, "Adds this food and amount to the recipe. Nothing is logged.")
+        XCTAssertEqual(FoodConfirmationView.pinnedReason(isAccessibilitySize: false, blockedOnlyByNoChanges: false, ingredientMode: true),
+                       "Not ready to add yet. See “Before you add” below.")
+        XCTAssertEqual(FoodConfirmationView.pinnedReason(isAccessibilitySize: true, blockedOnlyByNoChanges: false, ingredientMode: true),
+                       "Not ready to add")
+        XCTAssertEqual(FoodConfirmationView.beforeSectionTitle(ingredientMode: true), "Before you add")
+        XCTAssertEqual(FoodConfirmationView.pinnedReason(isAccessibilitySize: false, blockedOnlyByNoChanges: false),
+                       "Not ready to log yet. See “Before you log” below.")
+        XCTAssertEqual(FoodConfirmationView.beforeSectionTitle(ingredientMode: false), "Before you log")
         XCTAssertEqual(AddFoodView.searchFooter(ingredientMode: true),
                        "Type the ingredient in your own words. Amounts and raw or cooked are picked up from the text.")
         var state = FoodConfirmationState(input: try Self.input(27), prefillSourceQuantity: false)
@@ -400,7 +408,7 @@ final class RecipesPresentationTests: XCTestCase {
 
     /// Journey QA R: the editor dialogs' copy names a cancel, and editing alone writes nothing. The
     /// alerts themselves are checked in journey QA, not here.
-    func testTheEditorDialogCopyNamesACancelAndEditingAloneWritesNothing() throws {
+    func testTheEditorDialogCopyAndThatEditingAloneWritesNothing() throws {
         XCTAssertEqual(RecipesText.keepEditing, "Keep editing")
         XCTAssertEqual(RecipesText.cancel, "Cancel")
         XCTAssertEqual(RecipesText.discardChanges, "Discard changes")
