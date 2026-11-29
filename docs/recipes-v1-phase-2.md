@@ -148,18 +148,24 @@ Blind architecture-gate review, 29 November 2026, on the first draft of this pag
 | G20 speculative domain type | Nit | Dropped |
 | G21 early release from `main` | Low | Debug-only switch |
 
+## Open for phase 3
+
+- If another route stores one of a pending Save's shared source records between two attempts, an unchanged retry re-sends the cached ingredient operation and keeps failing as an immutable record until the draft changes. Nothing is duplicated or lost; phase 3 adds a second writer (recipe logging), so it re-filters stored records before a retry.
+- The store's plain amount rule admits grams or millilitres on any basis, as the contract words it; Confirm is stricter. Phase 3 decides whether the store should match Confirm.
+- The editor's "Recipes are logged in a later version" copy changes when recipe logging lands.
+
 ## Outcome: predicted against actual
 
-Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..69d542b8` (merge base to head, core sources only, tests excluded):
+Measured with the `Tools/CoreRework/core_rework.py` definitions on `9ca20c56..a03c6f5c` (merge base to head, core sources only, tests excluded):
 
 | Measure | Phase 2 |
 |---|---|
-| Lines added in new files | 727 |
-| Lines added in existing files | 222 |
+| Lines added in new files | 729 |
+| Lines added in existing files | 229 |
 | Lines removed from existing files | 47 |
 | ... of which settled | 13 |
 | Settled files modified | 0 |
-| Extension share | 77% |
+| Extension share | 76% |
 | Rework ratio | 5% |
 
 - **Predicted and modified (5):** `FoodConfirmation.swift` (the prepare and commit split; 12 of its 16 removed lines are settled, as predicted), `LedgerCommands.swift`, `CanonicalFoodArchive.swift`, `Recipes.swift` and `FoodLedgerService.swift`.
