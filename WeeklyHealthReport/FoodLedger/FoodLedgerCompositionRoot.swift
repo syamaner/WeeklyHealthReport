@@ -2448,7 +2448,7 @@ extension FoodLedgerCompositionRoot {
     }
 
     /// The editor's pasted list: the food list import's parser and search, no checkpoint (G11).
-    func ingredientListModel(added: @escaping @MainActor (RecipeIngredientCapture) -> Void, locale: Locale = .current) throws -> FoodListImportViewModel {
+    func ingredientListModel(added: @escaping @MainActor @Sendable (RecipeIngredientCapture) -> Void, locale: Locale = .current) throws -> FoodListImportViewModel {
         FoodListImportViewModel(
             ingredientsFor: FoodListImportService(searcher: genericFoodSearch, ids: ids), locale: try LedgerText(locale.identifier), ids: ids,
             confirmationNow: { [confirmationClock] in confirmationClock.now() }, confirmationCalendar: confirmationCalendar, amountLocale: locale,
