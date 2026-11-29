@@ -962,6 +962,8 @@ struct GenericFoodSearchFlowView: View {
     private let root: FoodLedgerCompositionRoot
     private let searchesOnAppear: Bool
     private let offersBarcode: Bool
+    /// Add ingredient (recipes v1 phase 2): Confirm opens in ingredient mode; web lookup is not offered.
+    private let ingredient: RecipeIngredientTarget?
     @StateObject private var searchModel: GenericFoodSearchViewModel
     @State private var confirmationModel: FoodConfirmationViewModel?
     @State private var showsConfirmation = false
@@ -972,9 +974,11 @@ struct GenericFoodSearchFlowView: View {
     /// `initialQuery` is searched once on appear only when the user submitted it on Add food
     /// (`searchesOnAppear`); a restored route starts empty and never searches by itself.
     init?(root: FoodLedgerCompositionRoot, additionalEvidence: [CaptureEvidence] = [], initialQuery: String = "",
-          searchesOnAppear: Bool = false, offersBarcode: Bool = true, finish: FoodEntryFinish? = nil, savesFavourite: Bool = false) {
+          searchesOnAppear: Bool = false, offersBarcode: Bool = true, finish: FoodEntryFinish? = nil, savesFavourite: Bool = false,
+          ingredient: RecipeIngredientTarget? = nil) {
         guard let model = try? root.genericFoodSearchModel(additionalEvidence: additionalEvidence) else { return nil }
         self.root = root
+        self.ingredient = ingredient
         self.finish = finish
         self.savesFavourite = savesFavourite
         self.searchesOnAppear = Self.searchesOnAppear(initialQuery: initialQuery, requested: searchesOnAppear)
@@ -982,6 +986,9 @@ struct GenericFoodSearchFlowView: View {
         model.query = initialQuery
         _searchModel = StateObject(wrappedValue: model)
     }
+
+    /// Web lookup is an egress route of its own, so ingredient mode never offers it (recipes v1 phase 2).
+    static func offersWebLookup(ingredient: RecipeIngredientTarget?) -> Bool { ingredient == nil }
 
     /// Only a query the user just submitted on Add food is searched on appear. A restored or
     /// otherwise opened Search results screen never starts a request by itself.
@@ -991,9 +998,17 @@ struct GenericFoodSearchFlowView: View {
 
     var body: some View {
         GenericFoodSearchView(model: searchModel, preferences: root.userDefaults,
-                              reviewWebNutrition: { showsWebReview = true },
+                              reviewWebNutrition: Self.offersWebLookup(ingredient: ingredient) ? { showsWebReview = true } : nil,
                               scanBarcode: offersBarcode ? { showsBarcode = true } : nil,
                               recordDiagnostics: { [diagnostics = root.searchDiagnostics] in diagnostics.recordSearch($0) }) { input in
+            #if DEBUG
+            if let ingredient {
+                confirmationModel = root.ingredientModel(for: input, queryQuantity: searchModel.effectiveAmount,
+                                                         searchInterpretation: searchModel.interpretation, add: ingredient.add)
+                showsConfirmation = true
+                return
+            }
+            #endif
             // Snapshot selection and amount once; navigation renders reuse this model.
             confirmationModel = root.model(for: input, queryQuantity: searchModel.effectiveAmount, searchInterpretation: searchModel.interpretation,
                                            prefillSourceQuantity: false, savesFavourite: savesFavourite, entryDay: finish?.entryDay,
@@ -1008,18 +1023,30 @@ struct GenericFoodSearchFlowView: View {
         .navigationDestination(isPresented: $showsWebReview) {
             if let flow = OpenRouterFoodReviewFlowView(root: root, initialQuery: searchModel.query, finish: finish, savesFavourite: savesFavourite) { flow }
         }
-        .navigationDestination(isPresented: $showsBarcode) { BarcodeFoodFlowView(root: root, finish: finish, savesFavourite: savesFavourite) }
+        .navigationDestination(isPresented: $showsBarcode) {
+            BarcodeFoodFlowView(root: root, finish: finish, savesFavourite: savesFavourite, ingredient: ingredient)
+        }
         .navigationDestination(isPresented: $showsConfirmation) {
             if let confirmationModel {
-                root.singleFoodConfirmation(confirmationModel) {
-                    if !FoodEntryFinish.complete(finish, saved: confirmationModel.savedResult) {
-                        showsConfirmation = false
+                if ingredient != nil {
+                    FoodConfirmationView(model: confirmationModel) { showsConfirmation = false }
+                } else {
+                    root.singleFoodConfirmation(confirmationModel) {
+                        if !FoodEntryFinish.complete(finish, saved: confirmationModel.savedResult) {
+                            showsConfirmation = false
+                        }
                     }
                 }
             }
         }
         .foodLoggedBannerScreen(root.loggedBanner)
     }
+}
+
+/// Where an ingredient-mode Confirm hands its capture (recipes v1 phase 2): the recipe editor, which
+/// closes the Add ingredient journey. Never set outside a Debug build until phase 4 (G21).
+struct RecipeIngredientTarget {
+    let add: @MainActor (RecipeIngredientCapture) -> Void
 }
 
 /// Today's food card read (#406): the day's projection and plain water, or the card's failure
@@ -1101,9 +1128,11 @@ struct AddFoodFlowView: View {
     @State private var favouritesGate = LatestReloadGate()
     @State private var quickAddRequest: QuickAddItem?
     @StateObject private var favouriteSaving: FavouriteSaveModel
+    /// The Recipes route row (recipes v1 phase 2); nil hides it, as in every Release build.
+    private let openRecipes: (() -> Void)?
 
-    init(root: FoodLedgerCompositionRoot, finish: FoodEntryFinish? = nil) {
-        self.root = root; self.finish = finish
+    init(root: FoodLedgerCompositionRoot, finish: FoodEntryFinish? = nil, openRecipes: (() -> Void)? = nil) {
+        self.root = root; self.finish = finish; self.openRecipes = openRecipes
         _favouriteSaving = StateObject(wrappedValue: root.favouriteSaveModel())
         _labelPhotos = StateObject(wrappedValue: AddFoodLabelPhotoAvailability(root: root))
         _recentsModel = StateObject(wrappedValue: AddFoodRecentsModel { [root] in await root.loadRecentFoods() })
@@ -1126,6 +1155,7 @@ struct AddFoodFlowView: View {
                     favouriteSaving: favouriteSaving,
                     favouriteStatesLoaded: favouriteSaving.hasStates(for: recents.compactMap(\.logItemVersionID)),
                     listImportNote: FoodLogText.listImportNote(entryDay: finish?.entryDay),
+                    recipes: openRecipes,
                     relog: { recent in
                         if let model = try? root.model(relogging: recent.item.logItemID, entryDay: finish?.entryDay) {
                             confirmationModel = model; showsConfirmation = true
@@ -1188,7 +1218,7 @@ struct AddFoodFlowView: View {
 
     /// Favourites opened from Add food carries Add food's finish, so a favourite created there
     /// starts When on the Food Log day and Done finishes the Add food journey.
-    var favouritesFlow: FavouritesFlowView { FavouritesFlowView(root: root, finish: finish) }
+    var favouritesFlow: FavouritesFlowView { FavouritesFlowView(root: root, finish: finish, openRecipes: openRecipes) }
 }
 
 /// Paste nutrition label (#93): Label text, then the shared Confirm with one Log action. A hard
@@ -1431,9 +1461,12 @@ struct BarcodeFoodFlowView: View {
     @State private var showsConfirmation = false
     @State private var evidence: [CaptureEvidence] = []
     @State private var confirmationModel: FoodConfirmationViewModel?
+    /// Add ingredient (recipes v1 phase 2): Confirm opens in ingredient mode.
+    private let ingredient: RecipeIngredientTarget?
 
-    init(root: FoodLedgerCompositionRoot, finish: FoodEntryFinish? = nil, savesFavourite: Bool = false) {
+    init(root: FoodLedgerCompositionRoot, finish: FoodEntryFinish? = nil, savesFavourite: Bool = false, ingredient: RecipeIngredientTarget? = nil) {
         self.root = root
+        self.ingredient = ingredient
         self.finish = finish
         self.savesFavourite = savesFavourite
         _model = StateObject(wrappedValue: root.barcodeModel())
@@ -1485,20 +1518,33 @@ struct BarcodeFoodFlowView: View {
             Text("The barcode will be sent to Open Food Facts. Your food history, quantities, photos and health data stay on this device. Returned community data needs your review. Selected source records retain attribution and licence notices in local records and exports.")
         }
         .navigationDestination(isPresented: $showsSearch) {
-            if let view = GenericFoodSearchFlowView(root: root, additionalEvidence: evidence, finish: finish, savesFavourite: savesFavourite) {
+            if let view = GenericFoodSearchFlowView(root: root, additionalEvidence: evidence, finish: finish, savesFavourite: savesFavourite,
+                                                    ingredient: ingredient) {
                 view.id(evidence.map(\.evidenceID))
             }
         }
         .navigationDestination(isPresented: $showsConfirmation) {
             if let confirmationModel {
-                root.singleFoodConfirmation(confirmationModel) {
-                    if !FoodEntryFinish.complete(finish, saved: confirmationModel.savedResult) {
-                        showsConfirmation = false
+                if ingredient != nil {
+                    FoodConfirmationView(model: confirmationModel) { showsConfirmation = false }
+                } else {
+                    root.singleFoodConfirmation(confirmationModel) {
+                        if !FoodEntryFinish.complete(finish, saved: confirmationModel.savedResult) {
+                            showsConfirmation = false
+                        }
                     }
                 }
             }
         }
         .foodLoggedBannerScreen(root.loggedBanner)
+    }
+
+    /// Confirm for a barcode result: ingredient mode when adding to a recipe, otherwise Log.
+    private func confirmation(for input: PopulatedFoodConfirmation) -> FoodConfirmationViewModel {
+        #if DEBUG
+        if let ingredient { return root.ingredientModel(for: input, add: ingredient.add) }
+        #endif
+        return root.model(for: input, savesFavourite: savesFavourite, entryDay: finish?.entryDay, saveEstimate: root.saveEstimate)
     }
 
     @ViewBuilder
@@ -1538,8 +1584,7 @@ struct BarcodeFoodFlowView: View {
             Section("Saved food found") {
                 Text(route.confirmation.candidates[0].name.value)
                 Button("Review and confirm") {
-                    confirmationModel = root.model(for: route.confirmation, savesFavourite: savesFavourite, entryDay: finish?.entryDay,
-                                                   saveEstimate: root.saveEstimate)
+                    confirmationModel = confirmation(for: route.confirmation)
                     showsConfirmation = true
                 }
             }
@@ -1574,8 +1619,7 @@ struct BarcodeFoodFlowView: View {
                 guard !Task.isCancelled, generation == offGeneration else { return }
                 switch outcome {
                 case let .candidate(confirmation):
-                    confirmationModel = root.model(for: confirmation, savesFavourite: savesFavourite, entryDay: finish?.entryDay,
-                                                   saveEstimate: root.saveEstimate)
+                    confirmationModel = self.confirmation(for: confirmation)
                     showsConfirmation = true
                 case .notFound: offMessage = "No product found. Your barcode is retained; you can use generic search."
                 case .insufficientData: offMessage = "The product has insufficient nutrition or an ambiguous basis. Use generic search; nothing was selected or saved."
@@ -1613,16 +1657,19 @@ struct FavouritesFlowView: View {
     @State private var showsBarcode = false
     @State private var showsWebLookup = false
     @State private var showsLogged = false
+    /// The Recipes link (recipes v1 phase 2); nil hides it, as in every Release build.
+    private let openRecipes: (() -> Void)?
 
-    init(root: FoodLedgerCompositionRoot, finish: FoodEntryFinish? = nil) {
+    init(root: FoodLedgerCompositionRoot, finish: FoodEntryFinish? = nil, openRecipes: (() -> Void)? = nil) {
         self.root = root
         self.finish = finish
+        self.openRecipes = openRecipes
         _model = StateObject(wrappedValue: root.favouritesModel())
     }
 
     var body: some View {
         FavouritesView(model: model, createFromLogged: { showsLogged = true }, createFromSearch: { showsSearch = true },
-                       createFromBarcode: { showsBarcode = true }, createFromWebLookup: { showsWebLookup = true })
+                       createFromBarcode: { showsBarcode = true }, createFromWebLookup: { showsWebLookup = true }, recipes: openRecipes)
         .navigationDestination(isPresented: $showsLogged) { FavouriteFromLoggedFlowView(root: root) }
         .onChange(of: showsLogged) { _, shown in if !shown { model.reload() } }
         .navigationDestination(isPresented: $showsSearch) {
@@ -2344,3 +2391,77 @@ struct ConfirmEnrichmentDiagnosticsForwarder: ConfirmEnrichmentDiagnosticsRecord
         Task { @MainActor in log.recordConfirmEnrichment(diagnostics) }
     }
 }
+
+#if DEBUG
+// MARK: Recipes v1 phase 2 (docs/recipes-v1-phase-2.md): Debug builds only until phase 4 (G21)
+
+extension FoodLedgerCompositionRoot {
+    /// The recipe editor's two commits over the app's one ledger and store.
+    var recipeEditing: RecipeEditingService {
+        RecipeEditingService(ledger: ledger, recipes: RecipeService(ledger: ledger, reader: store, clock: confirmationClock, ids: ids),
+                             confirmations: confirmations, ids: ids)
+    }
+
+    func recipesListModel() -> RecipesListViewModel {
+        let editing = recipeEditing
+        return RecipesListViewModel { try editing.projection().active }
+    }
+
+    func recipeEditorModel(editing version: RecipeVersion?) -> RecipeEditorViewModel {
+        RecipeEditorViewModel(service: recipeEditing, editing: version)
+    }
+
+    /// Ingredient-mode Confirm: the same state preparation as the search route (the whole-milk volume
+    /// source, approved estimates, count guides and the Open Food Facts estimate section), Add to recipe
+    /// or Update ingredient in place of Log, no When, favourite or Confirm enrichment. Nothing is saved.
+    func ingredientModel(state: FoodConfirmationState, purpose: FoodConfirmationIngredientMode.Purpose = .add,
+                         searchInterpretation: FoodQueryInterpretation? = nil,
+                         add: @escaping @MainActor (RecipeIngredientCapture) -> Void) -> FoodConfirmationViewModel {
+        let enriched = withMilkVolumeSource(state)
+        let clock = confirmationClock
+        return FoodConfirmationViewModel(state: enriched.state, volumeConversionOffering: enriched.offering, portionGuides: countPortionGuides,
+                                         searchInterpretation: searchInterpretation, now: { clock.now() }, calendar: confirmationCalendar,
+                                         labelEstimate: labelEstimateModel(), estimateBinder: estimateBinder,
+                                         ingredientMode: FoodConfirmationIngredientMode(purpose: purpose) { [confirmations] state, estimate in
+                                             let capture = try confirmations.prepareIngredient(state, estimate: estimate)
+                                             add(capture)
+                                             return capture
+                                         }) { _ in throw RecipeIngredientError.reopenedLog }
+    }
+
+    func ingredientModel(for input: PopulatedFoodConfirmation, queryQuantity: ParsedFoodQuery.Quantity? = nil,
+                         searchInterpretation: FoodQueryInterpretation? = nil,
+                         add: @escaping @MainActor (RecipeIngredientCapture) -> Void) -> FoodConfirmationViewModel {
+        ingredientModel(state: FoodConfirmationState(input: input, queryQuantity: queryQuantity, prefillSourceQuantity: false),
+                        searchInterpretation: searchInterpretation, add: add)
+    }
+
+    /// A recent food as an ingredient: its source re-verified and its last amount, as a re-log opens.
+    func ingredientModel(relogging logItemID: LogItemID, add: @escaping @MainActor (RecipeIngredientCapture) -> Void) throws -> FoodConfirmationViewModel? {
+        guard let state = try confirmations.relogState(logItemID: logItemID) else { return nil }
+        return ingredientModel(state: state, add: add)
+    }
+
+    /// A favourite as an ingredient: always through Confirm, never the one-step quick add sheet.
+    func ingredientModel(favourite item: QuickAddItem, add: @escaping @MainActor (RecipeIngredientCapture) -> Void) throws -> FoodConfirmationViewModel {
+        ingredientModel(state: try favourites.prepare(item).state, add: add)
+    }
+
+    /// The editor's pasted list: the food list import's parser and search, no checkpoint (G11).
+    func ingredientListModel(added: @escaping @MainActor @Sendable (RecipeIngredientCapture) -> Void, locale: Locale = .current) throws -> FoodListImportViewModel {
+        FoodListImportViewModel(
+            ingredientsFor: FoodListImportService(searcher: genericFoodSearch, ids: ids), locale: try LedgerText(locale.identifier), ids: ids,
+            confirmationNow: { [confirmationClock] in confirmationClock.now() }, confirmationCalendar: confirmationCalendar, amountLocale: locale,
+            prepareConfirmation: { [weak self] state in
+                guard let self else { return (state: state, offering: nil) }
+                var prepared = self.withMilkVolumeSource(state)
+                self.confirmations.bindEstimates(&prepared.state)
+                return prepared
+            },
+            portionGuides: countPortionGuides,
+            target: FoodListIngredientTarget(capture: { [confirmations] state, estimate in
+                try confirmations.prepareIngredient(state, estimate: estimate)
+            }, added: added))
+    }
+}
+#endif

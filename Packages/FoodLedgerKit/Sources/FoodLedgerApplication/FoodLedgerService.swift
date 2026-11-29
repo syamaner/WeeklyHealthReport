@@ -84,6 +84,23 @@ public final class FoodLedgerService: SourceReleaseInstalling, @unchecked Sendab
         try commit(.recipes(mutation), type: type, operationID: operationID, idempotencyKey: idempotencyKey)
     }
 
+    /// The version a stored recipe definition operation wrote (recipes v1 phase 2 point 5): nil when no
+    /// operation has this ID; a stored operation of another actor, type or key is a divergent duplicate.
+    public func storedRecipeVersion(
+        operationID: OperationID, type: LedgerOperationType, idempotencyKey: LedgerText?
+    ) throws -> RecipeVersion? {
+        guard let operation = try committer.operation(id: operationID) else { return nil }
+        guard operation.actorID == actorID, LedgerOperationType.recipeDefinitionTypes.contains(type), operation.operationType == type,
+              operation.idempotencyKey == idempotencyKey else {
+            throw FoodLedgerStoreError.divergentDuplicateOperation
+        }
+        guard case let .recipes(mutation) = try LedgerPayload.decode(operation.payload, type: type),
+              mutation.recipeVersions.count == 1, let version = mutation.recipeVersions.first else {
+            throw FoodLedgerStoreError.integrityFailure("recipe retry has no unique version")
+        }
+        return version
+    }
+
     /// The recipe retry rule (contract 4.3): an identical retry of `confirm_recipe_v1` or
     /// `correct_recipe_v1` returns the existing mixture log item, found as the one mixture version in
     /// the stored mutation, never by the one-version rule ordinary confirmation retries use.

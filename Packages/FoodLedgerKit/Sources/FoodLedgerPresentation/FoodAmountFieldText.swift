@@ -81,6 +81,8 @@ public enum AmountFieldFocus: Hashable, Sendable {
     /// "Cocoa % on the pack" (label-estimate-merge-v1 rule 7).
     case confirmCocoaPercent
     case quickAddOther, favouriteDefault
+    /// The recipe editor's "Servings it makes" (recipes v1 phase 2).
+    case recipeServings
     /// One list review line, by its line identifier.
     case listLine(String)
 

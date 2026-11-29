@@ -619,6 +619,53 @@ final class FoodListImportPresentationTests: XCTestCase {
         XCTAssertEqual(model.inputMethod, .pastedOrTyped)
     }
 
+    /// Recipes v1 phase 2 (G11): the pasted list's ingredient target confirms each line in ingredient
+    /// mode into a capture, never logs, keeps no checkpoint and leaves a pending food list import's
+    /// checkpoint unchanged. An unresolved line shows why and is never added.
+    func testThePastedListIngredientTargetNeverLogsAndLeavesAPendingCheckpointUnchanged() throws {
+        let checkpointStore = MemoryCheckpoint()
+        let (_, store, search) = try fixture()
+        let pending = FoodListImportViewModel(service: FoodListImportService(searcher: search), locale: try LedgerText("en_GB"), ids: ListIDs(),
+            checkpointStore: checkpointStore) { _, _ in throw FoodLedgerValidationError.invalidProvenance }
+        pending.input = "10 g fixture\n20 g fixture"
+        pending.prepare()
+        let before = try XCTUnwrap(checkpointStore.load())
+        let ids = ListIDs()
+        let ledger = FoodLedgerService(actorID: try ids.makeID(ActorTag.self), committer: store, clock: ListClock(),
+                                       encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester())
+        let confirmations = FoodConfirmationService(ledger: ledger, reader: store, clock: ListClock(), ids: ids, digester: SHA256Digester())
+        var added: [RecipeIngredientCapture] = []
+        let model = FoodListImportViewModel(ingredientsFor: FoodListImportService(searcher: search), locale: try LedgerText("en_GB"),
+            ids: ListIDs(), target: FoodListIngredientTarget(capture: { try confirmations.prepareIngredient($0, estimate: $1) },
+                                                            added: { added.append($0) }))
+        XCTAssertTrue(model.isIngredientTarget)
+        XCTAssertTrue(model.rows.isEmpty, "the target never reads the pending checkpoint")
+        model.input = "150 g fixture\nunknown food"
+        model.prepare()
+        model.search()
+        model.review(candidate: 0)
+        let confirmation = try XCTUnwrap(model.confirmation)
+        XCTAssertTrue(confirmation.isIngredientMode)
+        XCTAssertEqual(confirmation.logButtonTitle, "Add to recipe")
+        XCTAssertNil(confirmation.enrichment)
+        confirmation.log()
+        XCTAssertNotNil(confirmation.capturedIngredient)
+        model.finishReview()
+        XCTAssertEqual(model.rows[0].status, .captured)
+        XCTAssertEqual(model.rows[0].status.label, "Added to recipe")
+        XCTAssertEqual(added.count, 1)
+        XCTAssertEqual(added[0].amount, try PositiveQuantity(value: 150, unit: .grams))
+        // The second line is unresolved: it says why and nothing is added.
+        search.returnsNoResult = true
+        model.search()
+        guard case .unresolved = model.rows[1].status else { return XCTFail("\(model.rows[1].status)") }
+        XCTAssertEqual(added.count, 1)
+        XCTAssertEqual(try store.counts().operations, 0, "nothing is logged or written")
+        let encoder = FoundationCanonicalJSONEncoder()
+        XCTAssertEqual(try checkpointStore.load().map { try encoder.encode($0) }, try encoder.encode(before),
+                       "the pending checkpoint is unchanged")
+    }
+
     private func listModel(locale: Locale) throws -> (FoodListImportViewModel, ListSearch) {
         let search = ListSearch()
         let model = FoodListImportViewModel(

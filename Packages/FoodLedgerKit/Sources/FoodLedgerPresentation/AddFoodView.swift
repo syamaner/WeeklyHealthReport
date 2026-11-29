@@ -79,6 +79,10 @@ public struct AddFoodView: View {
     /// Under the list route when Add food carries a past Food Log day: list items are logged
     /// for now (confirmation v5 section 10), unlike the other routes.
     private let listImportNote: String?
+    /// The Recipes list (recipes v1 phase 2, D7): a route row, never mixed into favourites. Nil hides it.
+    private let recipes: (() -> Void)?
+    /// Add ingredient (ingredient mode): the same routes ending on Confirm in ingredient mode.
+    private let ingredientMode: Bool
 
     public init(recents: [FoodRecentRelogItem], recentsLoading: Bool = false, recentsFailed: Bool = false, now: Date = Date(), calendar: Calendar = .current,
                 initialText: String = "",
@@ -91,8 +95,11 @@ public struct AddFoodView: View {
                 favouriteSaving: FavouriteSaveModel? = nil,
                 favouriteStatesLoaded: Bool = true,
                 listImportNote: String? = nil,
+                recipes: (() -> Void)? = nil,
+                ingredientMode: Bool = false,
                 relog: @escaping (FoodRecentRelogItem) -> Void) {
         self.listImportNote = listImportNote
+        self.recipes = recipes; self.ingredientMode = ingredientMode
         self.recents = recents; self.recentsLoading = recentsLoading; self.recentsFailed = recentsFailed
         self.favouritesLoading = favouritesLoading
         self.now = now; self.calendar = calendar
@@ -102,6 +109,12 @@ public struct AddFoodView: View {
         self.nutritionLabel = nutritionLabel; self.nutritionLabelPhotos = nutritionLabelPhotos
         self.favourites = favourites; self.favouriteItems = favouriteItems; self.favouriteAmountIsServings = favouriteAmountIsServings; self.quickAdd = quickAdd; self.relog = relog
         _text = State(initialValue: initialText)
+    }
+
+    /// The search field's footer: what was eaten on Add food, the ingredient in ingredient mode.
+    public static func searchFooter(ingredientMode: Bool) -> String {
+        ingredientMode ? "Type the ingredient in your own words. Amounts and raw or cooked are picked up from the text."
+            : "Type what you ate in your own words. Amounts and raw or cooked are picked up from the text."
     }
 
     public var body: some View {
@@ -120,7 +133,7 @@ public struct AddFoodView: View {
                     }
                 }
             } footer: {
-                Text("Type what you ate in your own words. Amounts and raw or cooked are picked up from the text.")
+                Text(Self.searchFooter(ingredientMode: ingredientMode))
             }
             Section {
                 if let scanBarcode { routeRow("Scan barcode", systemImage: "barcode.viewfinder", action: scanBarcode) }
@@ -141,6 +154,7 @@ public struct AddFoodView: View {
                     .accessibilityIdentifier("addFood.nutritionLabel")
                 }
                 if let favourites { routeRow("Favourites", systemImage: "star", action: favourites) }
+                if let recipes { routeRow(RecipesText.title, systemImage: "book", action: recipes) }
             } footer: {
                 if pasteOrDictate != nil, let listImportNote { Text(listImportNote) }
             }
@@ -161,7 +175,8 @@ public struct AddFoodView: View {
                                 .frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Opens quick add. Nothing is logged until you choose Log.")
+                        .accessibilityHint(ingredientMode ? "Opens the confirmation. Nothing is logged."
+                                           : "Opens quick add. Nothing is logged until you choose Log.")
                     }
                 }
             } header: { Text("Favourites") }
@@ -196,7 +211,7 @@ public struct AddFoodView: View {
                 }
             }
         }
-        .navigationTitle("Add food")
+        .navigationTitle(ingredientMode ? "Add ingredient" : "Add food")
     }
 
     /// The Recent section while recent foods are read (#399).

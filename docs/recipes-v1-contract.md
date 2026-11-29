@@ -1,6 +1,6 @@
-# Recipes v1: contract and architecture gate (draft)
+# Recipes v1: contract and architecture gate
 
-Status: **draft revision 3 for owner review, 28 November 2026** ([#572](https://github.com/syamaner/WeeklyHealthReport/issues/572)). No code or migration yet. Owner decisions D1 to D13 below are settled, and every owner question (Q1 to Q8) is answered. Gate review 1 returned FAIL (F1 to F13) and gate review 2 returned PASS WITH CHANGES (R1 to R11); both are folded in (section 12). The gate passes once the owner accepts this revision. Phase 1 needs an issue and the owner's go-ahead.
+Status: **revision 4, accepted by the owner on 29 November 2026** ([#572](https://github.com/syamaner/WeeklyHealthReport/issues/572)). Revision 3 was accepted on 28 November 2026 and phases 0 and 1 are merged (PRs #573 and #574). Revision 4 amends sections 4.3 and 8 only, to say where an ingredient-mode Confirm writes its records (phase 2 gate, [recipes-v1-phase-2.md](recipes-v1-phase-2.md)), and adds D14. Owner decisions D1 to D14 are settled. Gate reviews 1 and 2 are recorded in section 12, with the phase 2 gate summarised there.
 
 ## 1. Outcome
 
@@ -23,6 +23,7 @@ The owner wants to save recipes, for example a smoothie or a cooked dish, as a n
 | D11 (Q6) | **Plain water may be an ingredient.** It counts towards the recipe's `water` nutrient but never towards the separate plain water total, because components will be excluded from `PlainWaterDayTotal` (section 4.2). |
 | D12 (Q7) | Recipe days are written as **food daily export version 8**, only for a day holding a recipe entry; every other day is written exactly as today. |
 | D13 (Q8) | A recipe **cannot be logged while any line has an unresolved blocking rule.** The rule shows on that line and Log stays disabled; fixing the line or removing it for this log is the way through, as on Confirm today. |
+| D14 | (29 November 2026) A recipe made only of plain water is **not** a food item, as plain water logged on its own is not. Applied where logged recipes are counted (phase 3). |
 
 ## 3. What already exists
 
@@ -89,9 +90,11 @@ A logged recipe is a log item whose version is `.mixture(componentIDs)`:
 | `confirm_recipe_v1` | Components, then the mixture version, then its `RecipeLogBinding` | An identical retry returns the existing mixture log item, found as the mixture version in the stored mutation, never by the one-version rule ordinary confirmation retries use |
 | `correct_recipe_v1` | New component versions where amounts change, the new mixture version and its binding | Same rule as `confirm_recipe_v1`, keyed on the new mixture version |
 | `remove_log_item_v1` (existing) | A mixture removal or restore | Unchanged |
-| Recipe definition save, revise and remove | `RecipeEntry` and `RecipeVersion` records, like favourite saves | Their own types, outside log confirmation |
+| `record_recipe_ingredients_v1` (revision 4) | The source records of the ingredients an ingredient-mode Confirm captured (evidence, assertions, products, product versions, resolutions, resolution versions, conversions, candidate decisions, source releases), merged at Save recipe with byte-equal duplicates dropped and stored records left out; never a log item, log item version, recipe log binding, library entry, plate, conflict or source installation | Mutation built once per Save attempt with a fixed operation ID and idempotency key; a stored operation is recovered, not rebuilt |
+| Recipe definition save, revise and remove | `RecipeEntry` and `RecipeVersion` records, like favourite saves. Save recipe commits `record_recipe_ingredients_v1` first (when there is anything to write), then `save_recipe_v1` or `revise_recipe_v1` | Their own types, outside log confirmation. Revise and remove take an expected version and an idempotency key |
 
 - **Registry rules apply per component.** `LedgerOperationRegistry.requireSupported` today allows weight declarations only for declared-quantity types, typed confirmation assertions only for `confirm_food_v3` and `v4`, and an estimate layer only for `confirm_food_v4` with exactly one cocoa assertion. A recipe mutation applies those same rules to each component and its own records, so a recipe with two weighed or estimate-layered ingredients is admitted under `confirm_recipe_v1` and `correct_recipe_v1` only, and every component still meets the rule that its single-food operation would.
+- **Ingredient records (revision 4).** `record_recipe_ingredients_v1` groups its records by resolution version, then that resolution's product version, then the product version's assertions, and requires each group to pass the rules of one single-food confirmation type; nothing restricted may sit outside a group. A recipe line's `amount` is the entered quantity and equals its conversion's source quantity when it has one; count, volume, named serving and pasted-label serving conversions are admitted and a source-recipe serving is refused (D5). A failure between the two commits of Save recipe leaves unreferenced, append-only source records that no projection reads.
 - **Carriers.** `RecipeLogBinding` travels as a new optional member of `LedgerMutation`, encoded only when present, so existing mutation bytes are unchanged. Recipe definitions travel as a typed `LedgerPayload` case outside `LedgerMutation`, as favourites do. `affectedIDs` includes both.
 
 ### 4.4 Reading a logged recipe
@@ -201,7 +204,7 @@ A new content-selected `food_daily_schema_version` **8** (D12) is written **only
     - **Open policy:** the hard-coded `food-ledger-v13` check in the GRDB store's open policy moves to v14.
     - **Test:** a populated v13 store with favourites, removals and corrections migrates with unchanged payload bytes, intact triggers and a clean `foreign_key_check`;
   - matching in-memory store behaviour and the component rules in section 4.2.
-- Recipe mixtures and recipe records raise the archive to **food contract 14**, written only when such records exist, so a store without recipes exports exactly the bytes it does today. Contract 12 stays retired.
+- Recipe mixtures, recipe records and any `record_recipe_ingredients_v1` operation (revision 4: the contract choice reads operation types as well as records, so orphaned ingredient records still export as 14) raise the archive to **food contract 14**, written only when such records exist, so a store without recipes exports exactly the bytes it does today. Contract 12 stays retired.
   - `minimumContractVersion` checks the contract 14 rule first.
   - Decoding rejects an archive labelled below 14 that holds a mixture, a recipe record or a recipe log binding, like the existing rejections for contracts 11 and 13. Mixtures have been decodable since contract 1, so this narrows old decoding; it is safe because no version of the app has ever written a mixture. The existing tests that decode a mixture below contract 14 (`SharedStoreContractTests`, `FoodDailyExportContractTests`) are updated to match.
   - A new optional `recipes` member is left out when empty, and an empty member is non-canonical and rejected, as for favourites.
@@ -340,6 +343,8 @@ Second review, 28 November 2026, on revision 2: **PASS WITH CHANGES**, folded in
 | R9 schema 8 notes, servings quantity, goldens | Low | Section 7, tests in 9.4 |
 | R10 decode narrowing below contract 14 | Low | Stated safe, tests named (8) |
 | R11 section order and "recipe" wording | Nit | Sections renumbered; copy rule (4, 6.1) |
+
+Phase 2 gate, 29 November 2026, on the first draft of the phase 2 page: **PASS WITH CHANGES**, 21 findings, folded into the phase page and into revision 4 here (section 4.3: the ingredient records operation, its grouping, merge and retry rules, and orphan semantics; section 8: the operation-aware archive contract). The full table is in [recipes-v1-phase-2.md](recipes-v1-phase-2.md).
 
 ## 13. Measurement plan
 

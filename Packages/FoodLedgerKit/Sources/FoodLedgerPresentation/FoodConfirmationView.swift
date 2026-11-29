@@ -2,6 +2,24 @@ import FoodLedgerApplication
 import FoodLedgerDomain
 import SwiftUI
 
+/// Ingredient mode on Confirm (recipes v1 phase 2): the same rules and blocking rows with one action,
+/// Add to recipe or Update ingredient, and nothing logged. Log, Save as favourite, When, the plate and
+/// the weighing basis are hidden, and Confirm enrichment is not wired.
+public struct FoodConfirmationIngredientMode {
+    public enum Purpose: Equatable, Sendable { case add, update }
+    public let purpose: Purpose
+    /// Captures the ingredient through `FoodConfirmationService.prepareIngredient`; commits nothing.
+    let capture: @MainActor (FoodConfirmationState, LabelEstimateChoice?) throws -> RecipeIngredientCapture
+
+    public init(purpose: Purpose, capture: @escaping @MainActor (FoodConfirmationState, LabelEstimateChoice?) throws -> RecipeIngredientCapture) {
+        self.purpose = purpose; self.capture = capture
+    }
+
+    public static let addTitle = "Add to recipe"
+    public static let updateTitle = "Update ingredient"
+    public var actionTitle: String { purpose == .add ? Self.addTitle : Self.updateTitle }
+}
+
 @MainActor
 public final class FoodConfirmationViewModel: ObservableObject {
     @Published public private(set) var state: FoodConfirmationState {
@@ -101,8 +119,10 @@ public final class FoodConfirmationViewModel: ObservableObject {
         labelEstimateNotCarried: Bool = false,
         estimateBinder: (@MainActor (inout FoodConfirmationState) -> Void)? = nil,
         enrichmentContext: ConfirmEnrichmentContext? = nil,
+        ingredientMode: FoodConfirmationIngredientMode? = nil,
         saveAction: @escaping @MainActor (FoodConfirmationState) throws -> StoredFoodConfirmation
     ) {
+        self.ingredientMode = ingredientMode
         // Approved estimates (estimates on catalogue v2 section 3.2): a new log's estimates are
         // checked when it is bound to Confirm. A reopened log reads no record until its details are
         // corrected or a leave-out is undone. Without a binder every composition estimate is withheld.
@@ -110,12 +130,12 @@ public final class FoodConfirmationViewModel: ObservableObject {
         if state.reopened == nil { estimateBinder?(&state) }
         self.estimateBinder = estimateBinder
         self.state = state
-        self.labelEstimate = estimateSaveAction == nil ? nil : labelEstimate
+        self.labelEstimate = estimateSaveAction == nil && ingredientMode == nil ? nil : labelEstimate
         self.estimateSaveAction = estimateSaveAction
         self.labelEstimateNotCarried = labelEstimateNotCarried && state.reopened == nil
         self.whenNotice = whenNotice
-        self.savesFavourite = savesFavourite && favouriteAction != nil && !Self.isPlainWaterSource(state)
-        self.favouriteAction = favouriteAction
+        self.savesFavourite = ingredientMode == nil && savesFavourite && favouriteAction != nil && !Self.isPlainWaterSource(state)
+        self.favouriteAction = ingredientMode == nil ? favouriteAction : nil
         self.now = now
         self.calendar = calendar
         self.volumeConversionOffering = volumeConversionOffering
@@ -131,8 +151,9 @@ public final class FoodConfirmationViewModel: ObservableObject {
         }
         normalisePortionGuide()
         self.labelEstimate?.prepare(state)
-        // Confirm enrichment (CE1.1): one controller per Confirm, refreshed after every change.
-        if let enrichmentContext {
+        // Confirm enrichment (CE1.1): one controller per Confirm, refreshed after every change. Never in
+        // ingredient mode (recipes v1 phase 2, G6): ingredient mode adds no egress trigger.
+        if let enrichmentContext, ingredientMode == nil {
             enrichment = ConfirmEnrichmentController(context: enrichmentContext, state: { [unowned self] in self.state },
                                                      apply: { [weak self] in self?.send($0) })
             enrichment?.refresh()
@@ -141,6 +162,65 @@ public final class FoodConfirmationViewModel: ObservableObject {
 
     /// Confirm enrichment's controller, nil on every route that does not wire it.
     public private(set) var enrichment: ConfirmEnrichmentController?
+
+    // MARK: Ingredient mode (recipes v1 phase 2)
+
+    public let ingredientMode: FoodConfirmationIngredientMode?
+    public var isIngredientMode: Bool { ingredientMode != nil }
+    /// The ingredient Add to recipe or Update ingredient captured. Nothing was logged or saved.
+    @Published public private(set) var capturedIngredient: RecipeIngredientCapture?
+    /// When, the plate and the weighing basis belong to a log, so ingredient mode hides them (G16).
+    public var showsWhen: Bool { ingredientMode == nil }
+    public var showsPlate: Bool { ingredientMode == nil }
+    public var navigationTitle: String {
+        if let ingredientMode { return ingredientMode.purpose == .add ? "Add ingredient" : "Edit ingredient" }
+        return state.reopened == nil ? "Confirm food" : "Edit food"
+    }
+    public var actionHint: String {
+        if let ingredientMode {
+            return ingredientMode.purpose == .add ? "Adds this food and amount to the recipe. Nothing is logged."
+                : "Updates this ingredient in the recipe. Nothing is logged."
+        }
+        return state.reopened == nil ? "Logs this food with the amount and time shown" : "Saves your changes and keeps the original as history"
+    }
+
+    /// A weight given by its total and basis is a weight declaration, which a recipe line cannot pin
+    /// in this version; shown where it blocks the action.
+    public var ingredientBlocker: String? {
+        guard ingredientMode != nil else { return nil }
+        if state.quantity.directWeight != nil { return Self.ingredientWeightDeclarationReason }
+        if state.isSourceRecipe { return Self.ingredientSourceRecipeReason }
+        return nil
+    }
+
+    public static let ingredientWeightDeclarationReason =
+        "A weight estimated by eye or entered as a total cannot be added to a recipe yet. Enter the amount, or use a measured or typical weight."
+    public static let ingredientSourceRecipeReason =
+        "A serving of a source recipe cannot be an ingredient. Add its ingredients instead."
+
+    private func addIngredient() {
+        guard let ingredientMode, state.phase != .saving, capturedIngredient == nil else { return }
+        send(.beginSaving)
+        do {
+            capturedIngredient = try ingredientMode.capture(state, pendingLabelEstimate)
+            send(.accept)  // back to editing; the action stays disabled once captured
+        } catch {
+            send(.saveFailed(Self.ingredientMessage(for: error)))
+        }
+    }
+
+    public static func ingredientMessage(for error: Error) -> String {
+        switch error {
+        case RecipeIngredientError.weightDeclaration: ingredientWeightDeclarationReason
+        case RecipeIngredientError.sourceRecipeServing: ingredientSourceRecipeReason
+        case RecipeIngredientError.plate: "A plate weight cannot be added to a recipe. Enter the amount of food."
+        case RecipeIngredientError.amountDisagreesWithConversion: "The amount and its weight do not agree. Enter them again."
+        case FoodConfirmationSaveError.unmetRequirements, FoodConfirmationSaveError.invalidQuantity,
+             FoodConfirmationSaveError.invalidLabelEstimate, FoodQuantityValidationError.missingConversion:
+            message(for: error)
+        default: "The ingredient was not added. Your choices are still here; review them and try again."
+        }
+    }
 
     /// `Food details suggested: …` while a Jev fill is shown (section 8); hidden after a correction or
     /// on a reopened entry.
@@ -216,7 +296,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
     /// instead. It is also hidden while a direct weight is open, which is already that layout (journey
     /// QA D1 of PR #331: the plate path on a count must not bring back a disabled button).
     public var offersEnterMeasuredWeight: Bool {
-        state.quantity.directWeight == nil && !showsPortionGuide && !offersTypicalWeight && !showsCountMethodPicker
+        ingredientMode == nil && state.quantity.directWeight == nil && !showsPortionGuide && !offersTypicalWeight && !showsCountMethodPicker
     }
 
     /// Weighing on a plate subtracts the empty plate from a gram total of food and plate, which a
@@ -618,7 +698,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
     @Published public var sourceBlocker: String?
 
     public var canLog: Bool {
-        guard requirements.isEmpty, hasChangesToSave, sourceBlocker == nil else { return false }
+        guard requirements.isEmpty, hasChangesToSave, sourceBlocker == nil, ingredientBlocker == nil, capturedIngredient == nil else { return false }
         switch state.phase {
         case .editing, .saveFailed: return true
         case .saving, .saved: return false
@@ -639,6 +719,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
             return requirementText(first)
         }
         if let sourceBlocker { return [requirement, sourceBlocker].compactMap { $0 }.joined(separator: " ") }
+        if let ingredientBlocker { return [requirement, ingredientBlocker].compactMap { $0 }.joined(separator: " ") }
         return requirement ?? (hasChangesToSave ? nil : Self.noChangesReason)
     }
 
@@ -762,6 +843,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
         }
         let pasted = PastedLabelFortificationPolicy.isPastedLabel(state.input, candidate: state.selectedCandidate)
         guard pasted else {
+            if ingredientMode != nil { return Self.ingredientSourceFooter }
             return "Need to correct the food itself? Choose a different match, or edit the details from the entry after logging."
         }
         return state.answersLabelFortification ? PastedLabelText.sourceFooter : PastedLabelText.sourceFooterStored
@@ -843,6 +925,33 @@ public final class FoodConfirmationViewModel: ObservableObject {
     public var savesEstimate: Bool { FoodLogPolicy.savesEstimate(state) }
 
     public static let estimateNotice = "Logged as an estimate. Unknown details stay unknown."
+    /// Ingredient mode's wording for the same notice (journey QA S): nothing is logged there.
+    public static let ingredientEstimateNotice = "Added as an estimate. Unknown details stay unknown."
+    public var estimateNoticeText: String { ingredientMode == nil ? Self.estimateNotice : Self.ingredientEstimateNotice }
+    /// The amount section's title: what was eaten on Log, the recipe amount in ingredient mode.
+    public var amountSectionTitle: String { ingredientMode == nil ? "Amount eaten" : "Amount" }
+    /// The compact nutrition section's title, with recipe wording in ingredient mode.
+    public var nutritionReviewTitle: String {
+        let title = nutritionReview.title
+        guard ingredientMode != nil, title == "Nutrition for amount eaten" else { return title }
+        return "Nutrition for this amount"
+    }
+    /// The compact nutrition section's basis line ("For 50 g eaten" on Log). Ingredient mode drops
+    /// "eaten", since nothing is logged; it is also read on each nutrient row by VoiceOver.
+    public var nutritionReviewBasis: String {
+        let review = nutritionReview
+        guard ingredientMode != nil, review.isConsumed, review.basis.hasSuffix(" eaten") else { return review.basis }
+        return String(review.basis.dropLast(" eaten".count))
+    }
+    /// The source footer in ingredient mode: the entry is never logged, so it never points to one.
+    public static let ingredientSourceFooter = "Need to correct the food itself? Choose a different match."
+    public var consumedNutritionTitle: String {
+        ingredientMode == nil ? "Consumed nutrition for the amount eaten" : "Nutrition for this amount"
+    }
+    public var sourceReferenceNote: String {
+        ingredientMode == nil ? "Source reference values, not the amount eaten. Provenance and bounds are preserved."
+            : "Source reference values, not this amount. Provenance and bounds are preserved."
+    }
 
     /// Whether the "Save as favourite" toggle is offered: a new entry with a favourite writer, and
     /// not plain water (already the built-in quick add, with its amount editable in Favourites).
@@ -855,6 +964,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
     }
 
     public var logButtonTitle: String {
+        if let ingredientMode { return ingredientMode.actionTitle }
         if state.reopened != nil { return "Save changes" }
         let savesAsFavourite = savesFavourite && offersFavourite
         if unitBasisMismatch != nil {
@@ -966,6 +1076,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
         logPress = (unitBasisMismatch == nil ? logEnergy : nil, unitBasisMismatch != nil)
         logPressIsEstimate = quantityIsEstimate
         send(.accept)
+        if ingredientMode != nil { addIngredient(); return }
         save()
     }
 
@@ -1089,7 +1200,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
         "Food details corrected. Save changes saves the correction as a new version."
 
     public func save() {
-        guard state.phase != .saving else { return }
+        guard ingredientMode == nil, state.phase != .saving else { return }
         if case .saved = state.phase { return }
         send(.beginSaving)
         do {
@@ -1319,7 +1430,7 @@ public struct FoodConfirmationView: View {
             if showsBeforeLog { beforeLogSection }
         }
         .amountKeyboardDismissal($editingAmount)
-        .navigationTitle(model.state.reopened == nil ? "Confirm food" : "Edit food")
+        .navigationTitle(model.navigationTitle)
         // After a save there is exactly one way out: the host's completion action in the Log
         // bar's place. No back button and no toolbar action (#197).
         .navigationBarBackButtonHidden(showsCancelButton || model.savedResult != nil)
@@ -1421,9 +1532,9 @@ public struct FoodConfirmationView: View {
                 LabeledContent("Brand", value: brand.value)
             }
             if model.savesEstimate && !model.showsEstimateNoticeInFortification {
-                Label(FoodConfirmationViewModel.estimateNotice, systemImage: "info.circle")
+                Label(model.estimateNoticeText, systemImage: "info.circle")
                     .font(.subheadline)
-                    .accessibilityLabel(FoodConfirmationViewModel.estimateNotice)
+                    .accessibilityLabel(model.estimateNoticeText)
             }
             if let caution = model.selectionCaution {
                 Label(caution, systemImage: "exclamationmark.triangle").font(.caption)
@@ -1570,8 +1681,8 @@ public struct FoodConfirmationView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.labelFortificationFooter)
                     if model.showsSeparateEstimateNotice {
-                        Label(FoodConfirmationViewModel.estimateNotice, systemImage: "info.circle")
-                            .accessibilityLabel(FoodConfirmationViewModel.estimateNotice)
+                        Label(model.estimateNoticeText, systemImage: "info.circle")
+                            .accessibilityLabel(model.estimateNoticeText)
                     }
                 }
             }
@@ -1700,10 +1811,15 @@ public struct FoodConfirmationView: View {
     /// The pinned line beside a disabled Log. An unchanged reopened entry says "No changes to save"
     /// at every size, as the default-size bar does; the "Not ready to log" lines are only for a
     /// requirement or source that blocks Log (#347).
-    public static func pinnedReason(isAccessibilitySize: Bool, blockedOnlyByNoChanges: Bool) -> String {
+    public static func pinnedReason(isAccessibilitySize: Bool, blockedOnlyByNoChanges: Bool, ingredientMode: Bool = false) -> String {
         if blockedOnlyByNoChanges { return FoodConfirmationViewModel.noChangesReason }
+        if ingredientMode { return isAccessibilitySize ? ingredientPinnedBlockedReasonCompact : ingredientPinnedBlockedReason }
         return isAccessibilitySize ? pinnedBlockedReasonCompact : pinnedBlockedReason
     }
+    /// Ingredient mode's pinned lines and section title: nothing is logged there.
+    public static let ingredientPinnedBlockedReason = "Not ready to add yet. See “Before you add” below."
+    public static let ingredientPinnedBlockedReasonCompact = "Not ready to add"
+    public static func beforeSectionTitle(ingredientMode: Bool) -> String { ingredientMode ? "Before you add" : "Before you log" }
 
     /// Whether "Before you log" has anything to show; an empty section is never rendered.
     public static func showsBeforeLog(pinsOnlyLog: Bool, warningCount: Int, hasBlockedReason: Bool, hasEstimate: Bool) -> Bool {
@@ -1721,7 +1837,7 @@ public struct FoodConfirmationView: View {
     /// The bar's warnings, hint and estimate as the last content section when only Log is pinned.
     /// The hint is styled like the warnings: left-aligned, with an icon.
     private var beforeLogSection: some View {
-        Section("Before you log") {
+        Section(Self.beforeSectionTitle(ingredientMode: model.isIngredientMode)) {
             logWarnings
             estimateButton
             if let reason = beforeLogReason {
@@ -1760,13 +1876,14 @@ public struct FoodConfirmationView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.canLog)
-                .accessibilityHint(logBarReason ?? (model.state.reopened == nil ? "Logs this food with the amount and time shown" : "Saves your changes and keeps the original as history"))
+                .accessibilityHint(logBarReason ?? model.actionHint)
                 if !pinsOnlyLog {
                     blockedReasonText
                 } else if model.blockedReason != nil {
                     // Beside the disabled Log, one short line (it may wrap); the full hint scrolls.
                     Text(Self.pinnedReason(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
-                                           blockedOnlyByNoChanges: model.isBlockedOnlyByNoChanges)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                           blockedOnlyByNoChanges: model.isBlockedOnlyByNoChanges,
+                                           ingredientMode: model.isIngredientMode)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1799,7 +1916,7 @@ public struct FoodConfirmationView: View {
     }
 
     private var quantitySection: some View {
-        Section("Amount eaten") {
+        Section(model.amountSectionTitle) {
             if model.state.isSourceRecipe {
                 Text("Representative recipe: enter how many servings of this source recipe you ate, for example 0.5. Check the source recipe yield in the reference details; a vendor’s plate may differ. Cooked serving weight is unknown.").font(.caption)
             }
@@ -1943,9 +2060,9 @@ public struct FoodConfirmationView: View {
                     Button("Remove volume estimate") { model.removeOfferedVolumeConversion() }
                 }
             }
-            plateRows
+            if model.showsPlate { plateRows }
             // When follows the amount and the plate, as in the Confirm wireframe (#332).
-            whenRow
+            if model.showsWhen { whenRow }
         }
     }
 
@@ -2176,13 +2293,13 @@ public struct FoodConfirmationView: View {
 
     private var compactNutritionSection: some View {
         let review = model.nutritionReview
-        return Section(review.title) {
-            Text(review.basis).font(.subheadline).foregroundStyle(.secondary)
+        return Section(model.nutritionReviewTitle) {
+            Text(model.nutritionReviewBasis).font(.subheadline).foregroundStyle(.secondary)
             ForEach(review.mainRows, id: \.key.rawValue) { row in
                 let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed)
                 let estimated = model.isOpenRouterEstimate(row.key)
                 LabeledContent(row.title, value: estimated ? "\(value) \(ConfirmEnrichmentText.estimatedTag)" : value)
-                    .accessibilityLabel("\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : ""), \(review.basis)")
+                    .accessibilityLabel("\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : ""), \(model.nutritionReviewBasis)")
                 openRouterEstimateControl(row.key)
             }
             if let enrichment = model.enrichment {
@@ -2232,7 +2349,7 @@ public struct FoodConfirmationView: View {
         let totals = model.consumedNutrition
         return Group {
             Section(model.nutritionReferenceTitle) {
-                Text("Source reference values, not the amount eaten. Provenance and bounds are preserved.")
+                Text(model.sourceReferenceNote)
                     .font(.caption)
                 ForEach(model.sourceReferenceEntries, id: \.key.rawValue) { entry in
                     let value = model.displayValue(entry.key, Self.nutrientValue(entry), source: true)
@@ -2240,7 +2357,7 @@ public struct FoodConfirmationView: View {
                         .accessibilityLabel("\(Self.nutrientLabel(entry.key)), \(value)")
                 }
             }
-            Section("Consumed nutrition for the amount eaten") {
+            Section(model.consumedNutritionTitle) {
                 Text(model.consumedNutritionBasisLabel).font(.caption)
                 ForEach(model.sourceReferenceEntries, id: \.key.rawValue) { entry in
                     let total = totals.first { $0.key == entry.key }

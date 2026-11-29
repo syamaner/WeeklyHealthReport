@@ -264,16 +264,30 @@ struct AppShellView: View {
             if let foodLedger {
                 AddFoodFlowView(root: foodLedger, finish: FoodEntryFinish(entryDay: navigation.addFoodEntryDay) { day in
                     navigation.finishFoodEntry(reportingDay: day)
-                })
+                }, openRecipes: openRecipes)
             }
             else { ContentUnavailableView("Add food unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
         case .exportDestination:
             DriveDestinationSettingsView(session: dailyExport,
                                          returnToExport: navigation.exportSetupReturnsToExport ? { navigation.returnToExport() } : nil)
         case .favourites:
-            if let foodLedger { FavouritesFlowView(root: foodLedger) }
+            if let foodLedger { FavouritesFlowView(root: foodLedger, openRecipes: openRecipes) }
             else { ContentUnavailableView("Favourites unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
+        #if DEBUG
+        case .recipes:
+            if let foodLedger { RecipesFlowView(root: foodLedger) }
+            else { ContentUnavailableView("Recipes unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
+        #endif
         }
+    }
+
+    /// The Recipes route row on Add food and link on Favourites; nil in a Release build (G21).
+    private var openRecipes: (() -> Void)? {
+        #if DEBUG
+        RecipesReleaseSwitch.offersRecipes ? { navigation.append(.recipes) } : nil
+        #else
+        nil
+        #endif
     }
 
     private func configureScreenshotProvider() {

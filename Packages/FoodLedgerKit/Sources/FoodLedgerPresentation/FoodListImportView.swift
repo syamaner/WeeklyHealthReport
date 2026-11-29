@@ -5,6 +5,8 @@ import SwiftUI
 public enum FoodListLineStatus: Equatable, Sendable {
     case pending, candidates, declined, deferred, context
     case unresolved(String), failed(String), saved(LogItemID)
+    /// Confirmed in ingredient mode into a recipe draft (recipes v1 phase 2): nothing was logged.
+    case captured
 
     public var label: String {
         switch self {
@@ -16,6 +18,7 @@ public enum FoodListLineStatus: Equatable, Sendable {
         case .unresolved: "Unresolved"
         case .failed: "Failed, retry available"
         case .saved: "Saved"
+        case .captured: "Added to recipe"
         }
     }
 }
@@ -26,6 +29,21 @@ public struct FoodListReviewRow: Identifiable {
     public var status: FoodListLineStatus = .pending
     public var route: GenericFoodConfirmationRoute?
     public var isSaved: Bool { if case .saved = status { true } else { false } }
+    /// Saved, or added to a recipe draft: a line that is done and is not reviewed again.
+    public var isDone: Bool { isSaved || status == .captured }
+}
+
+/// The pasted list's ingredient target (recipes v1 phase 2 point "Routes", G11): each line is confirmed
+/// in ingredient mode into a capture for the recipe draft. It has no resume checkpoint, so a pending
+/// food list import is never read or overwritten, and it never logs.
+public struct FoodListIngredientTarget {
+    let capture: @MainActor (FoodConfirmationState, LabelEstimateChoice?) throws -> RecipeIngredientCapture
+    let added: @MainActor (RecipeIngredientCapture) -> Void
+
+    public init(capture: @escaping @MainActor (FoodConfirmationState, LabelEstimateChoice?) throws -> RecipeIngredientCapture,
+                added: @escaping @MainActor (RecipeIngredientCapture) -> Void) {
+        self.capture = capture; self.added = added
+    }
 }
 
 @MainActor
@@ -60,6 +78,41 @@ public final class FoodListImportViewModel: ObservableObject {
     private let prepareConfirmation: ConfirmationPreparation?
     /// Count portion guides for a row's Confirm, as on the search route (count-portion-estimate-v1).
     private let portionGuides: (any FoodEdibleWeightGuideProviding)?
+    /// Set for the recipe editor's Paste a list; nil for the food list import.
+    public let ingredientTarget: FoodListIngredientTarget?
+    public var isIngredientTarget: Bool { ingredientTarget != nil }
+
+    /// Review copy with recipe wording on the ingredient target (journey QA T); the food list import's
+    /// own copy is unchanged.
+    /// "Start another list": the food list import's copy, or the recipe target's (review Y).
+    public var startAnotherListQuestion: String {
+        isIngredientTarget ? "Discard this list and start another? Lines already added stay in the recipe."
+            : "Discard this review queue and start another list? Saved items will remain."
+    }
+    public var declineLineTitle: String { isIngredientTarget ? "Don’t add this line" : "Don’t log this line" }
+    public var amountFieldTitle: String { isIngredientTarget ? "Amount" : "Consumed amount" }
+    public func noticeText(_ notice: FoodListNotice) -> String {
+        guard isIngredientTarget else { return notice.message }
+        switch notice {
+        case .missingQuantity: return "Enter the amount."
+        case .preparationInput: return "Coffee grounds describe preparation. Enter the brewed drink amount."
+        default: return notice.message
+        }
+    }
+
+    /// The recipe editor's pasted list: the same parsing, search and review, with no checkpoint, and
+    /// each line confirmed in ingredient mode. Nothing is logged or saved.
+    public convenience init(ingredientsFor service: FoodListImportService, locale: LedgerText, ids: any LedgerIDGenerating,
+                            now: @escaping @MainActor () -> Date = Date.init, confirmationNow: @escaping @Sendable () -> Date = { Date() },
+                            confirmationCalendar: Calendar = .autoupdatingCurrent, amountLocale: Locale = .autoupdatingCurrent,
+                            prepareConfirmation: ConfirmationPreparation? = nil, portionGuides: (any FoodEdibleWeightGuideProviding)? = nil,
+                            target: FoodListIngredientTarget) {
+        self.init(service: service, locale: locale, ids: ids, now: now, checkpointStore: nil, recoveredLogItemID: nil,
+                  confirmationNow: confirmationNow, confirmationCalendar: confirmationCalendar, amountLocale: amountLocale,
+                  prepareConfirmation: prepareConfirmation, portionGuides: portionGuides, ingredientTarget: target) { _, _ in
+            throw FoodLedgerValidationError.invalidRecipe("a recipe ingredient is never logged")
+        }
+    }
 
     public init(
         service: FoodListImportService, locale: LedgerText, ids: any LedgerIDGenerating,
@@ -71,8 +124,10 @@ public final class FoodListImportViewModel: ObservableObject {
         amountLocale: Locale = .autoupdatingCurrent,
         prepareConfirmation: ConfirmationPreparation? = nil,
         portionGuides: (any FoodEdibleWeightGuideProviding)? = nil,
+        ingredientTarget: FoodListIngredientTarget? = nil,
         saveAction: @escaping @MainActor (FoodConfirmationState, OperationID) throws -> StoredFoodConfirmation
     ) {
+        self.ingredientTarget = ingredientTarget
         self.prepareConfirmation = prepareConfirmation
         self.portionGuides = portionGuides
         self.service = service
@@ -105,7 +160,7 @@ public final class FoodListImportViewModel: ObservableObject {
             var row = try restoredRow(saved: saved, index: index, draft: draft)
             // A queue saved before #222, or prepared in another locale, can hold a proposal from
             // an ambiguous numeral. Lines the user never edited get the same check as on prepare.
-            if !row.isSaved {
+            if !row.isDone {
                 row.draft = FoodListAmountText.withholdingUntouchedAmbiguousAmount(row.draft, locale: amountLocale)
             }
             return row
@@ -222,13 +277,15 @@ public final class FoodListImportViewModel: ObservableObject {
     }
 
     public var selectedRow: FoodListReviewRow? { rows.first { $0.id == selectedID } }
-    public var savedCount: Int { rows.filter(\.isSaved).count }
+    public var savedCount: Int { rows.filter(\.isDone).count }
     public var progress: String {
         guard !rows.isEmpty else { return "No list prepared" }
         let contextCount = rows.filter { $0.status == .context }.count
         let foodCount = rows.count - contextCount
         let remaining = foodCount - savedCount
-        let summary = foodCount == 0 ? "No food lines selected" : remaining == 0 ? "All \(foodCount) items saved" : "\(savedCount) of \(foodCount) saved · \(remaining) not saved"
+        let done = isIngredientTarget ? "added" : "saved"
+        let summary = foodCount == 0 ? "No food lines selected" : remaining == 0 ? "All \(foodCount) items \(done)"
+            : "\(savedCount) of \(foodCount) \(done) · \(remaining) not \(done)"
         return contextCount == 0 ? summary : "\(summary) · \(contextCount) context lines"
     }
 
@@ -278,14 +335,14 @@ public final class FoodListImportViewModel: ObservableObject {
     }
 
     public func edit(_ draft: FoodListLineDraft) {
-        guard confirmation == nil, let index = rows.firstIndex(where: { $0.id == draft.id }), !rows[index].isSaved else { return }
+        guard confirmation == nil, let index = rows.firstIndex(where: { $0.id == draft.id }), !rows[index].isDone else { return }
         rows[index].draft = draft
         rows[index].status = .pending
         rows[index].route = nil
     }
 
     public func search() {
-        guard confirmation == nil, let index = selectedIndex, !rows[index].isSaved,
+        guard confirmation == nil, let index = selectedIndex, !rows[index].isDone,
               let draft = FoodListAmountText.reviewed(rows[index].draft, locale: amountLocale) else { return }
         do {
             switch try service.search(draft, at: now(), locale: locale) {
@@ -303,12 +360,23 @@ public final class FoodListImportViewModel: ObservableObject {
     }
 
     public func review(candidate index: Int) {
-        guard confirmation == nil, let row = selectedRow, !row.isSaved, let route = row.route,
+        guard confirmation == nil, let row = selectedRow, !row.isDone, let route = row.route,
               let draft = FoodListAmountText.reviewed(row.draft, locale: amountLocale) else { return }
         do {
             let built = try service.confirmation(for: draft, route: route, candidateIndex: index)
             let prepared = prepareConfirmation?(built) ?? (state: built, offering: nil)
             confirmationRowID = row.id
+            if let ingredientTarget {
+                confirmation = FoodConfirmationViewModel(state: prepared.state, volumeConversionOffering: prepared.offering, portionGuides: portionGuides,
+                    now: confirmationNow, calendar: confirmationCalendar,
+                    ingredientMode: FoodConfirmationIngredientMode(purpose: .add) { [weak self] state, choice in
+                        let capture = try ingredientTarget.capture(state, choice)
+                        if let self, let rowIndex = self.rows.firstIndex(where: { $0.id == row.id }) { self.rows[rowIndex].status = .captured }
+                        ingredientTarget.added(capture)
+                        return capture
+                    }) { _ in throw FoodLedgerValidationError.invalidRecipe("a recipe ingredient is never logged") }
+                return
+            }
             confirmation = FoodConfirmationViewModel(state: prepared.state, volumeConversionOffering: prepared.offering, portionGuides: portionGuides,
                                                      now: confirmationNow, calendar: confirmationCalendar) { [weak self] state in
                 guard let self else { throw FoodLedgerValidationError.empty("review session") }
@@ -334,7 +402,7 @@ public final class FoodListImportViewModel: ObservableObject {
             if confirmation?.state.decision == .declined, !rows[index].isSaved {
                 rows[index].status = .declined
             }
-            if rows[index].isSaved || rows[index].status == .declined { selectNext(after: index) }
+            if rows[index].isDone || rows[index].status == .declined { selectNext(after: index) }
         }
         confirmation = nil
         confirmationRowID = nil
@@ -361,14 +429,14 @@ public final class FoodListImportViewModel: ObservableObject {
 
     private var selectedIndex: Int? { rows.firstIndex { $0.id == selectedID } }
     private func mark(_ status: FoodListLineStatus) {
-        guard confirmation == nil, let index = selectedIndex, !rows[index].isSaved else { return }
+        guard confirmation == nil, let index = selectedIndex, !rows[index].isDone else { return }
         rows[index].status = status
         selectNext(after: index)
     }
     private func selectNext(after index: Int) {
         let ordered = Array(rows.indices.dropFirst(index + 1)) + Array(rows.indices.prefix(index))
         selectedID = ordered.first(where: {
-            !rows[$0].isSaved && rows[$0].status != .declined && rows[$0].status != .deferred && rows[$0].status != .context
+            !rows[$0].isDone && rows[$0].status != .declined && rows[$0].status != .deferred && rows[$0].status != .context
         }).map { rows[$0].id } ?? rows[index].id
     }
 }
@@ -386,11 +454,12 @@ public struct FoodListImportView: View {
     public var body: some View {
         Form {
             if model.rows.isEmpty {
-                Section("Paste foods and drinks") {
-                    Text("One item per line, including the amount you consumed.")
+                Section(model.isIngredientTarget ? "Paste ingredients" : "Paste foods and drinks") {
+                    Text(model.isIngredientTarget ? "One ingredient per line, with its amount for the whole recipe."
+                         : "One item per line, including the amount you consumed.")
                     TextEditor(text: $model.input)
                         .frame(minHeight: 180)
-                        .accessibilityLabel("Food list")
+                        .accessibilityLabel(model.isIngredientTarget ? "Ingredient list" : "Food list")
                     Button("Prepare list") { model.prepare() }
                 }
             } else {
@@ -410,7 +479,10 @@ public struct FoodListImportView: View {
                 }
                 if let row = model.selectedRow { editor(row) }
                 Section {
-                    Text("Your list and progress are saved on this device, so you can carry on here after reopening the app.")
+                    // The ingredient target keeps no checkpoint (G11): nothing about it is saved for resume.
+                    Text(model.isIngredientTarget
+                         ? "Each line is added to the recipe only when you confirm it. This list is not kept after you leave."
+                         : "Your list and progress are saved on this device, so you can carry on here after reopening the app.")
                         .font(.caption)
                     Button("Start another list") { confirmsNewList = true }
                 }
@@ -426,16 +498,18 @@ public struct FoodListImportView: View {
             }
         }
         .amountKeyboardDismissal($editingAmount)
-        .navigationTitle("Paste food list")
-        .confirmationDialog("Discard this review queue and start another list? Saved items will remain.", isPresented: $confirmsNewList) {
+        .navigationTitle(model.isIngredientTarget ? "Paste a list" : "Paste food list")
+        // An alert, so both choices always show (review Y).
+        .alert(model.startAnotherListQuestion, isPresented: $confirmsNewList) {
             Button("Start another list", role: .destructive) { model.startNewList() }
+            Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.finishReview() } })) {
             if let confirmation = model.confirmation {
                 NavigationStack {
                     ListConfirmationHost(confirmation: confirmation,
                         context: model.selectedRow.map { row in
-                            ([row.draft.parsed.original] + row.draft.parsed.notices.map(\.message)).joined(separator: "\n")
+                            ([row.draft.parsed.original] + row.draft.parsed.notices.map(model.noticeText)).joined(separator: "\n")
                         }, finish: { model.finishReview() })
                 }
             }
@@ -452,11 +526,13 @@ public struct FoodListImportView: View {
             }
         } else if row.isSaved {
             Section("Saved") { Text("This line has already been saved. It will not be saved again from this queue.") }
+        } else if row.status == .captured {
+            Section("Added to recipe") { Text("This line is in the recipe. It is not added again from this list.") }
         } else {
             Section("Review line \(row.draft.parsed.lineNumber)") {
                 Text(row.draft.parsed.original).textSelection(.enabled)
                 ForEach(row.draft.parsed.notices, id: \.rawValue) { notice in
-                    Label(notice.message, systemImage: "exclamationmark.triangle").font(.caption)
+                    Label(model.noticeText(notice), systemImage: "exclamationmark.triangle").font(.caption)
                 }
                 if FoodListAmountText.showsAmbiguousNumeral(currentDraft(row), locale: model.amountLocale) {
                     Label(FoodListNotice.ambiguousNumber.message, systemImage: "exclamationmark.triangle").font(.caption)
@@ -475,8 +551,8 @@ public struct FoodListImportView: View {
                 let shownAmount = FoodListAmountText.display(currentDraft(row).quantityText, parsed: row.draft.parsed.quantity, locale: locale)
                 let amountRefused = FoodListAmountText.isRefused(shownAmount, locale: locale)
                 VStack(alignment: .leading) {
-                    Text("Consumed amount").font(.caption)
-                    TextField("Consumed amount", text: Binding(
+                    Text(model.amountFieldTitle).font(.caption)
+                    TextField(model.amountFieldTitle, text: Binding(
                         get: { FoodListAmountText.display(currentDraft(row).quantityText, parsed: row.draft.parsed.quantity, locale: locale) },
                         set: { value in
                             guard var draft = model.rows.first(where: { $0.id == row.id })?.draft else { return }
@@ -508,7 +584,7 @@ public struct FoodListImportView: View {
                 if case let .unresolved(message) = row.status { Text(message) }
                 if case let .failed(message) = row.status { Text(message) }
                 Button("Skip for now") { model.deferLine() }
-                Button("Don’t log this line", role: .cancel) { model.declineLine() }
+                Button(model.declineLineTitle, role: .cancel) { model.declineLine() }
             }
             if let route = row.route {
                 Section("Choose a match to review") {
@@ -574,6 +650,8 @@ public struct ListConfirmationHost: View {
 
     public var body: some View {
         FoodConfirmationView(model: confirmation, context: context, completionTitle: "Next line", leave: finish)
+            // Ingredient mode: Add to recipe returns to the list at once.
+            .onChange(of: confirmation.capturedIngredient != nil) { _, captured in if captured { finish() } }
             .toolbar {
                 if !Self.toolbarTitles(isSaved: confirmation.savedResult != nil).isEmpty {
                     ToolbarItem(placement: .cancellationAction) {

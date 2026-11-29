@@ -463,12 +463,105 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
             if case .removed = logVersion.composition { return nil }
             guard let logItem: LogItem = try decode(LogItem.self, table: "log_item", column: "log_item_id", id: logItemID.rawValue),
                   case let .product(productVersionID) = logVersion.composition,
-                  let productVersion: ProductVersion = try decode(ProductVersion.self, table: "product_version", column: "version_id", id: productVersionID.rawValue),
-                  let product: Product = try decode(Product.self, table: "product", column: "product_id", id: productVersion.productID.rawValue),
                   let resolutionID = logVersion.effectiveResolutionVersionID,
-                  let resolutionVersion: NutritionResolutionVersion = try decode(NutritionResolutionVersion.self, table: "resolution_version", column: "version_id", id: resolutionID.rawValue),
-                  let resolution: NutritionResolution = try decode(NutritionResolution.self, table: "resolution", column: "resolution_id", id: resolutionVersion.resolutionID.rawValue) else {
+                  let records = try ingredientRecords(productVersionID: productVersionID, resolutionVersionID: resolutionID,
+                                                      conversionVersionID: logVersion.quantityConversionVersionID, db: db) else {
                 throw FoodLedgerStoreError.integrityFailure("incomplete food confirmation aggregate")
+            }
+            let plateVersion: PlateWeightVersion? = try logVersion.plateWeightVersionID.flatMap {
+                try decode(PlateWeightVersion.self, table: "plate_weight_version", column: "version_id", id: $0.rawValue)
+            }
+            let plate: Plate? = try plateVersion.flatMap {
+                try decode(Plate.self, table: "plate", column: "plate_id", id: $0.plateID.rawValue)
+            }
+            try logVersion.validateWeightDeclaration(emptyPlate: plateVersion)
+            return StoredFoodConfirmation(
+                evidence: records.evidence,
+                sourceReleases: records.sourceReleases,
+                product: records.product,
+                productVersion: records.productVersion,
+                resolution: records.resolution,
+                resolutionVersion: records.resolutionVersion,
+                logItem: logItem,
+                logItemVersion: logVersion,
+                quantityConversion: records.quantityConversion,
+                plate: plate,
+                plateWeightVersion: plateVersion,
+                candidateDecision: records.candidateDecision,
+                assertions: records.assertions,
+                estimate: records.estimate
+            )
+    }
+
+    /// The pinned records of a recipe line (recipes v1 phase 2, G18): the same reading as a saved
+    /// entry's aggregate, without a log item or plate. Nil when the product version does not exist.
+    public func recipeIngredient(_ binding: RecipeIngredientBinding,
+                                 conversionVersionID: QuantityConversionVersionID?) throws -> RecipeIngredientRecords? {
+        try protectedData.requireAvailable()
+        return try databaseQueue.read { db in
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM product_version WHERE version_id = ?)",
+                                    arguments: [binding.productVersionID.rawValue]) == true else { return nil }
+            func exists(_ table: String, _ column: String, _ id: String) throws -> Bool {
+                try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE \(column) = ?)", arguments: [id]) == true
+            }
+            guard try binding.evidenceIDs.allSatisfy({ try exists("capture_evidence", "evidence_id", $0.rawValue) }),
+                  try binding.assertionIDs.allSatisfy({ try exists("user_assertion", "assertion_id", $0.rawValue) }),
+                  let records = try ingredientRecords(productVersionID: binding.productVersionID,
+                                                      resolutionVersionID: binding.resolutionVersionID,
+                                                      conversionVersionID: conversionVersionID, db: db),
+                  records.resolution.productVersionID == binding.productVersionID,
+                  conversionVersionID == nil || records.quantityConversion != nil else {
+                throw FoodLedgerStoreError.integrityFailure("incomplete recipe ingredient")
+            }
+            return records
+        }
+    }
+
+    /// The stored source records whose IDs appear in `mutation` (recipes v1 phase 2 point 4).
+    public func storedSourceRecords(matching mutation: LedgerMutation) throws -> LedgerMutation {
+        try protectedData.requireAvailable()
+        return try databaseQueue.read { db in
+            func stored<Value: Decodable>(_ ids: [String], _ type: Value.Type, table: String, column: String) throws -> [Value] {
+                try ids.compactMap { id in
+                    try Data.fetchOne(db, sql: "SELECT payload FROM \(table) WHERE \(column) = ?", arguments: [id])
+                        .map { try decoder.decode(type, from: $0) }
+                }
+            }
+            return LedgerMutation(
+                evidence: try stored(mutation.evidence.map(\.evidenceID.rawValue), CaptureEvidence.self, table: "capture_evidence", column: "evidence_id"),
+                assertions: try stored(mutation.assertions.map(\.assertionID.rawValue), UserAssertion.self, table: "user_assertion", column: "assertion_id"),
+                products: try stored(mutation.products.map(\.productID.rawValue), Product.self, table: "product", column: "product_id"),
+                productVersions: try stored(mutation.productVersions.map(\.productVersionID.rawValue), ProductVersion.self,
+                                            table: "product_version", column: "version_id"),
+                resolutions: try stored(mutation.resolutions.map(\.resolutionID.rawValue), NutritionResolution.self,
+                                        table: "resolution", column: "resolution_id"),
+                resolutionVersions: try stored(mutation.resolutionVersions.map(\.resolutionVersionID.rawValue), NutritionResolutionVersion.self,
+                                               table: "resolution_version", column: "version_id"),
+                quantityConversions: try stored(mutation.quantityConversions.map(\.quantityConversionVersionID.rawValue),
+                                                QuantityConversionVersion.self, table: "quantity_conversion_version", column: "version_id"),
+                candidateDecisions: try stored(mutation.candidateDecisions.map(\.candidateDecisionID.rawValue), CandidateDecision.self,
+                                               table: "candidate_decision", column: "decision_id"),
+                sourceReleases: try stored(mutation.sourceReleases.map(\.sourceReleaseID.value), SourceRelease.self,
+                                           table: "source_release", column: "source_release_id"))
+        }
+    }
+
+    /// The source records behind a product version and its resolution: nil when either is missing.
+    private func ingredientRecords(productVersionID: ProductVersionID, resolutionVersionID: ResolutionVersionID,
+                                   conversionVersionID: QuantityConversionVersionID?, db: Database) throws -> RecipeIngredientRecords? {
+            func decode<Value: Decodable>(_ type: Value.Type, table: String, column: String, id: String) throws -> Value? {
+                guard let data = try Data.fetchOne(
+                    db,
+                    sql: "SELECT payload FROM \(table) WHERE \(column) = ?",
+                    arguments: [id]
+                ) else { return nil }
+                return try decoder.decode(type, from: data)
+            }
+            guard let productVersion: ProductVersion = try decode(ProductVersion.self, table: "product_version", column: "version_id", id: productVersionID.rawValue),
+                  let product: Product = try decode(Product.self, table: "product", column: "product_id", id: productVersion.productID.rawValue),
+                  let resolutionVersion: NutritionResolutionVersion = try decode(NutritionResolutionVersion.self, table: "resolution_version", column: "version_id", id: resolutionVersionID.rawValue),
+                  let resolution: NutritionResolution = try decode(NutritionResolution.self, table: "resolution", column: "resolution_id", id: resolutionVersion.resolutionID.rawValue) else {
+                return nil
             }
             // Every decision in position order with its evidence: the label (or only) decision
             // first, then an estimate layer's generic decision (label-estimate-merge-v1).
@@ -497,7 +590,7 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                 throw FoodLedgerStoreError.integrityFailure("incomplete food confirmation provenance")
             }
             let estimate = try StoredLabelEstimate.assembled(decisions: decisions, evidence: decisionEvidence, releases: &releases)
-            let conversion: QuantityConversionVersion? = try logVersion.quantityConversionVersionID.flatMap {
+            let conversion: QuantityConversionVersion? = try conversionVersionID.flatMap {
                 try decode(QuantityConversionVersion.self, table: "quantity_conversion_version", column: "version_id", id: $0.rawValue)
             }
             if let sourceID = conversion?.sourceReleaseID,
@@ -507,29 +600,9 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                 }
                 releases.append(source)
             }
-            let plateVersion: PlateWeightVersion? = try logVersion.plateWeightVersionID.flatMap {
-                try decode(PlateWeightVersion.self, table: "plate_weight_version", column: "version_id", id: $0.rawValue)
-            }
-            let plate: Plate? = try plateVersion.flatMap {
-                try decode(Plate.self, table: "plate", column: "plate_id", id: $0.plateID.rawValue)
-            }
-            try logVersion.validateWeightDeclaration(emptyPlate: plateVersion)
-            return StoredFoodConfirmation(
-                evidence: evidence,
-                sourceReleases: releases,
-                product: product,
-                productVersion: productVersion,
-                resolution: resolution,
-                resolutionVersion: resolutionVersion,
-                logItem: logItem,
-                logItemVersion: logVersion,
-                quantityConversion: conversion,
-                plate: plate,
-                plateWeightVersion: plateVersion,
-                candidateDecision: decision,
-                assertions: assertions,
-                estimate: estimate
-            )
+            return RecipeIngredientRecords(evidence: evidence, sourceReleases: releases, product: product, productVersion: productVersion,
+                                           resolution: resolution, resolutionVersion: resolutionVersion, candidateDecision: decision,
+                                           assertions: assertions, estimate: estimate, quantityConversion: conversion)
     }
 
     public func persist(_ bytes: Data, mediaKind: LedgerText) throws -> AttachmentDescriptor {
@@ -814,13 +887,21 @@ public final class FoodLedgerGRDBStore: LedgerCommandCommitting, LedgerReading, 
                 if let conversion = line.countConversionVersionID {
                     try requireReference(table: "quantity_conversion_version", column: "version_id", id: conversion.rawValue, db: db)
                 }
-                guard let product = try String.fetchOne(db, sql: "SELECT r.product_version_id FROM resolution_version v JOIN resolution r ON r.resolution_id = v.resolution_id WHERE v.version_id = ?",
-                                                        arguments: [ingredient.resolutionVersionID.rawValue]) else {
+                guard let resolutionBytes = try Data.fetchOne(db, sql: "SELECT r.payload FROM resolution_version v JOIN resolution r ON r.resolution_id = v.resolution_id WHERE v.version_id = ?",
+                                                              arguments: [ingredient.resolutionVersionID.rawValue]) else {
                     throw FoodLedgerStoreError.missingReference(line.lineID.rawValue)
                 }
-                guard product == ingredient.productVersionID.rawValue else {
+                let resolution = try decoder.decode(NutritionResolution.self, from: resolutionBytes)
+                guard resolution.productVersionID == ingredient.productVersionID else {
                     throw FoodLedgerStoreError.integrityFailure("recipe line resolution belongs to another product")
                 }
+                // The amount and conversion agreement (phase 2, G10), the same pure rule the in-memory store applies.
+                let conversion: QuantityConversionVersion? = try line.countConversionVersionID.flatMap { id in
+                    try Data.fetchOne(db, sql: "SELECT payload FROM quantity_conversion_version WHERE version_id = ?", arguments: [id.rawValue])
+                        .map { try decoder.decode(QuantityConversionVersion.self, from: $0) }
+                }
+                do { try RecipeLineQuantityRule.validate(line, conversion: conversion, resolutionBasis: resolution.basis) }
+                catch { throw FoodLedgerStoreError.integrityFailure("recipe line amount: \(error)") }
             }
             try db.execute(sql: "INSERT INTO recipe_version(version_id, recipe_id, ordinal, supersedes_id, payload) VALUES (?, ?, ?, ?, ?)",
                            arguments: [value.recipeVersionID.rawValue, value.recipeID.rawValue, value.ordinal.value,
