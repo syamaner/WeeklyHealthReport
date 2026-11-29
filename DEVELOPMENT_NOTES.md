@@ -5516,7 +5516,6 @@ Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 Novemb
 Method: `phase_usage.py --format claude --since 2026-11-29T10:43:39Z --until 2026-11-29T11:34:47Z --include-subagents`, from the end of the row above to just before this edit (exact USD 24.3472214; 1,110,620 5-minute and 103,793 1-hour cache writes). The window covers:
 - the merge of `origin/main` with both sides' ledger rows kept;
 - ten blind invariant reviews, each PASS WITH CHANGES with no blocking finding, and their folds;
-- the owner's answer to P0-Q4;
 - CI watching.
 
-All review subagents are included. The subtotal adds the two recorded rows. Excluded: this edit, the review at the final head, the merge, the issue comments and the worktree clean-up. Pricing and labelling are as in the row above.
+All review subagents are included. This window starts where the row above ends, so it includes that row's ledger edit turn; nothing is counted twice. The subtotal adds the two recorded rows. Excluded: this edit, the review at the final head, the merge, the issue comments and the worktree clean-up. Pricing and labelling are as in the row above.
