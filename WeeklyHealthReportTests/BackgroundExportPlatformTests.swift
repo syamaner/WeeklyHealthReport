@@ -17,10 +17,11 @@ final class BackgroundExportPlatformTests: XCTestCase {
         var pendingGate: AsyncGate?
         private(set) var pendingReads = 0
 
+        var refusesRegistration = false
         func register(identifier: String, handler: @escaping @MainActor (any DiagnosticBackgroundTask) -> Void) -> Bool {
             registrations.append(identifier)
             handlers[identifier] = handler
-            return true
+            return !refusesRegistration
         }
         var submitError: Error?
         func submit(_ request: DiagnosticTaskRequest) throws {
@@ -294,6 +295,19 @@ final class BackgroundExportPlatformTests: XCTestCase {
         BackgroundExportPlatform(identifiers: ids, scheduler: secondScheduler, health: FakeHealth(), isHostedTest: false).registerHandlers()
         XCTAssertEqual(firstScheduler.registrations, [ids.refresh, ids.probe])
         XCTAssertEqual(secondScheduler.registrations, [])
+    }
+
+    /// PR head review: a refused registration is reported as a mechanism failure once the
+    /// diagnostic is attached, so a configuration slip is visible in the device run.
+    func testARefusedRegistrationIsReportedAsAMechanismFailure() {
+        let ids = freshIdentifiers()
+        let scheduler = FakeScheduler()
+        scheduler.refusesRegistration = true
+        let platform = BackgroundExportPlatform(identifiers: ids, scheduler: scheduler, health: FakeHealth(), isHostedTest: false)
+        platform.registerHandlers()
+        XCTAssertTrue(platform.registrationRefused)
+        _ = connect(platform, enabled: true)
+        XCTAssertEqual(platform.diagnostic?.mechanismFailures, [.registrationRefused])
     }
 
     /// Final round, fix 5: expiration completes synchronously on the main queue.

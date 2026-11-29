@@ -539,6 +539,7 @@ final class BackgroundExportDiagnosticTests: XCTestCase {
         var completed = 0
         harness.diagnostic.observerCallback(initial: true, completion: DiagnosticCompletion { completed += 1 })
         harness.diagnostic.expireTask(.refresh)
+        XCTAssertEqual(completed, 1, "answered at the expiry, before the in-flight read returns")
         gate.open()
         _ = await foreground.value
         _ = await refresh.value

@@ -71,6 +71,7 @@ Status: **P1 phase gate, revision 5** (29 November 2026; owner go-ahead the same
     - Only a protection error (EPERM, `NSFileReadNoPermissionError`) reads as locked.
     - If it cannot be created or read for any other reason (disk full, directory creation fails), readability falls back to `isProtectedDataAvailable` alone, which is today's behaviour.
     - D7's clean-up never removes the sentinel.
+    - One escape: on "did become active" with `isProtectedDataAvailable` true, the foreground graph is built even if the sentinel read fails, so an unlocked active app can never stay on the waiting placeholder. Diagnostic runs and captures still require `isReadable`.
     - Tests: fresh install, missing directory and a write failure each still build the graph on an ordinary unlocked launch. Pure tests cover a stale pending lock with a readable sentinel (readable) and an unreadable sentinel (locked). A coordinator test covers lock while running, suspend, unlock and a background wake: the graph is built and the capture runs. The triggers are `AppRoot.init`, `protectedDataDidBecomeAvailable`, `didBecomeActive`, the root placeholder's `.task`, and a background run that finds data readable.
   - A build that throws, or returns no food ledger while locked, is discarded and tried again at the next trigger. It is never cached.
   - `AppRoot` is made in `WeeklyHealthReportApp.init` and observed by a root view; it is not a lazily created `@StateObject`.
@@ -170,6 +171,8 @@ Status: **P1 phase gate, revision 5** (29 November 2026; owner go-ahead the same
 - `journey-qa` walks the Developer tools entry in the simulator: off by default, on shows the summary, off clears it.
 - Simulator runs cannot exercise background delivery. The 7-day device run is the owner's, after a device install.
 - P1 record items to check on the device:
+  - Resubmission before first unlock: a task handler that reads the flag as off while data is unreadable does not resubmit, so the refresh and probe chain can pause until the next background entry or foreground; the expiry path uses the coordinator's resolved setting. The device run shows whether this matters.
+  - A refused BGTaskScheduler registration is recorded as `registration_refused` among the mechanism failures.
   - HealthKit queries may not honour cancellation, so a read that expires can finish late. Its event is then recorded with `expired` true, and a cancelled read leaves no read record.
   - Whether the one-byte `readable-sentinel` file reads as a protection error (EPERM) while the phone is locked.
   - Whether a delivery wake receives an initial observer callback, which decides between the summary's two unattended counts (with and without initial callbacks).

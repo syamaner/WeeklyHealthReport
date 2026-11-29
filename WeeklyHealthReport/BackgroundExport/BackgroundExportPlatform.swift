@@ -331,7 +331,9 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         return types
     }
 
-    weak var diagnostic: BackgroundExportDiagnostic?
+    weak var diagnostic: BackgroundExportDiagnostic? {
+        didSet { if registrationRefused { diagnostic?.recordMechanismFailure(.registrationRefused) } }
+    }
     let identifiers: BackgroundExportTaskIdentifiers
     private let scheduler: any BackgroundTaskScheduling
     private let health: any HealthObserving
@@ -367,14 +369,21 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
 
     /// Registers both handlers, once, whatever the setting (D2). Called from
     /// `WeeklyHealthReportApp.init`, before launch finishes.
+    /// Set when BGTaskScheduler refused a registration; reported as a mechanism failure.
+    private(set) var registrationRefused = false
+
     func registerHandlers() {
         guard !isHostedTest, !hasRegistered else { return }
         hasRegistered = true
         for kind in DiagnosticTaskKind.allCases {
             let identifier = identifiers.identifier(for: kind)
             guard Self.registeredIdentifiers.insert(identifier).inserted else { continue }
-            _ = scheduler.register(identifier: identifiers.identifier(for: kind)) { [weak self] task in
+            let registered = scheduler.register(identifier: identifier) { [weak self] task in
                 self?.handle(task, kind: kind)
+            }
+            if !registered {
+                registrationRefused = true
+                diagnostic?.recordMechanismFailure(.registrationRefused)
             }
         }
     }

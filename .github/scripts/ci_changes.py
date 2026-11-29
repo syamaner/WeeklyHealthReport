@@ -31,6 +31,9 @@ DOCUMENTATION_PREFIXES = ("docs/",)
 AGENT_MARKDOWN_PREFIXES = (".agents/", ".claude/")
 # Paths under docs/ that code, tests or CI read. They always need a full run.
 CODE_READ_DOCS = {
+    # Cited by the background export domain, diagnostic, app root and their tests (#560).
+    "docs/background-export-v1.md",
+    "docs/background-export-v1-p1.md",
     # Cited by the recipes v1 domain, application, store and archive code and tests (#572).
     "docs/recipes-v1-contract.md",
     "docs/recipes-v1-phase-1.md",

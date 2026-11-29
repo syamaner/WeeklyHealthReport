@@ -48,6 +48,7 @@ enum DiagnosticMechanismFailure: String, Codable, Sendable, CaseIterable, Compar
     case submitFailedTooMany = "submit_failed.too_many"
     case submitFailedNotPermitted = "submit_failed.not_permitted"
     case submitFailedOther = "submit_failed.other"
+    case registrationRefused = "registration_refused"
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
@@ -578,6 +579,9 @@ final class BackgroundExportDiagnostic: ObservableObject {
         for run in ([activeRun].compactMap { $0 } + queuedTaskRuns) where run.task == kind && !run.isFinished {
             run.expired = true
             run.cancel()
+            // HealthKit completions joined to the task run are answered now, not when the
+            // in-flight read returns, so an app suspended after setTaskCompleted owes none.
+            run.completeCallbacks()
         }
     }
 
@@ -653,6 +657,10 @@ final class BackgroundExportDiagnostic: ObservableObject {
         activeRun = run
         defer { activeRun = nil }
         let launch = launchKind(for: trigger)
+        // Whether the run is unattended is decided by the state when it starts, not when it
+        // finishes: a person opening the app mid-capture does not reclassify it.
+        run.startApplicationState = platform.applicationState()
+        run.startSceneConnected = platform.sceneConnected()
         let readable = status.isReadable
         let budget: DiagnosticBudget = trigger == .healthKitChange ? .selfTwentySeconds : .none
 
@@ -669,7 +677,6 @@ final class BackgroundExportDiagnostic: ObservableObject {
             return event
         }
 
-        // A run that expired or ran out of budget while queued builds nothing.
         // A run that expired or ran out of budget while queued, and the probe, build nothing.
         let preparation = run.isCancelled || trigger == .scheduledProcessing
             ? DiagnosticPreparation(graphBuildMilliseconds: nil) : capture.prepare()
@@ -887,10 +894,10 @@ final class BackgroundExportDiagnostic: ObservableObject {
             // A cold delivery wake or a background wake is never labelled initial: whether iOS
             // sends the initial callback then is unverified until the device run.
             initial: run.callbacks > 0 && run.initialOnly && launch != .coldBackground
-                && platform.applicationState() != .background,
+                && (run.startApplicationState ?? platform.applicationState()) != .background,
             initialOnly: run.callbacks > 0 ? run.initialOnly : nil,
-            sceneConnected: platform.sceneConnected(),
-            applicationState: platform.applicationState(),
+            sceneConnected: run.startSceneConnected ?? platform.sceneConnected(),
+            applicationState: run.startApplicationState ?? platform.applicationState(),
             environment: DiagnosticEnvironment(
                 os: platformEnvironment.osVersion,
                 build: platformEnvironment.build,
@@ -946,6 +953,9 @@ private final class ActiveRun {
     private(set) var isCancelled = false
     private(set) var isFinished = false
     var expired = false
+    /// The application state and scene connection when the run started (nil until then).
+    var startApplicationState: DiagnosticApplicationState?
+    var startSceneConnected: Bool?
     /// An observer run's 20-second budget, measured from the first callback's receipt.
     var deadline: Date?
     var captureTask: Task<DiagnosticCaptureResult, Never>?

@@ -5544,7 +5544,7 @@ Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 Novemb
 ## WHR-560-2026-11-29-P1: Claude Code background daily export v1, P1 capture diagnostic (#560)
 
 Claude Code (`claude-opus-5-5`, session `3ce000f1`) ran P1 of background daily export in its own worktree. The work covered:
-- the P1 phase gate (`docs/background-export-v1-p1.md`, five revisions), with five blind architecture gate reviews: FAIL, FAIL, FAIL, FAIL, then PASS WITH CHANGES;
+- the P1 phase gate (`docs/background-export-v1-p1.md`, five revisions), with four blind architecture gate reviews: FAIL, FAIL, FAIL, then PASS WITH CHANGES;
 - the pure `BackgroundExportKit` due policy and its boundary checks and CI job;
 - an implementation agent for the lock-aware app root, the opt-in diagnostic, platform registration, the project wiring and the part A egress edits;
 - three rounds of blind invariant and defect reviews, the last invariant review a PASS;

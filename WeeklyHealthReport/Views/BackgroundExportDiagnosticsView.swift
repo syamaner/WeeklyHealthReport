@@ -58,6 +58,7 @@ struct BackgroundExportDiagnosticsView: View {
         case .submitFailedTooMany: "Too many background task requests"
         case .submitFailedNotPermitted: "Background task not permitted"
         case .submitFailedOther: "A background task request failed"
+        case .registrationRefused: "A background task could not be registered"
         }
     }
 
