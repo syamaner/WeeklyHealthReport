@@ -101,10 +101,10 @@ final class AutomaticExportSettingsTests: XCTestCase {
         let text = AutomaticExportText.disclosure(nutritionSource: "Invented Source", glucoseReadingsIncluded: false, interval: .fourHours)
         XCTAssertEqual(text, [
             "The app will send the files you choose to this Google Drive folder by itself, when iOS lets it run and your iPhone is unlocked. iOS decides when that is, so there is no fixed time and nothing is guaranteed.",
-            "The health file always includes that day's notes, nutrition from Invented Source, and workout detail with individual heart-rate readings. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.",
-            "The food file includes that day's log entries, their nutrient values with their sources, and daily totals.",
-            "Only days from today onwards are sent automatically. Today's files are sent at most once every 4 hours, and each day is sent again as a complete day after 10:00 the next morning.",
-            "An automatic upload replaces that day's file in Drive, including one you exported by hand with other choices.",
+            "The health file always includes that day’s notes, nutrition from Invented Source, and workout detail with individual heart-rate readings. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.",
+            "The food file includes that day’s log entries, their nutrient values with their sources, and daily totals.",
+            "Only days from today onwards are sent automatically. Today’s files are sent at most once every 4 hours, and each day is sent again as a complete day after 10:00 the next morning.",
+            "An automatic upload replaces that day’s file in Drive, including one you exported by hand with other choices.",
             "Uploads can use mobile data. While Low Data Mode is on, they wait.",
             "Turning this off stops further automatic reads and uploads. Files already sent stay in Drive until you delete them."
         ])
@@ -439,7 +439,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
     /// I2: the disclosure names the chosen source, or says none is chosen.
     func testTheDisclosureNamesTheSourceOrSaysNoneIsChosen() {
         XCTAssertEqual(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: false, interval: .oneHour)[1],
-                       "The health file always includes that day's notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.")
+                       "The health file always includes that day’s notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.")
         let model = make()
         XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from Invented Source"))
         XCTAssertEqual(model.nutritionSourceName("example.source"), "Invented Source")

@@ -13,7 +13,7 @@ enum AutomaticExportText {
     static let connectFirst = "Connect Google Drive and choose a folder first"
     static let healthFileTitle = "Health file"
     static let foodFileTitle = "Food file"
-    static let intervalTitle = "Send today's files at most every"
+    static let intervalTitle = "Send today’s files at most every"
     static let turnOn = "Turn on"
     static let cancel = "Cancel"
     static let unlockAndRetry = "Unlock your iPhone and try again"
@@ -93,14 +93,14 @@ enum AutomaticExportText {
     /// `nutritionSource` is the chosen source's name as the Export screen shows it, nil when none
     /// is chosen, which has its own line (P3 review, invariant I2).
     static func disclosure(nutritionSource: String?, glucoseReadingsIncluded: Bool, interval: Interval) -> [String] {
-        let contents = nutritionSource.map { "that day's notes, nutrition from \($0), and workout detail with individual heart-rate readings" }
-            ?? "that day's notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen"
+        let contents = nutritionSource.map { "that day’s notes, nutrition from \($0), and workout detail with individual heart-rate readings" }
+            ?? "that day’s notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen"
         return [
             "The app will send the files you choose to this Google Drive folder by itself, when iOS lets it run and your iPhone is unlocked. iOS decides when that is, so there is no fixed time and nothing is guaranteed.",
             "The health file always includes \(contents). Individual glucose readings: \(glucoseReadingsIncluded ? "included" : "not included"). These choices are copied from the Export screen now and stay as they are until you change them here.",
-            "The food file includes that day's log entries, their nutrient values with their sources, and daily totals.",
-            "Only days from today onwards are sent automatically. Today's files are sent at most once every \(interval.phrase), and each day is sent again as a complete day after 10:00 the next morning.",
-            "An automatic upload replaces that day's file in Drive, including one you exported by hand with other choices.",
+            "The food file includes that day’s log entries, their nutrient values with their sources, and daily totals.",
+            "Only days from today onwards are sent automatically. Today’s files are sent at most once every \(interval.phrase), and each day is sent again as a complete day after 10:00 the next morning.",
+            "An automatic upload replaces that day’s file in Drive, including one you exported by hand with other choices.",
             "Uploads can use mobile data. While Low Data Mode is on, they wait.",
             "Turning this off stops further automatic reads and uploads. Files already sent stay in Drive until you delete them."
         ]

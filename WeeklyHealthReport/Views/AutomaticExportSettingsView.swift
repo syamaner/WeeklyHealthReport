@@ -152,7 +152,7 @@ struct AutomaticExportStatusSection: View {
         Group {
             if model.hasRecord {
                 Section("Automatic export") {
-                    LabeledContent("Automatic export", value: model.isOn ? "On" : "Off")
+                    LabeledContent("Status", value: model.isOn ? "On" : "Off")
                     ForEach(model.kindRows) { row in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle)
@@ -161,13 +161,15 @@ struct AutomaticExportStatusSection: View {
                             if let writer = row.writer {
                                 Text(writer.text).font(.caption).foregroundStyle(.secondary)
                             }
-                            if let track = row.retryTrack, row.line == .retry {
-                                Button(AutomaticExportText.KindLine.retry.text(time: { _ in "" })) {
-                                    Task { await model.retry(track) }
-                                }
-                            }
                         }
                         .accessibilityElement(children: .combine)
+                        // The Retry button stays its own accessibility element, outside the
+                        // combined row, so VoiceOver can activate it (journey-qa D6).
+                        if let track = row.retryTrack, row.line == .retry {
+                            Button(AutomaticExportText.KindLine.retry.text(time: { _ in "" })) {
+                                Task { await model.retry(track) }
+                            }
+                        }
                     }
                 }
             }
