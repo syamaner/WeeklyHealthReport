@@ -73,7 +73,13 @@ final class OperationTokenTests: XCTestCase {
         let log = await harness.transport.log
         XCTAssertTrue(log.isEmpty)
 
+        let recorded = await harness.coordinator.recordedCancellationCount
+        XCTAssertEqual(recorded, 1)
         await harness.coordinator.forgetCancellation(operationToken: "early")
+        let forgotten = await harness.coordinator.recordedCancellationCount
+        XCTAssertEqual(forgotten, 0)
+        let ordering = try await harness.coordinator.orderingComparison("2", "10")
+        XCTAssertEqual(ordering, .orderedAscending, "the payload policy's order, not string order")
         let third = try await harness.export(1, operationToken: "early")
         XCTAssertEqual(third, .verified(dataAsOf: "1", created: true))
     }

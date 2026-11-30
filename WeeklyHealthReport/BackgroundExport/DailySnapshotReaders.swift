@@ -201,11 +201,14 @@ final class FoodSnapshotReader {
 final class BackgroundSnapshotReader: DailySnapshotReading {
     private let health: HealthSnapshotReader
     private let food: FoodSnapshotReader
+    private let status: any ExportProtectedDataStatus
     private let calendar: () -> Calendar
 
-    init(health: HealthSnapshotReader, food: FoodSnapshotReader, calendar: @escaping () -> Calendar = { BackgroundExportDiagnostic.reportingCalendar() }) {
+    init(health: HealthSnapshotReader, food: FoodSnapshotReader, status: any ExportProtectedDataStatus,
+         calendar: @escaping () -> Calendar = { BackgroundExportDiagnostic.reportingCalendar() }) {
         self.health = health
         self.food = food
+        self.status = status
         self.calendar = calendar
     }
 
@@ -215,6 +218,9 @@ final class BackgroundSnapshotReader: DailySnapshotReading {
 
     private func captureOnMain(_ request: CaptureRequest) async -> CaptureOutcome {
         let calendar = calendar()
+        // One lock watch across both reads: a lock at any point between the start of the health
+        // read and the end of the food read commits nothing (spec 3.2).
+        let lockEventsBefore = status.lockEvents
         var results: [ExportFileKind: SnapshotKindResult] = [:]
         var envelope: DailyHealthExportEnvelope?
         if request.kinds.contains(.health) {
@@ -225,6 +231,7 @@ final class BackgroundSnapshotReader: DailySnapshotReading {
         if request.kinds.contains(.food) {
             results[.food] = food.capture(request, healthEnvelope: envelope, calendar: calendar)
         }
+        if status.lockEvents != lockEventsBefore { return .inaccessible(afterQuery: true) }
         return Self.combine(results)
     }
 

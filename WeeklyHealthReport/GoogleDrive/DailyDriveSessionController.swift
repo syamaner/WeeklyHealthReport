@@ -483,6 +483,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         self.glucoseReadingsPreference = glucoseReadingsPreference
         glucoseReadingsEnabled = glucoseReadingsPreference.loadGlucoseReadingsEnabled()
         super.init()
+        // A restore after unlock refreshes the screen's account and destination state (test 23).
+        services.subscribeToRestores { [weak self] in self?.refreshAfterRestore() }
         services.subscribeToAuthorizationErrors { [weak self] failure in
             guard let self else { return }
             self.preview = nil
@@ -1228,6 +1230,14 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         accountLabel = "\(account.displayName) · \(account.emailAddress)"
         mirrorDestinationState()
         restoreLastVerifiedLabel(for: account.id)
+    }
+
+    /// After the services restored a session or destinations that were unreadable, the screen
+    /// prepares again, as it does when it appears, so it is not left stale.
+    private func refreshAfterRestore() {
+        mirrorDestinationState()
+        guard isConfigured, oauthSession.hasStoredSession, !busy else { return }
+        Task { await prepareForPresentation() }
     }
 
     private func restoreLocalStateWithoutNetwork() {

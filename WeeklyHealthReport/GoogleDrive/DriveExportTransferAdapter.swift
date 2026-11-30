@@ -58,7 +58,7 @@ actor DriveExportTransferAdapter: ExportTransferring {
                 return .failure(error)
             }
         }
-        await coordinator.forgetCancellation(operationToken: token)
+        await forget(token)
         guard case let .failure(error) = result else { return Self.outcome(for: result, pending: nil, payloadSHA256: "") }
         let failure = error as? DailyDriveExportFailure
         // The registry classifies every failure except the pre-submission ones (6.1).
@@ -77,7 +77,8 @@ actor DriveExportTransferAdapter: ExportTransferring {
                             retryAfter: retryAfter, sessionRestorePending: restorePending)
     }
 
-    func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String) async -> ReconcileOutcome {
+    func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,
+                       orderingToken itemToken: String) async -> ReconcileOutcome {
         if let wait = preCheck() { return .waiting(wait) }
         guard let binding = try? bindings.binding(for: bindingRef) else { return .blocked(.destination) }
         let token = randomness.identifier()
@@ -89,15 +90,24 @@ actor DriveExportTransferAdapter: ExportTransferring {
             do {
                 let state = try await coordinator.pendingState(reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID)
                 guard let state else { return .unknown }
+                // Displaced: no pending record of this item remains and Drive's verified file
+                // orders at or after it, so it is resolved as superseded, never committed for
+                // another hash (review finding 5).
+                func displaced() async -> Bool {
+                    guard let verified = state.lastVerified, verified.payloadSHA256 != expectedSHA256,
+                          let order = try? await coordinator.orderingComparison(verified.dataAsOf, itemToken) else { return false }
+                    return order != .orderedAscending
+                }
                 guard let pending = state.pending else {
                     // Committed only when Drive's verified record holds this very item's bytes.
                     if let verified = state.lastVerified, verified.payloadSHA256 == expectedSHA256 {
                         return .committed(orderingToken: verified.dataAsOf)
                     }
-                    return .unknown
+                    return await displaced() ? .superseded : .unknown
                 }
-                // Another operation's record is resolved by its own owner; this item stays held.
-                guard pending.payloadSHA256 == expectedSHA256 else { return .unknown }
+                // Another operation's record is resolved by its own owner; this item stays held
+                // unless Drive already holds a file that orders at or after it.
+                guard pending.payloadSHA256 == expectedSHA256 else { return await displaced() ? .superseded : .unknown }
                 // `.reserved` is written only before submission or after it showed no commit.
                 if pending.phase == .reserved { return .notCommittedReleased }
                 switch try await coordinator.reconcilePending(
@@ -119,7 +129,7 @@ actor DriveExportTransferAdapter: ExportTransferring {
                 return .unknown
             }
         }
-        await coordinator.forgetCancellation(operationToken: token)
+        await forget(token)
         return outcome
     }
 
@@ -132,6 +142,12 @@ actor DriveExportTransferAdapter: ExportTransferring {
             return nil
         }
         return RemoteVerifiedRecord(orderingToken: verified.dataAsOf, payloadSHA256: verified.payloadSHA256)
+    }
+
+    /// Forgets a token on both coordinators, since a cancel records it on both (review finding 8).
+    private func forget(_ token: String) async {
+        await lane.health.forgetCancellation(operationToken: token)
+        await lane.food.forgetCancellation(operationToken: token)
     }
 
     /// Cancels only the adapter's own tokens, recorded on both coordinators even before they start.

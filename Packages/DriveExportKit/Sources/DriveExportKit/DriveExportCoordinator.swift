@@ -295,6 +295,14 @@ public actor DailyDriveExportCoordinator {
         cancelledOperationTokens.remove(operationToken)
     }
 
+    /// How many cancelled tokens are recorded; a caller that forgets its tokens leaves none.
+    public var recordedCancellationCount: Int { cancelledOperationTokens.count }
+
+    /// Orders two ordering tokens with this coordinator's payload policy.
+    public func orderingComparison(_ lhs: String, _ rhs: String) throws -> ComparisonResult {
+        try compare(lhs, rhs)
+    }
+
     /// The `Retry-After` delay recorded for the operation started with `operationToken`, if
     /// it was the latest operation to meet a rate limit. Reading it clears it.
     public func retryAfter(operationToken: String) -> Duration? {

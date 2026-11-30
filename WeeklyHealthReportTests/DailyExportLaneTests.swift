@@ -234,11 +234,16 @@ final class LaneSession: DriveOAuthSessionProviding {
     var hasStoredSession: Bool
     var revocationToken: String? { nil }
     var onAuthorizationError: (@MainActor (DailyDriveCredentialFailure) -> Void)?
+    /// A restore finds a stored session (as after a locked cold launch, then unlock).
+    var restoreFindsSession = false
     private(set) var restores = 0
 
     init(hasStoredSession: Bool) { self.hasStoredSession = hasStoredSession }
 
-    func restoreWithoutNetwork() throws { restores += 1 }
+    func restoreWithoutNetwork() throws {
+        restores += 1
+        if restoreFindsSession { hasStoredSession = true }
+    }
     func authorize(_ request: DriveAuthorizationRequest, configuration: DriveOAuthClientConfiguration,
                    userAgent: any OIDExternalUserAgent) async throws -> DriveAuthorizationOutcome {
         throw DailyDriveCredentialFailure.missing
@@ -558,6 +563,38 @@ final class DailyExportLaneTests: XCTestCase {
 
     // MARK: Test 47: the OAuth session is restored after unlock only when it holds no state
 
+    /// Invariant review (b): after a locked cold launch the session is restored on unlock and the
+    /// Export screen prepares again without a relaunch (spec test 23).
+    @MainActor
+    func testARestoreOnUnlockRefreshesTheExportScreen() async throws {
+        let secure = LaneSecureStore()
+        let session = LaneSession(hasStoredSession: false)
+        let notesStore = EmptyDailyNotesStore()
+        let controller = DailyDriveSessionController(
+            keychain: secure, drive: LaneTransport(),
+            exportService: DailyHealthExportService(healthData: StubHealthExportProvider(), notesStore: notesStore),
+            identityStore: KeychainDailyDriveExportIdentityStore(keychain: secure, registryKey: "h", markerKey: "hm"),
+            nutritionSourceSelection: UserDefaultsNutritionSourceSelectionStore(defaults: UserDefaults(suiteName: "lane-restore-\(UUID().uuidString)")!),
+            notes: DailyNotesController(store: notesStore),
+            oauthSession: session,
+            oauthConfiguration: {
+                try DriveOAuthClientConfiguration(infoDictionary: [
+                    "GoogleOAuthClientID": "invented.apps.googleusercontent.com",
+                    "GoogleOAuthRedirectScheme": "com.googleusercontent.apps.invented"
+                ])
+            },
+            foodIdentityStore: KeychainDailyDriveExportIdentityStore(keychain: secure, registryKey: "f", markerKey: "fm")
+        )
+        XCTAssertEqual(controller.presentationState, .needsGoogleConnection)
+        // The Keychain becomes readable: the next restore finds the stored session.
+        session.restoreFindsSession = true
+        let restoresBefore = session.restores
+        controller.services.protectedDataDidBecomeAvailable()
+        XCTAssertEqual(session.restores, restoresBefore + 1)
+        await waitUntil { controller.presentationState != .needsGoogleConnection }
+        XCTAssertTrue(controller.hasStoredGoogleSession)
+    }
+
     @MainActor
     func testUnlockRestoresTheSessionOnlyWhenItHoldsNoState() {
         for (stored, expected) in [(true, 0), (false, 1)] {
@@ -572,6 +609,96 @@ final class DailyExportLaneTests: XCTestCase {
             services.protectedDataDidBecomeAvailable()
             XCTAssertEqual(session.restores, expected, "stored session: \(stored)")
         }
+    }
+
+    // MARK: Review findings 3, 7 and 8
+
+    /// Finding 3: resolving held items goes through the adapter, which takes the lane; the
+    /// abandon must not hold the lane meanwhile, or it never finishes.
+    func testForgettingAFolderWithARealResolverDoesNotDeadlock() async throws {
+        let h = LaneHarness()
+        let resolver = AdapterBackedResolver()
+        let lane = DailyExportLane(health: h.health, food: h.food, heldItems: resolver, bindingRef: { _, _ in "binding-1" })
+        let bindings = BackgroundExportBindingStore(keychain: h.secure, newReference: { "binding-1" })
+        _ = try bindings.reference(accountID: LaneFixture.accountID, folderID: LaneFixture.folderID)
+        resolver.adapter = DriveExportTransferAdapter(
+            lane: lane, bindings: bindings, protectedData: AlwaysAvailable(), network: AlwaysOnline(),
+            randomness: CountingRandomness(), tokenProvider: LaneFixture.tokens
+        )
+        try h.seedHealth(lastVerified: 1, pending: (2, .uncertain))
+        await h.transport.putFile(id: "file-1", kind: .health, content: LaneFixture.payload(1), properties: LaneFixture.properties(1))
+
+        let finished = expectation(description: "the abandon finishes")
+        Task {
+            try? await lane.abandonDestination(accountID: LaneFixture.accountID, folderID: LaneFixture.folderID)
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertEqual(resolver.outcomes, [.notCommittedReleased], "reconciled through the adapter and the lane")
+        XCTAssertEqual(try h.healthStore.load()?.identities, [])
+    }
+
+    /// Finding 7: the operation handed the lane on release carries its own token, so a manual
+    /// request that arrives next can still cancel it.
+    func testTheOperationHandedTheLaneCarriesItsToken() async throws {
+        let h = LaneHarness()
+        await h.transport.arm(.account)
+        let first = Task {
+            await h.lane.perform(.automatic, kind: .health, operationToken: "first") {
+                _ = try? await h.transport.account(accessToken: "x")
+            }
+        }
+        await h.transport.waitUntilGated()
+        let second = Task {
+            await h.lane.perform(.automatic, kind: .health, operationToken: "second") {
+                await h.transport.arm(.account)
+                _ = try? await h.transport.account(accessToken: "y")
+            }
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await h.transport.openGate()
+        await first.value
+        await h.transport.waitUntilGated()
+        let running = await h.lane.runningOperationToken
+        XCTAssertEqual(running, "second", "never an anonymous placeholder")
+        await h.transport.openGate()
+        await second.value
+    }
+
+    /// Finding 8: no cancelled token is left recorded after a run, nor after a late cancel.
+    func testNoCancelledTokenIsLeftAfterAnActionOrALateCancel() async throws {
+        let h = LaneHarness()
+        let request = DailyExportLaneRequest()
+        await h.lane.cancel(request)
+        _ = await h.exportManually([LaneFixture.file(1), LaneFixture.file(1, kind: .food)], request: request)
+        let afterRun = await (h.health.recordedCancellationCount, h.food.recordedCancellationCount)
+        XCTAssertEqual(afterRun.0, 0)
+        XCTAssertEqual(afterRun.1, 0)
+
+        let late = DailyExportLaneRequest()
+        _ = await h.exportManually([LaneFixture.file(2)], request: late)
+        await h.lane.cancel(late)
+        let afterLate = await (h.health.recordedCancellationCount, h.food.recordedCancellationCount)
+        XCTAssertEqual(afterLate.0, 0, "a cancel that lands after the action finished records nothing")
+        XCTAssertEqual(afterLate.1, 0)
+    }
+
+    func testTheAdapterForgetsItsTokensOnBothCoordinators() async throws {
+        let h = LaneHarness()
+        let bindings = BackgroundExportBindingStore(keychain: h.secure, newReference: { "binding-1" })
+        let reference = try bindings.reference(accountID: LaneFixture.accountID, folderID: LaneFixture.folderID)
+        let adapter = DriveExportTransferAdapter(lane: h.lane, bindings: bindings, protectedData: AlwaysAvailable(),
+                                                 network: AlwaysOnline(), randomness: CountingRandomness(), tokenProvider: LaneFixture.tokens)
+        await h.transport.arm(.account)
+        let upload = Task { await adapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: reference) }
+        await h.transport.waitUntilGated()
+        await adapter.requestCancellationOfAutomaticWork()
+        await h.transport.openGate()
+        let outcome = await upload.value
+        XCTAssertEqual(outcome, .notSubmitted)
+        let counts = await (h.health.recordedCancellationCount, h.food.recordedCancellationCount)
+        XCTAssertEqual(counts.0, 0)
+        XCTAssertEqual(counts.1, 0, "the cancel recorded on food is forgotten too")
     }
 
     // MARK: D26: the destination coordinator fails closed under lock
@@ -634,4 +761,39 @@ final class DailyExportLaneTests: XCTestCase {
         XCTAssertEqual(services.destinationCoordinator.activeDestination(for: LaneFixture.accountID), binding)
         XCTAssertEqual(secure.value(DailyDriveServices.destinationsKey), stored)
     }
+}
+
+// MARK: Doubles for the review-finding tests
+
+final class AlwaysAvailable: BackgroundExportApplication.ExportProtectedDataStatus, @unchecked Sendable {
+    var isAvailable: Bool { true }
+}
+
+final class AlwaysOnline: NetworkPathObserving, @unchecked Sendable {
+    var current: NetworkPathStatus { NetworkPathStatus(satisfied: true, constrained: false, expensive: false) }
+}
+
+final class CountingRandomness: ExportRandomness, @unchecked Sendable {
+    private let lock = NSLock()
+    private var counter = 0
+    func unit() -> Double { 0.5 }
+    func identifier() -> String { lock.withLock { counter += 1; return "lane-token-\(counter)" } }
+}
+
+/// A held-item resolver that reconciles one held health item through the real adapter and lane.
+final class AdapterBackedResolver: HeldItemResolving, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [ReconcileOutcome] = []
+    var adapter: DriveExportTransferAdapter?
+    var outcomes: [ReconcileOutcome] { lock.withLock { stored } }
+
+    func resolveHeldItems(bindingRef: String) async -> HeldItemResolution {
+        guard let adapter else { return HeldItemResolution(resolved: 0, unresolved: 0) }
+        let outcome = await adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: bindingRef,
+                                                  expectedSHA256: LaneFixture.hash(LaneFixture.payload(2)), orderingToken: "2")
+        lock.withLock { stored.append(outcome) }
+        return HeldItemResolution(resolved: outcome == .notCommittedReleased ? 1 : 0, unresolved: outcome == .notCommittedReleased ? 0 : 1)
+    }
+
+    func moveUnresolvedToRetained(bindingRef: String) async throws {}
 }

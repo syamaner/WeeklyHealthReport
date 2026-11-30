@@ -213,6 +213,8 @@ public protocol ExportTransferContractSubject: AnyObject {
     /// A valid payload of `kind` for `reportDate`; a higher generation orders later.
     func payload(kind: ExportFileKind, reportDate: String, generation: Int) -> Data
     func sha256(_ data: Data) -> String
+    /// The ordering token `payload` carries.
+    func orderingToken(_ payload: Data) -> String
     /// Create and update submissions made so far.
     func submissionCount() async -> Int
     /// The next submission commits remotely but its response is lost, and the read-back that
@@ -241,9 +243,10 @@ public enum ExportTransferringContract {
                 violations.append(ContractViolation("no retryable after a possible submission", "a lost response gave retryable"))
             }
             let sent = await subject.submissionCount()
+            let lost = subject.payload(kind: .health, reportDate: date, generation: 1)
             let reconciled = await subject.transfer.reconcileOnly(
                 kind: .health, reportDate: date, bindingRef: subject.bindingRef,
-                expectedSHA256: subject.sha256(subject.payload(kind: .health, reportDate: date, generation: 1))
+                expectedSHA256: subject.sha256(lost), orderingToken: subject.orderingToken(lost)
             )
             if await subject.submissionCount() != sent {
                 violations.append(ContractViolation("reconcileOnly never submits", "reconcileOnly made a submission (\(reconciled))"))
@@ -283,6 +286,21 @@ public enum ExportTransferringContract {
             }
             if await subject.transfer.lastVerified(kind: .food, reportDate: date, bindingRef: subject.bindingRef) != nil {
                 violations.append(ContractViolation("lastVerified reflects the registry", "an identity with nothing verified must be nil"))
+            }
+
+            // A held item older than the verified file, with no pending record of its own left, is
+            // resolved as superseded: never committed for the wrong hash, never left unknown.
+            let older = subject.payload(kind: .health, reportDate: date, generation: 1)
+            let sent = await subject.submissionCount()
+            let displaced = await subject.transfer.reconcileOnly(
+                kind: .health, reportDate: date, bindingRef: subject.bindingRef,
+                expectedSHA256: subject.sha256(older), orderingToken: subject.orderingToken(older)
+            )
+            if displaced != .superseded {
+                violations.append(ContractViolation("a displaced held item is superseded", "expected superseded, got \(displaced)"))
+            }
+            if await subject.submissionCount() != sent {
+                violations.append(ContractViolation("a displaced held item is superseded", "reconcileOnly made a submission"))
             }
         } catch {
             violations.append(ContractViolation("lastVerified reflects the registry", "unexpected error \(error)"))

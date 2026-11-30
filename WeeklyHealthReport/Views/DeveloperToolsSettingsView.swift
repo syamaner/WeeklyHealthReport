@@ -38,11 +38,12 @@ struct DeveloperToolsSettingsView: View {
                 }
             }
             #if DEBUG
-            if let dailyExport {
+            // Only builds with Google OAuth configuration can run the check.
+            if let dailyExport, driveExportConfigured == true {
                 Section {
                     DebugTransferRouteLink(session: dailyExport)
                 } header: {
-                    Text("Background export")
+                    Text("Background export (Debug)")
                 } footer: {
                     Text("Debug builds only. Sends generated synthetic JSON to a folder you pick, only when you tap an action.")
                 }

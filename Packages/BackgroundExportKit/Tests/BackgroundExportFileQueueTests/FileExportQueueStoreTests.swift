@@ -204,6 +204,32 @@ final class FileExportQueueStoreTests: XCTestCase {
         XCTAssertEqual(names, ["readable-sentinel", "diagnostic-log.json"])
     }
 
+    /// Review finding 4: a payload meant for `retained/` is copied there before the state stops
+    /// naming it, so a failure after the state replace still keeps it, and the commit stands.
+    func testARetainedPayloadSurvivesAFailureAfterTheStateReplace() throws {
+        let subject = try FileQueueSubject()
+        let bytes = Data(#"{"synthetic":"kept"}"#.utf8)
+        let state = ExportQueueStoringContract.sampleState(itemIDs: ["held"], hashes: ["held": TestHashing().sha256(bytes)])
+        try subject.store.commit(ExportQueueTransaction(state: state, addedPayloads: ["held": bytes]))
+        subject.file.failAfterStateReplace = true
+        XCTAssertNoThrow(try subject.store.commit(ExportQueueTransaction(state: .empty, retainedPayloads: ["held"])),
+                         "a failure after the state replace is not a failed commit")
+        XCTAssertEqual(try subject.store.load(), .empty)
+        XCTAssertEqual(subject.retainedPayloadIDs(), ["held"])
+        XCTAssertEqual(try Data(contentsOf: subject.file.payloadURL("held", retained: true)), bytes)
+        XCTAssertTrue(subject.storedPayloadIDs().isEmpty, "the original is cleaned up as an orphan on load")
+    }
+
+    func testACrashRightAfterTheStateReplaceKeepsTheRetainedCopy() throws {
+        let subject = try FileQueueSubject()
+        let bytes = Data(#"{"synthetic":"kept"}"#.utf8)
+        let state = ExportQueueStoringContract.sampleState(itemIDs: ["held"], hashes: ["held": TestHashing().sha256(bytes)])
+        try subject.store.commit(ExportQueueTransaction(state: state, addedPayloads: ["held": bytes]))
+        try subject.commitInterrupted(ExportQueueTransaction(state: .empty, retainedPayloads: ["held"]), after: .stateReplaced)
+        _ = try subject.store.load()
+        XCTAssertEqual(subject.retainedPayloadIDs(), ["held"])
+    }
+
     func testACommitOverABoundIsRefusedBeforeAnyWrite() throws {
         let subject = try FileQueueSubject()
         var state = ExportQueueStoringContract.sampleState(itemIDs: ["a"], hashes: [:])

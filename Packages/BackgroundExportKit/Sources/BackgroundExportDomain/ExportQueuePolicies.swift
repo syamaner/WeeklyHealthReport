@@ -73,11 +73,16 @@ public enum ExportUploadOrder {
     public static func order(_ items: [ExportQueueItem], tracks: [ExportTrack], today: ReportDay, now: Date) -> [ExportQueueItem] {
         let trackByKey = Dictionary(tracks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let stoppedKinds = ExportTrackPolicy.stoppedKinds(tracks)
+        let heldKeys = Set(items.filter { $0.slot == .held }.map(\.trackKey))
         let ready = items.filter { item in
             guard item.state != .blocked, !stoppedKinds.contains(item.kind) else { return false }
+            // The held item is resolved first; the newer capture waits in the replaceable slot
+            // (spec 4.4), so a key never holds two items in the held slot.
+            if item.slot == .replaceable, heldKeys.contains(item.trackKey) { return false }
             guard let track = trackByKey[item.trackKey] else { return true }
-            // A retry limit stops new submissions; a held item still resolves on its own bound.
-            if track.block == .retryLimit, item.slot == .replaceable { return false }
+            // A retry limit or another unresolved operation stops new submissions of its own
+            // track; a held item still resolves on its own bound.
+            if track.block == .retryLimit || track.block == .pendingOther, item.slot == .replaceable { return false }
             if let next = track.nextAttemptAt, next > now { return false }
             return true
         }

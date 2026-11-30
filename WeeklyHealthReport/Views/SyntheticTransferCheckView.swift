@@ -39,26 +39,33 @@ struct SyntheticTransferCheckView: View {
                     .font(.footnote)
                 LabeledContent("Folder", value: check.folderLabel)
                 Button("Choose synthetic folder") { Task { await check.chooseFolder() } }
+                    .disabled(check.running)
             }
             Section("Upload") {
                 ForEach([1, 8, 32], id: \.self) { size in
                     Button("Upload \(size) MiB") { Task { await check.upload(mebibytes: size) } }
+                        .disabled(check.running)
                 }
+                // The one action that stays available while an upload runs.
                 Button("Cancel the running upload") { Task { await check.cancelRunning() } }
+                    .disabled(!check.running)
             }
             Section("Uncertain submissions") {
-                Button("Simulate a lost response") { Task { await check.simulateLostResponse() } }
-                Button("Reconcile pending") { Task { await check.reconcilePending() } }
-                Button("Release pending") { Task { await check.releasePending() } }
-                Toggle("Simulated lock", isOn: Binding(get: { check.simulatedLock }, set: { _ in check.toggleSimulatedLock() }))
+                Group {
+                    Button("Simulate a lost response") { Task { await check.simulateLostResponse() } }
+                    Button("Reconcile pending") { Task { await check.reconcilePending() } }
+                    Button("Release pending") { Task { await check.releasePending() } }
+                    Toggle("Simulated lock", isOn: Binding(get: { check.simulatedLock }, set: { _ in check.toggleSimulatedLock() }))
+                }
+                .disabled(check.running)
             }
             Section("Results") {
                 if check.lines.isEmpty { Text("No action yet.").foregroundStyle(.secondary) }
                 ForEach(Array(check.lines.enumerated()), id: \.offset) { Text($0.element).font(.caption).textSelection(.enabled) }
             }
         }
-        .disabled(check.running)
-        .navigationTitle("Synthetic transfer check")
+        .navigationTitle("Synthetic transfer")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

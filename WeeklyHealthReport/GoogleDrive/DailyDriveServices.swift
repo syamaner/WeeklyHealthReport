@@ -23,6 +23,7 @@ final class DailyDriveServices {
     /// Set when a refreshed token state could not be saved (D4); the next restore refreshes again.
     private(set) var lastStateSaveFailed = false
     private var authorizationErrorSubscribers: [@MainActor (DailyDriveCredentialFailure) -> Void] = []
+    private var restoreSubscribers: [@MainActor () -> Void] = []
 
     init(
         keychain: any DailyDriveSecurePersisting,
@@ -70,6 +71,12 @@ final class DailyDriveServices {
         authorizationErrorSubscribers.append(handler)
     }
 
+    /// Called after a restore on unlock or foreground found a stored session or destinations that
+    /// were not readable before, so the Export screen refreshes without a relaunch (spec test 23).
+    func subscribeToRestores(_ handler: @escaping @MainActor () -> Void) {
+        restoreSubscribers.append(handler)
+    }
+
     /// After unlock: the OAuth session is restored only when it holds no state, since a restore
     /// first clears it and would drop refreshed state whose save failed (D18); the destinations
     /// are restored again while a locked restore is pending (D26).
@@ -82,11 +89,15 @@ final class DailyDriveServices {
     }
 
     private func restoreAfterLock() {
+        var restored = false
         if !oauthSession.hasStoredSession {
             try? oauthSession.restoreWithoutNetwork()
+            restored = oauthSession.hasStoredSession
         }
         if destinationCoordinator.restorePendingAfterLock {
             try? destinationCoordinator.restoreWithoutNetwork()
+            restored = restored || destinationCoordinator.destinationPartitionsAvailable
         }
+        if restored { restoreSubscribers.forEach { $0() } }
     }
 }

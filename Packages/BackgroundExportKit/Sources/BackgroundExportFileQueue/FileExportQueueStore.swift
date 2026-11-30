@@ -106,35 +106,38 @@ public final class FileExportQueueStore: ExportQueueStoring, @unchecked Sendable
                 for (itemID, bytes) in transaction.addedPayloads.sorted(by: { $0.key < $1.key }) {
                     try write(bytes, to: payloadURL(itemID))
                 }
-                if stage == .payloadsWritten { return }
-                // (2) The state document, atomically and protected.
-                try write(document, to: stateURL)
-                if stage == .stateReplaced { return }
-                // (3) Retained payloads move to `retained/`; removed payloads are deleted.
+                // (1b) Retained payloads are copied into `retained/`, protected, before the state
+                // stops naming them, so a crash or failure later never loses one (review finding 4).
                 if !transaction.retainedPayloads.isEmpty {
                     try FileManager.default.createDirectory(at: retainedURL, withIntermediateDirectories: true)
                     try protect(retainedURL)
                     for itemID in transaction.retainedPayloads.sorted() {
                         let source = payloadURL(itemID)
                         guard FileManager.default.fileExists(atPath: source.path) else { continue }
-                        let target = payloadURL(itemID, retained: true)
-                        if FileManager.default.fileExists(atPath: target.path) {
-                            try FileManager.default.removeItem(at: target)
-                        }
-                        try FileManager.default.moveItem(at: source, to: target)
-                        try protect(target)
+                        try write(try Data(contentsOf: source), to: payloadURL(itemID, retained: true))
                     }
                 }
-                for itemID in transaction.removedPayloads.subtracting(transaction.retainedPayloads).sorted() {
-                    try removeIfPresent(payloadURL(itemID))
-                }
+                if stage == .payloadsWritten { return }
+                // (2) The state document, atomically and protected. From here the commit stands.
+                try write(document, to: stateURL)
             } catch let failure as QueueCommitFailure {
                 throw failure
             } catch {
                 throw Self.isPermission(error) ? QueueCommitFailure.unavailable : QueueCommitFailure.ioFailure
             }
+            if stage == .stateReplaced { return }
+            // (3) Removed and retained originals are deleted, best effort: the state is already
+            // replaced, so a failure here is not a failed commit, and the next load's orphan
+            // cleanup deletes what is left.
+            guard !failAfterStateReplace else { return }
+            for itemID in transaction.removedPayloads.union(transaction.retainedPayloads).sorted() {
+                try? removeIfPresent(payloadURL(itemID))
+            }
         }
     }
+
+    /// Tests only: simulates every step after the state replace failing.
+    var failAfterStateReplace = false
 
     // MARK: Files
 

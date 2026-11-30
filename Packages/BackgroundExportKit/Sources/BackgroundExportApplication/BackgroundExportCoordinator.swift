@@ -125,6 +125,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 break
             }
             guard case let .state(state) = load() else { summary.stop = .locked; break }
+            // Turning automatic export off, or its mirror, ends uploads at once (review finding 1).
+            guard deps.mirror.mirrorEnabled, state.consent?.enabled == true else { summary.stop = .off; break }
             let today = ExportDuePolicy.reportDays(at: deps.clock.now(), calendar: calendar)[0]
             let candidates = ExportUploadOrder.order(state.items, tracks: state.tracks, today: today, now: deps.clock.now())
             guard let item = candidates.first(where: { item in
@@ -179,6 +181,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 state.tracks = ExportTrackPolicy.afterVerified(state.tracks, key: key)
             }
             state.tracks = ExportTrackPolicy.clearing(state.tracks, block: .signInNeeded)
+            Self.clearPendingOther(&state, key: key)
             return changes
         }
     }
@@ -268,13 +271,13 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         for item in state.items where item.bindingRef == bindingRef && item.slot == .held {
             let outcome = await deps.transfer.reconcileOnly(
                 kind: item.kind, reportDate: item.day.date, bindingRef: bindingRef,
-                expectedSHA256: item.transportSHA256
+                expectedSHA256: item.transportSHA256, orderingToken: item.orderingToken
             )
             switch outcome {
             case let .committed(token):
                 _ = mutate { state in self.verified(item.itemID, token: token, in: &state) }
                 resolved += 1
-            case .notCommittedReleased:
+            case .notCommittedReleased, .superseded:
                 _ = mutate { state in Self.remove(item.itemID, from: &state) }
                 resolved += 1
             case .unknown, .waiting, .blocked:
@@ -390,6 +393,12 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             if let readOutcome {
                 state.reads.append(ExportReadRecord(day: work.day, window: work.window, kinds: work.kinds, startedAt: startedAt, outcome: readOutcome))
             }
+            // A capture made under a consent that was turned off, revised or rebound while the
+            // read ran is never queued (review finding 1).
+            guard let current = state.consent, current.enabled, current.revision == consent.revision,
+                  current.bindingRef == bindingRef else {
+                return changes
+            }
             for (kind, block) in blocks where block == .nutritionSourceMissing {
                 state.tracks = ExportTrackPolicy.blocking(state.tracks, key: ExportTrackKey(day: work.day, kind: kind), block: .nutritionSourceMissing)
             }
@@ -434,10 +443,14 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     // MARK: Uploads
 
     private func upload(_ item: ExportQueueItem, consent: ExportConsentRecord?) async -> UploadStep {
+        if item.slot == .replaceable, ExportConsentRevisionPolicy.isReconcileOnly(item, consent: consent) {
+            guard mutate({ state in Self.remove(item.itemID, from: &state) }) != nil else { return .stopRun(.locked) }
+            return .next
+        }
         if item.slot == .held, ExportConsentRevisionPolicy.isReconcileOnly(item, consent: consent) {
             let outcome = await deps.transfer.reconcileOnly(
                 kind: item.kind, reportDate: item.day.date, bindingRef: item.bindingRef,
-                expectedSHA256: item.transportSHA256
+                expectedSHA256: item.transportSHA256, orderingToken: item.orderingToken
             )
             return applyReconcile(outcome, to: item)
         }
@@ -539,7 +552,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             switch outcome {
             case let .committed(token):
                 return self.verified(item.itemID, token: token, in: &state)
-            case .notCommittedReleased:
+            case .notCommittedReleased, .superseded:
                 return Self.remove(item.itemID, from: &state)
             case .unknown:
                 Self.countUnresolvedResolution(item, in: &state, now: now, jitter: jitter)
@@ -618,6 +631,11 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             update(itemID, in: &state) { $0.state = .uncertain }
             return Changes()
         }
+        // Nothing was sent by this call; if automatic export was turned off or revised while it
+        // ran, the item is removed, as every replaceable item is, never queued again (finding 1).
+        if ExportConsentRevisionPolicy.isReconcileOnly(item, consent: state.consent) {
+            return remove(itemID, from: &state)
+        }
         if state.items.contains(where: { $0.trackKey == item.trackKey && $0.slot == .replaceable && $0.itemID != itemID }) {
             return remove(itemID, from: &state)
         }
@@ -635,8 +653,26 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     }
 
     private static func remove(_ itemID: String, from state: inout ExportQueueState) -> Changes {
+        if let item = state.items.first(where: { $0.itemID == itemID }), item.slot == .held {
+            clearPendingOther(&state, key: item.trackKey)
+        }
         state.items.removeAll { $0.itemID == itemID }
         return Changes(removed: [itemID])
+    }
+
+    /// The held operation that blocked a newer capture of its track is resolved: the track's
+    /// `pendingOther` block clears and the waiting capture may go (review finding 2).
+    private static func clearPendingOther(_ state: inout ExportQueueState, key: ExportTrackKey) {
+        state.tracks = state.tracks.map { track in
+            guard track.key == key, track.block == .pendingOther else { return track }
+            var next = track
+            next.block = nil
+            return next
+        }
+        for index in state.items.indices where state.items[index].trackKey == key && state.items[index].block == .pendingOther {
+            state.items[index].state = state.items[index].slot == .held ? .uncertain : .captured
+            state.items[index].block = nil
+        }
     }
 
     private static func update(_ itemID: String, in state: inout ExportQueueState, _ change: (inout ExportQueueItem) -> Void) {
@@ -705,10 +741,17 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         guard case let .state(state) = load(), let consent = state.consent, consent.enabled else { return }
         let now = deps.clock.now()
         try? deps.scheduler.requestRefresh(notBefore: now.addingTimeInterval(consent.interval.seconds))
-        let pending = state.items.filter { $0.state != .blocked }
+        // Items that can still upload: not blocked, not of a stopped kind, not under a retry limit.
+        let stopped = ExportTrackPolicy.stoppedKinds(state.tracks)
+        let pending = state.items.filter { item in
+            guard item.state != .blocked, !stopped.contains(item.kind) else { return false }
+            let block = state.track(item.trackKey)?.block
+            return !(item.slot == .replaceable && (block == .retryLimit || block == .pendingOther))
+        }
         guard !pending.isEmpty else { return }
-        let waits = pending.compactMap { state.track($0.trackKey)?.nextAttemptAt }
-        try? deps.scheduler.requestUpload(notBefore: max(now, waits.min() ?? now))
+        // A ready item with no wait (stopped by the deadline or the per-run cap) makes it now.
+        let waits = pending.map { state.track($0.trackKey)?.nextAttemptAt.map { max(now, $0) } ?? now }
+        try? deps.scheduler.requestUpload(notBefore: waits.min() ?? now)
     }
 
     private func load() -> Loaded {

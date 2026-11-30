@@ -37,6 +37,19 @@ final class SyntheticTransferCheck: ObservableObject {
         case pickedFolderUnreadable
         case manualDestinationInvalid
         case noSyntheticFolder
+
+        /// Plain-language copy for the screen.
+        var message: String {
+            switch self {
+            case .noManualDestination: "Connect Google Drive and choose an export folder first."
+            case .noPickedFolder: "No folder was picked."
+            case .accountDiffers: "Pick a folder in the connected Google account."
+            case .sameAsManualFolder: "Pick a folder other than the export folder."
+            case .pickedFolderUnreadable: "That folder cannot be read with the connected session; it was not used."
+            case .manualDestinationInvalid: "The export folder no longer validates; check it on the Export screen."
+            case .noSyntheticFolder: "Choose a synthetic folder first."
+            }
+        }
     }
 
     struct Dependencies {
@@ -142,6 +155,10 @@ final class SyntheticTransferCheck: ObservableObject {
 
     /// The transport drops the response of the next create or update after Drive returns it.
     func simulateLostResponse() async {
+        guard storedFolder() != nil else {
+            append("Simulate a lost response stopped: \(Failure.noSyntheticFolder.message)")
+            return
+        }
         await transport.dropNextResponse()
         append("The next create or update response will be dropped after Drive commits it.")
     }
@@ -255,6 +272,8 @@ final class SyntheticTransferCheck: ObservableObject {
         defer { running = false }
         do {
             append("\(name): \(try await body())")
+        } catch let failure as Failure {
+            append("\(name) stopped: \(failure.message)")
         } catch {
             append("\(name) stopped: \(error)")
         }

@@ -10,12 +10,17 @@ final class DailyExportLaneRequest: @unchecked Sendable {
     let operationToken: String
     private let lock = NSLock()
     private var cancelled = false
+    private var finished = false
 
     init(operationToken: String = UUID().uuidString) {
         self.operationToken = operationToken
     }
 
     var isCancelled: Bool { lock.withLock { cancelled } }
+    var isFinished: Bool { lock.withLock { finished } }
+
+    /// Marks the request finished; a cancel that arrives later records nothing (finding 8).
+    fileprivate func finish() { lock.withLock { finished = true } }
 
     /// Sets the flag at once; `DailyExportLane.cancel(_:)` also cancels the token.
     func cancel() { lock.withLock { cancelled = true } }
@@ -55,8 +60,10 @@ actor DailyExportLane {
     private let bindingRef: @Sendable (_ accountID: String, _ folderID: String) -> String?
 
     private var running: Running?
-    private var waitingManual: [CheckedContinuation<Void, Never>] = []
-    private var waitingAutomatic: [CheckedContinuation<Void, Never>] = []
+    /// Each waiter keeps the operation it will run, so the lane knows its token and coordinator
+    /// from the moment it is handed the lane (review finding 7).
+    private var waitingManual: [(continuation: CheckedContinuation<Void, Never>, operation: Running)] = []
+    private var waitingAutomatic: [(continuation: CheckedContinuation<Void, Never>, operation: Running)] = []
 
     /// `manualObserver` and `heldItems` are nil in production in P2 (D10, D27).
     init(
@@ -88,11 +95,15 @@ actor DailyExportLane {
         onWait: (@Sendable () async -> Void)? = nil,
         _ body: @Sendable () async throws -> T
     ) async rethrows -> T {
-        await acquire(priority, onWait: onWait)
-        running = Running(priority: priority, coordinator: kind.map(coordinator(for:)), operationToken: operationToken)
+        let operation = Running(priority: priority, coordinator: kind.map(coordinator(for:)), operationToken: operationToken)
+        await acquire(operation, onWait: onWait)
+        running = operation
         defer { release() }
         return try await body()
     }
+
+    /// Tests only: the operation holding the lane.
+    var runningOperationToken: String? { running?.operationToken }
 
     /// Cancels the running operation only when it is automatic (background expiration never
     /// cancels a manual export, spec 6).
@@ -102,20 +113,29 @@ actor DailyExportLane {
         await coordinator.requestCancellation(operationToken: token)
     }
 
-    private func acquire(_ priority: Priority, onWait: (@Sendable () async -> Void)?) async {
-        guard running != nil else { return }
-        if priority == .manual, let current = running, current.priority == .automatic {
-            if let coordinator = current.coordinator, let token = current.operationToken {
-                await coordinator.requestCancellation(operationToken: token)
+    private func acquire(_ operation: Running, onWait: (@Sendable () async -> Void)?) async {
+        var waitNoticeSent = false
+        var cancelledTokens: Set<String> = []
+        // A manual request cancels whatever automatic work holds the lane, and checks again after
+        // every suspension, because the lane may have passed to other automatic work meanwhile.
+        while let current = running {
+            guard operation.priority == .manual, current.priority == .automatic,
+                  let coordinator = current.coordinator, let token = current.operationToken,
+                  !cancelledTokens.contains(token) else {
+                break
             }
-            await onWait?()
+            cancelledTokens.insert(token)
+            await coordinator.requestCancellation(operationToken: token)
+            if !waitNoticeSent {
+                waitNoticeSent = true
+                await onWait?()
+            }
         }
-        // `running` may have cleared while this request awaited above.
         guard running != nil else { return }
         await withCheckedContinuation { continuation in
-            switch priority {
-            case .manual: waitingManual.append(continuation)
-            case .automatic: waitingAutomatic.append(continuation)
+            switch operation.priority {
+            case .manual: waitingManual.append((continuation, operation))
+            case .automatic: waitingAutomatic.append((continuation, operation))
             }
         }
     }
@@ -123,12 +143,15 @@ actor DailyExportLane {
     private func release() {
         running = nil
         if !waitingManual.isEmpty {
-            // The next request takes the lane before any other caller can see it free.
-            running = Running(priority: .manual, coordinator: nil, operationToken: nil)
-            waitingManual.removeFirst().resume()
+            // The next request takes the lane, with its own token, before any other caller can
+            // see it free.
+            let next = waitingManual.removeFirst()
+            running = next.operation
+            next.continuation.resume()
         } else if !waitingAutomatic.isEmpty {
-            running = Running(priority: .automatic, coordinator: nil, operationToken: nil)
-            waitingAutomatic.removeFirst().resume()
+            let next = waitingAutomatic.removeFirst()
+            running = next.operation
+            next.continuation.resume()
         }
     }
 
@@ -138,11 +161,14 @@ actor DailyExportLane {
     /// coordinators, recorded there if the operation has not started.
     func cancel(_ request: DailyExportLaneRequest) async {
         request.cancel()
+        // A cancel that lands after the action finished (a late detached task) records nothing.
+        guard !request.isFinished else { return }
         await health.requestCancellation(operationToken: request.operationToken)
         await food.requestCancellation(operationToken: request.operationToken)
     }
 
     private func finish(_ request: DailyExportLaneRequest) async {
+        request.finish()
         await health.forgetCancellation(operationToken: request.operationToken)
         await food.forgetCancellation(operationToken: request.operationToken)
     }
@@ -246,11 +272,13 @@ actor DailyExportLane {
     /// resolver (P3), held items of that binding are reconciled first and unresolved ones moved
     /// to `retained/` (D27).
     func abandonDestination(accountID: String, folderID: String) async throws {
+        // Resolving held items reconciles through the transfer adapter, which takes the lane
+        // itself, so it runs before the abandon takes the lane, never inside it (finding 3).
+        if let heldItems, let bindingRef = bindingRef(accountID, folderID) {
+            _ = await heldItems.resolveHeldItems(bindingRef: bindingRef)
+            try await heldItems.moveUnresolvedToRetained(bindingRef: bindingRef)
+        }
         try await perform(.manual) {
-            if let heldItems = self.heldItems, let bindingRef = self.bindingRef(accountID, folderID) {
-                _ = await heldItems.resolveHeldItems(bindingRef: bindingRef)
-                try await heldItems.moveUnresolvedToRetained(bindingRef: bindingRef)
-            }
             try await self.food.abandonDestination(accountID: accountID, folderID: folderID)
             try await self.health.abandonDestination(accountID: accountID, folderID: folderID)
         }

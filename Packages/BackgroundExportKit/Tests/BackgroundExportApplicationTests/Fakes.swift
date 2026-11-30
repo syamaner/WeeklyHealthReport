@@ -264,13 +264,20 @@ final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, @un
         return .verified(orderingToken: token, created: true)
     }
 
-    func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String) async -> ReconcileOutcome {
+    func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,
+                       orderingToken: String) async -> ReconcileOutcome {
         let key = Key(kind: kind, date: reportDate)
         reconciles.update { $0.append(key) }
         if let wait = nextWait.update({ value -> TransferWait? in defer { value = nil }; return value }) { return .waiting(wait) }
         if let outcome = scriptedReconciles.update({ $0.isEmpty ? nil : $0.removeFirst() }) { return outcome }
         return remote.update { remote -> ReconcileOutcome in
-            guard let pending = remote[key]?.pending, pending.sha == expectedSHA256 else { return .unknown }
+            guard let pending = remote[key]?.pending, pending.sha == expectedSHA256 else {
+                if let verified = remote[key]?.verified, verified.payloadSHA256 != expectedSHA256,
+                   Self.generation(verified.orderingToken) >= Self.generation(orderingToken) {
+                    return .superseded
+                }
+                return .unknown
+            }
             remote[key]?.pending = nil
             if pending.committed {
                 remote[key]?.verified = RemoteVerifiedRecord(orderingToken: pending.token, payloadSHA256: pending.sha)
@@ -285,6 +292,10 @@ final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, @un
     }
 
     func requestCancellationOfAutomaticWork() async { cancellations.update { $0 += 1 } }
+
+    static func generation(_ token: String) -> Int { Int(token.split(separator: "|").last ?? "") ?? -1 }
+
+    func orderingToken(_ payload: Data) -> String { Self.token(payload) }
 
     /// The ordering token a synthetic payload carries.
     static func token(_ payload: Data) -> String {

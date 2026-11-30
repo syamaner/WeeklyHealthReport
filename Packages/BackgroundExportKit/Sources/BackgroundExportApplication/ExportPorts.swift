@@ -212,6 +212,9 @@ public enum TransferOutcome: Sendable, Equatable {
 public enum ReconcileOutcome: Sendable, Equatable {
     case committed(orderingToken: String)
     case notCommittedReleased
+    /// Drive holds a verified file that orders at or after this item, and no pending record of
+    /// this item remains: the item is resolved and removed, never reported as committed.
+    case superseded
     case unknown
     case waiting(TransferWait)
     case blocked(TransferBlock)
@@ -229,8 +232,9 @@ public struct RemoteVerifiedRecord: Sendable, Equatable {
 
 public protocol ExportTransferring: Sendable {
     func submit(kind: ExportFileKind, reportDate: String, payload: Data, bindingRef: String) async -> TransferOutcome
-    /// Never submits. `expectedSHA256` is the held item's transport hash (P2 gate D18).
-    func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String) async -> ReconcileOutcome
+    /// Never submits. `expectedSHA256` and `orderingToken` are the held item's (P2 gate D18).
+    func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,
+                       orderingToken: String) async -> ReconcileOutcome
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord?
     /// The adapter owns its operation tokens and cancels only automatic work.
     func requestCancellationOfAutomaticWork() async

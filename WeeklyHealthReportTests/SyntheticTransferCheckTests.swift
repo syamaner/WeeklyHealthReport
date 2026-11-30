@@ -50,6 +50,9 @@ private actor PickerDrive: DailyDriveSessionTransporting {
     private(set) var calls: [String] = []
 
     func makeUnreadable(_ folderID: String) { unreadable.insert(folderID) }
+    func armAccount() async { await inner.arm(.account) }
+    func waitUntilGated() async { await inner.waitUntilGated() }
+    func openGate() async { await inner.openGate() }
     func setGrantAccount(_ accountID: String) { grantAccount = accountID }
     var submissions: [String] { get async { await inner.submissions } }
     var log: [String] { get async { await inner.log } }
@@ -137,8 +140,10 @@ private final class RouteHarness {
 }
 
 final class SyntheticTransferCheckTests: XCTestCase {
+    /// The stored session here never refreshes its token, so the OAuth item stays byte-identical;
+    /// on a device an ordinary refresh may rewrite it (D14), which this route does not cause.
     @MainActor
-    func testThePickerNeverTouchesTheManualStateAndAlwaysDiscardsItsGrant() async {
+    func testThePickerNeverTouchesTheManualStateAndAlwaysDiscardsItsGrantWithNoTokenRefresh() async {
         let cases: [(String, (RouteHarness) async -> Void, Bool)] = [
             ("success", { _ in }, true),
             ("another account", { await $0.drive.setGrantAccount("account-b") }, false),
@@ -219,9 +224,37 @@ final class SyntheticTransferCheckTests: XCTestCase {
     func testAnUploadWithoutAChosenFolderStops() async {
         let h = RouteHarness()
         await h.check.upload(mebibytes: 1)
-        XCTAssertTrue(h.check.lines.last?.contains("noSyntheticFolder") == true)
+        XCTAssertEqual(h.check.lines.last, "Upload 1 MiB stopped: Choose a synthetic folder first.")
         let log = await h.drive.log
         XCTAssertTrue(log.isEmpty)
+    }
+
+    @MainActor
+    func testALostResponseWithNoFolderIsRefusedInPlainLanguage() async {
+        let h = RouteHarness()
+        await h.check.simulateLostResponse()
+        XCTAssertEqual(h.check.lines.last, "Simulate a lost response stopped: Choose a synthetic folder first.")
+        h.manual = nil
+        await h.check.chooseFolder()
+        XCTAssertEqual(h.check.lines.last, "Choose synthetic folder stopped: Connect Google Drive and choose an export folder first.")
+    }
+
+    /// Invariant review 1: cancel by token works while an upload runs.
+    @MainActor
+    func testCancellingARunningSyntheticUploadSendsNothing() async {
+        let h = RouteHarness()
+        await h.check.chooseFolder()
+        await h.drive.armAccount()
+        let upload = Task { await h.check.upload(mebibytes: 1) }
+        await h.drive.waitUntilGated()
+        XCTAssertTrue(h.check.running)
+        await h.check.cancelRunning()
+        await h.drive.openGate()
+        await upload.value
+        let submissions = await h.drive.submissions
+        XCTAssertTrue(submissions.isEmpty, "cancelled before submission")
+        XCTAssertTrue(h.check.lines.contains("Cancellation requested for the running synthetic upload."))
+        XCTAssertTrue(h.check.lines.last?.contains("expired") == true, h.check.lines.joined(separator: "\n"))
     }
 
     func testTheSyntheticPayloadHasTheRequestedSizeAndNoPersonalFields() throws {

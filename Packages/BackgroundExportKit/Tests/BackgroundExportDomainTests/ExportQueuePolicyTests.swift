@@ -115,8 +115,8 @@ final class ExportQueuePolicyTests: XCTestCase {
             "uncertain-old", "uncertain-new",
             "complete-26", "complete-28-health", "complete-28-food",
             "old-provisional",
-            "today-health", "today-food"
-        ])
+            "today-health"
+        ], "today's food capture waits: its key holds the uncertain item, which is resolved first")
     }
 
     func testOrderSkipsBackoffBlockedTracksAndStoppedKinds() {

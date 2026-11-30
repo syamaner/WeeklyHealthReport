@@ -60,6 +60,9 @@ private final class AdapterHarness: ExportTransferContractSubject {
     }
 
     func sha256(_ data: Data) -> String { LaneFixture.hash(data) }
+    func orderingToken(_ payload: Data) -> String {
+        String((try? JSONSerialization.jsonObject(with: payload) as? [String: Any])?["generation"] as? Int ?? -1)
+    }
     func submissionCount() async -> Int { await lane.transport.submissions.count }
     func arrangeLostResponse() async {
         await lane.transport.loseResponse(.create, with: URLError(.timedOut))
@@ -130,7 +133,8 @@ private final class ReaderHarness: DailySnapshotReadingContractSubject, @uncheck
         status = FakeProtectedDataStatus()
         let healthReader = HealthSnapshotReader(status: status, healthData: health, notesStore: notes, now: { [unowned self] in self.instant })
         let foodReader = FoodSnapshotReader(status: status, foodLedger: { [unowned self] in self.ledger }, now: { [unowned self] in self.instant })
-        combined = BackgroundSnapshotReader(health: healthReader, food: foodReader, calendar: { [unowned self] in self.calendar })
+        combined = BackgroundSnapshotReader(health: healthReader, food: foodReader, status: status,
+                                            calendar: { [unowned self] in self.calendar })
     }
 
     static func date(_ text: String, calendar: Calendar) -> Date {
@@ -306,7 +310,8 @@ final class BackgroundExportAdapterTests: XCTestCase {
         h.network.set(NetworkPathStatus(satisfied: true, constrained: true, expensive: false))
         let automatic = await h.adapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: h.bindingRef)
         XCTAssertEqual(automatic, .waiting(.lowDataMode))
-        let reconcile = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef, expectedSHA256: "x")
+        let reconcile = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef,
+                                                      expectedSHA256: "x", orderingToken: "1")
         XCTAssertEqual(reconcile, .waiting(.lowDataMode))
         let log = await h.lane.transport.log
         XCTAssertTrue(log.isEmpty)
@@ -339,7 +344,8 @@ final class BackgroundExportAdapterTests: XCTestCase {
             if let remote {
                 await h.lane.transport.putFile(id: "file-1", kind: .health, content: LaneFixture.payload(remote), properties: LaneFixture.properties(remote))
             }
-            let outcome = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef, expectedSHA256: sha)
+            let outcome = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef,
+                                                        expectedSHA256: sha, orderingToken: "2")
             return (outcome, h)
         }
         let (other, _) = try await run(lastVerified: 1, pending: (3, .uncertain), remote: 1)
@@ -359,6 +365,12 @@ final class BackgroundExportAdapterTests: XCTestCase {
         XCTAssertEqual(try releasedHarness.lane.healthIdentity()?.pending?.phase, .reserved, "releasePending ran")
         let (committed, _) = try await run(lastVerified: 1, pending: (2, .uncertain), remote: 2)
         XCTAssertEqual(committed, .committed(orderingToken: "2"))
+        // Review finding 5: displaced by a newer verified file, with no pending record of this item.
+        let (displaced, displacedHarness) = try await run(lastVerified: 3, pending: nil, remote: nil)
+        XCTAssertEqual(displaced, .superseded, "a verified file ordering after the item resolves it")
+        XCTAssertEqual(try displacedHarness.lane.healthIdentity()?.lastVerified?.dataAsOf, "3")
+        let (displacedByOther, _) = try await run(lastVerified: 4, pending: (5, .uncertain), remote: nil)
+        XCTAssertEqual(displacedByOther, .superseded, "another operation's pending record does not keep it unknown")
         let (unknown, unknownHarness) = try await run(lastVerified: 1, pending: (2, .uncertain), remote: 9)
         XCTAssertEqual(unknown, .unknown)
         XCTAssertEqual(try unknownHarness.lane.healthIdentity()?.pending?.phase, .uncertain, "never released unresolved")
@@ -493,6 +505,22 @@ final class BackgroundExportAdapterTests: XCTestCase {
         h.health.onFetch = { h.status.lockEvents += 1 }
         let outcome = await h.combined.capture(h.request(kinds: [.health, .food], window: .provisionalToday, date: "2026-09-06"))
         XCTAssertEqual(outcome, .inaccessible(afterQuery: true))
+    }
+
+    /// Invariant review 2: health read unlocked, then a lock before the food read: nothing is
+    /// committed, not even the health file.
+    @MainActor
+    func testALockBetweenTheHealthAndFoodReadsCommitsNothing() async {
+        let h = ReaderHarness()
+        h.ledger.onRead = { h.status.lockEvents += 1 }
+        let outcome = await h.combined.capture(h.request(kinds: [.health, .food], window: .provisionalToday, date: "2026-09-06"))
+        XCTAssertEqual(outcome, .inaccessible(afterQuery: true))
+
+        let beforeFood = ReaderHarness()
+        beforeFood.health.onFetch = nil
+        let readsHealth = await beforeFood.combined.capture(beforeFood.request(kinds: [.health], window: .provisionalToday, date: "2026-09-06"))
+        beforeFood.status.lockEvents += 1
+        guard case .captured = readsHealth else { return XCTFail("a lock after the capture ended does not touch it: \(readsHealth)") }
     }
 
     @MainActor

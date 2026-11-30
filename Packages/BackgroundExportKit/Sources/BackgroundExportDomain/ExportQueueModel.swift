@@ -65,13 +65,14 @@ public enum ExportBlock: String, Codable, Sendable, CaseIterable {
 
     /// A person-needed block (spec 4.7): while one is set for a kind, captures and uploads for
     /// that kind stop. `retryLimit` and `needsAttention` wait for the person too, but only for
-    /// their own track and held item; the payload blocks are an item's own.
+    /// their own track and held item; the payload blocks are an item's own. `pendingOther`
+    /// stops only its own track's newer capture: the held item that may resolve it still runs,
+    /// and resolving it clears the block (P2 review finding 2).
     public var stopsItsKind: Bool {
         switch self {
-        case .signInNeeded, .destination, .remoteFile, .drive, .internal, .pendingOther,
-             .nutritionSourceMissing:
+        case .signInNeeded, .destination, .remoteFile, .drive, .internal, .nutritionSourceMissing:
             true
-        case .retryLimit, .needsAttention, .payloadMissing, .payloadCorrupt:
+        case .pendingOther, .retryLimit, .needsAttention, .payloadMissing, .payloadCorrupt:
             false
         }
     }
