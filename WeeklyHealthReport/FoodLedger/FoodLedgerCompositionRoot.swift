@@ -776,6 +776,9 @@ final class FoodLedgerCompositionRoot {
     /// The one banner shown after Log closes Confirm (owner decision, 15 October 2026). Its Undo
     /// removes through the Food Log port, with the Food Log's fixed removal reason.
     private(set) lazy var loggedBanner = FoodLoggedBannerModel(store: foodLogStore)
+    /// A person's Log action on any single-food route, for automatic export's `localDataChange`
+    /// opportunity (docs/background-export-v1-p3.md D8). Set by the app graph; it only forwards.
+    var onFoodLogged: (() -> Void)?
 
     /// The label text screen's model (#93): reads on device through the application reader and
     /// builds Confirm's pasted-label source through the application builder. Its Developer tools
@@ -801,13 +804,30 @@ final class FoodLedgerCompositionRoot {
                                  editLabelText: @escaping () -> Void, leave: @escaping () -> Void) -> FoodConfirmationView {
         source.onInputChange = { [weak model] input in model?.replaceSourceInput(input) }
         return FoodConfirmationView(model: model, pastedLabel: source, editLabelText: editLabelText,
-                                    logged: { [banner = loggedBanner] in banner.show($0) }, leave: leave)
+                                    logged: confirmationLogged(), leave: leave)
     }
 
     /// Confirm for a new single food: Log saves, leaves through `leave` (the exit Done uses) and
     /// shows the banner on the destination. List import and Edit build Confirm without it.
     func singleFoodConfirmation(_ model: FoodConfirmationViewModel, leave: @escaping () -> Void) -> FoodConfirmationView {
-        FoodConfirmationView(model: model, logged: { [banner = loggedBanner] in banner.show($0) }, leave: leave)
+        FoodConfirmationView(model: model, logged: confirmationLogged(), leave: leave)
+    }
+
+    /// Confirm's Log on a single-food route: the banner, then automatic export's
+    /// `localDataChange` (docs/background-export-v1-p3.md D8).
+    func confirmationLogged() -> (FoodLoggedNotice) -> Void {
+        { [banner = loggedBanner, weak self] notice in
+            banner.show(notice)
+            self?.onFoodLogged?()
+        }
+    }
+
+    /// The quick add sheet's Log: its completion, then automatic export's `localDataChange`.
+    func quickAddLogged(_ completion: @escaping (StoredFoodConfirmation) -> Void) -> (StoredFoodConfirmation) -> Void {
+        { [weak self] saved in
+            completion(saved)
+            self?.onFoodLogged?()
+        }
     }
 
     func foodLogModel() -> FoodLogViewModel {
@@ -1781,9 +1801,11 @@ struct QuickAddPresenter: ViewModifier {
         switch preparation.eligibility {
         case .sheet:
             let model = root.quickAddSheetModel(preparation, entryDay: finish?.entryDay)
-            model.onLogged = QuickAddPresenter.completion(dismiss: { sheetModel = nil }, finish: finish, logged: logged,
-                                                          notice: { [weak model] in model?.loggedNotice },
-                                                          show: { [banner = root.loggedBanner] in banner.show($0) })
+            model.onLogged = root.quickAddLogged(QuickAddPresenter.completion(
+                dismiss: { sheetModel = nil }, finish: finish, logged: logged,
+                notice: { [weak model] in model?.loggedNotice },
+                show: { [banner = root.loggedBanner] in banner.show($0) }
+            ))
             sheetModel = model
         case .confirm: openConfirm(preparation.state, entryDay: finish?.entryDay, labelEstimateNotCarried: preparation.labelEstimateNotCarried)
         }

@@ -6,6 +6,7 @@
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).background-export.refresh</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).background-export.probe</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).background-export.upload</string>
 	</array>
 	<key>WHRAutomaticExportOffered</key>
 	<string>$(WHR_AUTOMATIC_EXPORT_OFFER)</string>

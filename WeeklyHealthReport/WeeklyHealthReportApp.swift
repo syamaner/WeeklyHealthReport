@@ -12,8 +12,15 @@ struct WeeklyHealthReportApp: App {
     init() {
         let status = LiveExportProtectedDataStatus()
         let platform = BackgroundExportPlatform()
+        // Read once, from the bundle key the build setting feeds (docs/background-export-v1-p3.md D1).
+        let offer = AutomaticExportOffer(isOffered: AutomaticExportOffer.bundleOffers(.main))
+        let mirror = AutomaticExportMirrorStore()
+        let diagnosticSettings = BackgroundExportDiagnosticSettings()
+        var automatic: AutomaticExportOpportunities?
         appRoot = AppRoot(
-            factory: { latch in AppGraph(launchLatch: latch) },
+            factory: { latch in
+                AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() })
+            },
             status: status,
             startProtectedData: { ProtectedDataAvailability.start() },
             becameActive: { ProtectedDataAvailability.becameActive() },
@@ -30,15 +37,31 @@ struct WeeklyHealthReportApp: App {
                     foodLedger: { [weak root] in root?.graph?.dailyFoodLedger }
                 )
                 let diagnostic = BackgroundExportDiagnostic(
-                    settings: BackgroundExportDiagnosticSettings(),
+                    settings: diagnosticSettings,
                     capture: capture,
                     store: BackgroundExportDiagnosticLog(),
                     platform: platform,
                     status: status,
-                    isHostedTest: BackgroundExportHostEnvironment.isHostedUnitTest
+                    isHostedTest: BackgroundExportHostEnvironment.isHostedUnitTest,
+                    automaticExportOn: { automatic?.isEffectivelyOn ?? false }
                 )
                 platform.diagnostic = diagnostic
                 return diagnostic
+            },
+            makeAutomaticExport: { root in
+                let opportunities = AutomaticExportOpportunities(
+                    offer: offer,
+                    mirror: mirror,
+                    platform: platform,
+                    runner: { nil },
+                    isReadable: { status.isReadable },
+                    diagnosticMayBeOn: { diagnosticSettings.isEnabled || !status.isReadable },
+                    prepareGraph: { [weak root] in root?.prepareGraph() },
+                    isActive: { UIApplication.shared.applicationState == .active }
+                )
+                platform.automaticExport = opportunities
+                automatic = opportunities
+                return opportunities
             }
         )
         // Before launch finishes, whatever the setting (D2). Hosted unit tests skip it.

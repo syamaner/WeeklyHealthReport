@@ -180,11 +180,17 @@ final class DailyNotesController: ObservableObject {
         return applyDraftText(draft.text + separator + finalTranscript)
     }
 
+    /// A person's saved note, for automatic export's `localDataChange` opportunity
+    /// (docs/background-export-v1-p3.md D8). Set by the app graph; it only forwards.
+    var onNoteSaved: (() -> Void)?
+
     @discardableResult
     func saveDraft() -> Bool {
-        mutateSavedNotes { document in
+        let saved = mutateSavedNotes { document in
             try document.saveDraft(now: now())
         }
+        if saved { onNoteSaved?() }
+        return saved
     }
 
     @discardableResult

@@ -56,7 +56,9 @@ final class AppGraph: AppGraphHandling {
     let settings: AppSettings
     let launchLatch: LaunchActivationLatch
 
-    init(launchLatch: LaunchActivationLatch) {
+    /// - Parameter localDataChanged: automatic export's `localDataChange` source, called after a
+    ///   person's saved note or Log action (docs/background-export-v1-p3.md D8).
+    init(launchLatch: LaunchActivationLatch, localDataChanged: @escaping @MainActor () -> Void = {}) {
         self.launchLatch = launchLatch
         let store = HealthStoreProvider.shared
         healthStore = store
@@ -68,6 +70,8 @@ final class AppGraph: AppGraphHandling {
         let driveServices = DailyDriveServices.production()
         self.driveServices = driveServices
         dailyExport = DailyDriveSessionController(services: driveServices, foodLedger: foodLedger)
+        dailyExport.notes.onNoteSaved = { localDataChanged() }
+        foodLedger?.onFoodLogged = { localDataChanged() }
         foodHome = FoodHomeModel(root: foodLedger)
         settings = WeeklyHealthReportApp.makeSettings(
             foodLedger: foodLedger,
@@ -138,6 +142,8 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
     @Published private(set) var graph: Graph?
     let launchLatch: LaunchActivationLatch
     private(set) var diagnostic: BackgroundExportDiagnostic?
+    /// Automatic export's opportunity sources (docs/background-export-v1-p3.md D8, D10).
+    private(set) var automaticExport: AutomaticExportOpportunities?
     /// Times the factory ran, for tests.
     private(set) var factoryRuns = 0
 
@@ -164,7 +170,8 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
         isActive: @MainActor () -> Bool,
         notificationCenter: NotificationCenter = .default,
         clock: @escaping () -> Date = Date.init,
-        makeDiagnostic: (@MainActor (AppRoot<Graph>) -> BackgroundExportDiagnostic?)? = nil
+        makeDiagnostic: (@MainActor (AppRoot<Graph>) -> BackgroundExportDiagnostic?)? = nil,
+        makeAutomaticExport: (@MainActor (AppRoot<Graph>) -> AutomaticExportOpportunities?)? = nil
     ) {
         self.factory = factory
         self.status = status
@@ -199,6 +206,9 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
         _ = prepareGraph()
         diagnostic = makeDiagnostic?(self)
         diagnostic?.launch()
+        // Automatic export's launch rule, beside the diagnostic's (P3 gate D10).
+        automaticExport = makeAutomaticExport?(self)
+        automaticExport?.launch()
     }
 
     deinit {
@@ -223,6 +233,7 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
         // try again at the next trigger. A readable build keeps whatever it opened.
         guard readable() else { return .discarded }
         graph = built
+        automaticExport?.graphBuilt()
         return .built(milliseconds: Self.milliseconds(from: started, to: clock()))
     }
 
@@ -234,6 +245,7 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
     func protectedDataBecameAvailable() {
         prepareGraph()
         diagnostic?.protectedDataBecameAvailable()
+        automaticExport?.protectedDataBecameAvailable()
     }
 
     func applicationBecameActive() {
@@ -246,6 +258,7 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
     func applicationWillEnterForeground() {
         prepareGraph()
         diagnostic?.enteredForeground()
+        automaticExport?.enteredForeground()
     }
 
     func applicationDidEnterBackground() {

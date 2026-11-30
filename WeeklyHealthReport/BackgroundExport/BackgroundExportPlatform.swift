@@ -5,15 +5,20 @@ import UIKit
 
 // MARK: - Identifiers
 
-/// The two task identifiers, built from the bundle identifier (D2). Info.plist lists the same
-/// values as `$(PRODUCT_BUNDLE_IDENTIFIER).background-export.refresh` and `.probe`.
+/// The task identifiers, built from the bundle identifier (D2). Info.plist lists the same
+/// values as `$(PRODUCT_BUNDLE_IDENTIFIER).background-export.refresh`, `.probe` and `.upload`.
+/// The refresh is shared by the diagnostic and automatic export, because iOS allows one pending
+/// app refresh request per app; the probe is the diagnostic's and the upload automatic export's
+/// (docs/background-export-v1-p3.md D5).
 struct BackgroundExportTaskIdentifiers: Equatable {
     let refresh: String
     let probe: String
+    let upload: String
 
     init(bundleIdentifier: String) {
         refresh = "\(bundleIdentifier).background-export.refresh"
         probe = "\(bundleIdentifier).background-export.probe"
+        upload = "\(bundleIdentifier).background-export.upload"
     }
 
     static var main: BackgroundExportTaskIdentifiers {
@@ -150,6 +155,9 @@ protocol BackgroundTaskScheduling: AnyObject {
     func register(identifier: String, handler: @escaping @MainActor (any DiagnosticBackgroundTask) -> Void) -> Bool
     func submit(_ request: DiagnosticTaskRequest) throws
     func pendingIdentifiers() async -> Set<String>
+    /// Pending requests with their earliest begin dates (nil: as soon as possible), for the
+    /// refresh arbiter (P3 gate D5).
+    func pendingEarliestDates() async -> [String: Date?]
     func cancel(identifier: String)
 }
 
@@ -207,6 +215,14 @@ final class LiveBackgroundTaskScheduler: BackgroundTaskScheduling {
 
     func pendingIdentifiers() async -> Set<String> {
         Set(await BGTaskScheduler.shared.pendingTaskRequests().map(\.identifier))
+    }
+
+    func pendingEarliestDates() async -> [String: Date?] {
+        var dates: [String: Date?] = [:]
+        for request in await BGTaskScheduler.shared.pendingTaskRequests() {
+            dates[request.identifier] = request.earliestBeginDate
+        }
+        return dates
     }
 
     func cancel(identifier: String) {
@@ -285,13 +301,15 @@ final class LiveHealthObserving: HealthObserving {
 }
 
 /// Background time held around a submission on entering the background, so the app cannot be
-/// suspended between reading the pending requests and submitting (UIKit's background task).
+/// suspended between reading the pending requests and submitting (UIKit's background task), and
+/// around an automatic export run that is not a task (P3 gate D7).
 @MainActor
 enum BackgroundTimeAssertion {
     private final class Token { var identifier = UIBackgroundTaskIdentifier.invalid }
 
     /// Begins an assertion and returns the call that ends it (safe to call more than once).
-    static func begin(name: String) -> @MainActor () -> Void {
+    /// `onExpiry`, when given, runs when iOS expires the assertion, before it ends.
+    static func begin(name: String, onExpiry: (@MainActor () -> Void)? = nil) -> @MainActor () -> Void {
         let token = Token()
         let end: @MainActor () -> Void = {
             guard token.identifier != .invalid else { return }
@@ -299,7 +317,10 @@ enum BackgroundTimeAssertion {
             token.identifier = .invalid
         }
         token.identifier = UIApplication.shared.beginBackgroundTask(withName: name) {
-            MainActor.assumeIsolated { end() }
+            MainActor.assumeIsolated {
+                onExpiry?()
+                end()
+            }
         }
         return end
     }
@@ -307,7 +328,61 @@ enum BackgroundTimeAssertion {
 
 // MARK: - Platform adapter
 
-/// `DiagnosticPlatformScheduling` over BackgroundTasks and HealthKit observer queries (D2, D5, D7).
+/// What the platform needs from automatic export, its second client (P3 gate D5). Only effectively
+/// on (the offer and the mirror) does it receive events; it signals each one once.
+@MainActor
+protocol AutomaticExportPlatformClient: AnyObject {
+    var isEffectivelyOn: Bool { get }
+    /// An observer callback (never the first after `execute`). `readsFinished` is called once.
+    func observerChanged(readsFinished: @escaping @MainActor () -> Void) async
+    /// A refresh or upload task; returns when its run ends.
+    func scheduledTask(_ kind: AutomaticExportTaskKind) async
+    /// A task's expiration.
+    func expire()
+}
+
+enum AutomaticExportTaskKind: Sendable {
+    case refresh
+    case upload
+}
+
+/// Signals a HealthKit observer completion once every receiving client has (P3 gate H2).
+final class ObserverCallbackJoin: @unchecked Sendable {
+    private let lock = NSLock()
+    private var remaining: Int
+    private var completion: DiagnosticCompletion?
+
+    init(receivers: Int, completion: DiagnosticCompletion) {
+        remaining = receivers
+        self.completion = completion
+        if receivers == 0 { finish() }
+    }
+
+    /// One receiver's signal; each receiver signals through its own once-only handle.
+    func handle() -> DiagnosticCompletion {
+        DiagnosticCompletion { [self] in
+            let done: Bool = lock.withLock {
+                remaining -= 1
+                return remaining == 0
+            }
+            if done { finish() }
+        }
+    }
+
+    private func finish() {
+        let pending: DiagnosticCompletion? = lock.withLock {
+            defer { completion = nil }
+            return completion
+        }
+        pending?()
+    }
+}
+
+/// `DiagnosticPlatformScheduling` over BackgroundTasks and HealthKit observer queries (D2, D5, D7),
+/// shared by two clients from P3 (docs/background-export-v1-p3.md D5): the diagnostic and
+/// automatic export. One observer set and one hourly delivery registration run while either
+/// needs them, one join answers each callback and each task, and one arbiter submits the shared
+/// refresh request.
 @MainActor
 final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// The refresh request's earliest begin date after now.
@@ -334,14 +409,25 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     weak var diagnostic: BackgroundExportDiagnostic? {
         didSet { if registrationRefused { diagnostic?.recordMechanismFailure(.registrationRefused) } }
     }
+    weak var automaticExport: (any AutomaticExportPlatformClient)?
     let identifiers: BackgroundExportTaskIdentifiers
     private let scheduler: any BackgroundTaskScheduling
     private let health: any HealthObserving
     private let isHostedTest: Bool
     private let now: () -> Date
     private let holdBackgroundTime: @MainActor (String) -> @MainActor () -> Void
+    private let deliveryMarker: BackgroundExportDeliveryMarker
     private(set) var hasRegistered = false
     private(set) var observersRunning = false
+    /// Which clients asked for observers and delivery (P3 gate D5).
+    private(set) var diagnosticObserving = false
+    private(set) var automaticObserving = false
+    /// The last refused automatic submission, as a closed value, for Developer tools (D6).
+    private(set) var lastAutomaticRefusal: DiagnosticMechanismFailure?
+    /// The refresh arbiter's queue: one request at a time (P3 gate M5, L3).
+    private var refreshTail: Task<Void, Never>?
+    /// Refresh submissions the arbiter made (tests).
+    private(set) var arbiterSubmissions: [Date] = []
     /// Enable requests HealthKit has not answered yet.
     private(set) var enablesInFlight = 0
     private var disablesWaitingForEnables: [@MainActor (Bool) -> Void] = []
@@ -357,8 +443,10 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         health: (any HealthObserving)? = nil,
         isHostedTest: Bool = BackgroundExportHostEnvironment.isHostedUnitTest,
         now: @escaping () -> Date = Date.init,
-        holdBackgroundTime: (@MainActor (String) -> @MainActor () -> Void)? = nil
+        holdBackgroundTime: (@MainActor (String) -> @MainActor () -> Void)? = nil,
+        deliveryMarker: BackgroundExportDeliveryMarker = BackgroundExportDeliveryMarker()
     ) {
+        self.deliveryMarker = deliveryMarker
         self.holdBackgroundTime = holdBackgroundTime ?? { BackgroundTimeAssertion.begin(name: $0) }
         self.identifiers = identifiers
         self.scheduler = scheduler ?? LiveBackgroundTaskScheduler()
@@ -370,27 +458,66 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// Set when BGTaskScheduler refused a registration; reported as a mechanism failure.
     private(set) var registrationRefused = false
 
-    /// Registers both handlers, once, whatever the setting (D2). Called from
-    /// `WeeklyHealthReportApp.init`, before launch finishes.
+    /// Registers every handler, once, whatever the settings and the offer (D2; P3 gate D5, H1).
+    /// Called from `WeeklyHealthReportApp.init`, before launch finishes.
     func registerHandlers() {
         guard !isHostedTest, !hasRegistered else { return }
         hasRegistered = true
         for kind in DiagnosticTaskKind.allCases {
-            let identifier = identifiers.identifier(for: kind)
-            guard Self.registeredIdentifiers.insert(identifier).inserted else { continue }
-            let registered = scheduler.register(identifier: identifier) { [weak self] task in
-                self?.handle(task, kind: kind)
+            register(identifiers.identifier(for: kind)) { [weak self] task in self?.handle(task, kind: kind) }
+        }
+        register(identifiers.upload) { [weak self] task in self?.handleUpload(task) }
+    }
+
+    private func register(_ identifier: String, handler: @escaping @MainActor (any DiagnosticBackgroundTask) -> Void) {
+        guard Self.registeredIdentifiers.insert(identifier).inserted else { return }
+        if !scheduler.register(identifier: identifier, handler: handler) {
+            registrationRefused = true
+            diagnostic?.recordMechanismFailure(.registrationRefused)
+        }
+    }
+
+    /// Automatic export's upload task. In a build or state where it is not effectively on, the
+    /// task completes at once and nothing is resubmitted (H1).
+    func handleUpload(_ task: any DiagnosticBackgroundTask) {
+        guard let automatic = automaticExport, automatic.isEffectivelyOn else {
+            task.expirationHandler = nil
+            task.setTaskCompleted(success: true)
+            return
+        }
+        var completed = false
+        let complete: @MainActor () -> Void = {
+            guard !completed else { return }
+            completed = true
+            task.setTaskCompleted(success: true)
+        }
+        task.expirationHandler = { [weak self] in
+            Self.onMain {
+                automatic.expire()
+                complete()
+                self?.expirationsHandled += 1
             }
-            if !registered {
-                registrationRefused = true
-                diagnostic?.recordMechanismFailure(.registrationRefused)
-            }
+        }
+        Task { @MainActor in
+            await automatic.scheduledTask(.upload)
+            complete()
+        }
+    }
+
+    nonisolated private static func onMain(_ body: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { body() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { body() } }
         }
     }
 
     /// A launched task: expiration cancels the capture and records it; the handler resubmits its
-    /// own identifier while the diagnostic is on, then completes exactly once (D5).
+    /// own identifier while the diagnostic is on, then completes exactly once (D5). From P3 a
+    /// refresh runs automatic export first, when it is effectively on, then the diagnostic; the
+    /// task completes once, after both, and expiration reaches both (P3 gate D5, H2).
     func handle(_ task: any DiagnosticBackgroundTask, kind: DiagnosticTaskKind) {
+        let automatic = kind == .refresh ? automaticExport.flatMap { $0.isEffectivelyOn ? $0 : nil } : nil
         var completed = false
         let complete: @MainActor (Bool) -> Void = { [weak self] resubmit in
             guard !completed else { return }
@@ -399,6 +526,7 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
             task.setTaskCompleted(success: true)
         }
         let expire: @MainActor () -> Void = { [weak self] in
+            automatic?.expire()
             self?.diagnostic?.expireTask(kind)
             complete(self?.diagnostic?.isEnabled ?? false)
             self?.expirationsHandled += 1
@@ -412,12 +540,14 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
                 DispatchQueue.main.async { MainActor.assumeIsolated { expire() } }
             }
         }
-        guard let diagnostic else {
+        let diagnostic = self.diagnostic
+        guard diagnostic != nil || automatic != nil else {
             complete(false)
             return
         }
         Task { @MainActor in
-            let resubmit = await diagnostic.handleTask(kind)
+            if let automatic { await automatic.scheduledTask(.refresh) }
+            let resubmit = await diagnostic?.handleTask(kind) ?? false
             complete(resubmit)
         }
     }
@@ -431,23 +561,127 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         let pending = await scheduler.pendingIdentifiers()
         // Turned off while the pending requests were read: submit nothing.
         guard shouldSubmit() else { return }
-        for kind in DiagnosticTaskKind.allCases where !pending.contains(identifiers.identifier(for: kind)) {
-            submit(kind)
-        }
+        if !pending.contains(identifiers.probe) { submit(.probe) }
+        // The shared refresh goes through the arbiter (P3 gate D5, M5).
+        await requestRefresh(notBefore: now().addingTimeInterval(Self.refreshDelay), from: .diagnostic, shouldSubmit: shouldSubmit)
     }
 
     func submit(_ kind: DiagnosticTaskKind) {
         guard !isHostedTest else { return }
-        let request = switch kind {
+        switch kind {
         case .refresh:
-            DiagnosticTaskRequest(identifier: identifiers.refresh, earliestBeginDate: now().addingTimeInterval(Self.refreshDelay), processing: false)
+            // The handler's resubmission goes through the arbiter too.
+            let date = now().addingTimeInterval(Self.refreshDelay)
+            Task { @MainActor in await self.requestRefresh(notBefore: date, from: .diagnostic) }
         case .probe:
-            DiagnosticTaskRequest(identifier: identifiers.probe, earliestBeginDate: now().addingTimeInterval(Self.probeDelay), processing: true)
+            submitRequest(DiagnosticTaskRequest(identifier: identifiers.probe, earliestBeginDate: now().addingTimeInterval(Self.probeDelay),
+                                                processing: true), from: .diagnostic)
         }
+    }
+
+    enum Client {
+        case diagnostic
+        case automaticExport
+    }
+
+    private func submitRequest(_ request: DiagnosticTaskRequest, from client: Client) {
         do {
             try scheduler.submit(request)
         } catch {
-            diagnostic?.recordMechanismFailure(Self.submitFailure(for: error))
+            let failure = Self.submitFailure(for: error)
+            switch client {
+            case .diagnostic: diagnostic?.recordMechanismFailure(failure)
+            case .automaticExport: lastAutomaticRefusal = failure
+            }
+        }
+    }
+
+    /// The refresh arbiter (P3 gate D5, M5, L3): requests are handled one at a time on the main
+    /// actor; each reads the pending requests and submits only when no refresh is pending or its
+    /// date is earlier than the pending one, so neither client moves the other's refresh later.
+    func requestRefresh(notBefore date: Date, from client: Client, shouldSubmit: (@MainActor () -> Bool)? = nil) async {
+        guard !isHostedTest else { return }
+        let previous = refreshTail
+        let next = Task { @MainActor in
+            await previous?.value
+            let pending = await self.scheduler.pendingEarliestDates()
+            guard shouldSubmit?() ?? true else { return }
+            if let existing = pending[self.identifiers.refresh] {
+                // A pending request with no date runs as soon as iOS allows: never moved later.
+                guard let existing, date < existing else { return }
+            }
+            self.arbiterSubmissions.append(date)
+            self.submitRequest(DiagnosticTaskRequest(identifier: self.identifiers.refresh, earliestBeginDate: date, processing: false),
+                               from: client)
+        }
+        refreshTail = next
+        await next.value
+    }
+
+    // MARK: Automatic export (P3 gate D5, D6)
+
+    /// The upload processing request, which requires network.
+    func submitUpload(notBefore date: Date) {
+        guard !isHostedTest, automaticExport?.isEffectivelyOn == true else { return }
+        submitRequest(DiagnosticTaskRequest(identifier: identifiers.upload, earliestBeginDate: date, processing: true), from: .automaticExport)
+    }
+
+    /// Submits the upload and refresh requests that are not pending (P3 gate D10).
+    func submitAutomaticRequestsIfNotPending(refreshAfter interval: TimeInterval) async {
+        guard !isHostedTest, automaticExport?.isEffectivelyOn == true else { return }
+        let end = holdBackgroundTime("background-export.automatic-submit")
+        defer { end() }
+        let pending = await scheduler.pendingIdentifiers()
+        guard automaticExport?.isEffectivelyOn == true else { return }
+        if !pending.contains(identifiers.upload) { submitUpload(notBefore: now()) }
+        await requestRefresh(notBefore: now().addingTimeInterval(interval), from: .automaticExport) { [weak self] in
+            self?.automaticExport?.isEffectivelyOn == true
+        }
+    }
+
+    /// Automatic export's own requests: the upload, and the shared refresh only while the
+    /// diagnostic is off (P3 gate D5, "Cancel").
+    func cancelAutomatic() {
+        guard !isHostedTest else { return }
+        scheduler.cancel(identifier: identifiers.upload)
+        if diagnostic?.isEnabled != true { scheduler.cancel(identifier: identifiers.refresh) }
+    }
+
+    /// The offer-off clean-up at launch (P3 gate D1, H1): cancels any pending upload request. It
+    /// does not wait for protected data.
+    func cancelUploadRequest() {
+        guard !isHostedTest else { return }
+        scheduler.cancel(identifier: identifiers.upload)
+    }
+
+    func startAutomaticObservers() {
+        guard !isHostedTest else { return }
+        automaticObserving = true
+        ensureObservers()
+    }
+
+    /// Stops automatic export's observers; observers stop and delivery is disabled only when the
+    /// diagnostic does not need them (P3 gate D5, H3).
+    func stopAutomaticObservers() {
+        guard !isHostedTest else { return }
+        automaticObserving = false
+        guard !diagnosticObserving else { return }
+        stopObserverQueries()
+        disableDeliveryWhenUnused()
+    }
+
+    /// The launch rule for the client-agnostic marker (P3 gate H3): when it is set and neither
+    /// client can be on, delivery is disabled. `diagnosticMayBeOn` is true while the diagnostic's
+    /// flag reads on or cannot yet be read, so its delivery is never disabled by this rule.
+    func applyDeliveryMarkerRule(diagnosticMayBeOn: Bool) {
+        guard !isHostedTest, deliveryMarker.isSet, !diagnosticMayBeOn, !automaticObserving, !diagnosticObserving else { return }
+        disableDeliveryWhenUnused()
+    }
+
+    private func disableDeliveryWhenUnused() {
+        performDisable { [weak self] succeeded in
+            guard let self, succeeded, !self.automaticObserving, !self.diagnosticObserving else { return }
+            self.deliveryMarker.clear()
         }
     }
 
@@ -462,22 +696,34 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         }
     }
 
+    /// The diagnostic's cancel: its probe, and the shared refresh only while automatic export
+    /// is not effectively on (P3 gate D5, "Cancel").
     func cancelAll() {
         guard !isHostedTest else { return }
-        DiagnosticTaskKind.allCases.forEach { scheduler.cancel(identifier: identifiers.identifier(for: $0)) }
+        if automaticExport?.isEffectivelyOn != true { scheduler.cancel(identifier: identifiers.refresh) }
+        scheduler.cancel(identifier: identifiers.probe)
     }
 
     func startObservers() {
-        guard !isHostedTest, !observersRunning else { return }
+        guard !isHostedTest else { return }
+        diagnosticObserving = true
+        ensureObservers()
+    }
+
+    /// One observer set and one delivery registration while either client needs them. Each
+    /// callback reaches every client that is effectively on through one join (H2).
+    private func ensureObservers() {
+        guard !observersRunning else { return }
         observersRunning = true
         let types = Self.observedTypes
         health.start(types: types) { [weak self] initial, completion in
-            guard let diagnostic = self?.diagnostic else {
+            guard let self else {
                 completion()
                 return
             }
-            diagnostic.observerCallback(initial: initial, completion: completion)
+            self.deliver(initial: initial, completion: completion)
         }
+        deliveryMarker.set()
         // Turned on again before HealthKit answered an earlier enable: the disables queued by the
         // turning off in between are stale. They complete with false, so the marker stays set.
         dropQueuedDisables()
@@ -504,17 +750,48 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         stale.forEach { $0(false) }
     }
 
+    /// One callback to every receiving client; HealthKit's completion runs once, after each has
+    /// signalled, or at once when none receives it (P3 gate H2). Automatic export never receives
+    /// the first callback after `execute` (P1 D5).
+    func deliver(initial: Bool, completion: DiagnosticCompletion) {
+        let automatic = initial ? nil : automaticExport.flatMap { $0.isEffectivelyOn ? $0 : nil }
+        let diagnostic = diagnostic.flatMap { $0.isEnabled ? $0 : nil }
+        let join = ObserverCallbackJoin(receivers: (automatic == nil ? 0 : 1) + (diagnostic == nil ? 0 : 1), completion: completion)
+        if let automatic {
+            let signal = join.handle()
+            Task { @MainActor in await automatic.observerChanged(readsFinished: { signal() }) }
+        }
+        diagnostic?.observerCallback(initial: initial, completion: join.handle())
+    }
+
+    /// The diagnostic stops its observers; they stop only when automatic export does not need them.
     func stopObservers() {
         guard !isHostedTest else { return }
+        diagnosticObserving = false
+        guard !automaticObserving else { return }
+        stopObserverQueries()
+    }
+
+    private func stopObserverQueries() {
         observersRunning = false
         health.stop()
+    }
+
+    /// The diagnostic's disable. While automatic export needs delivery nothing is disabled and
+    /// the completion reports false, so the shared marker stays set (P3 gate H3).
+    func disableAllBackgroundDelivery(completion: @escaping @MainActor (Bool) -> Void) {
+        guard !isHostedTest else { return }
+        guard !automaticObserving else {
+            completion(false)
+            return
+        }
+        performDisable(completion: completion)
     }
 
     /// Disables all delivery. While an enable is in flight the disable also runs again after it,
     /// and success is reported only then, so an enable HealthKit applies late cannot leave
     /// delivery on with the marker cleared.
-    func disableAllBackgroundDelivery(completion: @escaping @MainActor (Bool) -> Void) {
-        guard !isHostedTest else { return }
+    private func performDisable(completion: @escaping @MainActor (Bool) -> Void) {
         guard enablesInFlight == 0 else {
             health.disableAllBackgroundDelivery { _ in }
             disablesWaitingForEnables.append(completion)

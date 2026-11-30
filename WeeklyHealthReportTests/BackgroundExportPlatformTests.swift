@@ -33,6 +33,15 @@ final class BackgroundExportPlatformTests: XCTestCase {
             if let pendingGate { await pendingGate.wait() }
             return pending
         }
+        /// Earliest dates of pending requests; a pending identifier with no entry has none.
+        var pendingDates: [String: Date] = [:]
+        func pendingEarliestDates() async -> [String: Date?] {
+            pendingReads += 1
+            if let pendingGate { await pendingGate.wait() }
+            var dates: [String: Date?] = [:]
+            for identifier in pending { dates[identifier] = pendingDates[identifier] }
+            return dates
+        }
         func cancel(identifier: String) { cancelled.append(identifier) }
     }
 
@@ -99,7 +108,9 @@ final class BackgroundExportPlatformTests: XCTestCase {
     func testTheIdentifiersInCodeEqualTheInfoPlistEntries() throws {
         let permitted = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])
         let main = BackgroundExportTaskIdentifiers.main
-        XCTAssertEqual(permitted, [main.refresh, main.probe])
+        // Three from P3: the shared refresh, the diagnostic's probe and automatic export's upload.
+        XCTAssertEqual(permitted, [main.refresh, main.probe, main.upload])
+        XCTAssertEqual(main.upload, "\(Bundle.main.bundleIdentifier!).background-export.upload")
         XCTAssertEqual(main.refresh, "\(Bundle.main.bundleIdentifier!).background-export.refresh")
         let modes = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])
         XCTAssertEqual(Set(modes), ["fetch", "processing"])
@@ -125,7 +136,8 @@ final class BackgroundExportPlatformTests: XCTestCase {
         let platform = BackgroundExportPlatform(identifiers: ids, scheduler: scheduler, health: FakeHealth(), isHostedTest: false)
         platform.registerHandlers()
         platform.registerHandlers()
-        XCTAssertEqual(scheduler.registrations, [ids.refresh, ids.probe])
+        // The upload identifier is registered in every build, offer on or off (P3 gate H1, G7).
+        XCTAssertEqual(scheduler.registrations, [ids.refresh, ids.probe, ids.upload])
     }
 
     func testHostedUnitTestsSkipRegistrationObserversAndSubmissions() async {
@@ -202,7 +214,8 @@ final class BackgroundExportPlatformTests: XCTestCase {
         _ = connect(platform, enabled: true)
         platform.diagnostic?.enteredBackground()
         await waitUntil { scheduler.submitted.count == 2 }
-        XCTAssertEqual(assertions, ["begin", "end"])
+        // The refresh is submitted by the arbiter inside the held time, which ends just after.
+        await waitUntil { assertions == ["begin", "end"] }
     }
 
     func testCancelAllCancelsBothIdentifiers() {
@@ -232,6 +245,8 @@ final class BackgroundExportPlatformTests: XCTestCase {
         let task = FakeTask(identifier: identifiers.refresh)
         platform.handle(task, kind: .refresh)
         await waitUntil { task.completions == 1 }
+        // The resubmission goes through the refresh arbiter, which reads the pending requests.
+        await waitUntil { scheduler.submitted.count == 1 }
         XCTAssertEqual(scheduler.submitted.map(\.identifier), [identifiers.refresh])
         XCTAssertEqual(harness.store.written.count, 1)
         XCTAssertNotNil(task.expirationHandler)
@@ -293,7 +308,7 @@ final class BackgroundExportPlatformTests: XCTestCase {
         let secondScheduler = FakeScheduler()
         BackgroundExportPlatform(identifiers: ids, scheduler: firstScheduler, health: FakeHealth(), isHostedTest: false).registerHandlers()
         BackgroundExportPlatform(identifiers: ids, scheduler: secondScheduler, health: FakeHealth(), isHostedTest: false).registerHandlers()
-        XCTAssertEqual(firstScheduler.registrations, [ids.refresh, ids.probe])
+        XCTAssertEqual(firstScheduler.registrations, [ids.refresh, ids.probe, ids.upload])
         XCTAssertEqual(secondScheduler.registrations, [])
     }
 
