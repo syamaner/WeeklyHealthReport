@@ -13,6 +13,10 @@
 # - Cancellation by operation token (#560 P2, docs/background-export-v1-p2.md D1): no file
 #   under WeeklyHealthReport calls the tokenless `requestCancellation()`, which cancels
 #   whatever a shared Drive coordinator is running; app code passes its own operation token.
+# - No automatic work in production (#560 P2 D10): under WeeklyHealthReport, constructing
+#   `BackgroundExportCoordinator`, `FileExportQueueStore` or `DriveExportTransferAdapter`, and
+#   `import BackgroundExportFileQueue`, appear only in the two Debug synthetic route files
+#   (GoogleDrive/SyntheticTransferCheck.swift and Views/SyntheticTransferCheckView.swift).
 # Every rule has fixture self-tests, run before the real tree (set
 # CHECK_APP_BOUNDARIES_ROOT to check another tree; the self-tests use it).
 set -euo pipefail
@@ -56,7 +60,8 @@ self_test_background_export() {
   for fixture in network_import drive_import oauth_import appauth_testable nested_import url_session url_request \
     drive_api session_controller export_coordinator appauth_session open_food_facts open_router \
     share_link pasteboard activity_controller full_page coordinator_healthkit coordinator_uikit \
-    coordinator_background_tasks coordinator_attribute tokenless_cancel tokenless_cancel_spaced; do
+    coordinator_background_tasks coordinator_attribute tokenless_cancel tokenless_cancel_spaced \
+    background_coordinator file_queue transfer_adapter file_queue_import; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
@@ -87,6 +92,10 @@ self_test_background_export() {
       tokenless_cancel) printf 'func cancelAll() async { await coordinator.requestCancellation() }\n' \
         >> "$app/GoogleDrive/Cancel.swift" ;;
       tokenless_cancel_spaced) printf 'Task { await coordinator.requestCancellation( ) }\n' >> "$app/Models/Model.swift" ;;
+      background_coordinator) printf 'let run = BackgroundExportCoordinator(dependencies)\n' >> "$app/GoogleDrive/Cancel.swift" ;;
+      file_queue) printf 'let queue = FileExportQueueStore(directory: url, hashing: h, protection: p)\n' >> "$app/GoogleDrive/Cancel.swift" ;;
+      transfer_adapter) printf 'let adapter = DriveExportTransferAdapter(lane: lane)\n' >> "$app/Views/BackgroundExportDiagnosticsView.swift" ;;
+      file_queue_import) printf '@preconcurrency import BackgroundExportFileQueue\n' >> "$app/GoogleDrive/Cancel.swift" ;;
     esac
     if CHECK_APP_BOUNDARIES_ROOT="$scratch/$fixture" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
       echo "check-app-boundaries self-test: the $fixture fixture must fail" >&2; status=1
@@ -98,7 +107,7 @@ self_test_background_export() {
 
 if [[ -z "${CHECK_APP_BOUNDARIES_SKIP_SELF_TEST:-}" ]]; then
   self_test_background_export || exit 1
-  echo "Background export boundary self-tests: baseline passes, 23 fixtures fail"
+  echo "Background export boundary self-tests: baseline passes, 27 fixtures fail"
 fi
 
 files=()
@@ -226,7 +235,24 @@ if [[ -n "$tokenless_cancel" ]]; then
   exit 1
 fi
 
+automatic_work=""
+while IFS= read -r -d '' file; do
+  case "$file" in
+    "$app_sources/GoogleDrive/SyntheticTransferCheck.swift"|"$app_sources/Views/SyntheticTransferCheckView.swift") continue ;;
+  esac
+  while IFS= read -r line; do
+    automatic_work+="$file:$line"$'\n'
+  done < <(grep -nE '(^|[^A-Za-z0-9_])(BackgroundExportCoordinator|FileExportQueueStore|DriveExportTransferAdapter)[[:space:]]*\(|^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+BackgroundExportFileQueue([.[:space:]]|$)' "$file" || true)
+done < <(swift_files "$app_sources")
+
+if [[ -n "$automatic_work" ]]; then
+  echo "WeeklyHealthReport may not build the background coordinator, file queue or transfer adapter outside the Debug route (#560 P2 D10):" >&2
+  printf '%s' "$automatic_work" >&2
+  exit 1
+fi
+
 echo "App presentation boundary: ${#files[@]} files import Foundation only"
 echo "App model boundary: ${#model_files[@]} files import no HealthKit, SwiftUI or UIKit"
 echo "Background export boundary: ${#export_files[@]} files name no transport; the diagnostics screen shares nothing; the coordinator imports Foundation, Combine and BackgroundExportDomain only"
 echo "Drive cancellation boundary: no app file calls the tokenless requestCancellation()"
+echo "Automatic work boundary: no app file outside the Debug route builds the background coordinator, file queue or transfer adapter"
