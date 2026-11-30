@@ -57,11 +57,14 @@ final class RecordingScheduler: ExportRunScheduling, @unchecked Sendable {
 
 // MARK: Queue
 
-class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, @unchecked Sendable {
+class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, ExportQueueResetting, ExportQueueResetContractSubject,
+    @unchecked Sendable {
     private struct Storage {
         var state: ExportQueueState = .empty
         var payloads: [String: Data] = [:]
         var retained: [String: Data] = [:]
+        var retainedOrigins: [String: RetainedPayloadOrigin] = [:]
+        var hasDocument = false
         var unavailable = false
         var loadFailure: QueueLoadFailure?
         var commits = 0
@@ -71,6 +74,7 @@ class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, @unchecked 
     private let hashing = TestHashing()
 
     var store: any ExportQueueStoring { self }
+    var resetting: any ExportQueueResetting { self }
     var commits: Int { storage.get().commits }
     var state: ExportQueueState { storage.get().state }
 
@@ -84,6 +88,82 @@ class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, @unchecked 
         storage.update {
             $0.state = state
             $0.payloads = payloads
+            $0.hasDocument = true
+        }
+    }
+
+    // MARK: ExportQueueResetting
+
+    /// The synthetic payload identity: the `kind` and `date` a `SyntheticFile` carries.
+    static func identity(_ data: Data) -> (ExportFileKind, String)? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let kind = (object["kind"] as? String).flatMap(ExportFileKind.init(rawValue:)),
+              let date = object["date"] as? String else { return nil }
+        return (kind, date)
+    }
+
+    func hasResettableContent() throws -> Bool {
+        try storage.update { storage in
+            if storage.unavailable { throw QueueLoadFailure.unavailable }
+            return storage.hasDocument || !storage.payloads.isEmpty
+        }
+    }
+
+    func reset(keep: @Sendable (Data) -> Bool) throws -> [RetainedPayloadSummary] {
+        try storage.update { storage in
+            if storage.unavailable { throw QueueLoadFailure.unavailable }
+            let hashes = storage.loadFailure == nil
+                ? Dictionary(storage.state.items.map { ($0.itemID, $0.transportSHA256) }, uniquingKeysWith: { first, _ in first })
+                : [:]
+            for (id, data) in storage.payloads {
+                let matches = hashes[id].map { $0 == hashing.sha256(data) } ?? false
+                if matches || keep(data) {
+                    storage.retained[id] = data
+                    storage.retainedOrigins[id] = .reset
+                }
+            }
+            let kept = storage.payloads.keys.filter { storage.retainedOrigins[$0] == .reset && storage.retained[$0] != nil }
+            storage.payloads = [:]
+            storage.state = .empty
+            storage.loadFailure = nil
+            storage.hasDocument = false
+            return kept.sorted().map { summary(id: $0, in: storage) }
+        }
+    }
+
+    func retained() throws -> [RetainedPayloadSummary] {
+        try storage.update { storage in
+            if storage.unavailable { throw QueueLoadFailure.unavailable }
+            return storage.retained.keys.sorted().map { summary(id: $0, in: storage) }
+        }
+    }
+
+    func removeRetained(id: String) throws {
+        try storage.update { storage in
+            if storage.unavailable { throw QueueCommitFailure.unavailable }
+            storage.retained[id] = nil
+            storage.retainedOrigins[id] = nil
+        }
+    }
+
+    private func summary(id: String, in storage: Storage) -> RetainedPayloadSummary {
+        let data = storage.retained[id] ?? Data()
+        let identity = Self.identity(data)
+        return RetainedPayloadSummary(id: id, origin: storage.retainedOrigins[id] ?? .forgottenDestination,
+                                      kind: identity?.0, reportDate: identity?.1, sha256: hashing.sha256(data))
+    }
+
+    // Reset contract hooks.
+    func payload(kind: ExportFileKind, reportDate: String, content: Int) -> Data {
+        SyntheticFile.make(kind: kind, date: reportDate, window: .provisionalToday, content: content, generation: 0).bytes
+    }
+    func corruptStateDocument() { storage.update { $0.loadFailure = .corrupt } }
+    func writeUnknownVersionStateDocument() { storage.update { $0.loadFailure = .unsupportedVersion(9) } }
+    func writeStrayPayload(_ itemID: String, data: Data) { storage.update { $0.payloads[itemID] = data } }
+    func retainForgotten(_ itemID: String, data: Data) {
+        storage.update {
+            $0.retained[itemID] = data
+            $0.retainedOrigins[itemID] = .forgottenDestination
         }
     }
 
@@ -123,10 +203,12 @@ class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, @unchecked 
             storage.payloads.merge(transaction.addedPayloads) { _, new in new }
             if boundary == .payloadsWritten { return }
             storage.state = transaction.state
+            storage.hasDocument = true
             storage.commits += 1
             if boundary == .stateReplaced { return }
             for id in transaction.retainedPayloads {
                 storage.retained[id] = storage.payloads[id]
+                storage.retainedOrigins[id] = .forgottenDestination
                 storage.payloads[id] = nil
             }
             for id in transaction.removedPayloads { storage.payloads[id] = nil }
@@ -200,7 +282,7 @@ final class FakeReader: DailySnapshotReading, DailySnapshotReadingContractSubjec
 
 // MARK: Transfer
 
-final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, @unchecked Sendable {
+final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, RetainedReconcileContractSubject, @unchecked Sendable {
     struct Key: Hashable {
         let kind: ExportFileKind
         let date: String
@@ -213,6 +295,9 @@ final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, @un
     }
 
     let remote = Locked<[Key: Remote]>([:])
+    /// Pending operations under bindings other than this one, for retained payloads (D17).
+    let otherBindingPending = Locked<[Key: [(sha: String, token: String, committed: Bool)]]>([:])
+    let retainedReconciles = Locked<[Key]>([])
     let submissions = Locked<[Key]>([])
     let reconciles = Locked<[Key]>([])
     let cancellations = Locked(0)
@@ -292,6 +377,22 @@ final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, @un
     }
 
     func requestCancellationOfAutomaticWork() async { cancellations.update { $0 += 1 } }
+
+    func reconcileRetained(kind: ExportFileKind, reportDate: String, expectedSHA256: String) async -> [ReconcileOutcome] {
+        let key = Key(kind: kind, date: reportDate)
+        retainedReconciles.update { $0.append(key) }
+        return otherBindingPending.update { pending -> [ReconcileOutcome] in
+            let matching = (pending[key] ?? []).filter { $0.sha == expectedSHA256 }
+            pending[key]?.removeAll { $0.sha == expectedSHA256 }
+            return matching.map { $0.committed ? .committed(orderingToken: $0.token) : .notCommittedReleased }
+        }
+    }
+
+    func arrangePending(_ payload: Data, kind: ExportFileKind, reportDate: String, committed: Bool) async {
+        otherBindingPending.update {
+            $0[Key(kind: kind, date: reportDate), default: []].append((TestHashing().sha256(payload), Self.token(payload), committed))
+        }
+    }
 
     static func generation(_ token: String) -> Int { Int(token.split(separator: "|").last ?? "") ?? -1 }
 

@@ -58,6 +58,11 @@ final class BackgroundExportBindingStore: @unchecked Sendable {
         try lock.withLock { try load()[reference] }
     }
 
+    /// Every binding by reference, for "Check pending uploads" (P3 gate D17). Writes nothing.
+    func allBindings() throws -> [String: Binding] {
+        try lock.withLock { try load() }
+    }
+
     func remove(reference: String) throws {
         try lock.withLock {
             var entries = try load()

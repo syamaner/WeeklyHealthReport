@@ -18,6 +18,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         public let randomness: any ExportRandomness
         public let protectedData: any ExportProtectedDataStatus
         public let mirror: any ExportConsentMirrorReading
+        /// The reset and retained-payload port (P3 gate D18); nil where nothing resets.
+        public let resetting: (any ExportQueueResetting)?
 
         public init(
             reader: any DailySnapshotReading,
@@ -28,7 +30,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             calendar: @escaping @Sendable () -> Calendar,
             randomness: any ExportRandomness,
             protectedData: any ExportProtectedDataStatus,
-            mirror: any ExportConsentMirrorReading
+            mirror: any ExportConsentMirrorReading,
+            resetting: (any ExportQueueResetting)? = nil
         ) {
             self.reader = reader
             self.queue = queue
@@ -39,6 +42,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             self.randomness = randomness
             self.protectedData = protectedData
             self.mirror = mirror
+            self.resetting = resetting
         }
     }
 
@@ -68,8 +72,26 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
 
     private let deps: Dependencies
     private var running = false
+    /// A person's "Check pending uploads" or reset is in progress; runs coalesce meanwhile, and
+    /// neither starts while a run is in progress, so their awaits never interleave with a run's.
+    private var personAction = false
     private var expired = false
     private var runWaited = false
+    private var notes = AutomaticExportRunNotes()
+
+    /// Calls a run's `onReadsFinished` at most once.
+    private final class ReadsFinished: @unchecked Sendable {
+        private let lock = NSLock()
+        private var callback: (@Sendable () -> Void)?
+        init(_ callback: (@Sendable () -> Void)?) { self.callback = callback }
+        func fire() {
+            let pending: (@Sendable () -> Void)? = lock.withLock {
+                defer { callback = nil }
+                return callback
+            }
+            pending?()
+        }
+    }
 
     public init(_ dependencies: Dependencies) {
         deps = dependencies
@@ -78,7 +100,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     // MARK: Opportunities
 
     public func handle(_ opportunity: ExportOpportunity) async -> ExportRunSummary {
-        guard !running else { return ExportRunSummary(stop: .coalesced) }
+        // Every return before the uploads, the early ones included, signals the reads finished.
+        let readsFinished = ReadsFinished(opportunity.onReadsFinished)
+        defer { readsFinished.fire() }
+        guard !running, !personAction else { return ExportRunSummary(stop: .coalesced) }
         running = true
         expired = false
         runWaited = false
@@ -89,7 +114,11 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         var summary = ExportRunSummary(stop: .finished)
 
         guard deps.mirror.mirrorEnabled else { return ExportRunSummary(stop: .off) }
-        guard deps.protectedData.isAvailable else { return ExportRunSummary(stop: .locked) }
+        guard deps.protectedData.isAvailable else {
+            notes.waits = Dictionary(uniqueKeysWithValues: ExportFileKind.allCases.map { ($0, .locked) })
+            return ExportRunSummary(stop: .locked)
+        }
+        notes.waits = notes.waits.filter { $0.value != .locked }
         let loaded: ExportQueueState
         switch load() {
         case let .state(state): loaded = state
@@ -122,12 +151,23 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             }
         }
 
+        // The read stage is over: an observer callback completes now, never after an upload.
+        readsFinished.fire()
+
         // Uploads, in the order of spec 4.5, at most 2 attempts per item per run and at most one
-        // resolution call per held item per run.
+        // resolution call per held item per run. Outside a processing task every upload start
+        // needs no deadline or at least `uploadStageMinimum` left; otherwise the run requests an
+        // upload task and ends (spec 10.1, P3 gate D7).
+        let inProcessingTask = opportunity.trigger == .scheduledProcessing
         var calls: [String: Int] = [:]
         uploads: while true {
             if let stop = stageStop(deadline: deadline) {
                 summary.stop = stop
+                break
+            }
+            if !ExportRetryPolicy.mayStartUpload(remaining: deadline.map { $0.timeIntervalSince(deps.clock.now()) },
+                                                  inProcessingTask: inProcessingTask) {
+                summary.stop = .expired
                 break
             }
             guard case let .state(state) = load() else { summary.stop = .locked; break }
@@ -168,6 +208,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         let now = deps.clock.now()
         _ = mutate { state in
             var changes = Changes()
+            // Before any consent, a manual export writes nothing, so a person who never turns
+            // automatic export on gets no queue state (P3 gate D15). The skip rule then only
+            // ever uploads more, never less (spec 4.3).
+            guard state.consent != nil else { return changes }
             let day = ReportDay(date: record.reportDate, timeZoneID: record.timeZoneID)
             let key = ExportTrackKey(day: day, kind: record.kind)
             Self.upsertLastVerified(&state, ExportLastVerified(
@@ -245,26 +289,197 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             await deps.transfer.requestCancellationOfAutomaticWork()
         }
         guard deps.protectedData.isAvailable else { return false }
-        return mutate { state in
-            var changes = Changes()
-            var next = proposed
-            let current = state.consent
-            next.revision = ExportConsentRevisionPolicy.needsNewRevision(from: current, to: proposed)
-                ? max(current?.revision ?? 0, proposed.revision - 1) + 1
-                : (current?.revision ?? proposed.revision)
-            let removed: [ExportQueueItem]
-            if next.enabled {
-                let result = ExportConsentRevisionPolicy.applying(revision: next.revision, to: state.items)
-                state.items = result.kept
-                removed = result.removed
-            } else {
-                removed = state.items.filter { $0.slot == .replaceable }
-                state.items.removeAll { $0.slot == .replaceable }
+        return mutate { state in Self.apply(proposed, to: &state) } != nil
+    }
+
+    private static func apply(_ proposed: ExportConsentRecord, to state: inout ExportQueueState) -> Changes {
+        var changes = Changes()
+        var next = proposed
+        let current = state.consent
+        next.revision = ExportConsentRevisionPolicy.needsNewRevision(from: current, to: proposed)
+            ? max(current?.revision ?? 0, proposed.revision - 1) + 1
+            : (current?.revision ?? proposed.revision)
+        let removed: [ExportQueueItem]
+        if next.enabled {
+            let result = ExportConsentRevisionPolicy.applying(revision: next.revision, to: state.items)
+            state.items = result.kept
+            removed = result.removed
+        } else {
+            removed = state.items.filter { $0.slot == .replaceable }
+            state.items.removeAll { $0.slot == .replaceable }
+        }
+        changes.removed = Set(removed.map(\.itemID))
+        state.consent = next
+        return changes
+    }
+
+    /// Turning automatic export off (spec 8.3), also for a disconnect (8.4) and an offer-off
+    /// downgrade (P3 gate D1). Scheduled work and the running transfer are cancelled whatever
+    /// the queue holds; a record is written only over an existing enabled one, so a person who
+    /// never turned it on gets no queue state (P3 gate D15, M3).
+    public func turnOff(changedAt: Date) async -> ConsentWriteResult {
+        deps.scheduler.cancelAll()
+        await deps.transfer.requestCancellationOfAutomaticWork()
+        guard deps.protectedData.isAvailable else { return .locked }
+        switch load() {
+        case .stop(.queueNeedsAttention): return .queueNeedsAttention
+        case .stop(.off): return .nothingToWrite
+        case .stop: return .locked
+        case let .state(state):
+            guard var record = state.consent, record.enabled else { return .nothingToWrite }
+            record.enabled = false
+            record.changedAt = changedAt
+            // Loaded and written with no suspension between (the cancels above came first).
+            return mutate { state in
+                guard let current = state.consent, current.enabled else { return Changes() }
+                return Self.apply(record, to: &state)
+            } != nil ? .written : .locked
+        }
+    }
+
+    // MARK: Status (P3 gate D16)
+
+    /// The closed status projection: values only, never bytes, hashes or identifiers.
+    public func status(now: Date) -> AutomaticExportStatus {
+        guard deps.protectedData.isAvailable else { return .unreadable }
+        switch load() {
+        case let .state(state):
+            return AutomaticExportStatusProjection.status(of: state, notes: notes, now: now, calendar: deps.calendar())
+        case .stop(.queueNeedsAttention): return .queueNeedsAttention
+        case .stop(.off): return .noRecord
+        case .stop: return .unreadable
+        }
+    }
+
+    /// Held items and retained payloads that "Check pending uploads" would look at, read
+    /// locally with no request. Nil while protected data is unreadable.
+    public func pendingCounts() -> PendingCounts? {
+        guard deps.protectedData.isAvailable else { return nil }
+        var held = 0
+        if case let .state(state) = load() { held = state.items.filter { $0.slot == .held }.count }
+        let retained = (try? deps.resetting?.retained()) ?? []
+        return PendingCounts(
+            heldItems: held,
+            retainedToCheck: retained.filter { $0.origin == .reset }.count,
+            retainedForgotten: retained.filter { $0.origin == .forgottenDestination }.count
+        )
+    }
+
+    // MARK: Check pending uploads (spec 8.3, P3 gate D17)
+
+    /// The person's read-only check: every held item of any binding and revision, on or off,
+    /// through `reconcileOnly`, then every retained payload from a reset through
+    /// `reconcileRetained`. At most one call per item; none counts toward the resolution bound,
+    /// because each is the person's action (spec 4.6). Nothing is ever submitted.
+    public func checkPendingUploads() async -> PendingCheckOutcome {
+        guard !running, !personAction else { return .busy }
+        guard deps.protectedData.isAvailable else { return .unavailable }
+        personAction = true
+        defer { personAction = false }
+        let held: [ExportQueueItem]
+        if case let .state(state) = load() { held = state.items.filter { $0.slot == .held } } else { held = [] }
+        let retained = ((try? deps.resetting?.retained()) ?? []).filter { $0.origin == .reset }
+        guard !held.isEmpty || !retained.isEmpty else { return .nothingPending }
+
+        var resolved = 0
+        var unresolved = 0
+        for item in held {
+            // Another action may have resolved it while an earlier call was suspended.
+            guard case let .state(current) = load(),
+                  current.items.contains(where: { $0.itemID == item.itemID && $0.slot == .held }) else { continue }
+            let outcome = await deps.transfer.reconcileOnly(
+                kind: item.kind, reportDate: item.day.date, bindingRef: item.bindingRef,
+                expectedSHA256: item.transportSHA256, orderingToken: item.orderingToken
+            )
+            switch outcome {
+            case let .committed(token):
+                _ = mutate { state in self.verified(item.itemID, token: token, in: &state) }
+                resolved += 1
+            case .notCommittedReleased, .superseded:
+                _ = mutate { state in Self.remove(item.itemID, from: &state) }
+                resolved += 1
+            case .unknown, .waiting, .blocked, .notAttempted:
+                unresolved += 1
             }
-            changes.removed = Set(removed.map(\.itemID))
-            state.consent = next
-            return changes
-        } != nil
+        }
+        for payload in retained {
+            guard let kind = payload.kind, let date = payload.reportDate else {
+                unresolved += 1
+                continue
+            }
+            let outcomes = await deps.transfer.reconcileRetained(kind: kind, reportDate: date, expectedSHA256: payload.sha256)
+            let settled = !outcomes.isEmpty && outcomes.allSatisfy {
+                switch $0 {
+                case .committed, .notCommittedReleased, .superseded: true
+                case .unknown, .waiting, .blocked, .notAttempted: false
+                }
+            }
+            if settled, (try? deps.resetting?.removeRetained(id: payload.id)) != nil {
+                resolved += 1
+            } else {
+                unresolved += 1
+            }
+        }
+        return .checked(resolved: resolved, unresolved: unresolved)
+    }
+
+    // MARK: Reset (spec 5.4, P3 gate D18)
+
+    /// Whether "Reset automatic export queue" has anything to do. Nil while unreadable.
+    public func hasResettableContent() -> Bool? {
+        guard deps.protectedData.isAvailable, let resetting = deps.resetting else { return nil }
+        return try? resetting.hasResettableContent()
+    }
+
+    /// After the person's confirmation: keeps payloads in `retained/` (the file queue's rule, with
+    /// `keep` for those whose stored hash cannot be read), then writes a fresh state with consent
+    /// off and a revision one above the readable one (1 when unreadable). The caller clears the
+    /// mirror first and stops observers. With nothing to reset it writes nothing (P3 gate G16).
+    public func resetQueue(keep: @escaping @Sendable (Data) -> Bool, changedAt: Date) async -> QueueResetOutcome {
+        guard let resetting = deps.resetting else { return .failed }
+        guard !running, !personAction else { return .busy }
+        guard deps.protectedData.isAvailable else { return .unavailable }
+        personAction = true
+        defer { personAction = false }
+        guard let content = try? resetting.hasResettableContent() else { return .unavailable }
+        guard content else { return .nothingToReset }
+        deps.scheduler.cancelAll()
+        await deps.transfer.requestCancellationOfAutomaticWork()
+        let readable: ExportConsentRecord?
+        if case let .state(state) = load() { readable = state.consent } else { readable = nil }
+        let kept: [RetainedPayloadSummary]
+        do {
+            kept = try resetting.reset(keep: keep)
+        } catch {
+            return error as? QueueLoadFailure == .unavailable ? .unavailable : .failed
+        }
+        let fresh = ExportConsentRecord(
+            revision: (readable?.revision ?? 0) + 1, enabled: false, kinds: readable?.kinds ?? [],
+            interval: readable?.interval ?? .oneHour, bindingRef: readable?.bindingRef,
+            healthInclusions: readable?.healthInclusions ?? HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: nil),
+            disclosureVersion: readable?.disclosureVersion ?? "", changedAt: changedAt
+        )
+        notes = AutomaticExportRunNotes()
+        do {
+            try deps.queue.commit(ExportQueueTransaction(state: ExportQueueState(consent: fresh)))
+        } catch {
+            // The payloads are already safe in retained/; with no state document the feature is off.
+            return .reset(retained: kept, stateWritten: false)
+        }
+        return .reset(retained: kept, stateWritten: true)
+    }
+
+    /// Retained payloads for Developer tools. Nil while unreadable.
+    public func retainedPayloads() -> [RetainedPayloadSummary]? {
+        guard deps.protectedData.isAvailable, let resetting = deps.resetting else { return nil }
+        return try? resetting.retained()
+    }
+
+    /// The person's removal of one retained payload, after a confirmation that it cannot be undone.
+    @discardableResult
+    public func removeRetainedPayload(id: String) -> Bool {
+        guard deps.protectedData.isAvailable, let resetting = deps.resetting else { return false }
+        return (try? resetting.removeRetained(id: id)) != nil
     }
 
     // MARK: Held items of a forgotten folder (D27, test 28)
@@ -433,10 +648,17 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                     byteCount: file.bytes.count, carriesFailedState: file.carriesFailedState,
                     capturedAt: now, updatedAt: now
                 )
-                if case let .admitted(items, removed) = ExportSupersession.admit(item, into: state.items) {
+                switch ExportSupersession.admit(item, into: state.items) {
+                case let .admitted(items, removed):
                     state.items = items
                     changes.added[item.itemID] = file.bytes
                     changes.removed.formUnion(removed.map(\.itemID))
+                    self.notes.tooLarge.remove(file.kind)
+                case .refused(.itemTooLarge):
+                    // Not queued: "Too large for automatic export; use Export" (spec 7).
+                    self.notes.tooLarge.insert(file.kind)
+                case .refused, .olderThanQueued:
+                    break
                 }
             }
             return changes
@@ -525,6 +747,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             case let .waiting(wait):
                 step = wait == .locked ? .stopRun(.locked) : .stopUploads
                 self.runWaited = true
+                self.notes.waits[item.kind] = wait
                 return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
             case .blocked(.pendingOther):
                 // Nothing was sent by this call (spec 6.1): blocked in the replaceable slot,
@@ -573,6 +796,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             case let .waiting(wait):
                 step = wait == .locked ? .stopRun(.locked) : .stopUploads
                 self.runWaited = true
+                self.notes.waits[item.kind] = wait
                 return Changes()
             case let .blocked(block):
                 state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: ExportBlock(block))
@@ -590,6 +814,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     private func verified(_ itemID: String, token: String, in state: inout ExportQueueState) -> Changes {
         guard let item = state.items.first(where: { $0.itemID == itemID }) else { return Changes() }
         let now = deps.clock.now()
+        notes.waits[item.kind] = nil
         Self.upsertLastVerified(&state, ExportLastVerified(
             day: item.day, kind: item.kind, window: item.window, fingerprint: item.contentFingerprint,
             transportSHA256: item.transportSHA256, orderingToken: token, verifiedAt: now, path: .automatic

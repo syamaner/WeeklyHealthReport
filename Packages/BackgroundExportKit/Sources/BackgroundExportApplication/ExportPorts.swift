@@ -15,11 +15,16 @@ public struct ExportOpportunity: Sendable {
     public let receivedAt: Date
     /// Nil when iOS gives no explicit budget (foreground).
     public let deadline: Date?
+    /// Called exactly once, when the read stage ends or the run stops before it, and always
+    /// before any upload (P3 gate D7): an observer callback completes HealthKit's handler here,
+    /// so HealthKit never waits for an upload (spec 3.1).
+    public let onReadsFinished: (@Sendable () -> Void)?
 
-    public init(trigger: ExportTrigger, receivedAt: Date, deadline: Date?) {
+    public init(trigger: ExportTrigger, receivedAt: Date, deadline: Date?, onReadsFinished: (@Sendable () -> Void)? = nil) {
         self.trigger = trigger
         self.receivedAt = receivedAt
         self.deadline = deadline
+        self.onReadsFinished = onReadsFinished
     }
 }
 
@@ -240,6 +245,55 @@ public protocol ExportTransferring: Sendable {
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord?
     /// The adapter owns its operation tokens and cancels only automatic work.
     func requestCancellationOfAutomaticWork() async
+    /// Never submits. For a payload kept in `retained/` (P3 gate D17): for every known binding
+    /// whose pending operation for this date and kind carries `expectedSHA256`, reconciles and,
+    /// when it did not commit, releases it. One outcome per matching binding; empty when no
+    /// pending operation carries the hash. Only ever run as the person's action.
+    func reconcileRetained(kind: ExportFileKind, reportDate: String, expectedSHA256: String) async -> [ReconcileOutcome]
+}
+
+// MARK: Queue reset and retained payloads (spec 5.4, P3 gate D18)
+
+/// Why a payload sits in `retained/`.
+public enum RetainedPayloadOrigin: String, Sendable, Codable {
+    /// Kept by "Reset automatic export queue"; resolved by "Check pending uploads".
+    case reset
+    /// Kept when its folder was forgotten (spec 8.4): "destination forgotten; not resolved".
+    /// Never looked up, because its destination's identities were abandoned.
+    case forgottenDestination
+}
+
+/// A retained payload as the person sees it: never its bytes.
+public struct RetainedPayloadSummary: Sendable, Equatable {
+    public let id: String
+    public let origin: RetainedPayloadOrigin
+    /// From the kind's identity validation; nil when the bytes do not validate.
+    public let kind: ExportFileKind?
+    public let reportDate: String?
+    public let sha256: String
+
+    public init(id: String, origin: RetainedPayloadOrigin, kind: ExportFileKind?, reportDate: String?, sha256: String) {
+        self.id = id
+        self.origin = origin
+        self.kind = kind
+        self.reportDate = reportDate
+        self.sha256 = sha256
+    }
+}
+
+/// Replacing a queue that `ExportQueueStoring` cannot load (spec 5.4). Consumer-owned.
+public protocol ExportQueueResetting: Sendable {
+    /// Whether a state document or any payload file exists, so a reset has something to do.
+    /// Throws `QueueLoadFailure.unavailable` while protected data is unreadable.
+    func hasResettableContent() throws -> Bool
+    /// Moves to `retained/` every payload whose stored hash it can read and that matches, and
+    /// otherwise every payload `keep` accepts; deletes the rest and removes the state document.
+    /// No payload is deleted only because its stored hash could not be read. Returns what is
+    /// now retained from this reset.
+    func reset(keep: @Sendable (Data) -> Bool) throws -> [RetainedPayloadSummary]
+    func retained() throws -> [RetainedPayloadSummary]
+    /// The person's removal of one retained payload, after a confirmation.
+    func removeRetained(id: String) throws
 }
 
 // MARK: 3.5 Manual export observation and D27
