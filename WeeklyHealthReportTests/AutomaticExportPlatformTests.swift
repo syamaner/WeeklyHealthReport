@@ -248,6 +248,29 @@ final class AutomaticExportPlatformTests: XCTestCase {
         XCTAssertTrue(outcomes.allSatisfy { $0 == .notAttemptedAutomaticExport })
     }
 
+    /// D19 (revision 4): while automatic export is effectively on, the diagnostic makes none of
+    /// its own reads for any trigger and records each due item as `not_attempted.automatic_export`;
+    /// while it is off, the diagnostic reads as before. One opportunity is never read twice.
+    func testTheDiagnosticSkipsItsReadsOnlyWhileAutomaticExportIsOn() async {
+        for automaticOn in [true, false] {
+            for trigger in [DiagnosticTrigger.healthKitChange, .scheduledRefresh, .foreground, .protectedDataAvailable] {
+                let (platform, _, _, _) = makePlatform()
+                let harness = attachDiagnostic(platform, enabled: true, automaticOn: { automaticOn })
+                let event = await platform.diagnostic?.opportunity(trigger)
+                let outcomes = event?.due.items.map(\.readOutcome.health) ?? []
+                XCTAssertFalse(outcomes.isEmpty, "\(trigger)")
+                if automaticOn {
+                    XCTAssertTrue(harness.capture.captured.isEmpty, "no diagnostic read while automatic export is on: \(trigger)")
+                    XCTAssertTrue(outcomes.allSatisfy { $0 == .notAttemptedAutomaticExport }, "\(trigger)")
+                    XCTAssertTrue(harness.store.state?.reads.isEmpty ?? true, "a skipped item records no read: \(trigger)")
+                } else {
+                    XCTAssertFalse(harness.capture.captured.isEmpty, "the diagnostic reads while automatic export is off: \(trigger)")
+                    XCTAssertFalse(outcomes.contains(.notAttemptedAutomaticExport), "\(trigger)")
+                }
+            }
+        }
+    }
+
     func testExpiringARefreshReachesBothClientsAndCompletesOnce() async {
         let (platform, _, _, _) = makePlatform()
         let client = attachClient(platform)
