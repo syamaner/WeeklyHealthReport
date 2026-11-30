@@ -1070,6 +1070,7 @@ self_test_background_export
 check_imports BackgroundExportDomain '^(Foundation)$' "$background_export_root"
 check_imports BackgroundExportApplication '^(Foundation|BackgroundExportDomain)$' "$background_export_root"
 check_imports BackgroundExportPortContracts '^(Foundation|BackgroundExportDomain|BackgroundExportApplication)$' "$background_export_root"
+check_imports BackgroundExportFileQueue '^(Foundation|BackgroundExportDomain|BackgroundExportApplication)$' "$background_export_root"
 background_export_unexpected="$(background_export_violations "$background_export_root")"
 if [[ -n "$background_export_unexpected" ]]; then
   echo "Packages/BackgroundExportKit breaks its boundary rules:" >&2
