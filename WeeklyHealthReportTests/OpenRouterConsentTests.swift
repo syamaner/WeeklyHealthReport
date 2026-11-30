@@ -123,6 +123,8 @@ final class OpenRouterConsentTests: XCTestCase {
         XCTAssertEqual(titleLines.count, 2)
         XCTAssertEqual(titleLines.first, "WeeklyHealthReport privacy policy")
         XCTAssertTrue(titleLines.last?.hasPrefix("Effective ") == true)
+        XCTAssertNotNil(titleLines.last?.range(of: #"^Effective \d{1,2} [A-Z][a-z]+ \d{4}$"#, options: .regularExpression),
+                        "a date such as 30 November 2026")
         XCTAssertEqual(split.sections.map(\.heading), [
             "", "Apple Health", "Sharing and Google Drive", "Local food records and notes", "Optional online food search", "OpenRouter",
             "Voice", "Permissions, diagnostics and policy changes", "Private evaluation tooling outside the app",

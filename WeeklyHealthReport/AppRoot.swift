@@ -95,6 +95,8 @@ final class AppGraph: AppGraphHandling {
                                          sourceName: { [weak session] id in
                                              session?.nutritionSources.first { $0.bundleIdentifier == id }?.name
                                          },
+                                         // Only Export preparation fills the list (revision 10).
+                                         sourcesLoaded: { [weak session] in session?.nutritionSources.isEmpty == false },
                                          mechanisms: automaticExportMechanisms)
         }
         var screensModel = production

@@ -47,7 +47,7 @@ struct AutomaticExportSettingsView: View {
                 }
                 Section("Confirmed inclusions") {
                     LabeledContent("Glucose readings", value: record.healthInclusions.glucoseReadings ? "Included" : "Not included")
-                    LabeledContent("Nutrition source", value: model.nutritionSourceName(record.healthInclusions.nutritionSourceBundleID) ?? "None chosen")
+                    LabeledContent("Nutrition source", value: model.nutritionSourceRowValue(record.healthInclusions.nutritionSourceBundleID))
                 }
                 if model.choicesDiffer {
                     Section {
@@ -169,6 +169,7 @@ struct AutomaticExportStatusSection: View {
                             Button(AutomaticExportText.KindLine.retry.text(time: { _ in "" })) {
                                 Task { await model.retry(track) }
                             }
+                            .accessibilityLabel(row.kind == .health ? "Retry health file" : "Retry food file")
                         }
                     }
                 }

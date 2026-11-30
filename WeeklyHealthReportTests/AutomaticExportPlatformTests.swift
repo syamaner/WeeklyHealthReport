@@ -103,7 +103,10 @@ final class AutomaticExportPlatformTests: XCTestCase {
             taskTokens.append(token)
             events.append("automatic.\(kind)")
             if let taskGate { await taskGate.wait() }
+            returned += 1
         }
+        /// Task runs that have returned past the gate (tests).
+        private(set) var returned = 0
         func expire(token: String) {
             expires += 1
             expiredTokens.append(token)

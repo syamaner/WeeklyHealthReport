@@ -35,6 +35,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private var binding: AutomaticExportBinding? = AutomaticExportBinding(accountID: "account-a", folderID: "folder-a",
                                                                           accountEmail: "person@example.invalid", folderName: "Health")
     private var mechanismCalls: [Bool] = []
+    private var sourcesLoaded = true
     private var status = Readable()
 
     private var sharedDefaults: UserDefaults?
@@ -64,6 +65,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
             binding: { [unowned self] in self.binding },
             choices: { [unowned self] in self.choices },
             sourceName: { $0 == "example.source" ? "Invented Source" : nil },
+            sourcesLoaded: { [unowned self] in self.sourcesLoaded },
             mechanisms: { [unowned self] in self.mechanismCalls.append($0) },
             now: { Date(timeIntervalSince1970: 1_796_000_000) }
         )
@@ -484,5 +486,21 @@ final class AutomaticExportSettingsTests: XCTestCase {
         let clean = make(offered: false)
         await clean.refreshDeveloperTools()
         XCTAssertFalse(clean.showsDeveloperSection)
+    }
+
+    /// Revision 10: before Export has loaded the source list, a valid saved source reads
+    /// neutrally; "unavailable" only for a confirmed miss.
+    func testASourceNotYetLookedUpReadsNeutrally() {
+        sourcesLoaded = false
+        let model = make()
+        XCTAssertEqual(model.nutritionSourceName("example.unknown"), "the nutrition source chosen on the Export screen")
+        XCTAssertEqual(model.nutritionSourceRowValue("example.unknown"), "Chosen on the Export screen")
+        choices = .init(glucoseReadings: false, nutritionSourceBundleID: "example.unknown")
+        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from the nutrition source chosen on the Export screen"))
+        sourcesLoaded = true
+        XCTAssertEqual(model.nutritionSourceName("example.unknown"), "your saved source (unavailable)")
+        XCTAssertEqual(model.nutritionSourceRowValue("example.unknown"), "Saved source unavailable")
+        XCTAssertEqual(model.nutritionSourceRowValue("example.source"), "Invented Source")
+        XCTAssertEqual(model.nutritionSourceRowValue(nil), "None chosen")
     }
 }

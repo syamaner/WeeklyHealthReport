@@ -356,10 +356,14 @@ final class AutomaticExportReviewTests: XCTestCase {
         platform.handle(task, kind: .refresh)
         await waitUntil { client.tasks == [.refresh] }
         task.expirationHandler?()
-        // Deterministic: after the gate opens, the handler's task resumes and returns; a second
-        // task launched now (the positive control) does reach the diagnostic, so by the time it
-        // has, the first one has had every chance to start a read (review Q3-5).
+        // The first handler's task returns past the gate, and the step after it (the guard) runs
+        // in the same task before the next suspension; then no read has started (review Q3-5).
         gate.open()
+        await waitUntil { client.returned == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(harness.capture.captured.isEmpty)
+        XCTAssertTrue(harness.store.written.isEmpty)
+        // Positive control: a second task launched now does reach the diagnostic.
         let control = Task_(identifier: platform.identifiers.refresh)
         client.taskGate = nil
         platform.handle(control, kind: .refresh)

@@ -36,9 +36,20 @@ final class AutomaticExportSettingsModel: ObservableObject {
     }
 
     /// The chosen source's name as the Export screen shows it, nil when none is chosen (I2).
+    /// Never the raw identifier (Q3-1). "Unavailable" only for a confirmed miss: while the
+    /// source list has not been loaded (Export not yet prepared), neutral wording (revision 10).
     func nutritionSourceName(_ bundleID: String?) -> String? {
-        // Never the raw identifier (review Q3-1).
-        bundleID.flatMap { sourceName($0) ?? "your saved source (unavailable)" }
+        bundleID.map { id in
+            if let name = sourceName(id) { return name }
+            return sourcesLoaded() ? "your saved source (unavailable)" : "the nutrition source chosen on the Export screen"
+        }
+    }
+
+    /// The settings row's value for the confirmed source.
+    func nutritionSourceRowValue(_ bundleID: String?) -> String {
+        guard let id = bundleID else { return "None chosen" }
+        if let name = sourceName(id) { return name }
+        return sourcesLoaded() ? "Saved source unavailable" : "Chosen on the Export screen"
     }
     @Published private(set) var differenceDismissed: Choices?
 
@@ -49,6 +60,8 @@ final class AutomaticExportSettingsModel: ObservableObject {
     private let binding: @MainActor () -> AutomaticExportBinding?
     private let choices: @MainActor () -> Choices
     private let sourceName: @MainActor (String?) -> String?
+    /// Whether the source list has been looked up, so a miss is a real one.
+    private let sourcesLoaded: @MainActor () -> Bool
     private let mechanisms: @MainActor (Bool) -> Void
     private let now: () -> Date
 
@@ -57,6 +70,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         binding: @escaping @MainActor () -> AutomaticExportBinding?,
         choices: @escaping @MainActor () -> Choices = AutomaticExportSettingsModel.persistedChoices,
         sourceName: @escaping @MainActor (String?) -> String? = { _ in nil },
+        sourcesLoaded: @escaping @MainActor () -> Bool = { true },
         mechanisms: @escaping @MainActor (Bool) -> Void = { _ in },
         now: @escaping () -> Date = Date.init
     ) {
@@ -64,6 +78,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         self.binding = binding
         self.choices = choices
         self.sourceName = sourceName
+        self.sourcesLoaded = sourcesLoaded
         self.mechanisms = mechanisms
         self.now = now
     }
