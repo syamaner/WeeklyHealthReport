@@ -189,3 +189,4 @@ Decided one at a time during review of the implementation PR; each confirms the 
 ## Out of scope
 
 Adding food to the health envelope, HealthKit food writes (#97), range or multi-day food files, background or automatic export, and any new nutrient keys (augmentation adds values through new ledger versions without changing this file's meaning).
+*Amendment, background daily export v1 (#560 P3, [background-export-v1.md](background-export-v1.md)):* this passage stays true of manual export. While the person keeps Automatic export on, the app also sends the files they chose at setup, with the inclusions confirmed at consent, to the same destination under its standing consent.

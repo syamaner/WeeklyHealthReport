@@ -3,6 +3,8 @@ import SwiftUI
 struct DailyNotesView: View {
     @ObservedObject var controller: DailyNotesController
     let openEditor: () -> Void
+    /// Whether this build offers automatic export, for the footers (#560 P3 review B).
+    var automaticExportOffered = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var notePendingDeletion: DailyNote?
 
@@ -112,7 +114,7 @@ struct DailyNotesView: View {
             }
 
             Section {
-                Text("Saved notes stay on this device until you export them. Once an export of an earlier day is confirmed, that day’s notes are removed later; unfinished drafts are kept.")
+                Text(AutomaticExportText.savedNotesFooter(offered: automaticExportOffered))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -149,7 +151,7 @@ struct DailyNotesView: View {
                 notePendingDeletion = nil
             }
         } message: { _ in
-            Text("This removes the note from the next refreshed export. The existing reviewed Drive file is unchanged until you export again.")
+            Text(AutomaticExportText.noteDeletionMessage(offered: automaticExportOffered))
         }
         .alert(
             "Notes unavailable",

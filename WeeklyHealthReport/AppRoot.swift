@@ -55,9 +55,23 @@ final class AppGraph: AppGraphHandling {
     let foodHome: FoodHomeModel
     let settings: AppSettings
     let launchLatch: LaunchActivationLatch
+    /// The production automatic export composition, which the lane observes (D4), and the one the
+    /// screens use: the same object, except in a Debug UI fixture launch (D1, M1).
+    let automaticExport: AutomaticExportComposition?
+    let automaticExportScreens: AutomaticExportComposition?
+    /// Automatic export's settings and Export status (D11 to D16), over the screens' composition.
+    let automaticExportSettings: AutomaticExportSettingsModel?
+    /// The model over the production composition, which the session hooks use (review, invariant 4).
+    let automaticExportProductionSettings: AutomaticExportSettingsModel?
 
-    init(launchLatch: LaunchActivationLatch) {
+    /// - Parameter localDataChanged: automatic export's `localDataChange` source, called after a
+    ///   person's saved note or Log action (docs/background-export-v1-p3.md D8).
+    init(launchLatch: LaunchActivationLatch, localDataChanged: @escaping @MainActor () -> Void = {},
+         automaticExport: AutomaticExportComposition? = nil, automaticExportScreens: AutomaticExportComposition? = nil,
+         automaticExportMechanisms: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.launchLatch = launchLatch
+        self.automaticExport = automaticExport
+        self.automaticExportScreens = automaticExportScreens ?? automaticExport
         let store = HealthStoreProvider.shared
         healthStore = store
         let foodLedger = try? FoodLedgerCompositionRoot()
@@ -65,15 +79,60 @@ final class AppGraph: AppGraphHandling {
         // The Drive services are built once, here, beside the food ledger, so only while
         // protected data is readable (#560 P2 D21). Export prepares the food file from the same
         // ledger (#287).
-        let driveServices = DailyDriveServices.production()
+        let driveServices = DailyDriveServices.production(automaticExport: automaticExport)
+        automaticExport?.attachFoodLedger { [weak foodLedger] in foodLedger }
         self.driveServices = driveServices
         dailyExport = DailyDriveSessionController(services: driveServices, foodLedger: foodLedger)
+        dailyExport.notes.onNoteSaved = { localDataChanged() }
+        foodLedger?.onFoodLogged = { localDataChanged() }
         foodHome = FoodHomeModel(root: foodLedger)
+        let session = dailyExport
+        // The production model always backs the session hooks, so a real Disconnect, rebinding
+        // or sign-in reaches production automatic export even in a Debug fixture launch (review,
+        // invariant 4). The screens use it too, except in a fixture launch.
+        let production = automaticExport.map { composition in
+            AutomaticExportSettingsModel(composition: composition, binding: { [weak session] in session?.automaticExportBinding },
+                                         sourceName: { [weak session] id in
+                                             session?.nutritionSources.first { $0.bundleIdentifier == id }?.name
+                                         },
+                                         // Only Export preparation fills the list (revision 10).
+                                         sourcesLoaded: { [weak session] in session?.nutritionSources.isEmpty == false },
+                                         mechanisms: automaticExportMechanisms)
+        }
+        var screensModel = production
+        #if DEBUG
+        if let fixture = automaticExportScreens, fixture !== automaticExport {
+            let model = AutomaticExportSettingsModel(
+                composition: fixture,
+                binding: {
+                    AutomaticExportBinding(accountID: AutomaticExportUITestFixture.accountID,
+                                           folderID: AutomaticExportUITestFixture.folderID,
+                                           accountEmail: AutomaticExportUITestFixture.accountEmail,
+                                           folderName: AutomaticExportUITestFixture.folderName)
+                }
+            )
+            model.showsWithoutDriveConfiguration = true
+            screensModel = model
+        }
+        #endif
+        let automaticSettings = screensModel
+        automaticExportSettings = automaticSettings
+        automaticExportProductionSettings = production
+        if let production {
+            // Disconnect turns automatic export off first; a rebinding asks for consent again;
+            // a sign-in clears its block (D15).
+            dailyExport.automaticExportHooks = AutomaticExportSessionHooks(
+                turnOff: { [weak production] in await production?.turnOff() },
+                destinationRebound: { [weak production] in await production?.destinationRebound() },
+                signedIn: { [weak production] in await production?.signedIn() }
+            )
+        }
         settings = WeeklyHealthReportApp.makeSettings(
             foodLedger: foodLedger,
             defaults: .standard,
             medicationAccessAvailable: WeeklyHealthReportApp.medicationAccessAvailable,
-            driveExportAvailable: DailyDriveSessionController.bundleHasOAuthConfiguration
+            driveExportAvailable: DailyDriveSessionController.bundleHasOAuthConfiguration,
+            automaticExport: automaticSettings
         )
         let healthClient = HealthKitClient(store: store)
         // One shared request: the report and Home both ask on launch (#199).
@@ -138,6 +197,8 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
     @Published private(set) var graph: Graph?
     let launchLatch: LaunchActivationLatch
     private(set) var diagnostic: BackgroundExportDiagnostic?
+    /// Automatic export's opportunity sources (docs/background-export-v1-p3.md D8, D10).
+    private(set) var automaticExport: AutomaticExportOpportunities?
     /// Times the factory ran, for tests.
     private(set) var factoryRuns = 0
 
@@ -164,7 +225,8 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
         isActive: @MainActor () -> Bool,
         notificationCenter: NotificationCenter = .default,
         clock: @escaping () -> Date = Date.init,
-        makeDiagnostic: (@MainActor (AppRoot<Graph>) -> BackgroundExportDiagnostic?)? = nil
+        makeDiagnostic: (@MainActor (AppRoot<Graph>) -> BackgroundExportDiagnostic?)? = nil,
+        makeAutomaticExport: (@MainActor (AppRoot<Graph>) -> AutomaticExportOpportunities?)? = nil
     ) {
         self.factory = factory
         self.status = status
@@ -197,7 +259,12 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
             },
         ]
         _ = prepareGraph()
+        // Both clients exist before either launch rule runs, and automatic export's runs first,
+        // so the diagnostic's off clean-up never cancels or disables what automatic export
+        // needs (P3 gate D10, review F1).
         diagnostic = makeDiagnostic?(self)
+        automaticExport = makeAutomaticExport?(self)
+        automaticExport?.launch()
         diagnostic?.launch()
     }
 
@@ -223,6 +290,7 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
         // try again at the next trigger. A readable build keeps whatever it opened.
         guard readable() else { return .discarded }
         graph = built
+        automaticExport?.graphBuilt()
         return .built(milliseconds: Self.milliseconds(from: started, to: clock()))
     }
 
@@ -234,6 +302,7 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
     func protectedDataBecameAvailable() {
         prepareGraph()
         diagnostic?.protectedDataBecameAvailable()
+        automaticExport?.protectedDataBecameAvailable()
     }
 
     func applicationBecameActive() {
@@ -246,6 +315,7 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
     func applicationWillEnterForeground() {
         prepareGraph()
         diagnostic?.enteredForeground()
+        automaticExport?.enteredForeground()
     }
 
     func applicationDidEnterBackground() {

@@ -174,6 +174,9 @@ enum DiagnosticKindOutcome: String, Codable, Sendable, CaseIterable {
     case notAttemptedBudget = "not_attempted.budget"
     case notAttemptedCancelled = "not_attempted.cancelled"
     case notAttemptedProbe = "not_attempted.probe"
+    /// Automatic export was on and made this launch's reads, so the diagnostic made none
+    /// (docs/background-export-v1-p3.md D5).
+    case notAttemptedAutomaticExport = "not_attempted.automatic_export"
 
     /// How the health read counts for the throttle (spec 4.1). Nil: no read record. A window that
     /// changed across midnight is not counted, so the run decides again (D14).
@@ -188,7 +191,7 @@ enum DiagnosticKindOutcome: String, Codable, Sendable, CaseIterable {
         case .failedQuery, .failedNotesChanged, .failedInvalidPayload: .failed
         // A cancelled read (expiration or budget) did not finish reaching its store: no record.
         case .failedCancelled, .failedWindowChanged, .notAttemptedNeedsHealthEnvelope, .notAttemptedFoodLedgerUnavailable,
-             .notAttemptedBudget, .notAttemptedCancelled, .notAttemptedProbe: nil
+             .notAttemptedBudget, .notAttemptedCancelled, .notAttemptedProbe, .notAttemptedAutomaticExport: nil
         }
     }
 
@@ -429,6 +432,9 @@ final class BackgroundExportDiagnostic: ObservableObject {
     private let clock: any DiagnosticClock
     private let ids: any DiagnosticIdentifierGenerating
     private let isHostedTest: Bool
+    /// Whether automatic export is effectively on; while it is, the diagnostic skips its own
+    /// reads and records them as not attempted, so one launch makes one set of reads (P3 D5).
+    private let automaticExportOn: @MainActor () -> Bool
 
     private var hasRecordedEvent = false
     private var flagUnreadableAtLaunch = false
@@ -450,8 +456,10 @@ final class BackgroundExportDiagnostic: ObservableObject {
         status: any ExportProtectedDataStatus,
         clock: any DiagnosticClock = SystemDiagnosticClock(),
         ids: any DiagnosticIdentifierGenerating = RandomDiagnosticIdentifiers(),
-        isHostedTest: Bool
+        isHostedTest: Bool,
+        automaticExportOn: @escaping @MainActor () -> Bool = { false }
     ) {
+        self.automaticExportOn = automaticExportOn
         self.settings = settings
         self.capture = capture
         self.store = store
@@ -726,6 +734,8 @@ final class BackgroundExportDiagnostic: ObservableObject {
             let skipped: DiagnosticKindOutcome?
             if trigger == .scheduledProcessing {
                 skipped = .notAttemptedProbe
+            } else if automaticExportOn() {
+                skipped = .notAttemptedAutomaticExport
             } else if run.isCancelled {
                 skipped = .notAttemptedCancelled
             } else if let deadline, clock.now().addingTimeInterval(Self.minimumItemTime) > deadline {
@@ -734,7 +744,7 @@ final class BackgroundExportDiagnostic: ObservableObject {
                 skipped = nil
             }
             if let skipped {
-                if skipped != .notAttemptedProbe { leftUnfinished = true }
+                if skipped != .notAttemptedProbe && skipped != .notAttemptedAutomaticExport { leftUnfinished = true }
                 records.append(record(item, today: today, calendar: calendar,
                                       result: DiagnosticCaptureResult(health: skipped, food: item.kinds.contains(.food) ? skipped : nil,
                                                                       sizeBuckets: .none)))

@@ -14,6 +14,8 @@ struct AppShellView: View {
     let medicationAccess: MedicationAccessRequest
     let foodLedger: FoodLedgerCompositionRoot?
     let settings: AppSettings
+    /// Automatic export's settings and status (#560 P3 D11, D16), nil when not composed.
+    var automaticExport: AutomaticExportSettingsModel? = nil
     /// Fires when the app is or becomes active (#560 D9).
     let launchLatch: LaunchActivationLatch
     var backgroundExport: BackgroundExportDiagnostic?
@@ -198,10 +200,11 @@ struct AppShellView: View {
             if let foodLedger { FoodLogView(root: foodLedger, navigation: navigation) }
             else { ContentUnavailableView("Food log unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
         case .healthReport:
-            HealthReportView(viewModel: viewModel, presentationState: presentationState)
+            HealthReportView(viewModel: viewModel, presentationState: presentationState,
+                             automaticExportOffered: automaticExport?.isOffered == true)
                 .navigationTitle("Health report")
         case .dailyExport:
-            DailyExportView(session: dailyExport) { navigation.openDriveSetupFromExport() }
+            DailyExportView(session: dailyExport, automaticExport: automaticExport) { navigation.openDriveSetupFromExport() }
         case .genericFoodSearch:
             if let foodLedger,
                let flow = GenericFoodSearchFlowView(root: foodLedger) {
@@ -234,12 +237,14 @@ struct AppShellView: View {
         case .notes:
             DailyNotesView(
                 controller: dailyExport.notes,
-                openEditor: { navigation.append(.noteEditor) }
+                openEditor: { navigation.append(.noteEditor) },
+                automaticExportOffered: automaticExport?.isOffered == true
             )
         case .todayNotes:
             DailyNotesView(
                 controller: dailyExport.notes,
-                openEditor: { navigation.append(.todayNoteEditor) }
+                openEditor: { navigation.append(.todayNoteEditor) },
+                automaticExportOffered: automaticExport?.isOffered == true
             )
         case .todayNoteEditor:
             DailyNoteEditorView(
@@ -283,7 +288,7 @@ struct AppShellView: View {
         case .developerTools:
             DeveloperToolsSettingsView(toggle: settings.developerTools, diagnostics: foodLedger?.searchDiagnostics,
                                        driveExportConfigured: dailyExport.isConfigured, dailyExport: dailyExport,
-                                       backgroundExport: backgroundExport)
+                                       backgroundExport: backgroundExport, automaticExport: automaticExport)
         case .addFood:
             if let foodLedger {
                 AddFoodFlowView(root: foodLedger, finish: FoodEntryFinish(entryDay: navigation.addFoodEntryDay) { day in
@@ -291,6 +296,9 @@ struct AppShellView: View {
                 }, openRecipes: openRecipes)
             }
             else { ContentUnavailableView("Add food unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
+        case .automaticExport:
+            if let automaticExport { AutomaticExportSettingsView(model: automaticExport) }
+            else { ContentUnavailableView("Automatic export unavailable", systemImage: "exclamationmark.triangle", description: Text("This build does not offer automatic export.")) }
         case .exportDestination:
             DriveDestinationSettingsView(session: dailyExport,
                                          returnToExport: navigation.exportSetupReturnsToExport ? { navigation.returnToExport() } : nil)

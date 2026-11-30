@@ -1,0 +1,506 @@
+import BackgroundExportApplication
+import BackgroundExportDomain
+import DriveExportKit
+import Foundation
+import XCTest
+@testable import WeeklyHealthReport
+
+/// Consent and status (docs/background-export-v1-p3.md section 4, slice 6: D11 to D16, test 41's
+/// P3 half). Synthetic values, a temporary queue directory and an in-memory binding store; no
+/// Google account, no Drive request.
+@MainActor
+final class AutomaticExportSettingsTests: XCTestCase {
+    private final class Readable: WeeklyHealthReport.ExportProtectedDataStatus {
+        var isReadable = true
+        var isProtectedDataAvailable: Bool { isReadable }
+        var lockEvents = 0
+    }
+
+    private final class MemoryKeychain: DailyDriveSecurePersisting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String: Data] = [:]
+        func save(_ data: Data, account: String) throws { lock.withLock { items[account] = data } }
+        func load(account: String) throws -> Data? { lock.withLock { items[account] } }
+        func delete(account: String) throws { lock.withLock { items[account] = nil } }
+    }
+
+    private struct NoScheduling: ExportRunScheduling {
+        func requestRefresh(notBefore: Date) throws {}
+        func requestUpload(notBefore: Date) throws {}
+        func cancelAll() {}
+    }
+
+    private var directory: URL!
+    private var choices = AutomaticExportSettingsModel.Choices(glucoseReadings: false, nutritionSourceBundleID: "example.source")
+    private var binding: AutomaticExportBinding? = AutomaticExportBinding(accountID: "account-a", folderID: "folder-a",
+                                                                          accountEmail: "person@example.invalid", folderName: "Health")
+    private var mechanismCalls: [Bool] = []
+    private var sourcesLoaded = true
+    private var status = Readable()
+
+    private var sharedDefaults: UserDefaults?
+
+    /// `reuse`: the same queue directory and mirror as the previous model (another build).
+    private func make(offered: Bool = true, reuse: Bool = false) -> AutomaticExportSettingsModel {
+        if !reuse {
+            let root = FileManager.default.temporaryDirectory.appending(path: "automatic-export-settings-\(UUID().uuidString)")
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            directory = root.appending(path: "background-export-v1", directoryHint: .isDirectory)
+            let name = "automatic-export-settings-\(UUID().uuidString)"
+            let fresh = UserDefaults(suiteName: name)!
+            addTeardownBlock { fresh.removePersistentDomain(forName: name) }
+            sharedDefaults = fresh
+        }
+        let defaults = sharedDefaults!
+        let composition = AutomaticExportComposition(
+            offer: AutomaticExportOffer(isOffered: offered), mirror: AutomaticExportMirrorStore(defaults: defaults),
+            status: status, platform: nil, queueDirectory: directory, transferFactory: { AutomaticExportCompositionTests.Recording() },
+            scheduling: NoScheduling(), protection: { _ in },
+            prepareDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) }
+        )
+        var counter = 0
+        composition.attachBindings(BackgroundExportBindingStore(keychain: MemoryKeychain(), newReference: { counter += 1; return "ref-\(counter)" }))
+        return AutomaticExportSettingsModel(
+            composition: composition,
+            binding: { [unowned self] in self.binding },
+            choices: { [unowned self] in self.choices },
+            sourceName: { $0 == "example.source" ? "Invented Source" : nil },
+            sourcesLoaded: { [unowned self] in self.sourcesLoaded },
+            mechanisms: { [unowned self] in self.mechanismCalls.append($0) },
+            now: { Date(timeIntervalSince1970: 1_796_000_000) }
+        )
+    }
+
+    private var stateExists: Bool { FileManager.default.fileExists(atPath: directory.appending(path: "queue-state.json").path) }
+
+    // MARK: D11
+
+    func testTheRowAppearsOnlyWithTheOfferOnAndDriveAvailable() {
+        let offered = make(offered: true)
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: true, automaticExport: offered).rows.map(\.route),
+                       [.exportDestination, .automaticExport])
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: false, automaticExport: offered).rows.compactMap(\.route), [])
+        let notOffered = make(offered: false)
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: true, automaticExport: notOffered).rows.map(\.route),
+                       [.exportDestination])
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: true).rows.map(\.route), [.exportDestination])
+        guard case let .link(detail, _) = ExportSettingsContribution.section(driveExportAvailable: true, automaticExport: offered).rows[1].kind
+        else { return XCTFail("a link") }
+        XCTAssertEqual(detail(), "Off")
+    }
+
+    func testNoBindingTurnsNothingOn() async {
+        binding = nil
+        let model = make()
+        let done = await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(done)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    // MARK: D12
+
+    func testTheDisclosureTextIsPinned() {
+        let text = AutomaticExportText.disclosure(nutritionSource: "Invented Source", glucoseReadingsIncluded: false, interval: .fourHours)
+        XCTAssertEqual(text, [
+            "The app will send the files you choose to this Google Drive folder by itself, when iOS lets it run and your iPhone is unlocked. iOS decides when that is, so there is no fixed time and nothing is guaranteed.",
+            "The health file always includes that day’s notes, nutrition from Invented Source, and workout detail with individual heart-rate readings. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.",
+            "The food file includes that day’s log entries, their nutrient values with their sources, and daily totals.",
+            "Only days from today onwards are sent automatically. Today’s files are sent at most once every 4 hours, and each day is sent again as a complete day after 10:00 the next morning.",
+            "An automatic upload replaces that day’s file in Drive, including one you exported by hand with other choices.",
+            "Uploads can use mobile data. While Low Data Mode is on, they wait.",
+            "Turning this off stops further automatic reads and uploads. Files already sent stay in Drive until you delete them."
+        ])
+        XCTAssertEqual(AutomaticExportText.disclosureVersion, "background-export-consent-v1")
+        XCTAssertTrue(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: true, interval: .oneHour)[1]
+            .contains("Individual glucose readings: included."))
+    }
+
+    func testNoFileChosenWritesNothingAndCancelWritesNothing() async {
+        let model = make()
+        let done = await model.turnOn(kinds: [], interval: .oneHour)
+        XCTAssertFalse(done)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "nothing is written until Turn on with a file")
+    }
+
+    // MARK: D13
+
+    func testTurningOnWritesTheRecordThenTheMirror() async throws {
+        let model = make()
+        choices = .init(glucoseReadings: true, nutritionSourceBundleID: "example.source")
+        let done = await model.turnOn(kinds: [.health, .food], interval: .fourHours)
+        XCTAssertTrue(done)
+        let record = try XCTUnwrap(model.record)
+        XCTAssertEqual(record.bindingRef, "ref-1")
+        XCTAssertTrue(record.enabled)
+        XCTAssertEqual(Set(record.kinds.map(\.kind)), [.food, .health])
+        let today = ExportDuePolicy.dateString(Date(timeIntervalSince1970: 1_796_000_000), calendar: BackgroundExportDiagnostic.reportingCalendar())
+        XCTAssertTrue(record.kinds.allSatisfy { $0.enabledOn == today })
+        XCTAssertEqual(record.healthInclusions, HealthInclusions(glucoseReadings: true, nutritionSourceBundleID: "example.source"))
+        XCTAssertEqual(record.interval, .fourHours)
+        XCTAssertEqual(record.disclosureVersion, AutomaticExportText.disclosureVersion)
+        XCTAssertTrue(model.composition.mirror.isEnabled)
+        XCTAssertEqual(model.composition.mirror.interval, .fourHours)
+        XCTAssertEqual(mechanismCalls, [true])
+
+        let revision = record.revision
+        await model.setInterval(.daily)
+        XCTAssertEqual(model.record?.revision, revision, "the interval alone is not a new revision")
+        XCTAssertEqual(model.composition.mirror.interval, .daily)
+    }
+
+    func testAnOfferOffCompositionRefusesAnEnabledRecord() async {
+        let model = make(offered: false)
+        let done = await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(done)
+        XCTAssertEqual(model.message, AutomaticExportText.notOfferedRefused)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+    }
+
+    // MARK: D14
+
+    func testChoicesThatDifferAskForAReviewUntilKept() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(model.choicesDiffer)
+        choices = .init(glucoseReadings: true, nutritionSourceBundleID: "example.source")
+        XCTAssertTrue(model.choicesDiffer)
+        XCTAssertEqual(model.record?.healthInclusions.glucoseReadings, false, "nothing changes until the person confirms")
+        model.keepEarlierChoices()
+        XCTAssertFalse(model.choicesDiffer)
+        choices = .init(glucoseReadings: true, nutritionSourceBundleID: "other.source")
+        XCTAssertTrue(model.choicesDiffer, "shown again when the Export screen choices change again")
+        // Review confirms the new choices with the disclosure: a new revision.
+        let revision = model.record?.revision ?? 0
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertGreaterThan(model.record?.revision ?? 0, revision)
+        XCTAssertFalse(model.choicesDiffer)
+    }
+
+    // MARK: D15 and test 41 (P3 half)
+
+    func testTurningOffClearsTheMirrorStopsMechanismsAndWritesTheRecordOff() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        await model.turnOff()
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertEqual(model.record?.enabled, false)
+        XCTAssertEqual(mechanismCalls, [true, false])
+    }
+
+    func testDisconnectWithNoRecordWritesNothing() async {
+        let model = make()
+        await model.turnOff()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testARebindingAsksForConsentAgainWithANewBinding() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let first = model.record
+        binding = AutomaticExportBinding(accountID: "account-a", folderID: "folder-b", accountEmail: "person@example.invalid", folderName: "Other")
+        await model.destinationRebound()
+        XCTAssertTrue(model.rebindNoticeShown)
+        XCTAssertEqual(model.rowDetail, .needsAttention)
+        guard case let .recorded(_, kinds, _) = model.status else { return XCTFail("recorded") }
+        XCTAssertTrue(kinds.allSatisfy { if case .personNeeded(.chooseFolder, _) = $0.line { true } else { false } })
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertNotEqual(model.record?.bindingRef, first?.bindingRef)
+        XCTAssertGreaterThan(model.record?.revision ?? 0, first?.revision ?? 0)
+        XCTAssertFalse(model.rebindNoticeShown)
+    }
+
+    func testARebindingWithNoRecordWritesNothing() async {
+        let model = make()
+        await model.destinationRebound()
+        XCTAssertFalse(model.rebindNoticeShown)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testASignInClearsSignInNeeded() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let today = try XCTUnwrap(model.record?.kinds.first)
+        _ = await model.composition.coordinator.destinationRebound()
+        await model.signedIn()
+        // signInNeeded is cleared; the destination block is the rebinding's own and stays.
+        guard case let .recorded(_, kinds, _) = model.status else { return XCTFail("recorded") }
+        XCTAssertFalse(kinds.contains { if case .personNeeded(.signInAgain, _) = $0.line { true } else { false } })
+        _ = today
+    }
+
+    // MARK: D16
+
+    /// The hosted app does not offer automatic export: main's wording (review Q2-1); an offered
+    /// build says the Export was not retried automatically.
+    func testTheManualRouteLabelsFollowTheOffer() {
+        XCTAssertEqual(DailyDriveExportFailure.rateLimited.userFacingLabel,
+                       "Drive rate-limited the request. No background retry was queued.")
+        XCTAssertEqual(AutomaticExportText.notRetriedNote(offered: true), "This Export was not retried automatically.")
+    }
+
+    /// Review Q3-1: an unknown saved source never shows its raw identifier.
+    func testAnUnknownSavedSourceNeverShowsItsIdentifier() {
+        let model = make()
+        XCTAssertEqual(model.nutritionSourceName("example.unknown"), "your saved source (unavailable)")
+    }
+
+    func testTheStatusBlockLinesAndWriter() {
+        let date = Date(timeIntervalSince1970: 1_796_000_000)
+        let time: (Date) -> String = { _ in "10:00" }
+        XCTAssertEqual(AutomaticExportText.KindLine.sentAutomatically(date).text(time: time), "Sent automatically at 10:00")
+        XCTAssertEqual(AutomaticExportText.KindLine.checkedUnchanged(date).text(time: time), "Checked, unchanged at 10:00")
+        XCTAssertEqual(AutomaticExportText.KindLine.waitingLowDataMode.text(time: time), "Waiting: Low Data Mode is on")
+        XCTAssertEqual(AutomaticExportText.KindLine.tooLarge.text(time: time), "Too large for automatic export; use Export")
+        XCTAssertEqual(AutomaticExportText.KindLine.leftToManualTimeZoneChanged.text(time: time), "Left to manual export (time zone changed)")
+        XCTAssertEqual(AutomaticExportText.KindLine.queueNeedsAttention.text(time: time), "Automatic export stopped: its local queue needs attention")
+        XCTAssertEqual(AutomaticExportText.Writer.export.text, "Last written by Export")
+        XCTAssertEqual(AutomaticExportText.Writer.automaticExport.text, "Last written by automatic export")
+        for line in [AutomaticExportKindLine.sentAutomatically(at: date), .checkedUnchanged(at: date), .waiting(.locked), .waiting(.offline),
+                     .waiting(.lowDataMode), .readInterrupted, .tooLarge, .leftToManual, .leftToManualTimeZoneChanged, .needsAttention, .notYetSent] {
+            XCTAssertNil(AutomaticExportSettingsModel.line(for: line).1, "\(line)")
+        }
+    }
+
+    func testTheStatusBlockShowsOnlyWithARecord() async {
+        let model = make()
+        await model.refresh()
+        XCTAssertFalse(model.hasRecord)
+        await model.turnOn(kinds: [.food], interval: .oneHour)
+        XCTAssertTrue(model.hasRecord)
+        XCTAssertEqual(model.kindRows.map(\.line), [.notYetSent])
+        await model.turnOff()
+        XCTAssertTrue(model.hasRecord)
+        XCTAssertEqual(model.kindRows, [], "while off, nothing promises a send")
+    }
+
+    /// journey-qa: the Debug fixture's screens show the row without OAuth configuration.
+    func testTheFixtureRowShowsWithoutDriveConfiguration() {
+        let model = make()
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: false, automaticExport: model).rows.compactMap(\.route), [])
+        model.showsWithoutDriveConfiguration = true
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: false, automaticExport: model).rows.compactMap(\.route),
+                       [.automaticExport])
+    }
+    // MARK: Slice 7: Developer tools (D17, D18, G15, G16)
+
+    /// G15 (M3): a never-consented person's journey leaves no queue state, no retained folder and
+    /// no mirror key: launch (the composition exists), a manual export notice, a rebinding, a
+    /// sign-in, a disconnect, "Check pending uploads" and opening the Developer tools rows.
+    func testANeverConsentedJourneyLeavesNoQueueState() async {
+        let model = make()
+        await model.refresh()
+        await model.composition.coordinator.manualExportVerified(ManualExportRecord(
+            kind: .health, reportDate: "2026-11-29", timeZoneID: "Europe/London", window: .provisionalToday,
+            transportSHA256: "invented", orderingToken: "2026-11-29|1"
+        ))
+        await model.destinationRebound()
+        await model.signedIn()
+        await model.turnOff()
+        await model.checkPendingUploads()
+        await model.refreshDeveloperTools()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "no queue-state.json and no retained/")
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertEqual(model.developerMessage, "Nothing pending")
+        XCTAssertEqual(model.hasResettableContent, false)
+    }
+
+    /// G16 (M4): with no state document and no payload files Reset writes nothing.
+    func testResetWithNothingToResetWritesNothing() async {
+        let model = make()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        await model.resetQueue()
+        XCTAssertEqual(model.developerMessage, "Nothing to reset")
+        XCTAssertFalse(stateExists)
+    }
+
+    /// D18: a reset turns the feature off with a new revision; retained payloads are listed and
+    /// removed one at a time on request.
+    func testResetTurnsOffAndRetainedPayloadsAreListedAndRemoved() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let revision = try XCTUnwrap(model.record?.revision)
+        // A stray payload as a lost state document would leave; it does not validate, so the reset
+        // deletes it, and a forgotten folder's payload is listed.
+        try Data("not a payload".utf8).write(to: directory.appending(path: "payload-stray.json"))
+        try FileManager.default.createDirectory(at: directory.appending(path: "retained"), withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: directory.appending(path: "retained/forgotten-held.json"))
+        await model.refreshDeveloperTools()
+        XCTAssertEqual(model.hasResettableContent, true)
+        await model.resetQueue()
+        XCTAssertEqual(model.record?.enabled, false)
+        XCTAssertEqual(model.record?.revision, revision + 1)
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertEqual(mechanismCalls.last, false)
+        XCTAssertEqual(model.retained.map(\.id), ["held"])
+        XCTAssertEqual(model.retained.first?.origin, .forgottenDestination)
+        await model.removeRetained(id: "held")
+        XCTAssertEqual(model.retained, [])
+    }
+
+    func testDeveloperToolsShowTheOfferState() {
+        XCTAssertTrue(make(offered: true).isOffered)
+        XCTAssertFalse(make(offered: false).isOffered)
+        XCTAssertEqual(AutomaticExportDeveloperSection.kindName(.health), "health file")
+        XCTAssertEqual(AutomaticExportDeveloperSection.kindName(nil), "unrecognised file")
+    }
+
+    // MARK: Review fixes (revision 5)
+
+    /// F4: a reset that writes nothing leaves an enabled record's mirror and mechanisms on.
+    func testAResetThatWritesNothingRestoresTheMirrorAndMechanisms() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .fourHours)
+        status.isReadable = false
+        await model.resetQueue()
+        XCTAssertEqual(model.developerMessage, AutomaticExportText.unlockAndRetry)
+        XCTAssertTrue(model.composition.mirror.isEnabled)
+        XCTAssertEqual(model.composition.mirror.interval, .fourHours)
+        XCTAssertEqual(mechanismCalls, [true, false, true])
+    }
+
+    /// Invariant review 1: a payload that fails identity validation but matches a pending
+    /// registry hash is kept by the reset.
+    func testAResetKeepsAnInvalidPayloadThatMatchesAPendingRegistryHash() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let pending = Data("invalid identity but pending".utf8)
+        let other = Data("invalid and not pending".utf8)
+        try pending.write(to: directory.appending(path: "payload-pending.json"))
+        try other.write(to: directory.appending(path: "payload-other.json"))
+        // Corrupt the state so no stored hash can be read: only the keep rule decides.
+        try Data("{".utf8).write(to: directory.appending(path: "queue-state.json"))
+        let hash = CryptoExportHashing().sha256(pending)
+        model.composition.pendingHashesOverride = { [hash] }
+        await model.resetQueue()
+        await model.refreshDeveloperTools()
+        XCTAssertEqual(model.retained.map(\.id), ["pending"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "payload-other.json").path))
+    }
+
+    /// F7: no enabled record is written while the build does not offer automatic export.
+    func testTheIntervalIsNotWrittenWhileNotOffered() async {
+        let model = make(offered: false)
+        await model.setInterval(.daily)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        let refused = await model.composition.coordinator.updateConsent(ExportConsentRecord(
+            revision: 1, enabled: true, kinds: [], interval: .oneHour, bindingRef: "ref",
+            healthInclusions: HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: nil),
+            disclosureVersion: AutomaticExportText.disclosureVersion, changedAt: Date()
+        ))
+        XCTAssertFalse(refused)
+    }
+
+    /// Invariant review 7: the never-consented journey with the P1 diagnostic's directory and
+    /// sentinel already present creates no queue state and no retained folder.
+    func testANeverConsentedJourneyBesideTheDiagnosticsSentinelCreatesNoQueueState() async throws {
+        let model = make()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([0]).write(to: directory.appending(path: "readable-sentinel"))
+        await model.refresh()
+        await model.composition.coordinator.manualExportVerified(ManualExportRecord(
+            kind: .health, reportDate: "2026-11-29", timeZoneID: "Europe/London", window: .provisionalToday,
+            transportSHA256: "invented", orderingToken: "2026-11-29|1"
+        ))
+        await model.destinationRebound()
+        await model.signedIn()
+        await model.turnOff()
+        await model.checkPendingUploads()
+        await model.refreshDeveloperTools()
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+        XCTAssertEqual(names, ["readable-sentinel"])
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+    }
+
+    /// Review I3: re-confirming on the same binding clears the rebinding's destination block.
+    func testReconfirmingOnTheSameBindingClearsTheDestinationBlock() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        await model.destinationRebound()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        guard case let .recorded(_, kinds, _) = model.status else { return XCTFail("recorded") }
+        XCTAssertFalse(kinds.contains { if case .personNeeded(.chooseFolder, _) = $0.line { true } else { false } })
+        XCTAssertEqual(model.rowDetail, .on)
+    }
+
+    /// Review I6: a failed reset in a build that does not offer automatic export restores nothing.
+    func testAFailedResetInAnOfferOffBuildRestoresNothing() async {
+        let offered = make()
+        await offered.turnOn(kinds: [.health], interval: .oneHour)
+        let downgraded = make(offered: false, reuse: true)
+        await downgraded.refresh()
+        mechanismCalls = []
+        status.isReadable = false
+        await downgraded.resetQueue()
+        XCTAssertFalse(downgraded.composition.mirror.isEnabled)
+        XCTAssertEqual(mechanismCalls, [false])
+    }
+
+    // MARK: Third round (revision 7)
+
+    /// I2: the disclosure names the chosen source, or says none is chosen.
+    func testTheDisclosureNamesTheSourceOrSaysNoneIsChosen() {
+        XCTAssertEqual(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: false, interval: .oneHour)[1],
+                       "The health file always includes that day’s notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.")
+        let model = make()
+        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from Invented Source"))
+        XCTAssertEqual(model.nutritionSourceName("example.source"), "Invented Source")
+        XCTAssertNil(model.nutritionSourceName(nil))
+        choices = .init(glucoseReadings: false, nutritionSourceBundleID: nil)
+        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("no nutrition source is chosen"))
+    }
+
+    /// I3: the re-confirm action follows the stored destination block across a relaunch.
+    func testTheReconfirmActionSurvivesARelaunch() async {
+        let first = make()
+        await first.turnOn(kinds: [.health], interval: .oneHour)
+        await first.destinationRebound()
+        let relaunched = make(reuse: true)
+        await relaunched.refresh()
+        XCTAssertFalse(relaunched.rebindNoticeShown, "the in-memory notice is gone")
+        XCTAssertTrue(relaunched.needsReconfirmation, "the stored block still asks for it")
+        await relaunched.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(relaunched.needsReconfirmation)
+    }
+
+    /// I4: Turn on over a corrupt queue says the queue needs attention, not unlock.
+    func testTurningOnOverACorruptQueueSaysItNeedsAttention() async throws {
+        let model = make()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: directory.appending(path: "queue-state.json"))
+        let done = await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(done)
+        XCTAssertEqual(model.message, AutomaticExportText.queueNeedsAttention)
+    }
+
+    /// B: Developer tools show the section in an offered build, or in an offer-off build only
+    /// while something remains from an offered one.
+    func testTheDeveloperSectionShowsOnlyWhenOfferedOrSomethingRemains() async {
+        let offered = make()
+        await offered.refreshDeveloperTools()
+        XCTAssertTrue(offered.showsDeveloperSection)
+        await offered.turnOn(kinds: [.health], interval: .oneHour)
+        let offerOff = make(offered: false, reuse: true)
+        await offerOff.refreshDeveloperTools()
+        XCTAssertTrue(offerOff.showsDeveloperSection, "a state document remains")
+        let clean = make(offered: false)
+        await clean.refreshDeveloperTools()
+        XCTAssertFalse(clean.showsDeveloperSection)
+    }
+
+    /// Revision 10: before Export has loaded the source list, a valid saved source reads
+    /// neutrally; "unavailable" only for a confirmed miss.
+    func testASourceNotYetLookedUpReadsNeutrally() {
+        sourcesLoaded = false
+        let model = make()
+        XCTAssertEqual(model.nutritionSourceName("example.unknown"), "the nutrition source chosen on the Export screen")
+        XCTAssertEqual(model.nutritionSourceRowValue("example.unknown"), "Chosen on the Export screen")
+        choices = .init(glucoseReadings: false, nutritionSourceBundleID: "example.unknown")
+        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from the nutrition source chosen on the Export screen"))
+        sourcesLoaded = true
+        XCTAssertEqual(model.nutritionSourceName("example.unknown"), "your saved source (unavailable)")
+        XCTAssertEqual(model.nutritionSourceRowValue("example.unknown"), "Saved source unavailable")
+        XCTAssertEqual(model.nutritionSourceRowValue("example.source"), "Invented Source")
+        XCTAssertEqual(model.nutritionSourceRowValue(nil), "None chosen")
+    }
+}

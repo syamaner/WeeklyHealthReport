@@ -27,6 +27,9 @@ public enum ExportRetryPolicy {
     public static let maxResolutionAttempts = 8
     public static let attemptsPerItemPerRun = 2
     public static let stageStartMargin: TimeInterval = 5
+    /// Outside a processing task, an upload starts only with no deadline or at least this much
+    /// of the run's budget left (spec 10.1, P3 gate D7).
+    public static let uploadStageMinimum: TimeInterval = 10
     public static let baseDelay: TimeInterval = 60
     public static let delayCap: TimeInterval = 6 * 3_600
     public static let retryAfterCap: TimeInterval = 24 * 3_600
@@ -95,6 +98,12 @@ public enum ExportRetryPolicy {
         next.nextAttemptAt = nil
         if next.block == .retryLimit { next.block = nil }
         return next
+    }
+
+    /// Whether an upload may start with `remaining` seconds left, in a processing task or not.
+    public static func mayStartUpload(remaining: TimeInterval?, inProcessingTask: Bool) -> Bool {
+        guard let remaining else { return true }
+        return remaining >= (inProcessingTask ? stageStartMargin : uploadStageMinimum)
     }
 
     /// Whether a stage may start with `remaining` seconds of the run's budget left.

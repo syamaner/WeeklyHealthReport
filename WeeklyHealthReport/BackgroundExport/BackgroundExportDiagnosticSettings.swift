@@ -17,11 +17,8 @@ final class BackgroundExportDiagnosticSettings {
         static let interval = "background-export.diagnostic.interval.v1"
         /// Incremented on every turning off; a run from an older generation writes nothing.
         static let generation = "background-export.diagnostic.generation.v1"
-        /// Set when background delivery was ever enabled, so a later launch that finds the
-        /// diagnostic off disables leftover delivery.
-        static let deliveryMarker = "background-export.diagnostic.delivery-enabled.v1"
 
-        /// The keys that turning off clears. The generation and the marker outlive them.
+        /// The keys that turning off clears. The generation and the delivery marker outlive them.
         static let cleared = [enabled, enabledAt, timeZone, interval]
     }
 
@@ -44,7 +41,10 @@ final class BackgroundExportDiagnosticSettings {
 
     var generation: Int { defaults.integer(forKey: Key.generation) }
 
-    var deliveryMarker: Bool { defaults.bool(forKey: Key.deliveryMarker) }
+    /// The client-agnostic delivery marker (docs/background-export-v1-p3.md D5), set when
+    /// background delivery was enabled for either client, so a later launch that finds both off
+    /// disables leftover delivery. It replaced this diagnostic's own marker, which it migrates.
+    var deliveryMarker: Bool { BackgroundExportDeliveryMarker(defaults: defaults).isSet }
 
     func turnOn(at instant: Date, timeZoneID: String, interval: DiagnosticInterval) {
         defaults.set(instant, forKey: Key.enabledAt)
@@ -64,6 +64,7 @@ final class BackgroundExportDiagnosticSettings {
     }
 
     func setDeliveryMarker(_ value: Bool) {
-        if value { defaults.set(true, forKey: Key.deliveryMarker) } else { defaults.removeObject(forKey: Key.deliveryMarker) }
+        let marker = BackgroundExportDeliveryMarker(defaults: defaults)
+        if value { marker.set() } else { marker.clear() }
     }
 }

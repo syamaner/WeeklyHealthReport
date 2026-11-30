@@ -35,10 +35,13 @@ enum AppRoute: String, Codable, Hashable, CaseIterable {
     /// The Recipes list (recipes v1 phase 2, D7), reached from Add food and Favourites, in every build
     /// since phase 4.
     case recipes
+    /// Settings › Export › Automatic export, only in a build that offers it (#560 P3 D11).
+    case automaticExport
 
     /// Settings children that exist only when their feature is composed.
     static let composedSettingsRoutes: Set<AppRoute> = [
-        .webLookupKey, .foodMarket, .dataBackup, .medicationAccess, .developerTools, .personalFoodDatabase, .openRouterPrivacy
+        .webLookupKey, .foodMarket, .dataBackup, .medicationAccess, .developerTools, .personalFoodDatabase, .openRouterPrivacy,
+        .automaticExport
     ]
 
     /// Google Drive export screens. They always have a destination, but a build
@@ -97,7 +100,8 @@ enum AppRoute: String, Codable, Hashable, CaseIterable {
         case .exportDestination:
             return availableRoutes.contains(.exportDestination) ? [.settings, .exportDestination] : [.settings]
         case .privacy, .inventoryReview, .foodReresolution, .webLookupKey,
-             .foodMarket, .dataBackup, .medicationAccess, .developerTools, .personalFoodDatabase, .openRouterPrivacy:
+             .foodMarket, .dataBackup, .medicationAccess, .developerTools, .personalFoodDatabase, .openRouterPrivacy,
+             .automaticExport:
             return availableRoutes.contains(destination) ? [.settings, destination] : [.settings]
         }
     }

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import FoodLedgerPresentation
 
@@ -7,15 +8,19 @@ import FoodLedgerPresentation
 enum ExportSettingsContribution {
     static let rowTitle = "Google Drive account and folder"
 
-    static func section(driveExportAvailable: Bool) -> SettingsSection {
-        SettingsSection(
-            id: .export,
-            title: "Export",
-            footer: nil,
-            rows: [driveExportAvailable
-                ? .link(rowTitle, route: .exportDestination)
-                : .text("googleDrive", rowTitle, detail: DriveExportAvailability.unavailableRowValue)]
-        )
+    /// The "Automatic export" row appears only when the build offers it and Drive export is
+    /// available (docs/background-export-v1-p3.md D11).
+    @MainActor
+    static func section(driveExportAvailable: Bool, automaticExport: AutomaticExportSettingsModel? = nil) -> SettingsSection {
+        var rows: [SettingsRow] = [driveExportAvailable
+            ? .link(rowTitle, route: .exportDestination)
+            : .text("googleDrive", rowTitle, detail: DriveExportAvailability.unavailableRowValue)]
+        if let automaticExport, automaticExport.isOffered, driveExportAvailable || automaticExport.showsWithoutDriveConfiguration {
+            rows.append(.link(AutomaticExportText.rowTitle, route: .automaticExport,
+                              detail: { [weak automaticExport] in automaticExport?.rowDetail.text },
+                              changes: automaticExport.objectWillChange.map { _ in () }.eraseToAnyPublisher()))
+        }
+        return SettingsSection(id: .export, title: "Export", footer: nil, rows: rows)
     }
 }
 

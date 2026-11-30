@@ -16,9 +16,12 @@ struct DailyExportView: View {
     @State private var showingTrashedDestinationConfirmation = false
     @State private var showingTrashedFileConfirmation = false
     @State private var showingTrashedFoodFileConfirmation = false
+    /// Automatic export's status block (#560 P3 D16), when composed.
+    private let automaticExport: AutomaticExportSettingsModel?
 
-    init(session: DailyDriveSessionController, openDriveSetup: (() -> Void)? = nil) {
+    init(session: DailyDriveSessionController, automaticExport: AutomaticExportSettingsModel? = nil, openDriveSetup: (() -> Void)? = nil) {
         self.session = session
+        self.automaticExport = automaticExport
         self.openDriveSetup = openDriveSetup
         _notes = ObservedObject(wrappedValue: session.notes)
     }
@@ -55,6 +58,10 @@ struct DailyExportView: View {
 
             driveSection
 
+            if let automaticExport {
+                AutomaticExportStatusSection(model: automaticExport)
+            }
+
             Section {
                 Text("Workouts include heart-rate summaries and zones, active energy estimated by Apple Health, distance (including treadmill distance you accepted) and PacePrompt intervals when they are available. An interval’s distance may cover only part of it. Each heart-rate reading keeps its time and source. Anything missing is marked as unavailable; gaps are never filled in.")
                     .font(.caption)
@@ -66,6 +73,9 @@ struct DailyExportView: View {
                 Text("About the file")
             }
         }
+        // The automatic export block refreshes with the screen, not from inside its own
+        // conditional content, which may never appear (review Q3-3).
+        .task { await automaticExport?.refresh() }
         .sheet(item: $exactJSON, onDismiss: { copiedExactJSON = false }) { inspection in
             NavigationStack {
                 ScrollView {
@@ -299,7 +309,7 @@ struct DailyExportView: View {
         } header: {
             Text("Status")
         } footer: {
-            Text("Opening this screen prepares the file on this device. Nothing is sent until you choose Export.")
+            Text(AutomaticExportText.exportScreenFooter(offered: automaticExport?.isOffered == true))
         }
     }
 

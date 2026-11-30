@@ -52,6 +52,7 @@ ID, app metadata and byte-for-byte content. It updates by the stored file ID and
 does not delete first. Uncertain requests are reconciled, one active write is
 serialised, cancellation before submission is safe, cancellation after submission
 finishes reconciliation, and no automatic retry/offline queue exists.
+*Amendment, background daily export v1 (#560 P3, [background-export-v1.md](background-export-v1.md)):* this passage stays true of manual export. While the person keeps Automatic export on, the app also sends the files they chose at setup, with the inclusions confirmed at consent, to the same destination under its standing consent.
 
 Keep evidence separate:
 

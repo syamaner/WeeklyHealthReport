@@ -379,3 +379,200 @@ public enum DailySnapshotReadingContract {
         return violations
     }
 }
+
+// MARK: ExportQueueResetting (spec 5.4, P3 gate D18)
+
+/// A resettable queue under test. Its payload identity reads the synthetic payloads this suite
+/// builds with `payload(kind:reportDate:)`.
+public protocol ExportQueueResetContractSubject: AnyObject {
+    var store: any ExportQueueStoring { get }
+    var resetting: any ExportQueueResetting { get }
+    func setUnavailable(_ unavailable: Bool)
+    /// A payload the subject's identity validation accepts as `kind` for `reportDate`.
+    func payload(kind: ExportFileKind, reportDate: String, content: Int) -> Data
+    /// Replaces the state document with bytes that do not decode.
+    func corruptStateDocument()
+    /// Replaces the state document with one of an unknown `queue_version`.
+    func writeUnknownVersionStateDocument()
+    /// Writes a payload file with no state document entry, as after a lost state document.
+    func writeStrayPayload(_ itemID: String, data: Data)
+    /// Seeds a retained payload kept when its folder was forgotten.
+    func retainForgotten(_ itemID: String, data: Data)
+    func storedPayloadIDs() -> Set<String>
+}
+
+public enum ExportQueueResettingContract {
+    public static func run(
+        hashing: any ExportHashing,
+        makeSubject: () throws -> any ExportQueueResetContractSubject
+    ) -> [ContractViolation] {
+        var violations: [ContractViolation] = []
+        func check(_ name: String, _ body: (any ExportQueueResetContractSubject, inout [ContractViolation]) throws -> Void) {
+            do {
+                let subject = try makeSubject()
+                try body(subject, &violations)
+            } catch {
+                violations.append(ContractViolation(name, "unexpected error \(error)"))
+            }
+        }
+        let date = "2026-11-29"
+
+        check("nothing to reset") { subject, violations in
+            if try subject.resetting.hasResettableContent() {
+                violations.append(ContractViolation("nothing to reset", "an empty queue has nothing to reset"))
+            }
+            if try !subject.resetting.retained().isEmpty {
+                violations.append(ContractViolation("nothing to reset", "an empty queue retains nothing"))
+            }
+        }
+
+        check("reset keeps hash-matched payloads") { subject, violations in
+            let bytes = subject.payload(kind: .health, reportDate: date, content: 1)
+            let state = ExportQueueStoringContract.sampleState(itemIDs: ["item-1"], hashes: ["item-1": hashing.sha256(bytes)])
+            try subject.store.commit(ExportQueueTransaction(state: state, addedPayloads: ["item-1": bytes]))
+            if try !subject.resetting.hasResettableContent() {
+                violations.append(ContractViolation("reset keeps hash-matched payloads", "a queue with a state document has content"))
+            }
+            let kept = try subject.resetting.reset { _ in false }
+            let expected = RetainedPayloadSummary(id: "item-1", origin: .reset, kind: .health, reportDate: date, sha256: hashing.sha256(bytes))
+            if kept != [expected] {
+                violations.append(ContractViolation("reset keeps hash-matched payloads", "expected \([expected]), got \(kept)"))
+            }
+            if try subject.resetting.retained() != [expected] {
+                violations.append(ContractViolation("reset keeps hash-matched payloads", "the retained listing must show it"))
+            }
+            if try subject.resetting.hasResettableContent() || !subject.storedPayloadIDs().isEmpty {
+                violations.append(ContractViolation("reset keeps hash-matched payloads", "after a reset nothing is left to reset"))
+            }
+            if try subject.store.load() != .empty {
+                violations.append(ContractViolation("reset keeps hash-matched payloads", "the state document must be gone"))
+            }
+        }
+
+        for (name, damage) in [
+            ("reset of a corrupt document", { (subject: any ExportQueueResetContractSubject) in subject.corruptStateDocument() }),
+            ("reset of an unknown version", { (subject: any ExportQueueResetContractSubject) in subject.writeUnknownVersionStateDocument() })
+        ] {
+            check(name) { subject, violations in
+                let good = subject.payload(kind: .food, reportDate: date, content: 2)
+                let junk = Data("not a payload".utf8)
+                let state = ExportQueueStoringContract.sampleState(itemIDs: ["item-1"], hashes: ["item-1": hashing.sha256(good)])
+                try subject.store.commit(ExportQueueTransaction(state: state, addedPayloads: ["item-1": good]))
+                subject.writeStrayPayload("item-2", data: junk)
+                damage(subject)
+                // The stored hashes cannot be read; only `keep` decides, and nothing it accepts is lost.
+                let kept = try subject.resetting.reset { $0 == good }
+                if kept.map(\.id) != ["item-1"] || kept.first?.kind != .food || kept.first?.reportDate != date {
+                    violations.append(ContractViolation(name, "the accepted payload must be retained with its identity, got \(kept)"))
+                }
+                if !subject.storedPayloadIDs().isEmpty {
+                    violations.append(ContractViolation(name, "no payload may remain in active storage"))
+                }
+                if try subject.store.load() != .empty {
+                    violations.append(ContractViolation(name, "the state document must be gone"))
+                }
+            }
+        }
+
+        check("an unreadable hash never deletes an accepted payload") { subject, violations in
+            let bytes = subject.payload(kind: .health, reportDate: date, content: 3)
+            subject.writeStrayPayload("stray-1", data: bytes)
+            let kept = try subject.resetting.reset { _ in true }
+            if kept.map(\.id) != ["stray-1"] {
+                violations.append(ContractViolation("an unreadable hash never deletes an accepted payload", "got \(kept)"))
+            }
+        }
+
+        check("retained listing and removal") { subject, violations in
+            let bytes = subject.payload(kind: .health, reportDate: date, content: 4)
+            let state = ExportQueueStoringContract.sampleState(itemIDs: ["item-1"], hashes: ["item-1": hashing.sha256(bytes)])
+            try subject.store.commit(ExportQueueTransaction(state: state, addedPayloads: ["item-1": bytes]))
+            _ = try subject.resetting.reset { _ in false }
+            let forgotten = subject.payload(kind: .food, reportDate: date, content: 5)
+            subject.retainForgotten("item-9", data: forgotten)
+            let listed = try subject.resetting.retained()
+            let origins = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0.origin) })
+            if origins != ["item-1": .reset, "item-9": .forgottenDestination] {
+                violations.append(ContractViolation("retained listing and removal", "expected one reset and one forgotten payload, got \(listed)"))
+            }
+            try subject.resetting.removeRetained(id: "item-1")
+            if try subject.resetting.retained().map(\.id) != ["item-9"] {
+                violations.append(ContractViolation("retained listing and removal", "removal must delete exactly the named payload"))
+            }
+        }
+
+        check("unavailable") { subject, violations in
+            subject.setUnavailable(true)
+            do {
+                _ = try subject.resetting.hasResettableContent()
+                violations.append(ContractViolation("unavailable", "hasResettableContent must throw while unavailable"))
+            } catch {}
+            do {
+                _ = try subject.resetting.reset { _ in true }
+                violations.append(ContractViolation("unavailable", "reset must throw while unavailable"))
+            } catch {}
+        }
+        return violations
+    }
+}
+
+// MARK: reconcileRetained (P3 gate D17)
+
+/// A transfer whose retained-payload reconcile is under test.
+public protocol RetainedReconcileContractSubject: AnyObject {
+    var transfer: any ExportTransferring { get }
+    func payload(kind: ExportFileKind, reportDate: String, generation: Int) -> Data
+    func sha256(_ data: Data) -> String
+    /// Create and update submissions made so far.
+    func submissionCount() async -> Int
+    /// Leaves a pending operation of `payload` under a second binding, committed or not.
+    func arrangePending(_ payload: Data, kind: ExportFileKind, reportDate: String, committed: Bool) async
+}
+
+public enum RetainedReconcileContract {
+    public static func run(makeSubject: () async throws -> any RetainedReconcileContractSubject) async -> [ContractViolation] {
+        var violations: [ContractViolation] = []
+        let date = "2026-11-29"
+        do {
+            let subject = try await makeSubject()
+            let payload = subject.payload(kind: .health, reportDate: date, generation: 1)
+            let none = await subject.transfer.reconcileRetained(kind: .health, reportDate: date, expectedSHA256: subject.sha256(payload))
+            if !none.isEmpty {
+                violations.append(ContractViolation("nothing pending", "no pending operation carries the hash, got \(none)"))
+            }
+            await subject.arrangePending(payload, kind: .health, reportDate: date, committed: true)
+            let sent = await subject.submissionCount()
+            let committed = await subject.transfer.reconcileRetained(kind: .health, reportDate: date, expectedSHA256: subject.sha256(payload))
+            if committed.count != 1 || !committed.allSatisfy({ if case .committed = $0 { true } else { false } }) {
+                violations.append(ContractViolation("a committed retained payload", "expected one committed, got \(committed)"))
+            }
+            if await subject.submissionCount() != sent {
+                violations.append(ContractViolation("reconcileRetained never submits", "a submission was made"))
+            }
+            let again = await subject.transfer.reconcileRetained(kind: .health, reportDate: date, expectedSHA256: subject.sha256(payload))
+            // The pending record is gone; a binding whose verified file holds these bytes still
+            // reports them committed, never pending again (P3 review F6).
+            if !again.allSatisfy({ if case .committed = $0 { true } else { false } }) {
+                violations.append(ContractViolation("a committed retained payload", "expected nothing pending or committed, got \(again)"))
+            }
+        } catch {
+            violations.append(ContractViolation("a committed retained payload", "unexpected error \(error)"))
+        }
+        do {
+            let subject = try await makeSubject()
+            let payload = subject.payload(kind: .food, reportDate: date, generation: 1)
+            await subject.arrangePending(payload, kind: .food, reportDate: date, committed: false)
+            let sent = await subject.submissionCount()
+            let released = await subject.transfer.reconcileRetained(kind: .food, reportDate: date, expectedSHA256: subject.sha256(payload))
+            if released != [.notCommittedReleased] {
+                violations.append(ContractViolation("an uncommitted retained payload", "expected notCommittedReleased, got \(released)"))
+            }
+            if await subject.submissionCount() != sent {
+                violations.append(ContractViolation("reconcileRetained never submits", "a submission was made"))
+            }
+        } catch {
+            violations.append(ContractViolation("an uncommitted retained payload", "unexpected error \(error)"))
+        }
+        return violations
+    }
+}

@@ -6,7 +6,8 @@ import Foundation
 /// The transfer lifecycle over the shared lane (docs/background-export-v1.md 3.4 and 6.1, P2
 /// gate D18). Pre-checks run before any coordinator call; every automatic call gets its own
 /// operation token from `ExportRandomness`, and only those tokens are ever cancelled. It never
-/// builds bytes and never reads HealthKit. Nothing constructs it in production in P2 (D10).
+/// builds bytes and never reads HealthKit. In production only `AutomaticExportComposition` constructs it
+/// (P3 gate D3).
 actor DriveExportTransferAdapter: ExportTransferring {
     typealias TokenProvider = DailyDriveExportCoordinator.TokenProvider
 
@@ -145,6 +146,62 @@ actor DriveExportTransferAdapter: ExportTransferring {
         activeTokens.remove(token)
         await forget(token)
         return outcome
+    }
+
+    /// A retained payload (P3 gate D17): for each known binding whose pending operation for this
+    /// date and kind carries the payload's hash, reconcile and release as `reconcileOnly` does.
+    /// Never submits; run only as the person's "Check pending uploads".
+    func reconcileRetained(kind: ExportFileKind, reportDate: String, expectedSHA256: String) async -> [ReconcileOutcome] {
+        if let wait = preCheck() { return [.waiting(wait)] }
+        guard let bindings = try? bindings.allBindings() else { return [.unknown] }
+        var outcomes: [ReconcileOutcome] = []
+        for reference in bindings.keys.sorted() {
+            guard let binding = bindings[reference] else { continue }
+            let token = randomness.identifier()
+            activeTokens.insert(token)
+            let coordinator = await lane.coordinator(for: kind)
+            let provider = tokenProvider
+            let outcome: ReconcileOutcome? = await lane.perform(.automatic, kind: kind, operationToken: token) {
+                do {
+                    let state = try await coordinator.pendingState(
+                        reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID
+                    )
+                    guard let pending = state?.pending, pending.payloadSHA256 == expectedSHA256 else {
+                        // Drive's verified file holds these very bytes: they arrived (review F6).
+                        if let verified = state?.lastVerified, verified.payloadSHA256 == expectedSHA256 {
+                            return .committed(orderingToken: verified.dataAsOf)
+                        }
+                        return nil
+                    }
+                    if pending.phase == .reserved { return .notCommittedReleased }
+                    switch try await coordinator.reconcilePending(
+                        reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID,
+                        operationToken: token, tokenProvider: provider
+                    ) {
+                    case let .committed(dataAsOf):
+                        return .committed(orderingToken: dataAsOf)
+                    case .notCommitted:
+                        try await coordinator.releasePending(reportDate: reportDate, accountID: binding.accountID,
+                                                             folderID: binding.folderID, operationToken: token)
+                        return .notCommittedReleased
+                    case .cancelledBeforeSubmission:
+                        return .notAttempted
+                    case .unknown, .nothingPending, .identityAbsent:
+                        return .unknown
+                    }
+                } catch let failure as DailyDriveExportFailure {
+                    return Self.reconcileOutcome(for: failure)
+                } catch is CancellationError {
+                    return .notAttempted
+                } catch {
+                    return .unknown
+                }
+            }
+            activeTokens.remove(token)
+            await forget(token)
+            if let outcome { outcomes.append(outcome) }
+        }
+        return outcomes
     }
 
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? {

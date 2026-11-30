@@ -12,8 +12,34 @@ struct WeeklyHealthReportApp: App {
     init() {
         let status = LiveExportProtectedDataStatus()
         let platform = BackgroundExportPlatform()
+        // Read once, from the bundle key the build setting feeds (docs/background-export-v1-p3.md D1).
+        let offer = AutomaticExportOffer(isOffered: AutomaticExportOffer.bundleOffers(.main))
+        let mirror = AutomaticExportMirrorStore()
+        let diagnosticSettings = BackgroundExportDiagnosticSettings()
+        // Read from the offer and the mirror directly, so the platform's guards hold before the
+        // automatic export client is attached (P3 review F1).
+        platform.automaticExportEffectivelyOn = { offer.isOffered && mirror.isEnabled }
+        platform.automaticRefreshInterval = { mirror.interval.seconds }
+        // Built before any graph and without reading protected data (D4).
+        let composition = AutomaticExportComposition(offer: offer, mirror: mirror, status: status, platform: platform)
+        // The screens use the production composition, or in a Debug build launched with the UI
+        // fixture argument, the fixture's own; the lane always keeps the production one (D1, M1).
+        var screens = composition
+        #if DEBUG
+        if CommandLine.arguments.contains("-AutomaticExportUITestFixture") {
+            screens = AutomaticExportUITestFixture.make()
+        }
+        #endif
+        let screenComposition = screens
+        var automatic: AutomaticExportOpportunities?
         appRoot = AppRoot(
-            factory: { latch in AppGraph(launchLatch: latch) },
+            factory: { latch in
+                AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() },
+                         automaticExport: composition, automaticExportScreens: screenComposition,
+                         automaticExportMechanisms: { on in
+                             if on { automatic?.startMechanisms() } else { automatic?.stopMechanisms() }
+                         })
+            },
             status: status,
             startProtectedData: { ProtectedDataAvailability.start() },
             becameActive: { ProtectedDataAvailability.becameActive() },
@@ -30,15 +56,32 @@ struct WeeklyHealthReportApp: App {
                     foodLedger: { [weak root] in root?.graph?.dailyFoodLedger }
                 )
                 let diagnostic = BackgroundExportDiagnostic(
-                    settings: BackgroundExportDiagnosticSettings(),
+                    settings: diagnosticSettings,
                     capture: capture,
                     store: BackgroundExportDiagnosticLog(),
                     platform: platform,
                     status: status,
-                    isHostedTest: BackgroundExportHostEnvironment.isHostedUnitTest
+                    isHostedTest: BackgroundExportHostEnvironment.isHostedUnitTest,
+                    automaticExportOn: { offer.isOffered && mirror.isEnabled }
                 )
                 platform.diagnostic = diagnostic
                 return diagnostic
+            },
+            makeAutomaticExport: { root in
+                let opportunities = AutomaticExportOpportunities(
+                    offer: offer,
+                    mirror: mirror,
+                    platform: platform,
+                    runner: { composition.runner },
+                    isReadable: { status.isReadable },
+                    diagnosticMayBeOn: { diagnosticSettings.isEnabled || !status.isReadable },
+                    prepareGraph: { [weak root] in root?.prepareGraph() },
+                    isActive: { UIApplication.shared.applicationState == .active },
+                    settleSubmissions: { await composition.settleSubmissions() }
+                )
+                platform.automaticExport = opportunities
+                automatic = opportunities
+                return opportunities
             }
         )
         // Before launch finishes, whatever the setting (D2). Hosted unit tests skip it.
@@ -75,10 +118,11 @@ struct WeeklyHealthReportApp: App {
         foodLedger: FoodLedgerCompositionRoot?,
         defaults: UserDefaults,
         medicationAccessAvailable: Bool,
-        driveExportAvailable: Bool = true
+        driveExportAvailable: Bool = true,
+        automaticExport: AutomaticExportSettingsModel? = nil
     ) -> AppSettings {
         var sections = foodLedger?.settingsSections() ?? []
-        sections.append(ExportSettingsContribution.section(driveExportAvailable: driveExportAvailable))
+        sections.append(ExportSettingsContribution.section(driveExportAvailable: driveExportAvailable, automaticExport: automaticExport))
         if let appleHealth = AppleHealthSettingsContribution.section(
             medicationAccessAvailable: medicationAccessAvailable
         ) {
@@ -117,6 +161,7 @@ struct AppRootView: View {
                 medicationAccess: MedicationAccessRequest(store: graph.healthStore),
                 foodLedger: graph.foodLedger,
                 settings: graph.settings,
+                automaticExport: graph.automaticExportSettings,
                 launchLatch: graph.launchLatch,
                 backgroundExport: root.diagnostic
             )

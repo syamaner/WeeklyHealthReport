@@ -1,0 +1,267 @@
+import BackgroundExportApplication
+import BackgroundExportDomain
+import SwiftUI
+
+/// Settings › Export › Automatic export (docs/background-export-v1-p3.md D11 to D15). Reached only
+/// in a build that offers it; nothing is written until the person confirms "Turn on".
+struct AutomaticExportSettingsView: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+    @State private var consentShown = false
+    @State private var checking = false
+    @State private var checkResult: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(AutomaticExportText.switchTitle, isOn: Binding(
+                    get: { model.isOn },
+                    set: { on in
+                        if on { consentShown = true } else { Task { await model.turnOff() } }
+                    }
+                ))
+                .disabled(!model.isOn && model.currentBinding == nil)
+                if !model.isOn, model.currentBinding == nil {
+                    NavigationLink(AutomaticExportText.connectFirst, value: AppRoute.exportDestination)
+                }
+            } footer: {
+                if let message = model.message { Text(message) }
+            }
+
+            if model.needsReconfirmation {
+                Section {
+                    Button(AutomaticExportText.folderChanged) { consentShown = true }
+                        .disabled(model.currentBinding == nil)
+                }
+            }
+
+            if model.isOn, let record = model.record {
+                Section("Files") {
+                    LabeledContent(AutomaticExportText.healthFileTitle, value: record.chosenKinds.contains(.health) ? "On" : "Off")
+                    LabeledContent(AutomaticExportText.foodFileTitle, value: record.chosenKinds.contains(.food) ? "On" : "Off")
+                    Picker(AutomaticExportText.intervalTitle, selection: Binding(
+                        get: { AutomaticExportSettingsModel.text(record.interval) },
+                        set: { interval in Task { await model.setInterval(interval) } }
+                    )) {
+                        ForEach(AutomaticExportText.Interval.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+                Section("Confirmed inclusions") {
+                    LabeledContent("Glucose readings", value: record.healthInclusions.glucoseReadings ? "Included" : "Not included")
+                    LabeledContent("Nutrition source", value: model.nutritionSourceRowValue(record.healthInclusions.nutritionSourceBundleID))
+                }
+                if model.choicesDiffer {
+                    Section {
+                        Text(AutomaticExportText.choicesDiffer)
+                        Button(AutomaticExportText.review) { consentShown = true }
+                        Button(AutomaticExportText.keepEarlierChoices) { model.keepEarlierChoices() }
+                    }
+                }
+            }
+
+            if model.pending?.anythingToCheck == true {
+                Section {
+                    Button(AutomaticExportText.checkPendingUploads) {
+                        checking = true
+                        Task {
+                            checkResult = AutomaticExportCheckText.text(await model.composition.coordinator.checkPendingUploads())
+                            await model.refresh()
+                            checking = false
+                        }
+                    }
+                    .disabled(checking)
+                } footer: {
+                    if let checkResult { Text(checkResult) }
+                }
+            }
+        }
+        .navigationTitle(AutomaticExportText.screenTitle)
+        .task { await model.refresh() }
+        .fullScreenCover(isPresented: $consentShown) {
+            AutomaticExportConsentView(model: model) { consentShown = false }
+        }
+    }
+}
+
+/// The consent confirmation (D12): the bound account and folder, two file choices off by default,
+/// the interval and the disclosure. "Turn on" is disabled until a file is chosen.
+struct AutomaticExportConsentView: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+    let close: () -> Void
+    @State private var health = false
+    @State private var food = false
+    @State private var interval = AutomaticExportText.Interval.oneHour
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let binding = model.currentBinding {
+                    Section("Destination") {
+                        LabeledContent("Account", value: binding.accountEmail)
+                        LabeledContent("Folder", value: binding.folderName)
+                    }
+                }
+                Section("Files") {
+                    Toggle(AutomaticExportText.healthFileTitle, isOn: $health)
+                    Toggle(AutomaticExportText.foodFileTitle, isOn: $food)
+                    Picker(AutomaticExportText.intervalTitle, selection: $interval) {
+                        ForEach(AutomaticExportText.Interval.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+                Section {
+                    ForEach(Array(model.disclosure(interval: interval).enumerated()), id: \.offset) { _, paragraph in
+                        Text(paragraph)
+                    }
+                }
+                if let message = model.message {
+                    Section { Text(message) }
+                }
+            }
+            .navigationTitle(AutomaticExportText.screenTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            // A review keeps the confirmed interval; the file choices start off (P0-Q1).
+            .onAppear { if let record = model.record { interval = AutomaticExportSettingsModel.text(record.interval) } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(AutomaticExportText.cancel, action: close)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(AutomaticExportText.turnOn) {
+                        saving = true
+                        Task {
+                            var kinds: Set<ExportFileKind> = []
+                            if health { kinds.insert(.health) }
+                            if food { kinds.insert(.food) }
+                            let done = await model.turnOn(kinds: kinds, interval: interval)
+                            saving = false
+                            if done { close() }
+                        }
+                    }
+                    .disabled(!(health || food) || saving || model.currentBinding == nil)
+                }
+            }
+        }
+    }
+}
+
+/// The Export screen's automatic export block (D16), shown only when a consent record exists.
+struct AutomaticExportStatusSection: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+
+    var body: some View {
+        Group {
+            if model.hasRecord {
+                Section("Automatic export") {
+                    LabeledContent("Status", value: model.isOn ? "On" : "Off")
+                    ForEach(model.kindRows) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle)
+                            Text(row.line.text(time: { $0.formatted(date: .omitted, time: .shortened) }))
+                                .foregroundStyle(.secondary)
+                            if let writer = row.writer {
+                                Text(writer.text).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        // The Retry button stays its own accessibility element, outside the
+                        // combined row, so VoiceOver can activate it (journey-qa D6).
+                        if let track = row.retryTrack, row.line == .retry {
+                            Button(AutomaticExportText.KindLine.retry.text(time: { _ in "" })) {
+                                Task { await model.retry(track) }
+                            }
+                            .accessibilityLabel(row.kind == .health ? "Retry health file" : "Retry food file")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "Check pending uploads" outcomes in plain language.
+enum AutomaticExportCheckText {
+    static func text(_ outcome: PendingCheckOutcome) -> String {
+        switch outcome {
+        case .busy: "An automatic export is running. Try again shortly."
+        case .unavailable: AutomaticExportText.unlockAndRetry
+        case .nothingPending: "Nothing pending"
+        case let .checked(resolved, unresolved, notSent):
+            [unresolved == 0 ? "Checked: \(resolved) resolved." : "Checked: \(resolved) resolved, \(unresolved) still unresolved.",
+             notSent == 0 ? nil : "\(notSent) not confirmed: No pending or verified upload of it was found; whether Drive received it cannot be confirmed. It stays until you remove it."]
+                .compactMap { $0 }.joined(separator: " ")
+        }
+    }
+}
+
+/// Developer tools rows for automatic export (docs/background-export-v1-p3.md D1, D17, D18). They
+/// are reachable in every build, so a person who installed an offer-off build over an offered one
+/// can still resolve what is pending. Outside a person's tap nothing makes a request.
+struct AutomaticExportDeveloperSection: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+    @State private var confirmingReset = false
+    @State private var removing: RetainedPayloadSummary?
+
+    var body: some View {
+        if model.showsDeveloperSection { section }
+    }
+
+    private var section: some View {
+        Section {
+            LabeledContent("Automatic export", value: model.isOffered ? "Offered in this build" : "Not offered in this build")
+            if model.pending == nil {
+                LabeledContent(AutomaticExportText.checkPendingUploads, value: "Cannot be read now")
+            } else if model.pending?.anythingToCheck == true {
+                Button(AutomaticExportText.checkPendingUploads) { Task { await model.checkPendingUploads() } }
+            } else {
+                LabeledContent(AutomaticExportText.checkPendingUploads, value: "Nothing pending")
+            }
+            if model.hasResettableContent == true {
+                Button("Reset automatic export queue", role: .destructive) { confirmingReset = true }
+            } else {
+                LabeledContent("Reset automatic export queue", value: "Nothing to reset")
+            }
+            ForEach(model.retained, id: \.id) { payload in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("\(payload.reportDate ?? "Unknown date"), \(Self.kindName(payload.kind))")
+                        Text(AutomaticExportDeveloperSection.state(of: payload, notSent: model.retainedNotSent))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remove", role: .destructive) { removing = payload }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text("Automatic export")
+        } footer: {
+            if let message = model.developerMessage { Text(message) }
+        }
+        .confirmationDialog("Reset automatic export queue?", isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button("Reset", role: .destructive) { Task { await model.resetQueue() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Automatic export turns off. Files whose delivery cannot be confirmed are kept on this iPhone as not resolved, for Check pending uploads; nothing is sent.")
+        }
+        .confirmationDialog("Remove this file?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { payload in
+            Button("Remove", role: .destructive) { Task { await model.removeRetained(id: payload.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This cannot be undone. Whether Drive received it stays unknown.")
+        }
+    }
+
+    static func state(of payload: RetainedPayloadSummary, notSent: Set<String>) -> String {
+        if payload.origin == .forgottenDestination { return "Destination forgotten; not resolved" }
+        return notSent.contains(payload.id) ? "No pending or verified upload of it was found; whether Drive received it cannot be confirmed" : "Not resolved"
+    }
+
+    static func kindName(_ kind: ExportFileKind?) -> String {
+        switch kind {
+        case .health?: "health file"
+        case .food?: "food file"
+        case nil: "unrecognised file"
+        }
+    }
+}
