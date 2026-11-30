@@ -19,6 +19,7 @@ struct WeeklyHealthReportApp: App {
         // Read from the offer and the mirror directly, so the platform's guards hold before the
         // automatic export client is attached (P3 review F1).
         platform.automaticExportEffectivelyOn = { offer.isOffered && mirror.isEnabled }
+        platform.automaticRefreshInterval = { mirror.interval.seconds }
         // Built before any graph and without reading protected data (D4).
         let composition = AutomaticExportComposition(offer: offer, mirror: mirror, status: status, platform: platform)
         // The screens use the production composition, or in a Debug build launched with the UI

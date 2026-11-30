@@ -270,6 +270,13 @@ final class P3CoordinatorTests: XCTestCase {
 
         let (attention, _) = h.queued("held", state: .blocked, submittedOnce: true, block: .needsAttention)
         XCTAssertEqual(line(ExportQueueState(consent: consent, items: [attention])), .needsAttention)
+        // Review I1: any held item, before the sent and checked lines.
+        for (state, submittedOnce, block) in [(ExportItemState.submitting, false, ExportBlock?.none), (.uncertain, true, nil),
+                                              (.blocked, true, .remoteFile)] {
+            let (held, _) = h.queued("held-\(state)", state: state, submittedOnce: submittedOnce, block: block)
+            let state = ExportQueueState(consent: consent, lastVerified: [verified(at: "2026-11-29T11:00:00", path: .automatic)], items: [held])
+            XCTAssertEqual(line(state), .uploadNotConfirmed, "\(held.state)")
+        }
 
         let otherZone = ExportQueueState(consent: consent, lastVerified: [verified(at: "2026-11-28T11:00:00", path: .automatic, zone: "America/New_York")])
         XCTAssertEqual(line(otherZone), .leftToManualTimeZoneChanged)
@@ -496,6 +503,27 @@ final class P3CoordinatorTests: XCTestCase {
         XCTAssertNil(counts)
         let outcome = await coordinator.checkPendingUploads()
         XCTAssertEqual(outcome, .unavailable)
+    }
+
+    /// Review F3: a late expiry for a finished run is not latched; latches are first in, first out.
+    func testALateExpiryForAFinishedRunIsNotLatchedAndLatchesAreFIFO() async {
+        let h = H()
+        h.enable()
+        _ = await h.coordinator.handle(ExportOpportunity(trigger: .foreground, receivedAt: h.clock.now(), deadline: nil, expiryToken: "done"))
+        await h.coordinator.expire(token: "done")
+        h.clock.advance(4 * 3_600)
+        let reused = await h.coordinator.handle(ExportOpportunity(trigger: .foreground, receivedAt: h.clock.now(), deadline: nil,
+                                                                  expiryToken: "done"))
+        XCTAssertNotEqual(reused.stop, .expired, "the finished run's late expiry latched nothing")
+        for index in 0...16 { await h.coordinator.expire(token: "early-\(index)") }
+        h.clock.advance(4 * 3_600)
+        let oldest = await h.coordinator.handle(ExportOpportunity(trigger: .foreground, receivedAt: h.clock.now(), deadline: nil,
+                                                                  expiryToken: "early-0"))
+        XCTAssertNotEqual(oldest.stop, .expired, "the oldest latch left first")
+        h.clock.advance(4 * 3_600)
+        let newest = await h.coordinator.handle(ExportOpportunity(trigger: .foreground, receivedAt: h.clock.now(), deadline: nil,
+                                                                  expiryToken: "early-16"))
+        XCTAssertEqual(newest.stop, .expired)
     }
 }
 

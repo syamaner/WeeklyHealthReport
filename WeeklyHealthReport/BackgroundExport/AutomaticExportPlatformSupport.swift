@@ -10,7 +10,8 @@ import Foundation
 
 /// Set whenever the platform enables HealthKit background delivery, for either client, and
 /// cleared only after a successful disable. A Boolean in UserDefaults; no health data. It
-/// replaces the diagnostic's own marker, which is migrated into it once and removed.
+/// replaces the diagnostic's own marker, which it migrates and keeps writing alongside, so a
+/// downgrade to a P1 or P2 build still finds it and disables delivery (P3 review I6).
 struct BackgroundExportDeliveryMarker: @unchecked Sendable {
     static let key = "background-export.delivery-enabled.v1"
     /// The diagnostic-only marker of P1 (`BackgroundExportDiagnosticSettings`).
@@ -20,15 +21,20 @@ struct BackgroundExportDeliveryMarker: @unchecked Sendable {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if defaults.object(forKey: Self.legacyDiagnosticKey) != nil {
-            if defaults.bool(forKey: Self.legacyDiagnosticKey) { defaults.set(true, forKey: Self.key) }
-            defaults.removeObject(forKey: Self.legacyDiagnosticKey)
-        }
+        if defaults.bool(forKey: Self.legacyDiagnosticKey) { defaults.set(true, forKey: Self.key) }
     }
 
     var isSet: Bool { defaults.bool(forKey: Self.key) }
-    func set() { defaults.set(true, forKey: Self.key) }
-    func clear() { defaults.removeObject(forKey: Self.key) }
+
+    func set() {
+        defaults.set(true, forKey: Self.key)
+        defaults.set(true, forKey: Self.legacyDiagnosticKey)
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: Self.legacyDiagnosticKey)
+    }
 }
 
 // MARK: - Mirror (D9, spec 8.1)

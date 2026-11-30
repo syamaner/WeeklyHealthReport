@@ -200,7 +200,8 @@ struct AppShellView: View {
             if let foodLedger { FoodLogView(root: foodLedger, navigation: navigation) }
             else { ContentUnavailableView("Food log unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
         case .healthReport:
-            HealthReportView(viewModel: viewModel, presentationState: presentationState)
+            HealthReportView(viewModel: viewModel, presentationState: presentationState,
+                             automaticExportOffered: automaticExport?.isOffered == true)
                 .navigationTitle("Health report")
         case .dailyExport:
             DailyExportView(session: dailyExport, automaticExport: automaticExport) { navigation.openDriveSetupFromExport() }
@@ -236,12 +237,14 @@ struct AppShellView: View {
         case .notes:
             DailyNotesView(
                 controller: dailyExport.notes,
-                openEditor: { navigation.append(.noteEditor) }
+                openEditor: { navigation.append(.noteEditor) },
+                automaticExportOffered: automaticExport?.isOffered == true
             )
         case .todayNotes:
             DailyNotesView(
                 controller: dailyExport.notes,
-                openEditor: { navigation.append(.todayNoteEditor) }
+                openEditor: { navigation.append(.todayNoteEditor) },
+                automaticExportOffered: automaticExport?.isOffered == true
             )
         case .todayNoteEditor:
             DailyNoteEditorView(

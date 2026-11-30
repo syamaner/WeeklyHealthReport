@@ -92,6 +92,9 @@ final class AppGraph: AppGraphHandling {
         // invariant 4). The screens use it too, except in a fixture launch.
         let production = automaticExport.map { composition in
             AutomaticExportSettingsModel(composition: composition, binding: { [weak session] in session?.automaticExportBinding },
+                                         sourceName: { [weak session] id in
+                                             session?.nutritionSources.first { $0.bundleIdentifier == id }?.name
+                                         },
                                          mechanisms: automaticExportMechanisms)
         }
         var screensModel = production

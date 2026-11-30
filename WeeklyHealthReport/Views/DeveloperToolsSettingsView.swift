@@ -59,6 +59,7 @@ struct DeveloperToolsSettingsView: View {
             #endif
         }
         .navigationTitle("Developer tools")
+        .task { await automaticExport?.refreshDeveloperTools() }
         .onAppear { toggle.reload() }
     }
 }

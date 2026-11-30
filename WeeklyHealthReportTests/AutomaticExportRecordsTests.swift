@@ -40,7 +40,8 @@ final class AutomaticExportRecordsTests: XCTestCase {
         XCTAssertEqual(egress.components(separatedBy: added).count - 1, 3, "the HealthKit and food log bullets and the Drive row")
         XCTAssertTrue(egress.contains("When the user chooses Export, or automatically under the standing consent of [background-export-v1.md](background-export-v1.md) while it is on"))
         XCTAssertTrue(egress.contains("When the user connects or revokes, and token refresh during automatic uploads"))
-        XCTAssertTrue(egress.contains("\"Check pending uploads\", the reset check and the check before forgetting a folder"))
+        XCTAssertTrue(egress.contains("\"Check pending uploads\" and the check before forgetting a folder"))
+        XCTAssertTrue(egress.contains("the reset's check reads only this iPhone's local records and makes no Drive request"))
         let accepted = try XCTUnwrap(egress.components(separatedBy: "## Accepted, not yet in force").last?.components(separatedBy: "## Retired").first)
         XCTAssertFalse(accepted.contains("Automatic daily export"), "part B is no longer waiting")
     }

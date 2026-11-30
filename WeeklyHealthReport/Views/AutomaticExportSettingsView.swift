@@ -27,7 +27,7 @@ struct AutomaticExportSettingsView: View {
                 if let message = model.message { Text(message) }
             }
 
-            if model.rebindNoticeShown {
+            if model.needsReconfirmation {
                 Section {
                     Button(AutomaticExportText.folderChanged) { consentShown = true }
                         .disabled(model.currentBinding == nil)
@@ -47,7 +47,7 @@ struct AutomaticExportSettingsView: View {
                 }
                 Section("Confirmed inclusions") {
                     LabeledContent("Glucose readings", value: record.healthInclusions.glucoseReadings ? "Included" : "Not included")
-                    LabeledContent("Nutrition source", value: record.healthInclusions.nutritionSourceBundleID == nil ? "None" : "Chosen")
+                    LabeledContent("Nutrition source", value: model.nutritionSourceName(record.healthInclusions.nutritionSourceBundleID) ?? "None chosen")
                 }
                 if model.choicesDiffer {
                     Section {
@@ -200,6 +200,10 @@ struct AutomaticExportDeveloperSection: View {
     @State private var removing: RetainedPayloadSummary?
 
     var body: some View {
+        if model.showsDeveloperSection { section }
+    }
+
+    private var section: some View {
         Section {
             LabeledContent("Automatic export", value: model.isOffered ? "Offered in this build" : "Not offered in this build")
             if model.pending == nil {
@@ -231,7 +235,6 @@ struct AutomaticExportDeveloperSection: View {
         } footer: {
             if let message = model.developerMessage { Text(message) }
         }
-        .task { await model.refreshDeveloperTools() }
         .confirmationDialog("Reset automatic export queue?", isPresented: $confirmingReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { Task { await model.resetQueue() } }
             Button("Cancel", role: .cancel) {}

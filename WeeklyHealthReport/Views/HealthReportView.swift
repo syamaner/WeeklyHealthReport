@@ -41,6 +41,8 @@ final class WeeklyReportPresentationState: ObservableObject {
 struct HealthReportView: View {
     @ObservedObject var viewModel: WeeklyReportViewModel
     @ObservedObject var presentationState: WeeklyReportPresentationState
+    /// Whether this build offers automatic export, for the export footer (#560 P3 review B).
+    var automaticExportOffered = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var copied = false
 
@@ -158,7 +160,7 @@ struct HealthReportView: View {
                 }
                 .accessibilityIdentifier("health.export")
             } footer: {
-                Text("Opening the next screen exports nothing; Export there sends the file. Automatic export, when on, sends by itself.")
+                Text(AutomaticExportText.healthReportExportFooter(offered: automaticExportOffered))
             }
         }
         .listSectionSpacing(.compact)

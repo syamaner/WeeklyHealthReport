@@ -415,6 +415,11 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// Whether automatic export is effectively on, read from the offer and the mirror directly,
     /// so the answer holds before its client is attached at launch (P3 review F1).
     var automaticExportEffectivelyOn: @MainActor () -> Bool = { false }
+    /// Automatic export's refresh interval from the mirror, readable while locked (review F2).
+    var automaticRefreshInterval: @MainActor () -> TimeInterval = { 3_600 }
+    /// The refresh date this process last submitted, cleared when a refresh task launches, so an
+    /// expiry can submit synchronously without an async pending read (review F2).
+    private(set) var lastSubmittedRefresh: Date?
     private var automaticOn: Bool { automaticExportEffectivelyOn() || automaticExport?.isEffectivelyOn == true }
     let identifiers: BackgroundExportTaskIdentifiers
     private let scheduler: any BackgroundTaskScheduling
@@ -501,8 +506,9 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         task.expirationHandler = { [weak self] in
             Self.onMain {
                 automatic.expire(token: token)
-                // Background time is held across the completion until the next refresh is
-                // requested, so iOS cannot suspend the app between them (review D1).
+                // The next refresh is submitted synchronously before the completion (review F2),
+                // and background time is held until submissions settled (review D1).
+                self?.submitEarliestRefreshNow(diagnosticOn: self?.diagnostic?.isEnabled ?? false)
                 let end = self?.holdBackgroundTime("background-export.upload-expiry")
                 complete()
                 self?.expirationsHandled += 1
@@ -534,6 +540,13 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// refresh runs automatic export first, when it is effectively on, then the diagnostic; the
     /// task completes once, after both, and expiration reaches both (P3 gate D5, H2).
     func handle(_ task: any DiagnosticBackgroundTask, kind: DiagnosticTaskKind) {
+        if kind == .refresh { lastSubmittedRefresh = nil }
+        // While automatic export is not effectively on, the handler is P1's, call for call
+        // (review A): the diagnostic's own request is submitted synchronously before completion.
+        guard automaticOn else {
+            handleAsP1(task, kind: kind)
+            return
+        }
         let automatic = kind == .refresh ? automaticExport.flatMap { $0.isEffectivelyOn ? $0 : nil } : nil
         var completed = false
         let complete: @MainActor (Bool) -> Void = { [weak self] resubmit in
@@ -560,28 +573,17 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
             automatic?.expire(token: token)
             self.diagnostic?.expireTask(kind)
             let diagnosticOn = self.diagnostic?.isEnabled ?? false
-            if automatic == nil, !self.automaticOn {
-                // As in P1: the diagnostic's own request is submitted synchronously, before the
-                // task completes (the running task's request is already consumed; review D1).
-                if diagnosticOn { self.submitNow(kind) }
-                complete(false)
-            } else {
-                // Automatic export shares the refresh: background time is held across the
-                // completion until the arbiter has answered and submissions settled (review D1).
-                let end = self.holdBackgroundTime("background-export.refresh-expiry")
-                complete(false)
-                Task { @MainActor in
-                    if diagnosticOn {
-                        switch kind {
-                        case .refresh:
-                            await self.requestRefresh(notBefore: self.now().addingTimeInterval(Self.refreshDelay), from: .diagnostic)
-                        case .probe:
-                            self.submit(.probe)
-                        }
-                    }
-                    await automatic?.afterExpiry()
-                    end()
-                }
+            // The earliest refresh either client wants is submitted synchronously before the
+            // completion, from this process's own record, with no pending read (review F2).
+            if kind == .refresh { self.submitEarliestRefreshNow(diagnosticOn: diagnosticOn) }
+            if kind == .probe, diagnosticOn { self.submitNow(.probe) }
+            // Background time is held across the completion until automatic export's
+            // submissions settled (review D1).
+            let end = self.holdBackgroundTime("background-export.refresh-expiry")
+            complete(false)
+            Task { @MainActor in
+                await automatic?.afterExpiry()
+                end()
             }
             self.expirationsHandled += 1
         }
@@ -601,9 +603,54 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         }
         Task { @MainActor in
             if let automatic { await automatic.scheduledTask(.refresh, token: token) }
+            // An expiry while automatic export ran completed the task: the diagnostic does not
+            // start its run afterwards (review F1).
+            guard !completed else { return }
             let resubmit = await diagnostic?.handleTask(kind) ?? false
             await finish(resubmit)
         }
+    }
+
+    /// P1's handler, unchanged (origin/main before #560 P3).
+    private func handleAsP1(_ task: any DiagnosticBackgroundTask, kind: DiagnosticTaskKind) {
+        var completed = false
+        let complete: @MainActor (Bool) -> Void = { [weak self] resubmit in
+            guard !completed else { return }
+            completed = true
+            if resubmit { self?.submitNow(kind) }
+            task.setTaskCompleted(success: true)
+        }
+        let expire: @MainActor () -> Void = { [weak self] in
+            self?.diagnostic?.expireTask(kind)
+            complete(self?.diagnostic?.isEnabled ?? false)
+            self?.expirationsHandled += 1
+        }
+        task.expirationHandler = {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { expire() }
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { expire() } }
+            }
+        }
+        guard let diagnostic else {
+            complete(false)
+            return
+        }
+        Task { @MainActor in
+            let resubmit = await diagnostic.handleTask(kind)
+            complete(resubmit)
+        }
+    }
+
+    /// The earliest refresh either client wants, submitted synchronously unless this process
+    /// already submitted one no later (review F2).
+    private func submitEarliestRefreshNow(diagnosticOn: Bool) {
+        let wanted = [diagnosticOn ? now().addingTimeInterval(Self.refreshDelay) : nil,
+                      automaticOn ? now().addingTimeInterval(automaticRefreshInterval()) : nil].compactMap { $0 }
+        guard let earliest = wanted.min() else { return }
+        if let last = lastSubmittedRefresh, last <= earliest { return }
+        submitRequest(DiagnosticTaskRequest(identifier: identifiers.refresh, earliestBeginDate: earliest, processing: false),
+                      from: diagnosticOn ? .diagnostic : .automaticExport)
     }
 
     // MARK: DiagnosticPlatformScheduling
@@ -615,6 +662,13 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         let pending = await scheduler.pendingIdentifiers()
         // Turned off while the pending requests were read: submit nothing.
         guard shouldSubmit() else { return }
+        guard automaticOn else {
+            // P1's loop, unchanged, while automatic export is not effectively on (review A).
+            for kind in DiagnosticTaskKind.allCases where !pending.contains(identifiers.identifier(for: kind)) {
+                submitNow(kind)
+            }
+            return
+        }
         if !pending.contains(identifiers.probe) { submit(.probe) }
         // The shared refresh goes through the arbiter (P3 gate D5, M5).
         await requestRefresh(notBefore: now().addingTimeInterval(Self.refreshDelay), from: .diagnostic, shouldSubmit: shouldSubmit)
@@ -637,7 +691,11 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         guard !isHostedTest else { return }
         switch kind {
         case .refresh:
-            // The handler's resubmission goes through the arbiter too.
+            guard automaticOn else {
+                submitNow(.refresh)
+                return
+            }
+            // While automatic export shares the refresh, the resubmission goes through the arbiter.
             let date = now().addingTimeInterval(Self.refreshDelay)
             Task { @MainActor in
                 await self.requestRefresh(notBefore: date, from: .diagnostic) { [weak self] in self?.diagnostic?.isEnabled == true }
@@ -656,6 +714,7 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     private func submitRequest(_ request: DiagnosticTaskRequest, from client: Client) {
         do {
             try scheduler.submit(request)
+            if request.identifier == identifiers.refresh { lastSubmittedRefresh = request.earliestBeginDate }
         } catch {
             let failure = Self.submitFailure(for: error)
             switch client {
@@ -835,8 +894,18 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// signalled, or at once when none receives it (P3 gate H2). Automatic export never receives
     /// the first callback after `execute` (P1 D5).
     func deliver(initial: Bool, completion: DiagnosticCompletion) {
+        // While automatic export is not effectively on, every callback reaches the diagnostic as
+        // in P1, on or off, so a readable run while off cancels both requests (review A).
+        guard automaticOn else {
+            guard let diagnostic else {
+                completion()
+                return
+            }
+            diagnostic.observerCallback(initial: initial, completion: completion)
+            return
+        }
         let automatic = initial ? nil : automaticExport.flatMap { $0.isEffectivelyOn ? $0 : nil }
-        let diagnostic = diagnostic.flatMap { $0.isEnabled ? $0 : nil }
+        let diagnostic = self.diagnostic
         let join = ObserverCallbackJoin(receivers: (automatic == nil ? 0 : 1) + (diagnostic == nil ? 0 : 1), completion: completion)
         if let automatic {
             let signal = join.handle()

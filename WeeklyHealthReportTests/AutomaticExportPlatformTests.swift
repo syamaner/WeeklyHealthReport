@@ -390,7 +390,11 @@ final class AutomaticExportPlatformTests: XCTestCase {
         defaults.set(true, forKey: BackgroundExportDeliveryMarker.legacyDiagnosticKey)
         let marker = BackgroundExportDeliveryMarker(defaults: defaults)
         XCTAssertTrue(marker.isSet)
+        XCTAssertTrue(defaults.bool(forKey: BackgroundExportDeliveryMarker.legacyDiagnosticKey), "kept for a downgrade (review I6)")
+        marker.clear()
         XCTAssertNil(defaults.object(forKey: BackgroundExportDeliveryMarker.legacyDiagnosticKey))
+        marker.set()
+        XCTAssertTrue(defaults.bool(forKey: BackgroundExportDeliveryMarker.legacyDiagnosticKey), "written alongside the new key")
         XCTAssertTrue(BackgroundExportDiagnosticSettings(defaults: defaults).deliveryMarker, "the settings read the new marker")
     }
 
@@ -435,8 +439,10 @@ final class AutomaticExportPlatformTests: XCTestCase {
         }
     }
 
+    /// While automatic export is effectively on; with it off the resubmission is P1's (review A).
     func testTheDiagnosticsResubmitGoesThroughTheArbiter() async {
         let (platform, scheduler, _, _) = makePlatform()
+        platform.automaticExportEffectivelyOn = { true }
         _ = attachDiagnostic(platform, enabled: true)
         scheduler.pending[platform.identifiers.refresh] = now.addingTimeInterval(60)
         let task = Task_(identifier: platform.identifiers.refresh)

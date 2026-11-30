@@ -83,7 +83,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     private var expired = false
     /// Expiries that arrived before their run reached the coordinator, by opportunity token
     /// (P3 review F5); the run with that token starts expired.
-    private var pendingExpiries: Set<String> = []
+    private var pendingExpiries: [String] = []
+    /// Tokens whose run already ended, so a late expiry is not latched for nothing (review F3).
+    private var finishedTokens: [String] = []
+    private static let tokenMemory = 16
     /// Retained payloads the last check found neither pending nor verified anywhere (review F6).
     private var retainedNotSent: Set<String> = []
     private var runWaited = false
@@ -114,15 +117,22 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         let readsFinished = ReadsFinished(opportunity.onReadsFinished)
         defer { readsFinished.fire() }
         guard !running, !personAction else {
-            if let token = opportunity.expiryToken { pendingExpiries.remove(token) }
+            if let token = opportunity.expiryToken { pendingExpiries.removeAll { $0 == token } }
             return ExportRunSummary(stop: .coalesced)
         }
         running = true
-        expired = opportunity.expiryToken.map { pendingExpiries.remove($0) != nil } ?? false
+        expired = opportunity.expiryToken.map { token in
+            defer { pendingExpiries.removeAll { $0 == token } }
+            return pendingExpiries.contains(token)
+        } ?? false
         currentToken = opportunity.expiryToken
         runWaited = false
         defer {
             running = false
+            if let token = currentToken {
+                finishedTokens.append(token)
+                if finishedTokens.count > Self.tokenMemory { finishedTokens.removeFirst() }
+            }
             currentToken = nil
         }
         let deadline = opportunity.deadline
@@ -223,9 +233,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     public func expire(token: String) async {
         if running, currentToken == token {
             await expire()
-        } else if !running || currentToken != token {
-            pendingExpiries.insert(token)
-            if pendingExpiries.count > 16 { pendingExpiries.removeFirst() }
+        } else if !finishedTokens.contains(token), !pendingExpiries.contains(token) {
+            // Oldest first out: an ordered FIFO of at most `tokenMemory` tokens.
+            pendingExpiries.append(token)
+            if pendingExpiries.count > Self.tokenMemory { pendingExpiries.removeFirst() }
         }
     }
 

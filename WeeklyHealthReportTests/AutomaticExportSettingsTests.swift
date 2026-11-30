@@ -63,7 +63,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
             composition: composition,
             binding: { [unowned self] in self.binding },
             choices: { [unowned self] in self.choices },
-            sourceName: { $0 == nil ? nil : "Invented Source" },
+            sourceName: { $0 == "example.source" ? "Invented Source" : nil },
             mechanisms: { [unowned self] in self.mechanismCalls.append($0) },
             now: { Date(timeIntervalSince1970: 1_796_000_000) }
         )
@@ -423,5 +423,57 @@ final class AutomaticExportSettingsTests: XCTestCase {
         await downgraded.resetQueue()
         XCTAssertFalse(downgraded.composition.mirror.isEnabled)
         XCTAssertEqual(mechanismCalls, [false])
+    }
+
+    // MARK: Third round (revision 7)
+
+    /// I2: the disclosure names the chosen source, or says none is chosen.
+    func testTheDisclosureNamesTheSourceOrSaysNoneIsChosen() {
+        XCTAssertEqual(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: false, interval: .oneHour)[1],
+                       "The health file always includes that day's notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.")
+        let model = make()
+        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from Invented Source"))
+        XCTAssertEqual(model.nutritionSourceName("example.source"), "Invented Source")
+        XCTAssertNil(model.nutritionSourceName(nil))
+        choices = .init(glucoseReadings: false, nutritionSourceBundleID: nil)
+        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("no nutrition source is chosen"))
+    }
+
+    /// I3: the re-confirm action follows the stored destination block across a relaunch.
+    func testTheReconfirmActionSurvivesARelaunch() async {
+        let first = make()
+        await first.turnOn(kinds: [.health], interval: .oneHour)
+        await first.destinationRebound()
+        let relaunched = make(reuse: true)
+        await relaunched.refresh()
+        XCTAssertFalse(relaunched.rebindNoticeShown, "the in-memory notice is gone")
+        XCTAssertTrue(relaunched.needsReconfirmation, "the stored block still asks for it")
+        await relaunched.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(relaunched.needsReconfirmation)
+    }
+
+    /// I4: Turn on over a corrupt queue says the queue needs attention, not unlock.
+    func testTurningOnOverACorruptQueueSaysItNeedsAttention() async throws {
+        let model = make()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: directory.appending(path: "queue-state.json"))
+        let done = await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(done)
+        XCTAssertEqual(model.message, AutomaticExportText.queueNeedsAttention)
+    }
+
+    /// B: Developer tools show the section in an offered build, or in an offer-off build only
+    /// while something remains from an offered one.
+    func testTheDeveloperSectionShowsOnlyWhenOfferedOrSomethingRemains() async {
+        let offered = make()
+        await offered.refreshDeveloperTools()
+        XCTAssertTrue(offered.showsDeveloperSection)
+        await offered.turnOn(kinds: [.health], interval: .oneHour)
+        let offerOff = make(offered: false, reuse: true)
+        await offerOff.refreshDeveloperTools()
+        XCTAssertTrue(offerOff.showsDeveloperSection, "a state document remains")
+        let clean = make(offered: false)
+        await clean.refreshDeveloperTools()
+        XCTAssertFalse(clean.showsDeveloperSection)
     }
 }

@@ -23,6 +23,9 @@ public enum AutomaticExportKindLine: Sendable, Equatable {
     case leftToManual
     case leftToManualTimeZoneChanged
     case needsAttention
+    /// A held item (submitting, uncertain, or blocked after a submission): its upload is not
+    /// confirmed yet (P3 review, invariant I1).
+    case uploadNotConfirmed
     /// Nothing has been sent or checked automatically yet.
     case notYetSent
 }
@@ -106,6 +109,7 @@ public enum AutomaticExportStatusProjection {
         }
         let items = state.items.filter { $0.kind == kind }
         if items.contains(where: { $0.block == .needsAttention }) { return .needsAttention }
+        if items.contains(where: { $0.slot == .held }) { return .uploadNotConfirmed }
         if notes.tooLarge.contains(kind) { return .tooLarge }
         if let wait = notes.waits[kind], items.contains(where: { $0.state != .blocked }) { return .waiting(wait) }
 

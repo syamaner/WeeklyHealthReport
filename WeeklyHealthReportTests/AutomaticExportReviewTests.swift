@@ -273,4 +273,133 @@ final class AutomaticExportReviewTests: XCTestCase {
         await opportunities.scheduledTask(.refresh, token: "t")
         XCTAssertEqual(scheduler.submitted.map(\.earliestBeginDate), [now.addingTimeInterval(86_400)])
     }
+
+    // MARK: Third round (revision 7)
+
+    private func offerOffPlatform(_ scheduler: P.Scheduler, health: P.Health? = nil, now: Date) -> BackgroundExportPlatform {
+        let health = health ?? P.Health()
+        return BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.p1-\(UUID().uuidString)"),
+                                 scheduler: scheduler, health: health, isHostedTest: false, now: { now }, holdBackgroundTime: { _ in {} })
+    }
+
+    /// Review A: with automatic export not effectively on, a refresh completion submits the
+    /// diagnostic's next refresh synchronously and unconditionally before completion, as P1 does,
+    /// with no pending read, even when an earlier refresh is pending.
+    func testTheOfferOffRefreshCompletionIsP1s() async {
+        let scheduler = P.Scheduler()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let platform = offerOffPlatform(scheduler, now: now)
+        scheduler.pending[platform.identifiers.refresh] = now.addingTimeInterval(60)
+        let harness = DiagnosticHarness.make(enabledAt: DiagnosticHarness.noonToday.addingTimeInterval(-60))
+        let diagnostic = BackgroundExportDiagnostic(settings: harness.settings, capture: harness.capture, store: harness.store,
+                                                    platform: platform, status: harness.status, clock: harness.clock, isHostedTest: false)
+        platform.diagnostic = diagnostic
+        retained.append(diagnostic)
+        let task = Task_(identifier: platform.identifiers.refresh)
+        var atCompletion: [DiagnosticTaskRequest] = []
+        task.onComplete = { atCompletion = scheduler.submitted }
+        platform.handle(task, kind: .refresh)
+        await waitUntil { task.completions == 1 }
+        XCTAssertEqual(atCompletion, [DiagnosticTaskRequest(identifier: platform.identifiers.refresh,
+                                                            earliestBeginDate: now.addingTimeInterval(15 * 60), processing: false)])
+        XCTAssertEqual(scheduler.pendingReads, 0, "no pending read on P1's path")
+    }
+
+    /// Review A: P1's submitIfNotPending, one pending read, then each identifier not pending.
+    func testTheOfferOffSubmitIfNotPendingIsP1s() async {
+        let scheduler = P.Scheduler()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let platform = offerOffPlatform(scheduler, now: now)
+        await platform.submitIfNotPending { true }
+        XCTAssertEqual(scheduler.pendingReads, 1)
+        XCTAssertEqual(scheduler.submitted, [
+            DiagnosticTaskRequest(identifier: platform.identifiers.refresh, earliestBeginDate: now.addingTimeInterval(15 * 60), processing: false),
+            DiagnosticTaskRequest(identifier: platform.identifiers.probe, earliestBeginDate: now.addingTimeInterval(3_600), processing: true)
+        ])
+    }
+
+    /// Review A: an observer callback reaches the diagnostic while it is off, as in P1, so its
+    /// readable run cancels both requests.
+    func testAnOfferOffCallbackReachesTheDiagnosticWhileItIsOff() async {
+        let scheduler = P.Scheduler()
+        let health = P.Health()
+        let platform = offerOffPlatform(scheduler, health: health, now: Date())
+        let harness = DiagnosticHarness.make()
+        let diagnostic = BackgroundExportDiagnostic(settings: harness.settings, capture: harness.capture, store: harness.store,
+                                                    platform: platform, status: harness.status, clock: harness.clock, isHostedTest: false)
+        platform.diagnostic = diagnostic
+        retained.append(diagnostic)
+        var completions = 0
+        platform.deliver(initial: false, completion: DiagnosticCompletion { completions += 1 })
+        await waitUntil { completions == 1 }
+        await waitUntil { scheduler.cancelled.contains(platform.identifiers.probe) }
+        XCTAssertTrue(scheduler.cancelled.contains(platform.identifiers.refresh))
+    }
+
+    /// Review F1: after an expiry while automatic export ran, the diagnostic starts no read.
+    func testNoDiagnosticReadStartsAfterAnExpiryCompletedTheTask() async {
+        let scheduler = P.Scheduler()
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.f1-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: P.Health(), isHostedTest: false, holdBackgroundTime: { _ in {} })
+        platform.automaticExportEffectivelyOn = { true }
+        let client = P.Client()
+        let gate = AsyncGate()
+        client.taskGate = gate
+        platform.automaticExport = client
+        let harness = DiagnosticHarness.make(enabledAt: DiagnosticHarness.noonToday.addingTimeInterval(-60))
+        let diagnostic = BackgroundExportDiagnostic(settings: harness.settings, capture: harness.capture, store: harness.store,
+                                                    platform: platform, status: harness.status, clock: harness.clock, isHostedTest: false)
+        platform.diagnostic = diagnostic
+        retained.append(client)
+        retained.append(diagnostic)
+        let task = Task_(identifier: platform.identifiers.refresh)
+        platform.handle(task, kind: .refresh)
+        await waitUntil { client.tasks == [.refresh] }
+        task.expirationHandler?()
+        gate.open()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(harness.capture.captured.isEmpty)
+        XCTAssertTrue(harness.store.written.isEmpty)
+    }
+
+    /// Review F2: with automatic export on, an expiring refresh submits the earliest wanted
+    /// refresh synchronously before completion, from this process's record.
+    func testAnExpiryWithAutomaticExportOnSubmitsTheEarliestRefreshBeforeCompletion() async {
+        let scheduler = P.Scheduler()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.f2b-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: P.Health(), isHostedTest: false, now: { now },
+                                                holdBackgroundTime: { _ in {} })
+        platform.automaticExportEffectivelyOn = { true }
+        platform.automaticRefreshInterval = { 4 * 3_600 }
+        let client = P.Client()
+        let gate = AsyncGate()
+        client.taskGate = gate
+        platform.automaticExport = client
+        retained.append(client)
+        let task = Task_(identifier: platform.identifiers.refresh)
+        var atCompletion: [DiagnosticTaskRequest] = []
+        task.onComplete = { atCompletion = scheduler.submitted }
+        platform.handle(task, kind: .refresh)
+        await waitUntil { client.tasks == [.refresh] }
+        task.expirationHandler?()
+        XCTAssertEqual(atCompletion, [DiagnosticTaskRequest(identifier: platform.identifiers.refresh,
+                                                            earliestBeginDate: now.addingTimeInterval(4 * 3_600), processing: false)])
+        gate.open()
+    }
+
+    /// Review B: copy names Automatic export only in an offered build; otherwise P1's strings.
+    func testCopyNamesAutomaticExportOnlyWhenOffered() {
+        XCTAssertEqual(AutomaticExportText.exportScreenFooter(offered: false),
+                       "Opening this screen prepares the file on this device. Nothing is sent until you choose Export.")
+        XCTAssertEqual(AutomaticExportText.healthReportExportFooter(offered: false), "Nothing is exported until you choose Export on the next screen.")
+        XCTAssertEqual(AutomaticExportText.savedNotesFooter(offered: false),
+                       "Saved notes stay on this device until you export them. Once an export of an earlier day is confirmed, that day\u{2019}s notes are removed later; unfinished drafts are kept.")
+        XCTAssertEqual(AutomaticExportText.noteDeletionMessage(offered: false),
+                       "This removes the note from the next refreshed export. The existing reviewed Drive file is unchanged until you export again.")
+        for text in [AutomaticExportText.exportScreenFooter(offered: true), AutomaticExportText.healthReportExportFooter(offered: true),
+                     AutomaticExportText.savedNotesFooter(offered: true)] {
+            XCTAssertTrue(text.contains("Automatic export"), text)
+        }
+    }
 }

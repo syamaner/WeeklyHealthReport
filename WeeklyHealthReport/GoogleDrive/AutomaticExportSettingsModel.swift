@@ -26,6 +26,19 @@ final class AutomaticExportSettingsModel: ObservableObject {
     @Published private(set) var pending: PendingCounts?
     @Published private(set) var message: String?
     @Published private(set) var rebindNoticeShown = false
+
+    /// The re-confirm action shows while the stored state has a rebinding's destination block
+    /// on a chosen kind, so it survives a relaunch (review I3).
+    var needsReconfirmation: Bool {
+        if rebindNoticeShown { return true }
+        guard case let .recorded(enabled, kinds, _) = status, enabled else { return false }
+        return kinds.contains { if case .personNeeded(.chooseFolder, _) = $0.line { true } else { false } }
+    }
+
+    /// The chosen source's name as the Export screen shows it, nil when none is chosen (I2).
+    func nutritionSourceName(_ bundleID: String?) -> String? {
+        bundleID.flatMap { sourceName($0) ?? $0 }
+    }
     @Published private(set) var differenceDismissed: Choices?
 
     let composition: AutomaticExportComposition
@@ -98,7 +111,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
     /// The disclosure, filled from the persisted Export choices.
     func disclosure(interval: AutomaticExportText.Interval) -> [String] {
         let current = choices()
-        return AutomaticExportText.disclosure(nutritionSource: sourceName(current.nutritionSourceBundleID),
+        return AutomaticExportText.disclosure(nutritionSource: nutritionSourceName(current.nutritionSourceBundleID),
                                               glucoseReadingsIncluded: current.glucoseReadings, interval: interval)
     }
 
@@ -135,6 +148,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         case .leftToManual: (.leftToManual, nil)
         case .leftToManualTimeZoneChanged: (.leftToManualTimeZoneChanged, nil)
         case .needsAttention: (.needsAttention, nil)
+        case .uploadNotConfirmed: (.uploadNotConfirmed, nil)
         case .notYetSent: (.notYetSent, nil)
         }
     }
@@ -187,7 +201,9 @@ final class AutomaticExportSettingsModel: ObservableObject {
             disclosureVersion: AutomaticExportText.disclosureVersion, changedAt: now()
         )
         guard await composition.coordinator.updateConsent(proposed) else {
-            message = AutomaticExportText.unlockAndRetry
+            // A corrupt or unknown queue is not a lock (review I4).
+            let state = await composition.coordinator.status(now: now())
+            message = state == .queueNeedsAttention ? AutomaticExportText.queueNeedsAttention : AutomaticExportText.unlockAndRetry
             return false
         }
         composition.mirror.setEnabled(interval: Self.domain(interval))
@@ -251,6 +267,13 @@ final class AutomaticExportSettingsModel: ObservableObject {
     @Published private(set) var retained: [RetainedPayloadSummary] = []
     @Published private(set) var retainedNotSent: Set<String> = []
     @Published private(set) var developerMessage: String?
+
+    /// Developer tools show the Automatic export section in a build that offers it, or, in one
+    /// that does not, only while a state document, retained payloads or held items remain from an
+    /// offered build (P3 review B).
+    var showsDeveloperSection: Bool {
+        isOffered || hasResettableContent == true || !retained.isEmpty || (pending?.heldItems ?? 0) > 0
+    }
 
     func refreshDeveloperTools() async {
         await refresh()

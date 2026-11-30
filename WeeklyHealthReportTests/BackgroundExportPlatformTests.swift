@@ -279,6 +279,9 @@ final class BackgroundExportPlatformTests: XCTestCase {
         // As in P1, the next refresh is submitted before the expiring task completes (review D1).
         XCTAssertEqual(submittedAtCompletion, [identifiers.refresh])
         gate.open()
+        // The resumed run finishes before the assertions (review F4).
+        await waitUntil { platform.diagnostic?.isRunning == false }
+        for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(task.completions, 1, "the finished run does not complete again")
         XCTAssertEqual(scheduler.submitted.map(\.identifier), [identifiers.refresh])
         XCTAssertEqual(harness.store.written.first?.expired, true)
