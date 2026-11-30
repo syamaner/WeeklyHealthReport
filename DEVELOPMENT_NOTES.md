@@ -5619,3 +5619,22 @@ Excluded: this edit, the final gate run, the review at the PR head and any fold,
 Core rework: to be measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories --details` and reported in the PR.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 30 November. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-560-2026-11-30-P3: Claude Code background daily export v1, P3 automatic export behind the offer gate (#560)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) built P3 of background daily export in its own worktree under the owner's standing approval of 29 November 2026. The work covered:
+- the P3 phase gate (`docs/background-export-v1-p3.md`, nine revisions) with two blind architecture gate reviews (PASS WITH CHANGES twice, the first with two blocking findings on the offer gate), all folded before code;
+- one implementation agent for eight slices: the offer gate and boundary rules, coordinator rules and status, file queue reset and retention, the shared background task platform, the composition root, the consent and status UI, Developer tools, and records (egress part B, the privacy policy wording, the contract notes and sweep);
+- three rounds of blind invariant and defect reviews (six reviews) and one focused review of the last fix, each folded with regression tests, the last rounds restoring the P1 diagnostic's exact behaviour on the offer-off path; two `journey-qa` simulator walks.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P3 gate, implementation, reviews and folds | 298,871,143 (291,466,238) | 7,402,811 | 922,946 | 299,794,089 | **$114.11** |
+
+Method: `phase_usage.py --format claude --since 2026-11-30T02:52:24Z --until 2026-11-30T06:25:17Z --include-subagents`, from the start of P3 after the P2 merge to just before this edit (exact USD 114.1105476; 7,290,828 5-minute and 111,983 1-hour cache writes). Every subagent is included; the implementation agent accounts for most of the usage, much of it re-reading its own long context across fix rounds. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the final gate run, the review at the PR head and any fold, the pull request, hosted checks, the merge, and the owner's P4 approval and device runs.
+
+Core rework: measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories` and reported on #560.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 30 November. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
