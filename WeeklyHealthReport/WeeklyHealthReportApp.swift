@@ -16,6 +16,9 @@ struct WeeklyHealthReportApp: App {
         let offer = AutomaticExportOffer(isOffered: AutomaticExportOffer.bundleOffers(.main))
         let mirror = AutomaticExportMirrorStore()
         let diagnosticSettings = BackgroundExportDiagnosticSettings()
+        // Read from the offer and the mirror directly, so the platform's guards hold before the
+        // automatic export client is attached (P3 review F1).
+        platform.automaticExportEffectivelyOn = { offer.isOffered && mirror.isEnabled }
         // Built before any graph and without reading protected data (D4).
         let composition = AutomaticExportComposition(offer: offer, mirror: mirror, status: status, platform: platform)
         // The screens use the production composition, or in a Debug build launched with the UI
@@ -32,9 +35,9 @@ struct WeeklyHealthReportApp: App {
             factory: { latch in
                 AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() },
                          automaticExport: composition, automaticExportScreens: screenComposition,
-                         automaticExportMechanisms: screenComposition === composition ? { on in
+                         automaticExportMechanisms: { on in
                              if on { automatic?.startMechanisms() } else { automatic?.stopMechanisms() }
-                         } : { _ in })
+                         })
             },
             status: status,
             startProtectedData: { ProtectedDataAvailability.start() },
@@ -58,7 +61,7 @@ struct WeeklyHealthReportApp: App {
                     platform: platform,
                     status: status,
                     isHostedTest: BackgroundExportHostEnvironment.isHostedUnitTest,
-                    automaticExportOn: { automatic?.isEffectivelyOn ?? false }
+                    automaticExportOn: { offer.isOffered && mirror.isEnabled }
                 )
                 platform.diagnostic = diagnostic
                 return diagnostic
@@ -72,7 +75,8 @@ struct WeeklyHealthReportApp: App {
                     isReadable: { status.isReadable },
                     diagnosticMayBeOn: { diagnosticSettings.isEnabled || !status.isReadable },
                     prepareGraph: { [weak root] in root?.prepareGraph() },
-                    isActive: { UIApplication.shared.applicationState == .active }
+                    isActive: { UIApplication.shared.applicationState == .active },
+                    settleSubmissions: { await composition.settleSubmissions() }
                 )
                 platform.automaticExport = opportunities
                 automatic = opportunities

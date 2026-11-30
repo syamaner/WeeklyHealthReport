@@ -35,6 +35,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private var binding: AutomaticExportBinding? = AutomaticExportBinding(accountID: "account-a", folderID: "folder-a",
                                                                           accountEmail: "person@example.invalid", folderName: "Health")
     private var mechanismCalls: [Bool] = []
+    private var status = Readable()
 
     private func make(offered: Bool = true) -> AutomaticExportSettingsModel {
         let root = FileManager.default.temporaryDirectory.appending(path: "automatic-export-settings-\(UUID().uuidString)")
@@ -45,7 +46,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
         addTeardownBlock { defaults.removePersistentDomain(forName: name) }
         let composition = AutomaticExportComposition(
             offer: AutomaticExportOffer(isOffered: offered), mirror: AutomaticExportMirrorStore(defaults: defaults),
-            status: Readable(), platform: nil, queueDirectory: directory, transferFactory: { AutomaticExportCompositionTests.Recording() },
+            status: status, platform: nil, queueDirectory: directory, transferFactory: { AutomaticExportCompositionTests.Recording() },
             scheduling: NoScheduling(), protection: { _ in },
             prepareDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) }
         )
@@ -324,5 +325,72 @@ final class AutomaticExportSettingsTests: XCTestCase {
         XCTAssertFalse(make(offered: false).isOffered)
         XCTAssertEqual(AutomaticExportDeveloperSection.kindName(.health), "health file")
         XCTAssertEqual(AutomaticExportDeveloperSection.kindName(nil), "unrecognised file")
+    }
+
+    // MARK: Review fixes (revision 5)
+
+    /// F4: a reset that writes nothing leaves an enabled record's mirror and mechanisms on.
+    func testAResetThatWritesNothingRestoresTheMirrorAndMechanisms() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .fourHours)
+        status.isReadable = false
+        await model.resetQueue()
+        XCTAssertEqual(model.developerMessage, AutomaticExportText.unlockAndRetry)
+        XCTAssertTrue(model.composition.mirror.isEnabled)
+        XCTAssertEqual(model.composition.mirror.interval, .fourHours)
+        XCTAssertEqual(mechanismCalls, [true, false, true])
+    }
+
+    /// Invariant review 1: a payload that fails identity validation but matches a pending
+    /// registry hash is kept by the reset.
+    func testAResetKeepsAnInvalidPayloadThatMatchesAPendingRegistryHash() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let pending = Data("invalid identity but pending".utf8)
+        let other = Data("invalid and not pending".utf8)
+        try pending.write(to: directory.appending(path: "payload-pending.json"))
+        try other.write(to: directory.appending(path: "payload-other.json"))
+        // Corrupt the state so no stored hash can be read: only the keep rule decides.
+        try Data("{".utf8).write(to: directory.appending(path: "queue-state.json"))
+        let hash = CryptoExportHashing().sha256(pending)
+        model.composition.pendingHashesOverride = { [hash] }
+        await model.resetQueue()
+        await model.refreshDeveloperTools()
+        XCTAssertEqual(model.retained.map(\.id), ["pending"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "payload-other.json").path))
+    }
+
+    /// F7: no enabled record is written while the build does not offer automatic export.
+    func testTheIntervalIsNotWrittenWhileNotOffered() async {
+        let model = make(offered: false)
+        await model.setInterval(.daily)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        let refused = await model.composition.coordinator.updateConsent(ExportConsentRecord(
+            revision: 1, enabled: true, kinds: [], interval: .oneHour, bindingRef: "ref",
+            healthInclusions: HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: nil),
+            disclosureVersion: AutomaticExportText.disclosureVersion, changedAt: Date()
+        ))
+        XCTAssertFalse(refused)
+    }
+
+    /// Invariant review 7: the never-consented journey with the P1 diagnostic's directory and
+    /// sentinel already present creates no queue state and no retained folder.
+    func testANeverConsentedJourneyBesideTheDiagnosticsSentinelCreatesNoQueueState() async throws {
+        let model = make()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([0]).write(to: directory.appending(path: "readable-sentinel"))
+        await model.refresh()
+        await model.composition.coordinator.manualExportVerified(ManualExportRecord(
+            kind: .health, reportDate: "2026-11-29", timeZoneID: "Europe/London", window: .provisionalToday,
+            transportSHA256: "invented", orderingToken: "2026-11-29|1"
+        ))
+        await model.destinationRebound()
+        await model.signedIn()
+        await model.turnOff()
+        await model.checkPendingUploads()
+        await model.refreshDeveloperTools()
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+        XCTAssertEqual(names, ["readable-sentinel"])
+        XCTAssertFalse(model.composition.mirror.isEnabled)
     }
 }

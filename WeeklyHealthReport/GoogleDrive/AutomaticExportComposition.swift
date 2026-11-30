@@ -1,6 +1,7 @@
 import BackgroundExportApplication
 import BackgroundExportDomain
 import BackgroundExportFileQueue
+import DriveExportKit
 import Foundation
 
 /// The production composition of automatic export (docs/background-export-v1-p3.md D3, D4, D1),
@@ -31,6 +32,10 @@ final class AutomaticExportComposition {
     private let transferFactory: TransferFactory?
     private let prepareDirectory: (URL) throws -> Void
     private(set) var bindings: BackgroundExportBindingStore?
+    /// The lane and both Drive registries, for the reset's pending-hash check (D18).
+    private var registries: (lane: DailyExportLane, stores: [any DailyDriveExportIdentityPersisting])?
+    /// Tests replace the registry read.
+    var pendingHashesOverride: (@MainActor () async -> Set<String>)?
     /// Whether the real Drive adapter was constructed (tests).
     private(set) var constructedDriveAdapter = false
     /// The shared platform's scheduling adapter, when there is a platform.
@@ -66,7 +71,8 @@ final class AutomaticExportComposition {
         coordinator = BackgroundExportCoordinator(.init(
             reader: reader, queue: queue, transfer: transfer, scheduler: scheduling, clock: clock,
             calendar: { BackgroundExportDiagnostic.reportingCalendar() }, randomness: randomness,
-            protectedData: protectedData, mirror: OfferGatedMirror(offer: offer, store: mirror), resetting: queue
+            protectedData: protectedData, mirror: OfferGatedMirror(offer: offer, store: mirror), resetting: queue,
+            allowsEnabledConsent: offer.isOffered
         ))
         if let transferFactory { transfer.attach(transferFactory()) }
     }
@@ -75,6 +81,7 @@ final class AutomaticExportComposition {
     /// adapter are attached to the forwarders.
     func attach(services: DailyDriveServices, bindings: BackgroundExportBindingStore, foodLedger: (@MainActor () -> (any DailyFoodLedgerSnapshotReading)?)? = nil) {
         self.bindings = bindings
+        registries = (services.lane, [services.identityStore, services.foodIdentityStore])
         refreshProtectedData()
         attachFoodLedger(foodLedger ?? { nil })
         guard transferFactory == nil else { return }
@@ -103,6 +110,36 @@ final class AutomaticExportComposition {
     /// The coordinator's protected-data port keeps the last value read on the main actor.
     func refreshProtectedData() {
         protectedData.refresh()
+    }
+
+    /// Every payload hash a Drive registry holds as a pending operation for a known binding, read
+    /// inside one lane operation, for the reset's keep rule (D18, spec 5.4). With no graph it is
+    /// empty; when the bindings cannot be read, every pending hash counts, which keeps more.
+    func registryPendingHashes() async -> Set<String> {
+        if let pendingHashesOverride { return await pendingHashesOverride() }
+        guard let registries else { return [] }
+        let known = (try? bindings?.allBindings()).map { Set($0.values.map { [$0.accountID, $0.folderID] }) }
+        return await Self.pendingHashes(lane: registries.lane, stores: registries.stores, known: known)
+    }
+
+    nonisolated static func pendingHashes(lane: DailyExportLane, stores: [any DailyDriveExportIdentityPersisting],
+                                          known: Set<[String]>?) async -> Set<String> {
+        await lane.perform(.automatic) {
+            var hashes: Set<String> = []
+            for store in stores {
+                for identity in (try? store.load())?.identities ?? [] {
+                    guard let pending = identity.pending else { continue }
+                    if let known, !known.contains([identity.accountID, identity.folderID]) { continue }
+                    hashes.insert(pending.payloadSHA256)
+                }
+            }
+            return hashes
+        }
+    }
+
+    /// Waits until the scheduling adapter's requests have reached the platform (review F2).
+    func settleSubmissions() async {
+        await (scheduling as? AutomaticExportScheduling)?.settle()
     }
 
     /// The run side the opportunity sources reach.
@@ -144,6 +181,8 @@ struct AutomaticExportCompositionRunner: AutomaticExportRunning {
     }
 
     func expire() async { await coordinator.expire() }
+
+    func expire(token: String) async { await coordinator.expire(token: token) }
 
     func turnOff(changedAt: Date) async -> ConsentWriteResult {
         await refresh()

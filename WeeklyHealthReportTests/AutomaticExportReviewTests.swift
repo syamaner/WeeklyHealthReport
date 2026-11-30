@@ -1,0 +1,190 @@
+import BackgroundExportApplication
+import BackgroundExportDomain
+import DriveExportKit
+import HealthKit
+import XCTest
+@testable import WeeklyHealthReport
+
+/// Regression tests for the blind reviews of 1e2d4bbb (docs/background-export-v1-p3.md section 9,
+/// revision 5): F1 to F4, F6, invariant review 1, 4, 7 and the connect question. Fakes and
+/// synthetic values only; nothing is submitted to iOS and nothing is sent.
+@MainActor
+final class AutomaticExportReviewTests: XCTestCase {
+    typealias P = AutomaticExportPlatformTests
+
+    private final class Graph: AppGraphHandling {
+        var dailyFoodLedger: (any DailyFoodLedgerSnapshotReading)? { nil }
+        func protectedDataWillBecomeUnavailable() {}
+        func protectedDataDidBecomeAvailable() {}
+        func willEnterForeground() {}
+        func openURL(_ url: URL) {}
+    }
+
+    private final class Task_: DiagnosticBackgroundTask {
+        let identifier: String
+        var expirationHandler: (() -> Void)?
+        var onComplete: () -> Void = {}
+        private(set) var completions = 0
+        init(identifier: String) { self.identifier = identifier }
+        func setTaskCompleted(success: Bool) {
+            onComplete()
+            completions += 1
+        }
+    }
+
+    private func defaults() -> UserDefaults {
+        let name = "automatic-export-review-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    private var retained: [AnyObject] = []
+
+    // MARK: F1, the real launch order
+
+    /// Automatic export on, the diagnostic off and readable: the AppRoot launch, wired as the app
+    /// wires it, never cancels the shared refresh, never disables delivery and keeps the marker.
+    func testTheRealLaunchOrderKeepsAutomaticExportsRefreshAndDelivery() async {
+        let defaults = defaults()
+        let scheduler = P.Scheduler()
+        let health = P.Health()
+        let marker = BackgroundExportDeliveryMarker(defaults: defaults)
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.launch-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: health, isHostedTest: false,
+                                                holdBackgroundTime: { _ in {} }, deliveryMarker: marker)
+        let offer = AutomaticExportOffer(isOffered: true)
+        let mirror = AutomaticExportMirrorStore(defaults: defaults)
+        mirror.setEnabled(interval: .daily)
+        platform.automaticExportEffectivelyOn = { offer.isOffered && mirror.isEnabled }
+        let settings = BackgroundExportDiagnosticSettings(defaults: defaults)
+        let status = FakeProtectedDataStatus(readable: true)
+        let runner = P.Runner()
+        let root = AppRoot<Graph>(
+            factory: { _ in Graph() }, status: status, startProtectedData: {}, becameActive: {}, isActive: { false },
+            notificationCenter: NotificationCenter(),
+            makeDiagnostic: { _ in
+                let diagnostic = BackgroundExportDiagnostic(settings: settings, capture: FakeDiagnosticCapture(), store: FakeDiagnosticStore(),
+                                                            platform: platform, status: status, isHostedTest: false,
+                                                            automaticExportOn: { offer.isOffered && mirror.isEnabled })
+                platform.diagnostic = diagnostic
+                return diagnostic
+            },
+            makeAutomaticExport: { _ in
+                let opportunities = AutomaticExportOpportunities(
+                    offer: offer, mirror: mirror, platform: platform, runner: { runner }, isReadable: { status.isReadable },
+                    diagnosticMayBeOn: { settings.isEnabled || !status.isReadable }, isActive: { false },
+                    holdBackgroundTime: { _, _ in {} }, isHostedTest: false
+                )
+                platform.automaticExport = opportunities
+                return opportunities
+            }
+        )
+        retained.append(root)
+        await P.waitUntilSubmitted(scheduler, identifier: platform.identifiers.refresh)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(scheduler.cancelled.contains(platform.identifiers.refresh), "the diagnostic's off clean-up keeps the shared refresh")
+        XCTAssertEqual(health.disabledAll, 0, "delivery is not disabled under automatic export")
+        XCTAssertTrue(marker.isSet)
+        XCTAssertTrue(platform.observersRunning)
+    }
+
+    // MARK: F2, submissions before completion
+
+    func testTheDiagnosticsRefreshIsSubmittedBeforeTheTaskCompletes() async {
+        let scheduler = P.Scheduler()
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.f2-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: P.Health(), isHostedTest: false, holdBackgroundTime: { _ in {} })
+        let harness = DiagnosticHarness.make(enabledAt: DiagnosticHarness.noonToday.addingTimeInterval(-60))
+        let diagnostic = BackgroundExportDiagnostic(settings: harness.settings, capture: harness.capture, store: harness.store,
+                                                    platform: platform, status: harness.status, clock: harness.clock, isHostedTest: false)
+        platform.diagnostic = diagnostic
+        retained.append(diagnostic)
+        let task = Task_(identifier: platform.identifiers.refresh)
+        var submittedAtCompletion: [String] = []
+        task.onComplete = { submittedAtCompletion = scheduler.submitted.map(\.identifier) }
+        platform.handle(task, kind: .refresh)
+        await waitUntil { task.completions == 1 }
+        XCTAssertEqual(submittedAtCompletion, [platform.identifiers.refresh], "the resubmission landed before setTaskCompleted")
+    }
+
+    func testAutomaticSubmissionsSettleBeforeTheRunEnds() async {
+        let scheduler = P.Scheduler()
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.settle-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: P.Health(), isHostedTest: false, holdBackgroundTime: { _ in {} })
+        let mirror = AutomaticExportMirrorStore(defaults: defaults())
+        mirror.setEnabled(interval: .oneHour)
+        let adapter = AutomaticExportScheduling(platform: platform)
+        final class RequestingRunner: AutomaticExportRunning, @unchecked Sendable {
+            let scheduling: AutomaticExportScheduling
+            init(_ scheduling: AutomaticExportScheduling) { self.scheduling = scheduling }
+            func handle(_ opportunity: ExportOpportunity) async -> ExportRunSummary {
+                try? scheduling.requestRefresh(notBefore: Date(timeIntervalSince1970: 1_796_003_600))
+                return ExportRunSummary(stop: .finished)
+            }
+            func expire() async {}
+            func expire(token: String) async {}
+            func turnOff(changedAt: Date) async -> ConsentWriteResult { .written }
+        }
+        let runner = RequestingRunner(adapter)
+        var log: [String] = []
+        let opportunities = AutomaticExportOpportunities(
+            offer: AutomaticExportOffer(isOffered: true), mirror: mirror, platform: platform, runner: { runner },
+            isReadable: { true }, diagnosticMayBeOn: { false }, isActive: { false },
+            holdBackgroundTime: { _, _ in { log.append("end \(scheduler.submitted.count)") } }, isHostedTest: false,
+            settleSubmissions: { await adapter.settle() }
+        )
+        platform.automaticExport = opportunities
+        retained.append(opportunities)
+        await opportunities.scheduledTask(.refresh)
+        XCTAssertEqual(scheduler.submitted.map(\.identifier), [platform.identifiers.refresh], "submitted before scheduledTask returned")
+        opportunities.localDataChanged()
+        await waitUntil { log.count == 1 }
+        XCTAssertEqual(log, ["end 1"], "background time ends only after the submission settled")
+    }
+
+    // MARK: F3, a locked task run
+
+    func testALockedTaskRunRequestsTheNextRefreshFromTheMirror() async {
+        let scheduler = P.Scheduler()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.f3-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: P.Health(), isHostedTest: false, now: { now },
+                                                holdBackgroundTime: { _ in {} })
+        let mirror = AutomaticExportMirrorStore(defaults: defaults())
+        mirror.setEnabled(interval: .fourHours)
+        let runner = P.Runner()
+        runner.stop = .locked
+        let opportunities = AutomaticExportOpportunities(
+            offer: AutomaticExportOffer(isOffered: true), mirror: mirror, platform: platform, runner: { runner },
+            isReadable: { false }, diagnosticMayBeOn: { false }, isActive: { false }, now: { now },
+            holdBackgroundTime: { _, _ in {} }, isHostedTest: false
+        )
+        platform.automaticExport = opportunities
+        retained.append(opportunities)
+        await opportunities.scheduledTask(.upload)
+        XCTAssertEqual(scheduler.submitted, [DiagnosticTaskRequest(identifier: platform.identifiers.refresh,
+                                                                   earliestBeginDate: now.addingTimeInterval(4 * 3_600), processing: false)])
+    }
+
+    // MARK: F5, the task's expiry token
+
+    func testATaskExpiryCarriesItsRunsToken() async {
+        let mirror = AutomaticExportMirrorStore(defaults: defaults())
+        mirror.setEnabled(interval: .oneHour)
+        let runner = P.Runner()
+        let gate = AsyncGate()
+        runner.during = { await gate.wait() }
+        let opportunities = AutomaticExportOpportunities(
+            offer: AutomaticExportOffer(isOffered: true), mirror: mirror, platform: nil, runner: { runner },
+            isReadable: { true }, diagnosticMayBeOn: { false }, isActive: { false },
+            holdBackgroundTime: { _, _ in {} }, isHostedTest: false, makeToken: { "token-1" }
+        )
+        let run = Task { await opportunities.scheduledTask(.refresh) }
+        await waitUntil { runner.opportunities.count == 1 }
+        opportunities.expire()
+        await waitUntil { runner.expiredTokens == ["token-1"] }
+        gate.open()
+        await run.value
+    }
+}

@@ -410,6 +410,10 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         didSet { if registrationRefused { diagnostic?.recordMechanismFailure(.registrationRefused) } }
     }
     weak var automaticExport: (any AutomaticExportPlatformClient)?
+    /// Whether automatic export is effectively on, read from the offer and the mirror directly,
+    /// so the answer holds before its client is attached at launch (P3 review F1).
+    var automaticExportEffectivelyOn: @MainActor () -> Bool = { false }
+    private var automaticOn: Bool { automaticExportEffectivelyOn() || automaticExport?.isEffectivelyOn == true }
     let identifiers: BackgroundExportTaskIdentifiers
     private let scheduler: any BackgroundTaskScheduling
     private let health: any HealthObserving
@@ -525,6 +529,18 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
             if resubmit { self?.submit(kind) }
             task.setTaskCompleted(success: true)
         }
+        // The normal ending: the diagnostic's resubmission, through the arbiter, is awaited before
+        // the task completes, so iOS cannot suspend the app between them (P3 review F2).
+        let finish: @MainActor (Bool) async -> Void = { [weak self] resubmit in
+            guard !completed else { return }
+            if resubmit, let self {
+                switch kind {
+                case .refresh: await self.requestRefresh(notBefore: self.now().addingTimeInterval(Self.refreshDelay), from: .diagnostic)
+                case .probe: self.submit(.probe)
+                }
+            }
+            complete(false)
+        }
         let expire: @MainActor () -> Void = { [weak self] in
             automatic?.expire()
             self?.diagnostic?.expireTask(kind)
@@ -548,7 +564,7 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         Task { @MainActor in
             if let automatic { await automatic.scheduledTask(.refresh) }
             let resubmit = await diagnostic?.handleTask(kind) ?? false
-            complete(resubmit)
+            await finish(resubmit)
         }
     }
 
@@ -647,6 +663,13 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
         if diagnostic?.isEnabled != true { scheduler.cancel(identifier: identifiers.refresh) }
     }
 
+    /// After a task run that stopped early (locked), the next refresh is requested from the
+    /// mirror's interval, which is readable while locked, so the schedule does not end (F3).
+    func requestAutomaticRefresh(after interval: TimeInterval) async {
+        guard !isHostedTest, automaticOn else { return }
+        await requestRefresh(notBefore: now().addingTimeInterval(interval), from: .automaticExport)
+    }
+
     /// The offer-off clean-up at launch (P3 gate D1, H1): cancels any pending upload request. It
     /// does not wait for protected data.
     func cancelUploadRequest() {
@@ -674,7 +697,7 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// client can be on, delivery is disabled. `diagnosticMayBeOn` is true while the diagnostic's
     /// flag reads on or cannot yet be read, so its delivery is never disabled by this rule.
     func applyDeliveryMarkerRule(diagnosticMayBeOn: Bool) {
-        guard !isHostedTest, deliveryMarker.isSet, !diagnosticMayBeOn, !automaticObserving, !diagnosticObserving else { return }
+        guard !isHostedTest, deliveryMarker.isSet, !diagnosticMayBeOn, !automaticObserving, !automaticOn, !diagnosticObserving else { return }
         disableDeliveryWhenUnused()
     }
 
@@ -700,7 +723,7 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// is not effectively on (P3 gate D5, "Cancel").
     func cancelAll() {
         guard !isHostedTest else { return }
-        if automaticExport?.isEffectivelyOn != true { scheduler.cancel(identifier: identifiers.refresh) }
+        if !automaticOn { scheduler.cancel(identifier: identifiers.refresh) }
         scheduler.cancel(identifier: identifiers.probe)
     }
 
@@ -781,11 +804,15 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// the completion reports false, so the shared marker stays set (P3 gate H3).
     func disableAllBackgroundDelivery(completion: @escaping @MainActor (Bool) -> Void) {
         guard !isHostedTest else { return }
-        guard !automaticObserving else {
+        guard !automaticObserving, !automaticOn else {
             completion(false)
             return
         }
-        performDisable(completion: completion)
+        // Reports success only while automatic export still needs no delivery, so the
+        // diagnostic never clears the shared marker under it (F1, G5).
+        performDisable { [weak self] succeeded in
+            completion(succeeded && self?.automaticObserving != true && self?.automaticOn != true)
+        }
     }
 
     /// Disables all delivery. While an enable is in flight the disable also runs again after it,

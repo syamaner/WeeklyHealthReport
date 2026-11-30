@@ -20,6 +20,9 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         public let mirror: any ExportConsentMirrorReading
         /// The reset and retained-payload port (P3 gate D18); nil where nothing resets.
         public let resetting: (any ExportQueueResetting)?
+        /// False in a build that does not offer automatic export: an enabled consent record is
+        /// refused there, whoever asks (P3 review F7).
+        public let allowsEnabledConsent: Bool
 
         public init(
             reader: any DailySnapshotReading,
@@ -31,7 +34,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             randomness: any ExportRandomness,
             protectedData: any ExportProtectedDataStatus,
             mirror: any ExportConsentMirrorReading,
-            resetting: (any ExportQueueResetting)? = nil
+            resetting: (any ExportQueueResetting)? = nil,
+            allowsEnabledConsent: Bool = true
         ) {
             self.reader = reader
             self.queue = queue
@@ -43,6 +47,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             self.protectedData = protectedData
             self.mirror = mirror
             self.resetting = resetting
+            self.allowsEnabledConsent = allowsEnabledConsent
         }
     }
 
@@ -76,6 +81,11 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     /// neither starts while a run is in progress, so their awaits never interleave with a run's.
     private var personAction = false
     private var expired = false
+    /// Expiries that arrived before their run reached the coordinator, by opportunity token
+    /// (P3 review F5); the run with that token starts expired.
+    private var pendingExpiries: Set<String> = []
+    /// Retained payloads the last check found neither pending nor verified anywhere (review F6).
+    private var retainedNotSent: Set<String> = []
     private var runWaited = false
     private var notes = AutomaticExportRunNotes()
 
@@ -103,11 +113,18 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         // Every return before the uploads, the early ones included, signals the reads finished.
         let readsFinished = ReadsFinished(opportunity.onReadsFinished)
         defer { readsFinished.fire() }
-        guard !running, !personAction else { return ExportRunSummary(stop: .coalesced) }
+        guard !running, !personAction else {
+            if let token = opportunity.expiryToken { pendingExpiries.remove(token) }
+            return ExportRunSummary(stop: .coalesced)
+        }
         running = true
-        expired = false
+        expired = opportunity.expiryToken.map { pendingExpiries.remove($0) != nil } ?? false
+        currentToken = opportunity.expiryToken
         runWaited = false
-        defer { running = false }
+        defer {
+            running = false
+            currentToken = nil
+        }
         let deadline = opportunity.deadline
             ?? (opportunity.trigger == .healthKitChange
                 ? opportunity.receivedAt.addingTimeInterval(Self.healthKitChangeBudget) : nil)
@@ -201,6 +218,19 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         await deps.transfer.requestCancellationOfAutomaticWork()
     }
 
+    /// The expiry of one opportunity, by its token: the running run stops, or, when the run has
+    /// not reached the coordinator yet, it starts expired (review F5).
+    public func expire(token: String) async {
+        if running, currentToken == token {
+            await expire()
+        } else if !running || currentToken != token {
+            pendingExpiries.insert(token)
+            if pendingExpiries.count > 16 { pendingExpiries.removeFirst() }
+        }
+    }
+
+    private var currentToken: String?
+
     // MARK: Manual export observation (spec 3.5)
 
     public func manualExportVerified(_ record: ManualExportRecord) async {
@@ -284,6 +314,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     /// even when the queue cannot be written. Returns whether the record was written.
     @discardableResult
     public func updateConsent(_ proposed: ExportConsentRecord) async -> Bool {
+        if proposed.enabled, !deps.allowsEnabledConsent { return false }
         if !proposed.enabled {
             deps.scheduler.cancelAll()
             await deps.transfer.requestCancellationOfAutomaticWork()
@@ -364,7 +395,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         guard deps.protectedData.isAvailable else { return nil }
         var held = 0
         if case let .state(state) = load() { held = state.items.filter { $0.slot == .held }.count }
-        let retained = (try? deps.resetting?.retained()) ?? []
+        // A listing error is unreadable, never "nothing pending" (review, invariant 5).
+        guard let retained = try? deps.resetting?.retained() ?? [] else { return nil }
         return PendingCounts(
             heldItems: held,
             retainedToCheck: retained.filter { $0.origin == .reset }.count,
@@ -385,7 +417,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         defer { personAction = false }
         let held: [ExportQueueItem]
         if case let .state(state) = load() { held = state.items.filter { $0.slot == .held } } else { held = [] }
-        let retained = ((try? deps.resetting?.retained()) ?? []).filter { $0.origin == .reset }
+        guard let listed = try? deps.resetting?.retained() ?? [] else { return .unavailable }
+        let retained = listed.filter { $0.origin == .reset }
         guard !held.isEmpty || !retained.isEmpty else { return .nothingPending }
 
         var resolved = 0
@@ -409,12 +442,21 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 unresolved += 1
             }
         }
+        var notSent = 0
         for payload in retained {
             guard let kind = payload.kind, let date = payload.reportDate else {
                 unresolved += 1
                 continue
             }
             let outcomes = await deps.transfer.reconcileRetained(kind: kind, reportDate: date, expectedSHA256: payload.sha256)
+            // No binding holds a pending operation of these bytes and none verified them: it was
+            // never sent. It is kept until the person removes it, and shown as not sent (F6).
+            if outcomes.isEmpty {
+                retainedNotSent.insert(payload.id)
+                notSent += 1
+                continue
+            }
+            retainedNotSent.remove(payload.id)
             let settled = !outcomes.isEmpty && outcomes.allSatisfy {
                 switch $0 {
                 case .committed, .notCommittedReleased, .superseded: true
@@ -427,7 +469,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 unresolved += 1
             }
         }
-        return .checked(resolved: resolved, unresolved: unresolved)
+        return .checked(resolved: resolved, unresolved: unresolved, notSent: notSent)
     }
 
     // MARK: Reset (spec 5.4, P3 gate D18)
@@ -475,6 +517,9 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         }
         return .reset(retained: kept, stateWritten: true)
     }
+
+    /// Retained payloads the last "Check pending uploads" found never sent (review F6).
+    public func retainedNotSentIDs() -> Set<String> { retainedNotSent }
 
     /// Retained payloads for Developer tools. Nil while unreadable.
     public func retainedPayloads() -> [RetainedPayloadSummary]? {

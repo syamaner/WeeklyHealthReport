@@ -183,8 +183,10 @@ enum AutomaticExportCheckText {
         case .busy: "An automatic export is running. Try again shortly."
         case .unavailable: AutomaticExportText.unlockAndRetry
         case .nothingPending: "Nothing pending"
-        case let .checked(resolved, unresolved):
-            unresolved == 0 ? "Checked: \(resolved) resolved." : "Checked: \(resolved) resolved, \(unresolved) still unresolved."
+        case let .checked(resolved, unresolved, notSent):
+            [unresolved == 0 ? "Checked: \(resolved) resolved." : "Checked: \(resolved) resolved, \(unresolved) still unresolved.",
+             notSent == 0 ? nil : "\(notSent) never sent: no upload of it is pending or verified. It stays until you remove it."]
+                .compactMap { $0 }.joined(separator: " ")
         }
     }
 }
@@ -200,7 +202,9 @@ struct AutomaticExportDeveloperSection: View {
     var body: some View {
         Section {
             LabeledContent("Automatic export", value: model.isOffered ? "Offered in this build" : "Not offered in this build")
-            if model.pending?.anythingToCheck == true {
+            if model.pending == nil {
+                LabeledContent(AutomaticExportText.checkPendingUploads, value: "Cannot be read now")
+            } else if model.pending?.anythingToCheck == true {
                 Button(AutomaticExportText.checkPendingUploads) { Task { await model.checkPendingUploads() } }
             } else {
                 LabeledContent(AutomaticExportText.checkPendingUploads, value: "Nothing pending")
@@ -214,7 +218,7 @@ struct AutomaticExportDeveloperSection: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text("\(payload.reportDate ?? "Unknown date"), \(Self.kindName(payload.kind))")
-                        Text(payload.origin == .reset ? "Not resolved" : "Destination forgotten; not resolved")
+                        Text(AutomaticExportDeveloperSection.state(of: payload, notSent: model.retainedNotSent))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -241,6 +245,11 @@ struct AutomaticExportDeveloperSection: View {
         } message: { _ in
             Text("This cannot be undone. Whether Drive received it stays unknown.")
         }
+    }
+
+    static func state(of payload: RetainedPayloadSummary, notSent: Set<String>) -> String {
+        if payload.origin == .forgottenDestination { return "Destination forgotten; not resolved" }
+        return notSent.contains(payload.id) ? "Not sent: no upload of it is pending or verified" : "Not resolved"
     }
 
     static func kindName(_ kind: ExportFileKind?) -> String {

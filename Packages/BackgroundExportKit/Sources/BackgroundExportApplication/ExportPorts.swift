@@ -19,8 +19,13 @@ public struct ExportOpportunity: Sendable {
     /// before any upload (P3 gate D7): an observer callback completes HealthKit's handler here,
     /// so HealthKit never waits for an upload (spec 3.1).
     public let onReadsFinished: (@Sendable () -> Void)?
+    /// Names this opportunity for `expire(token:)`, so an expiry that arrives before the run
+    /// reaches the coordinator is not lost (P3 review F5).
+    public let expiryToken: String?
 
-    public init(trigger: ExportTrigger, receivedAt: Date, deadline: Date?, onReadsFinished: (@Sendable () -> Void)? = nil) {
+    public init(trigger: ExportTrigger, receivedAt: Date, deadline: Date?, onReadsFinished: (@Sendable () -> Void)? = nil,
+                expiryToken: String? = nil) {
+        self.expiryToken = expiryToken
         self.trigger = trigger
         self.receivedAt = receivedAt
         self.deadline = deadline

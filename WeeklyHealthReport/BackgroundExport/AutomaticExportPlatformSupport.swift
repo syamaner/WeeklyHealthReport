@@ -89,21 +89,40 @@ struct OfferGatedMirror: ExportConsentMirrorReading {
 /// nothing, because the platform skips every submission there.
 final class AutomaticExportScheduling: ExportRunScheduling, @unchecked Sendable {
     private weak var platform: BackgroundExportPlatform?
+    private let lock = NSLock()
+    private var inFlight: [Task<Void, Never>] = []
 
     init(platform: BackgroundExportPlatform?) {
         self.platform = platform
     }
 
+    private func track(_ task: Task<Void, Never>) {
+        lock.withLock { inFlight.append(task) }
+    }
+
     func requestRefresh(notBefore: Date) throws {
-        Task { @MainActor [weak platform] in await platform?.requestRefresh(notBefore: notBefore, from: .automaticExport) }
+        track(Task { @MainActor [weak platform] in await platform?.requestRefresh(notBefore: notBefore, from: .automaticExport) })
     }
 
     func requestUpload(notBefore: Date) throws {
-        Task { @MainActor [weak platform] in platform?.submitUpload(notBefore: notBefore) }
+        track(Task { @MainActor [weak platform] in platform?.submitUpload(notBefore: notBefore) })
     }
 
     func cancelAll() {
-        Task { @MainActor [weak platform] in platform?.cancelAutomatic() }
+        track(Task { @MainActor [weak platform] in platform?.cancelAutomatic() })
+    }
+
+    /// Waits until every request made so far has reached the platform, so a task completes, or
+    /// background time ends, only after its submissions (P3 review F2).
+    func settle() async {
+        while true {
+            let pending: [Task<Void, Never>] = lock.withLock {
+                defer { inFlight = [] }
+                return inFlight
+            }
+            guard !pending.isEmpty else { return }
+            for task in pending { await task.value }
+        }
     }
 }
 
@@ -113,6 +132,8 @@ final class AutomaticExportScheduling: ExportRunScheduling, @unchecked Sendable 
 protocol AutomaticExportRunning: Sendable {
     func handle(_ opportunity: ExportOpportunity) async -> ExportRunSummary
     func expire() async
+    /// The expiry of one opportunity, latched when its run has not started yet (review F5).
+    func expire(token: String) async
     func turnOff(changedAt: Date) async -> ConsentWriteResult
 }
 
@@ -137,6 +158,10 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
     private let now: () -> Date
     private let holdBackgroundTime: @MainActor (String, @escaping @MainActor () -> Void) -> @MainActor () -> Void
     private let isHostedTest: Bool
+    private let settleSubmissions: @MainActor () async -> Void
+    private let makeToken: () -> String
+    /// The token of the task run in progress, for its expiration (review F5).
+    private var taskToken: String?
     private var mirrorUnreadableAtLaunch = false
     private var downgradePending = false
     /// Opportunities forwarded to the runner (tests).
@@ -153,8 +178,12 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         isActive: @escaping @MainActor () -> Bool,
         now: @escaping () -> Date = Date.init,
         holdBackgroundTime: (@MainActor (String, @escaping @MainActor () -> Void) -> @MainActor () -> Void)? = nil,
-        isHostedTest: Bool = BackgroundExportHostEnvironment.isHostedUnitTest
+        isHostedTest: Bool = BackgroundExportHostEnvironment.isHostedUnitTest,
+        settleSubmissions: @escaping @MainActor () async -> Void = {},
+        makeToken: @escaping () -> String = { UUID().uuidString }
     ) {
+        self.settleSubmissions = settleSubmissions
+        self.makeToken = makeToken
         self.offer = offer
         self.mirror = mirror
         self.platform = platform
@@ -274,7 +303,10 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
 
     func expire() {
         guard let runner = runner() else { return }
-        Task { await runner.expire() }
+        let token = taskToken
+        Task {
+            if let token { await runner.expire(token: token) } else { await runner.expire() }
+        }
     }
 
     /// One run. A run that is not a task holds background time from its start, before any
@@ -296,13 +328,24 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         case .protectedDataAvailable, .localDataChange: background ? receivedAt.addingTimeInterval(Self.backgroundBudget) : nil
         }
         let isTask = trigger == .scheduledRefresh || trigger == .scheduledProcessing
+        let token = makeToken()
+        if isTask { taskToken = token }
         let endAssertion = isTask ? nil : holdBackgroundTime("background-export.automatic-run") {
-            Task { await runner.expire() }
+            Task { await runner.expire(token: token) }
         }
         let signal: (@Sendable () -> Void)? = readsFinished.map { callback in
             { @Sendable in _ = Task { @MainActor in callback() } }
         }
-        _ = await runner.handle(ExportOpportunity(trigger: trigger, receivedAt: receivedAt, deadline: deadline, onReadsFinished: signal))
+        let summary = await runner.handle(ExportOpportunity(trigger: trigger, receivedAt: receivedAt, deadline: deadline,
+                                                            onReadsFinished: signal, expiryToken: token))
+        // A run that stopped before it could request its next opportunities (locked) asks for
+        // the next refresh from the mirror's interval, readable while locked (review F3).
+        if summary.stop == .locked {
+            await platform?.requestAutomaticRefresh(after: mirror.interval.seconds)
+        }
+        // Submissions settle before the task completes or background time ends (F2).
+        await settleSubmissions()
+        if isTask, taskToken == token { taskToken = nil }
         endAssertion?()
     }
 }

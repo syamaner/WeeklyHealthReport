@@ -163,9 +163,16 @@ actor DriveExportTransferAdapter: ExportTransferring {
             let provider = tokenProvider
             let outcome: ReconcileOutcome? = await lane.perform(.automatic, kind: kind, operationToken: token) {
                 do {
-                    guard let pending = try await coordinator.pendingState(
+                    let state = try await coordinator.pendingState(
                         reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID
-                    )?.pending, pending.payloadSHA256 == expectedSHA256 else { return nil }
+                    )
+                    guard let pending = state?.pending, pending.payloadSHA256 == expectedSHA256 else {
+                        // Drive's verified file holds these very bytes: they arrived (review F6).
+                        if let verified = state?.lastVerified, verified.payloadSHA256 == expectedSHA256 {
+                            return .committed(orderingToken: verified.dataAsOf)
+                        }
+                        return nil
+                    }
                     if pending.phase == .reserved { return .notCommittedReleased }
                     switch try await coordinator.reconcilePending(
                         reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID,

@@ -118,9 +118,11 @@ final class AutomaticExportCompositionTests: XCTestCase {
 
     func testAnOfferOffCompositionStopsAtTheFirstGateWhateverIsStored() async {
         let target = Recording()
-        let composition = composition(offered: false, factory: { target })
-        try? composition.prepareQueueDirectoryForTurningOn()
-        await composition.coordinator.updateConsent(consent())
+        let directory = directory()
+        let offered = composition(offered: true, directory: directory)
+        try? offered.prepareQueueDirectoryForTurningOn()
+        await offered.coordinator.updateConsent(consent())
+        let composition = composition(offered: false, directory: directory, factory: { target })
         composition.mirror.setEnabled(interval: .oneHour)
         let summary = await composition.runner.handle(ExportOpportunity(trigger: .scheduledProcessing, receivedAt: Date(), deadline: nil))
         XCTAssertEqual(summary.stop, .off)
@@ -163,9 +165,13 @@ final class AutomaticExportCompositionTests: XCTestCase {
 
     func testAnEnabledRecordFromAnOfferedBuildIsTurnedOffWithANewRevision() async throws {
         let directory = directory()
+        // Written by an offered build; an offer-off build refuses to write it (review F7).
+        let offered = composition(offered: true, directory: directory)
+        try offered.prepareQueueDirectoryForTurningOn()
+        await offered.coordinator.updateConsent(consent())
         let composition = composition(offered: false, directory: directory)
-        try composition.prepareQueueDirectoryForTurningOn()
-        await composition.coordinator.updateConsent(consent())
+        let refused = await composition.coordinator.updateConsent(consent())
+        XCTAssertFalse(refused)
         let result = await composition.runner.turnOff(changedAt: Date())
         XCTAssertEqual(result, .written)
         let state = try FileExportQueueStoreProbe.state(in: directory)
@@ -224,6 +230,17 @@ final class AutomaticExportCompositionTests: XCTestCase {
         XCTAssertTrue((graphServices.lane.manualObserver.map { $0 as AnyObject }) === production.coordinator)
         XCTAssertFalse((graphServices.lane.manualObserver.map { $0 as AnyObject }) === screens.coordinator)
         XCTAssertFalse(production.offer.isOffered)
+    }
+
+    /// Invariant review 4: in a fixture launch the screens use the fixture, but the session
+    /// hooks stay on a model over the production composition.
+    func testTheSessionHooksAlwaysUseTheProductionComposition() {
+        let production = composition(offered: false)
+        let fixture = AutomaticExportUITestFixture.make()
+        let graph = AppGraph(launchLatch: LaunchActivationLatch(), automaticExport: production, automaticExportScreens: fixture)
+        XCTAssertTrue(graph.automaticExportSettings?.composition === fixture)
+        XCTAssertTrue(graph.automaticExportProductionSettings?.composition === production)
+        XCTAssertNotNil(graph.dailyExport.automaticExportHooks)
     }
 
     // MARK: G13 (M1, part): the reconcileRetained suite against the adapter

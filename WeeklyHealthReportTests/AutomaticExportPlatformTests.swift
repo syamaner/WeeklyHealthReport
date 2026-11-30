@@ -119,13 +119,27 @@ final class AutomaticExportPlatformTests: XCTestCase {
             lock.withLock { _opportunities.append((opportunity.trigger, opportunity.deadline)) }
             opportunity.onReadsFinished?()
             await during?()
-            return ExportRunSummary(stop: .finished)
+            return ExportRunSummary(stop: stop)
         }
         func expire() async { lock.withLock { _expires += 1 } }
+        private var _expiredTokens: [String] = []
+        var expiredTokens: [String] { lock.withLock { _expiredTokens } }
+        func expire(token: String) async {
+            lock.withLock {
+                _expires += 1
+                _expiredTokens.append(token)
+            }
+        }
+        var stop: ExportRunSummary.Stop = .finished
         func turnOff(changedAt: Date) async -> ConsentWriteResult {
             lock.withLock { _turnOffs += 1 }
             return .written
         }
+    }
+
+    /// Waits until `scheduler` holds a submission of `identifier` (tests).
+    static func waitUntilSubmitted(_ scheduler: Scheduler, identifier: String) async {
+        await waitUntil { scheduler.submitted.contains { $0.identifier == identifier } }
     }
 
     private let now = Date(timeIntervalSince1970: 1_796_000_000)

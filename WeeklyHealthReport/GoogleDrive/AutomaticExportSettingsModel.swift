@@ -215,6 +215,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
 
     /// The interval alone: no new revision (spec 8.2).
     func setInterval(_ interval: AutomaticExportText.Interval) async {
+        guard isOffered else { return }
         guard var record = await composition.coordinator.consentRecord(), record.enabled else { return }
         record.interval = Self.domain(interval)
         record.changedAt = now()
@@ -248,12 +249,14 @@ final class AutomaticExportSettingsModel: ObservableObject {
 
     @Published private(set) var hasResettableContent: Bool?
     @Published private(set) var retained: [RetainedPayloadSummary] = []
+    @Published private(set) var retainedNotSent: Set<String> = []
     @Published private(set) var developerMessage: String?
 
     func refreshDeveloperTools() async {
         await refresh()
         hasResettableContent = await composition.coordinator.hasResettableContent()
         retained = await composition.coordinator.retainedPayloads() ?? []
+        retainedNotSent = await composition.coordinator.retainedNotSentIDs()
     }
 
     /// "Check pending uploads": with nothing held or retained it makes no request.
@@ -267,11 +270,29 @@ final class AutomaticExportSettingsModel: ObservableObject {
     /// observers stop first, then the queue is reset; the feature returns to off (spec 5.4).
     func resetQueue() async {
         composition.refreshProtectedData()
+        // Kept: a payload whose kind's identity validates, or whose hash a Drive registry holds
+        // as a pending operation for any known binding, read through the lane first (D18, spec
+        // 5.4; invariant review 1).
+        let pendingHashes = await composition.registryPendingHashes()
+        // The last readable record when the queue cannot be read now.
+        let stored = await composition.coordinator.consentRecord()
+        let record = stored ?? self.record
         composition.mirror.clear()
         mechanisms(false)
         let outcome = await composition.coordinator.resetQueue(
-            keep: { AutomaticExportComposition.identity(of: $0) != nil }, changedAt: now()
+            keep: { AutomaticExportComposition.identity(of: $0) != nil || pendingHashes.contains(CryptoExportHashing().sha256($0)) },
+            changedAt: now()
         )
+        // Nothing was written: an enabled record stays authoritative, so its mirror and
+        // mechanisms come back (review F4).
+        switch outcome {
+        case .reset, .nothingToReset: break
+        case .busy, .unavailable, .failed:
+            if let record, record.enabled {
+                composition.mirror.setEnabled(interval: record.interval)
+                mechanisms(true)
+            }
+        }
         developerMessage = switch outcome {
         case .nothingToReset: "Nothing to reset"
         case let .reset(kept, _): kept.isEmpty ? "Reset. No payload needed keeping." : "Reset. \(kept.count) kept as not resolved."

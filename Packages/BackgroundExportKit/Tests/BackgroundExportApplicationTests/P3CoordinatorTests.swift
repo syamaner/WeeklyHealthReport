@@ -331,7 +331,7 @@ final class P3CoordinatorTests: XCTestCase {
             ), payloads: ["current": currentBytes, "older": olderBytes, "blocked": blockedBytes])
             h.transfer.scriptedReconciles.set([.committed(orderingToken: current.orderingToken), .notCommittedReleased, .unknown])
             let outcome = await h.coordinator.checkPendingUploads()
-            XCTAssertEqual(outcome, .checked(resolved: 2, unresolved: 1), "enabled \(enabled)")
+            XCTAssertEqual(outcome, .checked(resolved: 2, unresolved: 1, notSent: 0), "enabled \(enabled)")
             XCTAssertEqual(h.transfer.reconciles.get().count, 3, "one call per item")
             XCTAssertTrue(h.transfer.submissions.get().isEmpty, "a check never submits")
             XCTAssertEqual(h.state.items.map(\.itemID), ["blocked"])
@@ -366,9 +366,12 @@ final class P3CoordinatorTests: XCTestCase {
         let counts = await coordinator.pendingCounts()
         XCTAssertEqual(counts, PendingCounts(heldItems: 0, retainedToCheck: 2, retainedForgotten: 1))
         let outcome = await coordinator.checkPendingUploads()
-        XCTAssertEqual(outcome, .checked(resolved: 1, unresolved: 1))
+        XCTAssertEqual(outcome, .checked(resolved: 1, unresolved: 0, notSent: 1),
+                       "no binding holds the second as pending or verified: never sent (review F6)")
         XCTAssertEqual(h.transfer.retainedReconciles.get().count, 2, "a forgotten-folder payload is never looked up")
-        XCTAssertEqual(try h.queue.retained().map(\.id), ["b", "c"])
+        XCTAssertEqual(try h.queue.retained().map(\.id), ["b", "c"], "a payload never sent is kept, never deleted")
+        let notSent = await coordinator.retainedNotSentIDs()
+        XCTAssertEqual(notSent, ["b"])
         XCTAssertTrue(h.transfer.submissions.get().isEmpty)
     }
 
@@ -441,6 +444,58 @@ final class P3CoordinatorTests: XCTestCase {
         XCTAssertTrue(removed)
         let after = await coordinator.retainedPayloads()
         XCTAssertEqual(after, [])
+    }
+
+    // MARK: Review fixes (revision 5)
+
+    /// F5: an expiry that arrives before its run reaches the coordinator is not lost.
+    func testAnExpiryBeforeTheRunStartsIsLatchedByToken() async {
+        let h = H()
+        h.enable()
+        await h.coordinator.expire(token: "run-1")
+        let other = await h.coordinator.handle(ExportOpportunity(trigger: .foreground, receivedAt: h.clock.now(), deadline: nil,
+                                                                 expiryToken: "run-2"))
+        XCTAssertEqual(other.stop, .finished, "another opportunity is not expired by it")
+        h.clock.advance(4 * 3_600)
+        let summary = await h.coordinator.handle(ExportOpportunity(trigger: .scheduledRefresh, receivedAt: h.clock.now(), deadline: nil,
+                                                                   expiryToken: "run-1"))
+        XCTAssertEqual(summary.stop, .expired)
+        XCTAssertEqual(summary.reads, 0)
+    }
+
+    /// F7: a coordinator that does not allow enabled consent refuses it, and still writes off.
+    func testAnEnabledRecordIsRefusedWhereItIsNotAllowed() async {
+        let h = H()
+        let coordinator = BackgroundExportCoordinator(.init(
+            reader: h.reader, queue: h.queue, transfer: h.transfer, scheduler: h.scheduler, clock: h.clock,
+            calendar: { H.calendar }, randomness: h.randomness, protectedData: h.protectedData, mirror: h.mirror,
+            allowsEnabledConsent: false
+        ))
+        let refused = await coordinator.updateConsent(h.consent())
+        XCTAssertFalse(refused)
+        XCTAssertEqual(h.queue.commits, 0)
+        h.enable()
+        let off = await coordinator.updateConsent(h.consent(enabled: false))
+        XCTAssertTrue(off)
+        XCTAssertEqual(h.state.consent?.enabled, false)
+    }
+
+    /// Invariant review 5: a retained listing that cannot be read is unreadable, not "nothing pending".
+    func testAnUnreadableRetainedListingIsNeverNothingPending() async {
+        final class Unlistable: InMemoryQueue, @unchecked Sendable {
+            override func retained() throws -> [RetainedPayloadSummary] { throw QueueLoadFailure.unavailable }
+        }
+        let h = H()
+        let queue = Unlistable()
+        let coordinator = BackgroundExportCoordinator(.init(
+            reader: h.reader, queue: queue, transfer: h.transfer, scheduler: h.scheduler, clock: h.clock,
+            calendar: { H.calendar }, randomness: h.randomness, protectedData: h.protectedData, mirror: h.mirror,
+            resetting: queue
+        ))
+        let counts = await coordinator.pendingCounts()
+        XCTAssertNil(counts)
+        let outcome = await coordinator.checkPendingUploads()
+        XCTAssertEqual(outcome, .unavailable)
     }
 }
 

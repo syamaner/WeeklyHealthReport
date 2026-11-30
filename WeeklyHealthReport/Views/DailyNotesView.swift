@@ -112,7 +112,7 @@ struct DailyNotesView: View {
             }
 
             Section {
-                Text("Saved notes stay on this device until you export them. Once an export of an earlier day is confirmed, that day’s notes are removed later; unfinished drafts are kept.")
+                Text("Saved notes stay on this device until you export them or Automatic export sends them. Once an export of an earlier day is confirmed, that day’s notes are removed later; unfinished drafts are kept.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -149,7 +149,7 @@ struct DailyNotesView: View {
                 notePendingDeletion = nil
             }
         } message: { _ in
-            Text("This removes the note from the next refreshed export. The existing reviewed Drive file is unchanged until you export again.")
+            Text("This removes the note from the next refreshed export. The existing Drive file is unchanged until that day is exported again.")
         }
         .alert(
             "Notes unavailable",

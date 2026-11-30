@@ -184,7 +184,8 @@ public enum PendingCheckOutcome: Sendable, Equatable {
     case unavailable
     /// Nothing held and nothing retained to check: no request was made.
     case nothingPending
-    case checked(resolved: Int, unresolved: Int)
+    /// `notSent`: retained payloads no binding holds as pending or verified; kept, never deleted.
+    case checked(resolved: Int, unresolved: Int, notSent: Int)
 }
 
 public enum QueueResetOutcome: Sendable, Equatable {

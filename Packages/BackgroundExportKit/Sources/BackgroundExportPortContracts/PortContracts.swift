@@ -550,8 +550,10 @@ public enum RetainedReconcileContract {
                 violations.append(ContractViolation("reconcileRetained never submits", "a submission was made"))
             }
             let again = await subject.transfer.reconcileRetained(kind: .health, reportDate: date, expectedSHA256: subject.sha256(payload))
-            if !again.isEmpty {
-                violations.append(ContractViolation("a committed retained payload", "the pending record must be gone, got \(again)"))
+            // The pending record is gone; a binding whose verified file holds these bytes still
+            // reports them committed, never pending again (P3 review F6).
+            if !again.allSatisfy({ if case .committed = $0 { true } else { false } }) {
+                violations.append(ContractViolation("a committed retained payload", "expected nothing pending or committed, got \(again)"))
             }
         } catch {
             violations.append(ContractViolation("a committed retained payload", "unexpected error \(error)"))

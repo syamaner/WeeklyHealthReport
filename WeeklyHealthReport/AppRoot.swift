@@ -61,6 +61,8 @@ final class AppGraph: AppGraphHandling {
     let automaticExportScreens: AutomaticExportComposition?
     /// Automatic export's settings and Export status (D11 to D16), over the screens' composition.
     let automaticExportSettings: AutomaticExportSettingsModel?
+    /// The model over the production composition, which the session hooks use (review, invariant 4).
+    let automaticExportProductionSettings: AutomaticExportSettingsModel?
 
     /// - Parameter localDataChanged: automatic export's `localDataChange` source, called after a
     ///   person's saved note or Log action (docs/background-export-v1-p3.md D8).
@@ -84,36 +86,40 @@ final class AppGraph: AppGraphHandling {
         dailyExport.notes.onNoteSaved = { localDataChanged() }
         foodLedger?.onFoodLogged = { localDataChanged() }
         foodHome = FoodHomeModel(root: foodLedger)
-        let screens = automaticExportScreens ?? automaticExport
         let session = dailyExport
-        let automaticSettings = screens.map { composition in
-            AutomaticExportSettingsModel(
-                composition: composition,
-                binding: { [weak session] in
-                    #if DEBUG
-                    if composition !== automaticExport {
-                        return AutomaticExportBinding(accountID: AutomaticExportUITestFixture.accountID,
-                                                      folderID: AutomaticExportUITestFixture.folderID,
-                                                      accountEmail: AutomaticExportUITestFixture.accountEmail,
-                                                      folderName: AutomaticExportUITestFixture.folderName)
-                    }
-                    #endif
-                    return session?.automaticExportBinding
-                },
-                mechanisms: automaticExportMechanisms
-            )
+        // The production model always backs the session hooks, so a real Disconnect, rebinding
+        // or sign-in reaches production automatic export even in a Debug fixture launch (review,
+        // invariant 4). The screens use it too, except in a fixture launch.
+        let production = automaticExport.map { composition in
+            AutomaticExportSettingsModel(composition: composition, binding: { [weak session] in session?.automaticExportBinding },
+                                         mechanisms: automaticExportMechanisms)
         }
+        var screensModel = production
         #if DEBUG
-        automaticSettings?.showsWithoutDriveConfiguration = automaticExportScreens.map { $0 !== automaticExport } ?? false
+        if let fixture = automaticExportScreens, fixture !== automaticExport {
+            let model = AutomaticExportSettingsModel(
+                composition: fixture,
+                binding: {
+                    AutomaticExportBinding(accountID: AutomaticExportUITestFixture.accountID,
+                                           folderID: AutomaticExportUITestFixture.folderID,
+                                           accountEmail: AutomaticExportUITestFixture.accountEmail,
+                                           folderName: AutomaticExportUITestFixture.folderName)
+                }
+            )
+            model.showsWithoutDriveConfiguration = true
+            screensModel = model
+        }
         #endif
+        let automaticSettings = screensModel
         automaticExportSettings = automaticSettings
-        if let automaticSettings {
+        automaticExportProductionSettings = production
+        if let production {
             // Disconnect turns automatic export off first; a rebinding asks for consent again;
             // a sign-in clears its block (D15).
             dailyExport.automaticExportHooks = AutomaticExportSessionHooks(
-                turnOff: { [weak automaticSettings] in await automaticSettings?.turnOff() },
-                destinationRebound: { [weak automaticSettings] in await automaticSettings?.destinationRebound() },
-                signedIn: { [weak automaticSettings] in await automaticSettings?.signedIn() }
+                turnOff: { [weak production] in await production?.turnOff() },
+                destinationRebound: { [weak production] in await production?.destinationRebound() },
+                signedIn: { [weak production] in await production?.signedIn() }
             )
         }
         settings = WeeklyHealthReportApp.makeSettings(
@@ -248,11 +254,13 @@ final class AppRoot<Graph: AppGraphHandling>: ObservableObject {
             },
         ]
         _ = prepareGraph()
+        // Both clients exist before either launch rule runs, and automatic export's runs first,
+        // so the diagnostic's off clean-up never cancels or disables what automatic export
+        // needs (P3 gate D10, review F1).
         diagnostic = makeDiagnostic?(self)
-        diagnostic?.launch()
-        // Automatic export's launch rule, beside the diagnostic's (P3 gate D10).
         automaticExport = makeAutomaticExport?(self)
         automaticExport?.launch()
+        diagnostic?.launch()
     }
 
     deinit {

@@ -523,6 +523,12 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     func connect() async {
+        // Connecting another account changes the bound pair: automatic export asks for consent
+        // again (P3 invariant review question).
+        await noticingRebinding { await performConnect() }
+    }
+
+    private func performConnect() async {
         await run("Opening Google consent…") {
             let result = try await self.authorize(.connect)
             self.accept(account: result.account)
