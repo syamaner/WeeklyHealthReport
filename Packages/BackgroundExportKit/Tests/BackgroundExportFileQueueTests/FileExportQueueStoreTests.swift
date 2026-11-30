@@ -23,17 +23,25 @@ final class RecordingProtection: @unchecked Sendable {
 
 /// A real directory under the test's temporary directory. Making it unavailable removes every
 /// permission, as file protection does while the device is locked.
-final class FileQueueSubject: ExportQueueContractSubject {
+final class FileQueueSubject: ExportQueueContractSubject, ExportQueueResetContractSubject {
     let directory: URL
     let protection = RecordingProtection()
     let file: FileExportQueueStore
+
+    /// The synthetic identity validation: a payload names its `kind` and `date`.
+    static let identity: FileExportQueueStore.PayloadIdentity = { data in
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let kind = (object["kind"] as? String).flatMap(ExportFileKind.init(rawValue:)),
+              let date = object["date"] as? String else { return nil }
+        return (kind, date)
+    }
 
     init() throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("whr-file-queue-\(UUID().uuidString)", isDirectory: true)
             .appendingPathComponent("background-export-v1", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        file = FileExportQueueStore(directory: directory, hashing: TestHashing(), protection: protection.applier)
+        file = FileExportQueueStore(directory: directory, hashing: TestHashing(), protection: protection.applier, identity: Self.identity)
     }
 
     deinit {
@@ -42,6 +50,7 @@ final class FileQueueSubject: ExportQueueContractSubject {
     }
 
     var store: any ExportQueueStoring { file }
+    var resetting: any ExportQueueResetting { file }
 
     func setUnavailable(_ unavailable: Bool) {
         try? FileManager.default.setAttributes([.posixPermissions: unavailable ? 0o000 : 0o755], ofItemAtPath: directory.path)
@@ -51,14 +60,30 @@ final class FileQueueSubject: ExportQueueContractSubject {
         try file.commit(transaction, stoppingAfter: boundary == .payloadsWritten ? .payloadsWritten : .stateReplaced)
     }
 
-    private func payloadIDs(in url: URL) -> Set<String> {
+    private func payloadIDs(in url: URL, prefixes: [String] = ["payload-"]) -> Set<String> {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
-        return Set(names.filter { $0.hasPrefix("payload-") && $0.hasSuffix(".json") }
-            .map { String($0.dropFirst(8).dropLast(5)) })
+        return Set(names.compactMap { name in
+            guard name.hasSuffix(".json"), let prefix = prefixes.first(where: { name.hasPrefix($0) }) else { return nil }
+            return String(name.dropFirst(prefix.count).dropLast(5))
+        })
     }
 
     func storedPayloadIDs() -> Set<String> { payloadIDs(in: directory) }
-    func retainedPayloadIDs() -> Set<String> { payloadIDs(in: file.retainedURL) }
+    func retainedPayloadIDs() -> Set<String> { payloadIDs(in: file.retainedURL, prefixes: ["payload-", "forgotten-"]) }
+
+    // Reset contract hooks.
+    func payload(kind: ExportFileKind, reportDate: String, content: Int) -> Data {
+        Data(#"{"content":\#(content),"date":"\#(reportDate)","kind":"\#(kind.rawValue)"}"#.utf8)
+    }
+    func corruptStateDocument() { try? Data("{not json".utf8).write(to: file.stateURL) }
+    func writeUnknownVersionStateDocument() {
+        try? Data(#"{"queue_format":"background-export-queue","queue_version":99}"#.utf8).write(to: file.stateURL)
+    }
+    func writeStrayPayload(_ itemID: String, data: Data) { try? data.write(to: file.payloadURL(itemID)) }
+    func retainForgotten(_ itemID: String, data: Data) {
+        try? FileManager.default.createDirectory(at: file.retainedURL, withIntermediateDirectories: true)
+        try? data.write(to: file.forgottenURL(itemID))
+    }
     func overwritePayload(_ itemID: String, with data: Data) { try? data.write(to: file.payloadURL(itemID)) }
     func deletePayload(_ itemID: String) { try? FileManager.default.removeItem(at: file.payloadURL(itemID)) }
 }
@@ -166,7 +191,8 @@ final class FileExportQueueStoreTests: XCTestCase {
         XCTAssertTrue(subject.protection.applied.contains("payload-item-1.json"))
         XCTAssertTrue(subject.protection.applied.contains("queue-state.json"))
         XCTAssertTrue(subject.protection.applied.contains("retained"))
-        XCTAssertEqual(subject.protection.applied.filter { $0 == "payload-item-1.json" }.count, 2, "written, then retained")
+        XCTAssertEqual(subject.protection.applied.filter { $0 == "payload-item-1.json" }.count, 1)
+        XCTAssertEqual(subject.protection.applied.filter { $0 == "forgotten-item-1.json" }.count, 1, "retained as a forgotten folder's")
     }
 
     func testTheGoldenHoldsOnlyTheDocumentedKeys() throws {
@@ -196,12 +222,13 @@ final class FileExportQueueStoreTests: XCTestCase {
 
     func testOrphanCleanupDeletesOnlyUnnamedPayloadFiles() throws {
         let subject = try FileQueueSubject()
+        try subject.store.commit(ExportQueueTransaction(state: .empty))
         for name in ["payload-orphan.json", "readable-sentinel", "diagnostic-log.json"] {
             try Data("x".utf8).write(to: subject.directory.appendingPathComponent(name))
         }
         _ = try subject.store.load()
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: subject.directory.path))
-        XCTAssertEqual(names, ["readable-sentinel", "diagnostic-log.json"])
+        XCTAssertEqual(names, ["queue-state.json", "readable-sentinel", "diagnostic-log.json"])
     }
 
     /// Review finding 4: a payload meant for `retained/` is copied there before the state stops
@@ -216,7 +243,7 @@ final class FileExportQueueStoreTests: XCTestCase {
                          "a failure after the state replace is not a failed commit")
         XCTAssertEqual(try subject.store.load(), .empty)
         XCTAssertEqual(subject.retainedPayloadIDs(), ["held"])
-        XCTAssertEqual(try Data(contentsOf: subject.file.payloadURL("held", retained: true)), bytes)
+        XCTAssertEqual(try Data(contentsOf: subject.file.forgottenURL("held")), bytes)
         XCTAssertTrue(subject.storedPayloadIDs().isEmpty, "the original is cleaned up as an orphan on load")
     }
 
