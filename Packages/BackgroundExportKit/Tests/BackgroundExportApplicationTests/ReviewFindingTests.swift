@@ -95,6 +95,55 @@ final class ReviewFindingTests: XCTestCase {
         XCTAssertNil(h.state.track(newer.0.trackKey)?.block)
     }
 
+    // MARK: Round 2 (review at 18223c0e)
+
+    func testAHeldBlockedItemAndAWaitingCaptureRequestNoUploadEveryRun() async {
+        for block in [ExportBlock.needsAttention, .payloadMissing, .payloadCorrupt] {
+            let h = H()
+            let held = h.queued("held", state: .blocked, submittedOnce: true, block: block)
+            let newer = h.queued("newer", content: 2)
+            h.enable(kinds: [.food], items: [held, newer])
+            await h.run()
+            XCTAssertFalse(h.transfer.submissions.get().contains { $0.kind == .health }, "\(block): the newer capture waits")
+            XCTAssertTrue(h.scheduler.uploads.get().isEmpty, "\(block): nothing can upload, so no upload is requested")
+        }
+    }
+
+    func testAHeldResubmitMeetingAnotherOperationSpendsAResolutionCall() async {
+        let h = H()
+        let held = h.queued("held", state: .uncertain, submittedOnce: true)
+        h.enable(kinds: [.food], items: [held])
+        h.transfer.scriptedSubmits.set([.blocked(.pendingOther)])
+        await h.run()
+        let track = h.state.track(held.0.trackKey)
+        XCTAssertEqual(track?.resolutionAttempts, 1)
+        XCTAssertEqual(track?.nextAttemptAt, h.clock.now().addingTimeInterval(60), "with its backoff")
+        XCTAssertEqual(h.item("held")?.state, .uncertain)
+    }
+
+    func testThePersonsRetryClearsPendingOtherOnItsTrack() async {
+        let h = H()
+        let newer = h.queued("newer", state: .blocked, block: .pendingOther, content: 2)
+        h.enable(kinds: [.food], items: [newer], tracks: [ExportTrack(key: newer.0.trackKey, block: .pendingOther)])
+        await h.coordinator.retry(kind: .health, reportDate: "2026-11-29", timeZoneID: H.zone)
+        XCTAssertNil(h.state.track(newer.0.trackKey)?.block)
+        XCTAssertEqual(h.item("newer")?.state, .captured)
+    }
+
+    func testANotAttemptedReconcileIsNeverCounted() async {
+        let h = H()
+        let held = h.queued("held", date: "2026-11-28", state: .uncertain, submittedOnce: true, revision: 1)
+        h.enable(kinds: [.food], revision: 2, items: [held])
+        h.transfer.scriptedReconciles.set(Array(repeating: .notAttempted, count: 10))
+        for _ in 1...10 {
+            await h.run()
+            h.clock.advance(3_600)
+        }
+        XCTAssertEqual(h.transfer.reconciles.get().count, 10)
+        XCTAssertEqual(h.state.track(held.0.trackKey)?.resolutionAttempts ?? 0, 0, "repeated expiries never reach needsAttention")
+        XCTAssertEqual(h.item("held")?.state, .uncertain)
+    }
+
     // MARK: Finding 5: a displaced held item is superseded, not left unknown
 
     func testADisplacedHeldItemIsRemovedAsSuperseded() async {

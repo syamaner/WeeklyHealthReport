@@ -516,11 +516,37 @@ final class BackgroundExportAdapterTests: XCTestCase {
         let outcome = await h.combined.capture(h.request(kinds: [.health, .food], window: .provisionalToday, date: "2026-09-06"))
         XCTAssertEqual(outcome, .inaccessible(afterQuery: true))
 
-        let beforeFood = ReaderHarness()
-        beforeFood.health.onFetch = nil
-        let readsHealth = await beforeFood.combined.capture(beforeFood.request(kinds: [.health], window: .provisionalToday, date: "2026-09-06"))
-        beforeFood.status.lockEvents += 1
-        guard case .captured = readsHealth else { return XCTFail("a lock after the capture ended does not touch it: \(readsHealth)") }
+        // The lock lands after the health read's own checks and before the food read starts: the
+        // food reader alone would see only an unreadable start (not counted) and keep health.
+        let scripted = LocksAfterReads(readsBeforeLock: 2)
+        let h2 = ReaderHarness()
+        let health = HealthSnapshotReader(status: scripted, healthData: h2.health, notesStore: h2.notes, now: { h2.instant })
+        let food = FoodSnapshotReader(status: scripted, foodLedger: { h2.ledger }, now: { h2.instant })
+        let combined = BackgroundSnapshotReader(health: health, food: food, status: scripted, calendar: { h2.calendar })
+        let between = await combined.capture(h2.request(kinds: [.health, .food], window: .provisionalToday, date: "2026-09-06"))
+        XCTAssertEqual(between, .inaccessible(afterQuery: true))
+        XCTAssertTrue(scripted.readableReads >= 3, "the food read saw the lock")
+    }
+
+    /// Review at 18223c0e finding 4: an expiration during a reconcile is not attempted, not unknown.
+    func testAReconcileCancelledByAnExpirationIsNotAttempted() async throws {
+        let h = try AdapterHarness()
+        try h.lane.seedHealth(lastVerified: 1, pending: (2, .uncertain))
+        await h.lane.transport.arm(.account)
+        let adapter = h.adapter
+        let reconcile = Task {
+            await adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef,
+                                        expectedSHA256: LaneFixture.hash(LaneFixture.payload(2)), orderingToken: "2")
+        }
+        await h.lane.transport.waitUntilGated()
+        await adapter.requestCancellationOfAutomaticWork()
+        await h.lane.transport.openGate()
+        let outcome = await reconcile.value
+        XCTAssertEqual(outcome, .notAttempted)
+        XCTAssertEqual(try h.lane.healthIdentity()?.pending?.phase, .uncertain)
+        let counts = await (h.lane.health.recordedCancellationCount, h.lane.food.recordedCancellationCount)
+        XCTAssertEqual(counts.0, 0)
+        XCTAssertEqual(counts.1, 0)
     }
 
     @MainActor
@@ -605,4 +631,25 @@ final class BackgroundExportAdapterTests: XCTestCase {
         XCTAssertEqual(mapped(CancellationError()), "\(SnapshotKindResult.failed(.cancelled))")
         XCTAssertEqual(mapped(ReaderFailure()), "\(SnapshotKindResult.failed(.queryFailed))")
     }
+}
+
+/// Readable for the first `readsBeforeLock` reads, then locked with one lock event.
+@MainActor
+private final class LocksAfterReads: WeeklyHealthReport.ExportProtectedDataStatus {
+    private let readsBeforeLock: Int
+    private(set) var readableReads = 0
+    private(set) var lockEvents = 0
+
+    init(readsBeforeLock: Int) { self.readsBeforeLock = readsBeforeLock }
+
+    var isReadable: Bool {
+        readableReads += 1
+        if readableReads > readsBeforeLock {
+            if lockEvents == 0 { lockEvents = 1 }
+            return false
+        }
+        return true
+    }
+
+    var isProtectedDataAvailable: Bool { isReadable }
 }

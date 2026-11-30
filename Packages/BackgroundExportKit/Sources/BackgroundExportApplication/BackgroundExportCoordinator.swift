@@ -199,6 +199,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 state.tracks = ExportTrackPolicy.clearing(state.tracks, block: block, kind: kind)
             }
             Self.unblock(&state) { $0.trackKey == key }
+            Self.clearPendingOther(&state, key: key)
             return Changes()
         } != nil
     }
@@ -280,7 +281,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             case .notCommittedReleased, .superseded:
                 _ = mutate { state in Self.remove(item.itemID, from: &state) }
                 resolved += 1
-            case .unknown, .waiting, .blocked:
+            case .unknown, .waiting, .blocked, .notAttempted:
                 unresolved += 1
             }
         }
@@ -524,7 +525,9 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 var changes = Changes()
                 let newer = state.items.contains { $0.trackKey == item.trackKey && $0.slot == .replaceable && $0.itemID != item.itemID }
                 if wasUncertain {
+                    // A held item's resubmit counts as a resolution call, with its backoff.
                     Self.update(item.itemID, in: &state) { $0.state = .uncertain }
+                    Self.countUnresolvedResolution(item, in: &state, now: now, jitter: jitter)
                 } else if newer {
                     changes = Self.remove(item.itemID, from: &state)
                 } else {
@@ -556,6 +559,9 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 return Self.remove(item.itemID, from: &state)
             case .unknown:
                 Self.countUnresolvedResolution(item, in: &state, now: now, jitter: jitter)
+                return Changes()
+            case .notAttempted:
+                // Cancelled before it could resolve anything: not a resolution call.
                 return Changes()
             case let .waiting(wait):
                 step = wait == .locked ? .stopRun(.locked) : .stopUploads
@@ -741,13 +747,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         guard case let .state(state) = load(), let consent = state.consent, consent.enabled else { return }
         let now = deps.clock.now()
         try? deps.scheduler.requestRefresh(notBefore: now.addingTimeInterval(consent.interval.seconds))
-        // Items that can still upload: not blocked, not of a stopped kind, not under a retry limit.
-        let stopped = ExportTrackPolicy.stoppedKinds(state.tracks)
-        let pending = state.items.filter { item in
-            guard item.state != .blocked, !stopped.contains(item.kind) else { return false }
-            let block = state.track(item.trackKey)?.block
-            return !(item.slot == .replaceable && (block == .retryLimit || block == .pendingOther))
-        }
+        // Items that can still upload, by the upload order's own rule (backoff aside).
+        let pending = ExportUploadOrder.eligibleItems(state.items, tracks: state.tracks)
         guard !pending.isEmpty else { return }
         // A ready item with no wait (stopped by the deadline or the per-run cap) makes it now.
         let waits = pending.map { state.track($0.trackKey)?.nextAttemptAt.map { max(now, $0) } ?? now }

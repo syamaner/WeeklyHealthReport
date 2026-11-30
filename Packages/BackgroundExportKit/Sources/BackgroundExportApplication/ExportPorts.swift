@@ -215,6 +215,8 @@ public enum ReconcileOutcome: Sendable, Equatable {
     /// Drive holds a verified file that orders at or after this item, and no pending record of
     /// this item remains: the item is resolved and removed, never reported as committed.
     case superseded
+    /// Cancelled (an expiration) before it could resolve anything: not a resolution call.
+    case notAttempted
     case unknown
     case waiting(TransferWait)
     case blocked(TransferBlock)

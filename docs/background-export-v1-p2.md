@@ -246,3 +246,16 @@ The open owner question from revision 1 (403 `rateLimitExceeded`) was decided by
 | I3 to I5 | Egress wording, spec status (D23), this status line | Updated |
 | Ia to Ic | OAuth item and refresh; screen state after unlock; D19 wording | D14 note above; the services tell the session controller after a restore and it prepares again (test); D19 updated |
 | W1 to W5 | Debug screen copy and layout | "Background export (Debug)" header, row hidden without OAuth configuration, plain-language refusals, the lost-response action refuses without a folder, shorter inline title |
+
+**Reviews at 18223c0e (revision 7, continued).** The invariant review returned NEEDS-WORK on one High egress finding, and the defect review added six more. All are fixed with regression tests:
+
+| # | Finding | Fix |
+|---|---|---|
+| E1 | The refresh after a restore ran Export's networked prepare on any screen | The refresh only mirrors local state; the networked prepare runs only while Export is on screen, which the view reports |
+| E2, E3 | D18 removal wording; the Debug route's request list | D18 names `superseded`; the egress bullet lists the Picker sign-in and the grant's account check, and says the stored session is not replaced by the picker's grant |
+| Ea | A create still in flight when a 404 released it | Pinned by a test: the next create's conflict is unresolved (uncertain to the adapter), never verified |
+| R1 | Scheduling ignored the held-key rule; a held resubmit meeting `pendingOther` had no backoff | One eligibility rule for the upload order and the scheduling request; that resubmit counts as a resolution call |
+| R2 | The person's Retry left `pendingOther` | Retry clears it on its own track |
+| R3, R4 | `reconcilePending` ignored a cancel after it started; a cancelled reconcile counted as `unknown` | It stops before the next read and never finalises; the adapter returns the new `notAttempted`, which is not counted |
+| R6 | The adapter classified after leaving the lane | `pendingState` and `retryAfter` are read inside the same lane operation |
+| R7 | Late cancels could still leave tokens | The adapter drops its token before forgetting it; a lane cancel forgets again if the action finished meanwhile |

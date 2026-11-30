@@ -71,24 +71,34 @@ public enum ExportUploadOrder {
     /// Within a date, health before food. Blocked items, items whose track waits on backoff or
     /// is blocked, and every item of a kind with a person-needed block are skipped.
     public static func order(_ items: [ExportQueueItem], tracks: [ExportTrack], today: ReportDay, now: Date) -> [ExportQueueItem] {
+        let eligible = eligibleItems(items, tracks: tracks)
         let trackByKey = Dictionary(tracks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        let stoppedKinds = ExportTrackPolicy.stoppedKinds(tracks)
-        let heldKeys = Set(items.filter { $0.slot == .held }.map(\.trackKey))
-        let ready = items.filter { item in
-            guard item.state != .blocked, !stoppedKinds.contains(item.kind) else { return false }
-            // The held item is resolved first; the newer capture waits in the replaceable slot
-            // (spec 4.4), so a key never holds two items in the held slot.
-            if item.slot == .replaceable, heldKeys.contains(item.trackKey) { return false }
-            guard let track = trackByKey[item.trackKey] else { return true }
-            // A retry limit or another unresolved operation stops new submissions of its own
-            // track; a held item still resolves on its own bound.
-            if track.block == .retryLimit || track.block == .pendingOther, item.slot == .replaceable { return false }
-            if let next = track.nextAttemptAt, next > now { return false }
-            return true
+        let ready = eligible.filter { item in
+            guard let next = trackByKey[item.trackKey]?.nextAttemptAt else { return true }
+            return next <= now
         }
         return ready.sorted { lhs, rhs in
             (rank(lhs, today: today), lhs.day.date, lhs.kind, lhs.capturedAt)
                 < (rank(rhs, today: today), rhs.day.date, rhs.kind, rhs.capturedAt)
+        }
+    }
+
+    /// Items that may upload once their track's backoff allows, the one rule the upload order
+    /// and the next scheduling request share (P2 review): not blocked, not of a stopped kind,
+    /// and not a replaceable capture whose key holds a held item (spec 4.4) or whose track waits
+    /// on a retry limit or another unresolved operation. Backoff is ignored here.
+    public static func eligibleItems(_ items: [ExportQueueItem], tracks: [ExportTrack]) -> [ExportQueueItem] {
+        let trackByKey = Dictionary(tracks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let stoppedKinds = ExportTrackPolicy.stoppedKinds(tracks)
+        let heldKeys = Set(items.filter { $0.slot == .held }.map(\.trackKey))
+        return items.filter { item in
+            guard item.state != .blocked, !stoppedKinds.contains(item.kind) else { return false }
+            if item.slot == .replaceable, heldKeys.contains(item.trackKey) { return false }
+            if let block = trackByKey[item.trackKey]?.block, block == .retryLimit || block == .pendingOther,
+               item.slot == .replaceable {
+                return false
+            }
+            return true
         }
     }
 

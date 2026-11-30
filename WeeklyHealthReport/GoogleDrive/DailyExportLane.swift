@@ -164,7 +164,15 @@ actor DailyExportLane {
         // A cancel that lands after the action finished (a late detached task) records nothing.
         guard !request.isFinished else { return }
         await health.requestCancellation(operationToken: request.operationToken)
+        guard !request.isFinished else { return await forgetEverywhere(request) }
         await food.requestCancellation(operationToken: request.operationToken)
+        // The action may have finished while this cancel was suspended: forget again.
+        if request.isFinished { await forgetEverywhere(request) }
+    }
+
+    private func forgetEverywhere(_ request: DailyExportLaneRequest) async {
+        await health.forgetCancellation(operationToken: request.operationToken)
+        await food.forgetCancellation(operationToken: request.operationToken)
     }
 
     private func finish(_ request: DailyExportLaneRequest) async {

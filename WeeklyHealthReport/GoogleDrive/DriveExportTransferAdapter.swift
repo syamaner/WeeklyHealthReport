@@ -48,30 +48,38 @@ actor DriveExportTransferAdapter: ExportTransferring {
         defer { activeTokens.remove(token) }
         let coordinator = await lane.coordinator(for: kind)
         let provider = tokenProvider
-        let result: Result<DailyDriveExportResult, Error> = await lane.perform(.automatic, kind: kind, operationToken: token) {
-            do {
-                return .success(try await coordinator.export(
-                    payload: payload, reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID,
-                    operationToken: token, tokenProvider: provider
-                ))
-            } catch {
-                return .failure(error)
+        // The registry is read inside the same lane operation, so no other writer can resolve
+        // the record between the export and its classification (P2 review).
+        let (result, pending, retryAfter): (Result<DailyDriveExportResult, Error>, PendingRead, Duration?) =
+            await lane.perform(.automatic, kind: kind, operationToken: token) {
+                let result: Result<DailyDriveExportResult, Error>
+                do {
+                    result = .success(try await coordinator.export(
+                        payload: payload, reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID,
+                        operationToken: token, tokenProvider: provider
+                    ))
+                } catch {
+                    result = .failure(error)
+                }
+                guard case let .failure(error) = result else { return (result, .notRead, nil) }
+                let failure = error as? DailyDriveExportFailure
+                // The registry classifies every failure except the pre-submission ones (6.1).
+                var pending: PendingRead = .notRead
+                if !Self.isPreSubmission(failure) {
+                    do {
+                        let state = try await coordinator.pendingState(reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID)
+                        pending = .read(state?.pending)
+                    } catch {
+                        pending = .unreadable
+                    }
+                }
+                let retryAfter = failure == .rateLimited ? await coordinator.retryAfter(operationToken: token) : nil
+                return (result, pending, retryAfter)
             }
-        }
+        activeTokens.remove(token)
         await forget(token)
         guard case let .failure(error) = result else { return Self.outcome(for: result, pending: nil, payloadSHA256: "") }
         let failure = error as? DailyDriveExportFailure
-        // The registry classifies every failure except the pre-submission ones (6.1).
-        var pending: PendingRead = .notRead
-        if !Self.isPreSubmission(failure) {
-            do {
-                let state = try await coordinator.pendingState(reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID)
-                pending = .read(state?.pending)
-            } catch {
-                pending = .unreadable
-            }
-        }
-        let retryAfter = failure == .rateLimited ? await coordinator.retryAfter(operationToken: token) : nil
         let restorePending = failure == .credentials(.missing) ? await sessionRestorePending() : false
         return Self.outcome(for: result, pending: pending, payloadSHA256: DailyDriveExportCoordinator.sha256(payload),
                             retryAfter: retryAfter, sessionRestorePending: restorePending)
@@ -120,15 +128,21 @@ actor DriveExportTransferAdapter: ExportTransferring {
                     try await coordinator.releasePending(reportDate: reportDate, accountID: binding.accountID,
                                                          folderID: binding.folderID, operationToken: token)
                     return .notCommittedReleased
-                case .unknown, .nothingPending, .identityAbsent, .cancelledBeforeSubmission:
+                case .cancelledBeforeSubmission:
+                    // An expiration cancelled it: nothing was resolved, so it is not counted.
+                    return .notAttempted
+                case .unknown, .nothingPending, .identityAbsent:
                     return .unknown
                 }
             } catch let failure as DailyDriveExportFailure {
                 return Self.reconcileOutcome(for: failure)
+            } catch is CancellationError {
+                return .notAttempted
             } catch {
                 return .unknown
             }
         }
+        activeTokens.remove(token)
         await forget(token)
         return outcome
     }

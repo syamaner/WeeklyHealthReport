@@ -671,6 +671,8 @@ public actor DailyDriveExportCoordinator {
             tokenProvider: tokenProvider
         )
         try ensureActive(operationID)
+        // A cancel after the start stops before the next read, and never finalises (P2 review).
+        if cancellationRequested || Task.isCancelled { return .cancelledBeforeSubmission }
         let releasable = ReleasableOperation(
             accountID: accountID,
             folderID: folderID,
@@ -684,6 +686,7 @@ public actor DailyDriveExportCoordinator {
         } catch {
             recordRetryAfter(error)
             try ensureActive(operationID)
+            if cancellationRequested || Task.isCancelled { return .cancelledBeforeSubmission }
             if case .httpStatus(404, _)? = DailyDriveAPI.Failure.unwrapped(error),
                pending.kind == .create {
                 releasableOperation = releasable
@@ -700,6 +703,7 @@ public actor DailyDriveExportCoordinator {
             return .unknown
         }
         try ensureActive(operationID)
+        if cancellationRequested || Task.isCancelled { return .cancelledBeforeSubmission }
 
         guard !metadata.trashed,
               metadata.parents == [identity.folderID],

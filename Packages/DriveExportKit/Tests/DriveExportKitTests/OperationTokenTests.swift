@@ -84,6 +84,24 @@ final class OperationTokenTests: XCTestCase {
         XCTAssertEqual(third, .verified(dataAsOf: "1", created: true))
     }
 
+    /// Review at 18223c0e: a cancel after reconcilePending starts stops before the next read and
+    /// never finalises.
+    func testACancelDuringReconcileStopsBeforeTheReadsAndNeverFinalises() async throws {
+        let harness = Harness()
+        let pending = Fixture.pending(2, kind: .update, phase: .uncertain)
+        try harness.seed(lastVerified: Fixture.verified(1), pending: pending)
+        await harness.transport.putFile(id: "file-1", content: Fixture.payload(2), appProperties: Fixture.properties(for: 2))
+        let coordinator = harness.coordinator
+        await harness.transport.setOnAccount { await coordinator.requestCancellation(operationToken: "running") }
+
+        let result = try await harness.reconcile(operationToken: "running")
+
+        XCTAssertEqual(result, .cancelledBeforeSubmission)
+        let log = await harness.transport.log
+        XCTAssertEqual(log, ["account:initial-token"], "no metadata or content read after the cancel")
+        XCTAssertEqual(try harness.identity()?.pending, pending, "never finalised")
+    }
+
     func testCancelRecordedBeforeReconcileStartsMakesNoRequest() async throws {
         let harness = Harness()
         try harness.seed(lastVerified: Fixture.verified(1), pending: Fixture.pending(2, kind: .update, phase: .uncertain))
