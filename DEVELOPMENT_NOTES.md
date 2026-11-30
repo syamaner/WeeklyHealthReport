@@ -5599,3 +5599,23 @@ Method: `phase_usage.py --format claude --since 2026-11-29T22:15:22Z --until 202
 Excluded: this ledger edit, the final FoodLedgerKit run, the review at the PR head and its fold, hosted checks, the merge and the handover comment. Core rework was not measured for this follow-up PR.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 on the pricing page (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), as checked for the phase 4 row earlier the same day and not checked again for this row. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-560-2026-11-30-P2: Claude Code background daily export v1, P2 queue, lane and transfer machinery (#560)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) built P2 of background daily export in its own worktree under the owner's standing approval of 29 November 2026. The work covered:
+- the P2 phase gate (`docs/background-export-v1-p2.md`, seven revisions) with three blind architecture gate reviews: FAIL, PASS WITH CHANGES, then folded;
+- one implementation agent for seven slices: the DriveExportKit additions, the remaining `BackgroundExportDomain` policies, the `BackgroundExportApplication` coordinator and port contract suites, the `BackgroundExportFileQueue` store, the shared lane and `DailyDriveServices` at the root, the snapshot readers and Drive transfer adapter, and the Debug-only synthetic transfer route;
+- three rounds of blind invariant and defect reviews (six reviews; the last invariant review PASS, the last defect review one Medium), each folded with regression tests, and one `journey-qa` simulator walk;
+- spec revisions 19 and 20 (unshipped queue fields, `pendingOther` scope, reconcile outcomes) and a Release build check that the Debug route compiles out.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P2 gate, implementation, reviews and folds | 219,742,012 (214,384,317) | 5,356,205 | 920,391 | 220,662,403 | **$88.48** |
+
+Method: `phase_usage.py --format claude --since 2026-11-29T23:02:58Z --until 2026-11-30T01:52:06Z --include-subagents`, from the owner's go-ahead for P2 to just before this edit (exact USD 88.4783514; 5,220,644 5-minute and 135,561 1-hour cache writes). Every subagent is included; the implementation agent accounts for most of the usage, much of it re-reading its own long context across slices and fix rounds. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the final gate run, the review at the PR head and any fold, the pull request, hosted checks, the merge and the owner's device steps (the synthetic transfer run and timings, the manual export device check).
+
+Core rework: to be measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories --details` and reported in the PR.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 30 November. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

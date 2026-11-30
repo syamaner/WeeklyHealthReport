@@ -22,6 +22,9 @@ final class DailyDestinationCoordinator {
     /// identity for the same date, and the reverse.
     private var fileReplacementCandidates: [DailyExportDocumentType: (candidate: FileReplacementCandidate, reason: FileReplacementReason)] = [:]
     private(set) var destinationPartitionsAvailable = true
+    /// The last restore failed because the device was locked; the services restore again on
+    /// unlock and on returning to the foreground (P2 gate D26).
+    private(set) var restorePendingAfterLock = false
 
     /// The health file's replacement reason (the original single-file API).
     var fileReplacementReason: FileReplacementReason? { fileReplacementReason(for: .health) }
@@ -44,14 +47,31 @@ final class DailyDestinationCoordinator {
         self.destinationsKey = destinationsKey
     }
 
+    /// Fails closed: after any failed restore, a lock included, every partitions writer refuses
+    /// until a later restore succeeds (P2 gate D26). Only a successful load clears the flags.
     func restoreWithoutNetwork() throws {
         do {
             if let data = try secureStore.load(account: destinationsKey) {
                 partitions = try JSONDecoder().decode(DailyDestinationPartitions.self, from: data)
             }
+            destinationPartitionsAvailable = true
+            restorePendingAfterLock = false
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            destinationPartitionsAvailable = false
+            restorePendingAfterLock = true
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch {
             destinationPartitionsAvailable = false
+            restorePendingAfterLock = false
             throw error
+        }
+    }
+
+    /// Every partitions writer calls this before any Drive request or Keychain write.
+    private func requireWritablePartitions() throws {
+        guard destinationPartitionsAvailable else {
+            if restorePendingAfterLock { throw DailyDriveExportFailure.protectedDataUnavailable }
+            throw DailyExportPreparationFailure.destinationSetupFailed
         }
     }
 
@@ -75,6 +95,7 @@ final class DailyDestinationCoordinator {
         _ binding: DailyDestinationBinding,
         context: DailyExportGoogleContext
     ) async throws {
+        try requireWritablePartitions()
         do {
             let folder = try await drive.folder(
                 id: binding.folderID,
@@ -97,6 +118,12 @@ final class DailyDestinationCoordinator {
         } catch DailyDriveAPI.Failure.httpStatus(403, _),
                 DailyDriveAPI.Failure.httpStatus(404, _) {
             throw DailyExportPreparationFailure.destinationMissingOrInaccessible
+        } catch DailyDriveExportFailure.protectedDataUnavailable {
+            throw DailyDriveExportFailure.protectedDataUnavailable
+        } catch is DailyDriveRateLimitResponse {
+            // A rate-limited folder read (429, or 403 `userRateLimitExceeded`) arrives on the
+            // Retry-After carrier and keeps the outcome a plain 403 or 429 had before.
+            throw DailyExportPreparationFailure.destinationMissingOrInaccessible
         } catch let failure as DailyDriveConsentPolicy.Failure {
             if failure == .trashed {
                 throw DailyExportPreparationFailure.destinationTrashed
@@ -108,9 +135,7 @@ final class DailyDestinationCoordinator {
     }
 
     func createDefaultDestination(context: DailyExportGoogleContext) async throws {
-        guard destinationPartitionsAvailable else {
-            throw DailyExportPreparationFailure.destinationSetupFailed
-        }
+        try requireWritablePartitions()
         if let binding = partitions.destination(for: context.account.id) {
             try await validateStoredDestination(binding, context: context)
             return
@@ -132,12 +157,15 @@ final class DailyDestinationCoordinator {
             throw DailyExportPreparationFailure.freshGoogleConsentRequired
         } catch let failure as DailyExportPreparationFailure {
             throw failure
+        } catch DailyDriveExportFailure.protectedDataUnavailable {
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch {
             throw DailyExportPreparationFailure.destinationSetupFailed
         }
     }
 
     func acceptPickedFolder(_ folder: DailyDriveFolder, accountID: String) throws {
+        try requireWritablePartitions()
         try DailyDriveConsentPolicy.validate(folder: folder, expectedAccountID: accountID)
         try accept(folder: folder, origin: .picker, accountID: accountID)
     }
@@ -175,6 +203,7 @@ final class DailyDestinationCoordinator {
     }
 
     func forgetTrashedDestination(_ candidate: DailyDestinationBinding) throws {
+        try requireWritablePartitions()
         var updatedPartitions = partitions
         guard updatedPartitions.unbind(
             accountID: candidate.accountID,
@@ -307,6 +336,10 @@ final class DailyDestinationCoordinator {
     }
 
     private func persist(_ partitions: DailyDestinationPartitions) throws {
-        try secureStore.save(try JSONEncoder().encode(partitions), account: destinationsKey)
+        do {
+            try secureStore.save(try JSONEncoder().encode(partitions), account: destinationsKey)
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
+        }
     }
 }

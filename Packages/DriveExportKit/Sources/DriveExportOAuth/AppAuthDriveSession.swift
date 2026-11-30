@@ -8,10 +8,15 @@ public final class AppAuthDriveSession: NSObject, DriveOAuthSessionProviding {
     nonisolated public static let userCancelledAuthorizationFlowCode = -3
 
     public var hasStoredSession: Bool { authState != nil }
+    public var hasPendingAuthorization: Bool { pendingAuthState != nil || authorizationFlow != nil }
     public var revocationToken: String? {
         authState?.refreshToken ?? authState?.lastTokenResponse?.accessToken
     }
     public var onAuthorizationError: (@MainActor (DailyDriveCredentialFailure) -> Void)?
+    /// Called when a refreshed or changed token state could not be saved to the Keychain
+    /// (for example while the device is locked). The in-memory state stays usable; a later
+    /// restore reads the last saved state and refreshes again.
+    public var onStateSaveFailure: (@MainActor (Error) -> Void)?
 
     nonisolated private static let tokenRefreshErrorCode = -11
     nonisolated private static let accessDeniedErrorCode = -4
@@ -173,7 +178,7 @@ public final class AppAuthDriveSession: NSObject, DriveOAuthSessionProviding {
 
 extension AppAuthDriveSession: OIDAuthStateChangeDelegate, OIDAuthStateErrorDelegate {
     nonisolated public func didChange(_ state: OIDAuthState) {
-        Task { @MainActor in try? self.saveAuthState() }
+        Task { @MainActor in self.saveAuthStateReportingFailure() }
     }
 
     nonisolated public func authState(
@@ -181,8 +186,16 @@ extension AppAuthDriveSession: OIDAuthStateChangeDelegate, OIDAuthStateErrorDele
         didEncounterAuthorizationError error: Error
     ) {
         Task { @MainActor in
-            try? self.saveAuthState()
+            self.saveAuthStateReportingFailure()
             self.onAuthorizationError?(Self.classify(error))
+        }
+    }
+
+    private func saveAuthStateReportingFailure() {
+        do {
+            try saveAuthState()
+        } catch {
+            onStateSaveFailure?(error)
         }
     }
 }

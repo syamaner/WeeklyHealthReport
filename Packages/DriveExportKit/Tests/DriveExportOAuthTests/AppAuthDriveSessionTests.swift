@@ -47,6 +47,66 @@ final class AppAuthDriveSessionTests: XCTestCase {
         ))
     }
 
+    func testFailedStateChangeSaveIsReportedToTheOwner() async throws {
+        let state = makeAuthState()
+        let archived = try NSKeyedArchiver.archivedData(
+            withRootObject: state,
+            requiringSecureCoding: true
+        )
+        let store = MemorySecureStore(values: ["auth": archived])
+        let session = AppAuthDriveSession(secureStore: store, authKey: "auth")
+        try session.restoreWithoutNetwork()
+        var reported: [Error] = []
+        session.onStateSaveFailure = { reported.append($0) }
+        store.failSaves = LockedKeychain()
+
+        session.didChange(state)
+        await Task.yield()
+
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertTrue(reported.first is LockedKeychain)
+        XCTAssertTrue(session.hasStoredSession, "the in-memory state stays usable")
+    }
+
+    func testFailedSaveOnAnAuthorizationErrorIsReportedBeforeTheError() async throws {
+        let state = makeAuthState()
+        let archived = try NSKeyedArchiver.archivedData(
+            withRootObject: state,
+            requiringSecureCoding: true
+        )
+        let store = MemorySecureStore(values: ["auth": archived])
+        let session = AppAuthDriveSession(secureStore: store, authKey: "auth")
+        try session.restoreWithoutNetwork()
+        var events: [String] = []
+        session.onStateSaveFailure = { _ in events.append("save failed") }
+        session.onAuthorizationError = { events.append("authorization \($0.rawValue)") }
+        store.failSaves = LockedKeychain()
+
+        session.authState(state, didEncounterAuthorizationError: NSError(domain: OIDGeneralErrorDomain, code: -11))
+        await Task.yield()
+
+        XCTAssertEqual(events, ["save failed", "authorization expired"])
+    }
+
+    func testSuccessfulSaveReportsNoFailure() async throws {
+        let state = makeAuthState()
+        let archived = try NSKeyedArchiver.archivedData(
+            withRootObject: state,
+            requiringSecureCoding: true
+        )
+        let store = MemorySecureStore(values: ["auth": archived])
+        let session = AppAuthDriveSession(secureStore: store, authKey: "auth")
+        try session.restoreWithoutNetwork()
+        var reported = 0
+        session.onStateSaveFailure = { _ in reported += 1 }
+
+        session.didChange(state)
+        await Task.yield()
+
+        XCTAssertEqual(reported, 0)
+        XCTAssertEqual(store.saved.count, 1)
+    }
+
     func testCredentialClassificationUsesOnlySupportedAppAuthEvidence() throws {
         XCTAssertEqual(AppAuthDriveSession.classify(nil), .missing)
         XCTAssertEqual(
@@ -122,12 +182,14 @@ private final class MemorySecureStore: DailyDriveSecurePersisting, @unchecked Se
     private var values: [String: Data]
     var saved: [Save] = []
     var deletedAccounts: [String] = []
+    var failSaves: Error?
 
     init(values: [String: Data] = [:]) {
         self.values = values
     }
 
     func save(_ data: Data, account: String) throws {
+        if let failSaves { throw failSaves }
         saved.append(Save(data: data, account: account))
         values[account] = data
     }
@@ -141,3 +203,5 @@ private final class MemorySecureStore: DailyDriveSecurePersisting, @unchecked Se
         values[account] = nil
     }
 }
+
+private struct LockedKeychain: Error {}

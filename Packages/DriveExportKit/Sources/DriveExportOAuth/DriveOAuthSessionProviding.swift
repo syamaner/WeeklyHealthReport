@@ -30,4 +30,10 @@ public protocol DriveOAuthSessionProviding: AnyObject {
     func validateCurrentGrant() throws
     func clear() throws
     func resumeRedirect(_ url: URL) -> Bool
+    /// An authorisation is in progress or its grant is pending acceptance.
+    var hasPendingAuthorization: Bool { get }
+}
+
+public extension DriveOAuthSessionProviding {
+    var hasPendingAuthorization: Bool { false }
 }

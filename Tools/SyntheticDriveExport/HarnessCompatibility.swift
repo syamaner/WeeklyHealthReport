@@ -42,8 +42,13 @@ extension DailyDriveAPI {
         do {
             _ = try await fileMetadata(id: id, accessToken: accessToken)
             throw UnrelatedFileAccessFailure.unexpectedAccess
-        } catch Failure.httpStatus(403, _), Failure.httpStatus(404, _) {
-            return
+        } catch {
+            // A 403 rate limit arrives on the Retry-After carrier; unwrap it so the match is
+            // the same as before the carrier existed.
+            switch Failure.unwrapped(error) {
+            case .httpStatus(403, _)?, .httpStatus(404, _)?: return
+            default: throw error
+            }
         }
     }
 }

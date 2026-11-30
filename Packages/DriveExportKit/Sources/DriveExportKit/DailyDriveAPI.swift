@@ -1,9 +1,36 @@
 import Foundation
 
+/// A thrown value that may carry a server-requested delay before the next attempt.
+public protocol RetryAfterCarrying {
+    var retryAfter: Duration? { get }
+}
+
+/// Thrown by `DailyDriveAPI` for a rate-limit response (429, or 403 with the reason
+/// `userRateLimitExceeded`) in place of `DailyDriveAPI.Failure.httpStatus`, so the parsed
+/// `Retry-After` delay can travel with it. `failure` is the status the API would otherwise
+/// have thrown; `DailyDriveAPI.Failure.unwrapped(_:)` returns it.
+public struct DailyDriveRateLimitResponse: Error, RetryAfterCarrying, Equatable, Sendable {
+    public let failure: DailyDriveAPI.Failure
+    public let retryAfter: Duration?
+
+    public init(failure: DailyDriveAPI.Failure, retryAfter: Duration?) {
+        self.failure = failure
+        self.retryAfter = retryAfter
+    }
+}
+
 public struct DailyDriveAPI: DailyDriveSessionTransporting, @unchecked Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case invalidResponse
         case httpStatus(Int, String?)
+
+        /// The API failure inside `error`: the error itself, or the status a rate-limit
+        /// carrier holds. Nil for any other error.
+        public static func unwrapped(_ error: Error) -> Failure? {
+            if let failure = error as? Failure { return failure }
+            if let limited = error as? DailyDriveRateLimitResponse { return limited.failure }
+            return nil
+        }
     }
 
     private let session: URLSession
@@ -220,9 +247,57 @@ public struct DailyDriveAPI: DailyDriveSessionTransporting, @unchecked Sendable 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
-            throw Self.httpFailure(statusCode: http.statusCode, data: data)
+            let failure = Self.httpFailure(statusCode: http.statusCode, data: data)
+            if Self.isRateLimit(failure) {
+                throw DailyDriveRateLimitResponse(
+                    failure: failure,
+                    retryAfter: Self.retryAfterDelay(
+                        header: http.value(forHTTPHeaderField: "Retry-After"),
+                        responseDate: http.value(forHTTPHeaderField: "Date")
+                    )
+                )
+            }
+            throw failure
         }
         return data
+    }
+
+    /// The rate-limit responses the coordinator treats as rate limits today: 429, and 403
+    /// with the reason `userRateLimitExceeded`. Other 403 reasons, `rateLimitExceeded`
+    /// included, stay plain statuses.
+    static func isRateLimit(_ failure: Failure) -> Bool {
+        switch failure {
+        case .httpStatus(429, _): true
+        case .httpStatus(403, "userRateLimitExceeded"): true
+        default: false
+        }
+    }
+
+    /// Parses `Retry-After` as delta-seconds, or as an HTTP date measured against the
+    /// response's `Date` header. Anything else, including an HTTP date without a readable
+    /// `Date` header, is nil. A date already past gives zero.
+    public static func retryAfterDelay(header: String?, responseDate: String?) -> Duration? {
+        guard let value = header?.trimmingCharacters(in: .whitespaces), !value.isEmpty else {
+            return nil
+        }
+        if value.allSatisfy(\.isASCII), value.allSatisfy(\.isNumber) {
+            guard let seconds = Int64(value) else { return nil }
+            return .seconds(seconds)
+        }
+        guard let retryDate = httpDate(value),
+              let responseDate = responseDate.flatMap(httpDate) else {
+            return nil
+        }
+        let interval = retryDate.timeIntervalSince(responseDate)
+        return .seconds(max(0, Int64(interval.rounded(.up))))
+    }
+
+    private static func httpDate(_ value: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.date(from: value.trimmingCharacters(in: .whitespaces))
     }
 
     private func uploadRequest(

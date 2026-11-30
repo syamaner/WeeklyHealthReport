@@ -1,4 +1,5 @@
 import AppAuth
+import BackgroundExportDomain
 import DriveExportKit
 import DriveExportOAuth
 import Foundation
@@ -224,9 +225,10 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     @Published private(set) var lastFoodExportOfSelectedDay: DailyExportLastExportLookup?
     @Published private(set) var foodFileReplacementReason: FileReplacementReason?
     private var retainingFoodAfterHealthVerification = false
-    /// Set by Cancel export for the whole Export action, so a food file that has not started
-    /// yet is never sent after the person cancelled (the food coordinator is idle until then).
-    private var exportCancellationRequested = false
+    /// The running Export action's lane request: its operation token is shared by the health
+    /// and food calls, and its cancelled flag stops the action before any step that has not
+    /// started (#560 P2 D19).
+    private var exportRequest: DailyExportLaneRequest?
 
     /// What Export sends as the food file: off, unavailable in this build, blocked or prepared.
     var foodPreparation: DailyFoodExportPreparation {
@@ -361,15 +363,15 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         }
     }
 
+    /// The Drive services built once at the composition root (#560 P2 D21).
+    let services: DailyDriveServices
     private let oauthSession: any DriveOAuthSessionProviding
     private let loadOAuthConfiguration: () throws -> DriveOAuthClientConfiguration
     private let drive: any DailyDriveSessionTransporting
     private let destinationCoordinator: DailyDestinationCoordinator
     private let exportService: DailyHealthExportService
     private let identityStore: any DailyDriveExportIdentityPersisting
-    private let exportCoordinator: DailyDriveExportCoordinator
     private let foodIdentityStore: any DailyDriveExportIdentityPersisting
-    private let foodExportCoordinator: DailyDriveExportCoordinator
     private let foodExport: DailyFoodExportService
     private let foodLogPreference: any DailyFoodLogPreferencePersisting
     private let glucoseReadingsPreference: any DailyGlucoseReadingsPreferencePersisting
@@ -378,40 +380,42 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     private var account: DailyDriveAccount?
     private var identityRecoveryRequired = false
 
-    private static let authKey = "google.oauth.daily-export.appauth-state.v1"
-    private static let destinationsKey = "google.drive.daily-export-destinations.v1"
-
     private var activeDestination: DailyDestinationBinding? {
         destinationCoordinator.activeDestination(for: account?.id)
     }
 
     var hasStoredGoogleSession: Bool { oauthSession.hasStoredSession }
+    /// The connected account's manual destination, read only (the Debug synthetic route compares
+    /// its own folder against it and never changes it).
+    var activeDestinationBinding: (accountID: String, folderID: String)? {
+        activeDestination.map { ($0.accountID, $0.folderID) }
+    }
     var storedNutritionSourceBundleIdentifier: String? {
         selectedNutritionSourceBundleIdentifier
     }
 
-    convenience init(foodLedger: (any DailyFoodLedgerSnapshotReading)? = nil) {
-        let keychain = DailyDriveKeychainStore()
+    /// The production path: the services come from the composition root (#560 P2 D21).
+    convenience init(services: DailyDriveServices, foodLedger: (any DailyFoodLedgerSnapshotReading)? = nil) {
         let notesStore = FileDailyNotesStore()
-        let notes = DailyNotesController(store: notesStore)
         self.init(
-            keychain: keychain,
-            drive: DailyDriveAPI(),
+            services: services,
             exportService: DailyHealthExportService(
                 healthData: HealthKitClient(),
                 notesStore: notesStore
             ),
-            identityStore: KeychainDailyDriveExportIdentityStore(keychain: keychain),
+            identityStore: services.identityStore,
             nutritionSourceSelection: UserDefaultsNutritionSourceSelectionStore(),
-            notes: notes,
-            foodIdentityStore: KeychainDailyDriveExportIdentityStore.food(keychain: keychain),
+            notes: DailyNotesController(store: notesStore),
+            foodIdentityStore: services.foodIdentityStore,
             foodExport: DailyFoodExportService(reader: foodLedger),
             foodLogPreference: UserDefaultsDailyFoodLogPreference(),
             glucoseReadingsPreference: UserDefaultsDailyGlucoseReadingsPreference()
         )
     }
 
-    init(
+    /// The test path keeps its parameters and builds private services from them, so existing
+    /// callers compile unchanged.
+    convenience init(
         keychain: any DailyDriveSecurePersisting,
         drive: any DailyDriveSessionTransporting,
         exportService: DailyHealthExportService,
@@ -427,39 +431,61 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         foodLogPreference: any DailyFoodLogPreferencePersisting = MemoryDailyFoodLogPreference(),
         glucoseReadingsPreference: any DailyGlucoseReadingsPreferencePersisting = MemoryDailyGlucoseReadingsPreference()
     ) {
-        self.oauthSession = oauthSession ?? AppAuthDriveSession(
-            secureStore: keychain,
-            authKey: Self.authKey
-        )
-        loadOAuthConfiguration = oauthConfiguration
-        self.drive = drive
-        destinationCoordinator = DailyDestinationCoordinator(
+        let foodStore = foodIdentityStore ?? KeychainDailyDriveExportIdentityStore.food(keychain: keychain)
+        let services = DailyDriveServices(
+            keychain: keychain,
             drive: drive,
-            secureStore: keychain,
-            destinationsKey: Self.destinationsKey
+            identityStore: identityStore,
+            foodIdentityStore: foodStore,
+            oauthSession: oauthSession ?? AppAuthDriveSession(secureStore: keychain, authKey: DailyDriveServices.authKey)
         )
+        self.init(
+            services: services,
+            exportService: exportService,
+            identityStore: identityStore,
+            nutritionSourceSelection: nutritionSourceSelection,
+            notes: notes,
+            oauthConfiguration: oauthConfiguration,
+            foodIdentityStore: foodStore,
+            foodExport: foodExport,
+            foodLogPreference: foodLogPreference,
+            glucoseReadingsPreference: glucoseReadingsPreference
+        )
+    }
+
+    init(
+        services: DailyDriveServices,
+        exportService: DailyHealthExportService,
+        identityStore: any DailyDriveExportIdentityPersisting,
+        nutritionSourceSelection: any NutritionSourceSelectionPersisting,
+        notes: DailyNotesController,
+        oauthConfiguration: @escaping () throws -> DriveOAuthClientConfiguration = {
+            try DriveOAuthClientConfiguration.fromMainBundle()
+        },
+        foodIdentityStore: any DailyDriveExportIdentityPersisting,
+        foodExport: DailyFoodExportService,
+        foodLogPreference: any DailyFoodLogPreferencePersisting,
+        glucoseReadingsPreference: any DailyGlucoseReadingsPreferencePersisting
+    ) {
+        self.services = services
+        oauthSession = services.oauthSession
+        loadOAuthConfiguration = oauthConfiguration
+        drive = services.drive
+        destinationCoordinator = services.destinationCoordinator
         self.exportService = exportService
         self.identityStore = identityStore
         self.nutritionSourceSelection = nutritionSourceSelection
         self.notes = notes
-        exportCoordinator = DailyDriveExportCoordinator(
-            transport: drive,
-            store: identityStore
-        )
-        let foodStore = foodIdentityStore ?? KeychainDailyDriveExportIdentityStore.food(keychain: keychain)
-        self.foodIdentityStore = foodStore
-        foodExportCoordinator = DailyDriveExportCoordinator(
-            transport: drive,
-            store: foodStore,
-            policy: DailyFoodExportIdentityPolicy()
-        )
+        self.foodIdentityStore = foodIdentityStore
         self.foodExport = foodExport
         self.foodLogPreference = foodLogPreference
         foodLogEnabled = foodExport.isAvailable && foodLogPreference.loadFoodLogEnabled()
         self.glucoseReadingsPreference = glucoseReadingsPreference
         glucoseReadingsEnabled = glucoseReadingsPreference.loadGlucoseReadingsEnabled()
         super.init()
-        self.oauthSession.onAuthorizationError = { [weak self] failure in
+        // A restore after unlock refreshes the screen's account and destination state (test 23).
+        services.subscribeToRestores { [weak self] in self?.refreshAfterRestore() }
+        services.subscribeToAuthorizationErrors { [weak self] failure in
             guard let self else { return }
             self.preview = nil
             self.lastExportOutcome = nil
@@ -558,11 +584,7 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
 
             // The food registry follows the health registry on every lifecycle path (#287). Food
             // goes first: if it fails, nothing is abandoned and the action can be retried as is.
-            try await self.foodExportCoordinator.abandonDestination(
-                accountID: candidate.accountID,
-                folderID: candidate.folderID
-            )
-            try await self.exportCoordinator.abandonDestination(
+            try await self.services.lane.abandonDestination(
                 accountID: candidate.accountID,
                 folderID: candidate.folderID
             )
@@ -695,48 +717,61 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             return
         }
         await run("Submitting the reviewed preview and verifying Drive…") {
+            let request = DailyExportLaneRequest()
             self.exporting = true
-            self.exportCancellationRequested = false
+            self.exportRequest = request
             defer {
                 self.exporting = false
-                self.exportCancellationRequested = false
+                self.exportRequest = nil
             }
-            var healthError: Error?
+            // One lane operation per tap, health before food (#560 P2 D19, D20).
+            var files: [DailyExportLaneFile] = []
             if let health {
+                files.append(DailyExportLaneFile(kind: .health, payload: health.bytes,
+                                                 reportDate: health.envelope.reportDate,
+                                                 timeZoneID: health.envelope.timeZone))
+            }
+            if let food {
+                files.append(DailyExportLaneFile(kind: .food, payload: food.bytes,
+                                                 reportDate: food.reportDate, timeZoneID: food.document.timeZone))
+            }
+            let results = await self.services.lane.exportManually(
+                files,
+                accountID: account.id,
+                folderID: destination.folderID,
+                request: request,
+                onWait: { @MainActor [weak self] in
+                    self?.status = "Waiting for an automatic upload to finish…"
+                },
+                tokenProvider: { forceRefresh in
+                    try await self.freshAccessToken(forceRefresh: forceRefresh)
+                }
+            )
+            var healthError: Error?
+            if let health, let outcome = results[.health] {
                 do {
-                    try await self.exportHealth(health, account: account, destination: destination)
+                    try self.applyHealthExport(outcome, preview: health, account: account, destination: destination)
                 } catch {
                     healthError = error
                 }
             }
-            if let food {
-                if self.exportCancellationRequested {
-                    self.applyFoodExportOutcome(.success(.cancelledBeforeSubmission), exportedFood: food,
-                                                accountID: account.id, folderID: destination.folderID)
-                } else {
-                    await self.exportFood(food, account: account, destination: destination)
-                }
+            if let food, let outcome = results[.food] {
+                self.applyFoodExportOutcome(outcome, exportedFood: food,
+                                            accountID: account.id, folderID: destination.folderID)
             }
             if let healthError { throw healthError }
         }
     }
 
-    private func exportHealth(
-        _ preview: DailyHealthExportResult,
+    private func applyHealthExport(
+        _ outcome: Result<DailyDriveExportResult, Error>,
+        preview: DailyHealthExportResult,
         account: DailyDriveAccount,
         destination: DailyDestinationBinding
-    ) async throws {
+    ) throws {
         let result: DailyDriveExportResult
         do {
-            result = try await exportCoordinator.export(
-                payload: preview.bytes,
-                reportDate: preview.envelope.reportDate,
-                accountID: account.id,
-                folderID: destination.folderID,
-                tokenProvider: { forceRefresh in
-                    try await self.freshAccessToken(forceRefresh: forceRefresh)
-                }
-            )
+            result = try outcome.get()
         } catch DailyDriveExportFailure.remoteTrashed {
             destinationCoordinator.markFileForReplacement(
                 accountID: account.id,
@@ -769,28 +804,6 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         )
         mirrorDestinationState()
         try applyExportOutcome(.success(result), exportedPreview: preview)
-    }
-
-    private func exportFood(
-        _ food: DailyFoodExportPreview,
-        account: DailyDriveAccount,
-        destination: DailyDestinationBinding
-    ) async {
-        let outcome: Result<DailyDriveExportResult, Error>
-        do {
-            outcome = .success(try await foodExportCoordinator.export(
-                payload: food.bytes,
-                reportDate: food.reportDate,
-                accountID: account.id,
-                folderID: destination.folderID,
-                tokenProvider: { forceRefresh in
-                    try await self.freshAccessToken(forceRefresh: forceRefresh)
-                }
-            ))
-        } catch {
-            outcome = .failure(error)
-        }
-        applyFoodExportOutcome(outcome, exportedFood: food, accountID: account.id, folderID: destination.folderID)
     }
 
     /// Records the food file's own result. Note cleanup stays bound to the health file alone.
@@ -892,7 +905,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
                 throw Failure.noDestination
             }
 
-            try await self.coordinator(for: documentType).abandonFileIdentity(
+            try await self.services.lane.abandonFileIdentity(
+                kind: documentType == .food ? .food : .health,
                 accountID: candidate.accountID,
                 folderID: candidate.folderID,
                 reportDate: candidate.reportDate
@@ -910,21 +924,12 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         }
     }
 
-    private func coordinator(for documentType: DailyExportDocumentType) -> DailyDriveExportCoordinator {
-        switch documentType {
-        case .health: exportCoordinator
-        case .food: foodExportCoordinator
-        }
-    }
-
     func cancelExport() {
-        guard exporting else { return }
-        exportCancellationRequested = true
+        guard exporting, let request = exportRequest else { return }
+        // The flag is set before this returns, so a step that has not started never runs.
+        request.cancel()
         status = "Cancellation requested. If submission began, verification must finish before the result is known."
-        Task {
-            await exportCoordinator.requestCancellation()
-            await foodExportCoordinator.requestCancellation()
-        }
+        Task { await services.lane.cancel(request) }
     }
 
     func recoverSelectedFile(documentType: DailyExportDocumentType = .health) async {
@@ -944,7 +949,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             guard let selectedFileID = result.pickedItemID else {
                 throw DailyDriveExportFailure.identityRecoveryAmbiguous
             }
-            let recovery = try await self.exportCoordinator.recover(
+            let recovery = try await self.services.lane.recover(
+                kind: .health,
                 selectedFileID: selectedFileID,
                 reportDate: preview.envelope.reportDate,
                 accountID: result.account.id,
@@ -982,7 +988,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             guard let selectedFileID = result.pickedItemID else {
                 throw DailyDriveExportFailure.identityRecoveryAmbiguous
             }
-            let recovery = try await self.foodExportCoordinator.recover(
+            let recovery = try await self.services.lane.recover(
+                kind: .food,
                 selectedFileID: selectedFileID,
                 reportDate: food.reportDate,
                 accountID: result.account.id,
@@ -1223,6 +1230,22 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         accountLabel = "\(account.displayName) · \(account.emailAddress)"
         mirrorDestinationState()
         restoreLastVerifiedLabel(for: account.id)
+    }
+
+    /// Whether the Export screen is on screen; only then may a restore trigger the screen's own
+    /// networked prepare (Drive requests happen only from Export, privacy-and-egress.md).
+    private(set) var exportScreenPresented = false
+
+    func exportScreenDidAppear() { exportScreenPresented = true }
+    func exportScreenDidDisappear() { exportScreenPresented = false }
+
+    /// After the services restored a session or destinations that were unreadable: the restored
+    /// local state is mirrored with no network request. The networked prepare runs only while
+    /// Export is on screen; otherwise Export's own appearance runs it, as it always does.
+    private func refreshAfterRestore() {
+        mirrorDestinationState()
+        guard exportScreenPresented, isConfigured, oauthSession.hasStoredSession, !busy else { return }
+        Task { await prepareForPresentation() }
     }
 
     private func restoreLocalStateWithoutNetwork() {

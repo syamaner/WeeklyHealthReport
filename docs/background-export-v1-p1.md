@@ -29,7 +29,7 @@ Status: **P1 phase gate, revision 5** (29 November 2026; owner go-ahead the same
 **Dependency direction:**
 - Domain ← coordinator ← platform adapter, capture and views.
 - The coordinator sees only its seams, so every rule is testable with fakes.
-- The seams are test seams, not extension axes. In P2, the spec's `DailySnapshotReading`, queue and transfer ports replace them; `DiagnosticCapturing` reports the spec's `CaptureOutcome` categories so P2 replaces it rather than running beside it.
+- The seams are test seams, not extension axes. In P2, the spec's `DailySnapshotReading`, queue and transfer ports replace them; `DiagnosticCapturing` reports the spec's `CaptureOutcome` categories so P2 replaces it rather than running beside it. (Superseded by [background-export-v1-p2.md](background-export-v1-p2.md) D16: P2 adds its readers beside the diagnostic, which stays unchanged until P3 retires these seams.)
 
 **Invariants (closed):**
 - HealthKit stays read-only; observer queries and background delivery need no `toShare`.

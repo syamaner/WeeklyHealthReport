@@ -167,6 +167,9 @@ public enum DailyDriveExportFailure: Error, Equatable, Sendable {
     case unresolvedRequest
     case persistenceFailure
     case transportFailure
+    /// A Keychain call returned `errSecInteractionNotAllowed`: protected data was unavailable
+    /// because the device was locked. Nothing was read or written past that call.
+    case protectedDataUnavailable
 }
 
 public enum DailyDriveExportResult: Equatable, Sendable {
@@ -174,6 +177,23 @@ public enum DailyDriveExportResult: Equatable, Sendable {
     case unchangedVerified(dataAsOf: String)
     case cancelledBeforeSubmission
     case cancelledAfterSubmissionVerified(dataAsOf: String, created: Bool)
+}
+
+/// The outcome of `reconcilePending`, which reads the remote file and never submits.
+public enum DailyDriveReconcileResult: Equatable, Sendable {
+    /// Drive holds the pending operation's bytes and properties; the identity is finalised.
+    case committed(dataAsOf: String)
+    /// Drive still holds the last verified bytes (or a pending create's file does not exist);
+    /// `releasePending` may now release that pending operation.
+    case notCommitted
+    /// Anything else: the item may or may not have committed.
+    case unknown
+    /// The identity has no submitted or uncertain pending operation; no request was made.
+    case nothingPending(lastVerified: VerifiedDailyDriveSnapshot?)
+    /// No identity exists for this date, account and folder; no request was made.
+    case identityAbsent
+    /// The operation token was cancelled before the call started; no request was made.
+    case cancelledBeforeSubmission
 }
 
 public enum DailyDriveRecoveryResult: Equatable, Sendable {
@@ -217,11 +237,32 @@ public actor DailyDriveExportCoordinator {
         case mismatch
     }
 
+    /// Thrown by `submitWith401Refresh` when the forced refresh after a 401 fails, so `export`
+    /// can release the pending operation before rethrowing `underlying`.
+    private struct UnauthorizedRefreshFailure: Error {
+        let underlying: Error
+    }
+
+    /// The pending operation the last `reconcilePending` found not committed.
+    private struct ReleasableOperation: Equatable {
+        let accountID: String
+        let folderID: String
+        let reportDate: String
+        let operationID: String
+    }
+
     private let transport: any DailyDriveTransporting
     private let store: any DailyDriveExportIdentityPersisting
     private let policy: any DrivePayloadIdentityPolicy
     private var activeOperationID: String?
+    /// The caller's token for the running operation. In memory only; never persisted.
+    private var activeOperationToken: String?
     private var cancellationRequested = false
+    /// Tokens cancelled while not running. An operation started with one makes no request.
+    private var cancelledOperationTokens: Set<String> = []
+    /// The latest recorded rate-limit delay and the token of the operation that met it.
+    private var retryAfterRecord: (operationToken: String, delay: Duration?)?
+    private var releasableOperation: ReleasableOperation?
 
     public init(
         transport: any DailyDriveTransporting,
@@ -233,9 +274,61 @@ public actor DailyDriveExportCoordinator {
         self.policy = policy
     }
 
+    /// Cancels whatever operation is running; a no-op while idle.
     public func requestCancellation() {
         guard activeOperationID != nil else { return }
         cancellationRequested = true
+    }
+
+    /// Cancels only the operation started with `operationToken`. A token that is not running
+    /// is recorded, so an `export` or `reconcilePending` started with it later makes no
+    /// request and no registry write, until `forgetCancellation(operationToken:)`.
+    public func requestCancellation(operationToken: String) {
+        if activeOperationToken == operationToken {
+            cancellationRequested = true
+        } else {
+            cancelledOperationTokens.insert(operationToken)
+        }
+    }
+
+    public func forgetCancellation(operationToken: String) {
+        cancelledOperationTokens.remove(operationToken)
+    }
+
+    /// How many cancelled tokens are recorded; a caller that forgets its tokens leaves none.
+    public var recordedCancellationCount: Int { cancelledOperationTokens.count }
+
+    /// Orders two ordering tokens with this coordinator's payload policy.
+    public func orderingComparison(_ lhs: String, _ rhs: String) throws -> ComparisonResult {
+        try compare(lhs, rhs)
+    }
+
+    /// The `Retry-After` delay recorded for the operation started with `operationToken`, if
+    /// it was the latest operation to meet a rate limit. Reading it clears it.
+    public func retryAfter(operationToken: String) -> Duration? {
+        guard let record = retryAfterRecord, record.operationToken == operationToken else {
+            return nil
+        }
+        retryAfterRecord = nil
+        return record.delay
+    }
+
+    /// Reads an identity's last verified snapshot and pending operation. Writes nothing and
+    /// makes no request; nil for an unknown identity.
+    public func pendingState(
+        reportDate: String,
+        accountID: String,
+        folderID: String
+    ) throws -> (lastVerified: VerifiedDailyDriveSnapshot?, pending: PendingDailyDriveOperation?)? {
+        guard let registry = try loadRegistryForReading(),
+              let index = registry.exactIndex(
+                accountID: accountID,
+                folderID: folderID,
+                reportDate: reportDate
+              ) else {
+            return nil
+        }
+        return (registry.identities[index].lastVerified, registry.identities[index].pending)
     }
 
     public func abandonDestination(accountID: String, folderID: String) throws {
@@ -267,6 +360,8 @@ public actor DailyDriveExportCoordinator {
             try persist(registry)
         } catch let failure as DailyDriveExportFailure {
             throw failure
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch is DecodingError {
             throw DailyDriveExportFailure.identityRecoveryAmbiguous
         } catch {
@@ -279,15 +374,21 @@ public actor DailyDriveExportCoordinator {
         reportDate: String,
         accountID: String,
         folderID: String,
+        operationToken: String = UUID().uuidString,
         tokenProvider: @escaping TokenProvider
     ) async throws -> DailyDriveExportResult {
         guard activeOperationID == nil else { throw DailyDriveExportFailure.busy }
+        if cancelledOperationTokens.contains(operationToken) { return .cancelledBeforeSubmission }
         let payloadIdentity = try validatedPayload(payload, reportDate: reportDate)
         let operationID = UUID().uuidString
         activeOperationID = operationID
+        activeOperationToken = operationToken
         cancellationRequested = false
         defer {
-            if activeOperationID == operationID { activeOperationID = nil }
+            if activeOperationID == operationID {
+                activeOperationID = nil
+                activeOperationToken = nil
+            }
             cancellationRequested = false
         }
 
@@ -463,16 +564,22 @@ public actor DailyDriveExportCoordinator {
                             dataAsOf: pending.dataAsOf,
                             created: pending.kind == .create
                         )
+                } catch let refresh as UnauthorizedRefreshFailure {
+                    // A 401 is definitive: nothing was committed. Release the pending
+                    // operation and surface the refresh failure. A locked reset wins; any
+                    // other reset failure leaves today's record and the refresh failure.
+                    do {
+                        try resetPendingAfterRejection(&registry, index: index)
+                    } catch DailyDriveExportFailure.protectedDataUnavailable {
+                        throw DailyDriveExportFailure.protectedDataUnavailable
+                    } catch {}
+                    throw refresh.underlying
                 } catch let failure as DailyDriveExportFailure {
                     throw failure
                 } catch {
+                    recordRetryAfter(error)
                     if isDefinitiveRejection(error) {
-                        if registry.identities[index].lastVerified != nil {
-                            registry.identities[index].pending = nil
-                        } else {
-                            registry.identities[index].pending?.phase = .reserved
-                        }
-                        try persist(registry)
+                        try resetPendingAfterRejection(&registry, index: index)
                         throw map(error)
                     }
 
@@ -520,6 +627,165 @@ public actor DailyDriveExportCoordinator {
         }
     }
 
+    /// Resolves an identity's submitted or uncertain pending operation by reading the remote
+    /// file's metadata and content and comparing their hash and ordering token with the
+    /// pending record, so it needs no local bytes. It never submits.
+    public func reconcilePending(
+        reportDate: String,
+        accountID: String,
+        folderID: String,
+        operationToken: String = UUID().uuidString,
+        tokenProvider: @escaping TokenProvider
+    ) async throws -> DailyDriveReconcileResult {
+        guard activeOperationID == nil else { throw DailyDriveExportFailure.busy }
+        if cancelledOperationTokens.contains(operationToken) { return .cancelledBeforeSubmission }
+        let operationID = UUID().uuidString
+        activeOperationID = operationID
+        activeOperationToken = operationToken
+        cancellationRequested = false
+        releasableOperation = nil
+        defer {
+            if activeOperationID == operationID {
+                activeOperationID = nil
+                activeOperationToken = nil
+            }
+            cancellationRequested = false
+        }
+
+        guard var registry = try loadRegistryForReading(),
+              let index = registry.exactIndex(
+                accountID: accountID,
+                folderID: folderID,
+                reportDate: reportDate
+              ) else {
+            return .identityAbsent
+        }
+        let identity = registry.identities[index]
+        guard let pending = identity.pending, pending.phase != .reserved else {
+            return .nothingPending(lastVerified: identity.lastVerified)
+        }
+
+        let token = try await validatedToken(
+            forceRefresh: false,
+            expectedAccountID: accountID,
+            tokenProvider: tokenProvider
+        )
+        try ensureActive(operationID)
+        // A cancel after the start stops before the next read, and never finalises (P2 review).
+        if cancellationRequested || Task.isCancelled { return .cancelledBeforeSubmission }
+        let releasable = ReleasableOperation(
+            accountID: accountID,
+            folderID: folderID,
+            reportDate: reportDate,
+            operationID: pending.operationID
+        )
+
+        let metadata: DailyDriveFileMetadata
+        do {
+            metadata = try await transport.fileMetadata(id: identity.fileID, accessToken: token)
+        } catch {
+            recordRetryAfter(error)
+            try ensureActive(operationID)
+            if cancellationRequested || Task.isCancelled { return .cancelledBeforeSubmission }
+            if case .httpStatus(404, _)? = DailyDriveAPI.Failure.unwrapped(error),
+               pending.kind == .create {
+                releasableOperation = releasable
+                return .notCommitted
+            }
+            return .unknown
+        }
+        let content: Data
+        do {
+            content = try await transport.fileContent(id: identity.fileID, accessToken: token)
+        } catch {
+            recordRetryAfter(error)
+            try ensureActive(operationID)
+            return .unknown
+        }
+        try ensureActive(operationID)
+        if cancellationRequested || Task.isCancelled { return .cancelledBeforeSubmission }
+
+        guard !metadata.trashed,
+              metadata.parents == [identity.folderID],
+              metadata.id == identity.fileID,
+              metadata.name == policy.filename(for: identity.reportDate),
+              metadata.mimeType == "application/json",
+              metadata.driveID == nil,
+              metadata.isAppAuthorized,
+              metadata.canEdit else {
+            return .unknown
+        }
+        let contentHash = Self.sha256(content)
+        let contentOrdering = (try? validatedPayload(content, reportDate: identity.reportDate))?
+            .orderingToken
+
+        if metadata.appProperties == properties(
+               installationID: identity.installationID,
+               reportDate: identity.reportDate,
+               dataAsOf: pending.dataAsOf,
+               hash: pending.payloadSHA256
+           ),
+           contentHash == pending.payloadSHA256,
+           contentOrdering == pending.dataAsOf {
+            try finalize(
+                operationID: pending.operationID,
+                dataAsOf: pending.dataAsOf,
+                hash: pending.payloadSHA256,
+                registry: &registry,
+                index: index
+            )
+            return .committed(dataAsOf: pending.dataAsOf)
+        }
+
+        if let verified = identity.lastVerified,
+           metadata.appProperties == properties(
+               installationID: identity.installationID,
+               reportDate: identity.reportDate,
+               dataAsOf: verified.dataAsOf,
+               hash: verified.payloadSHA256
+           ),
+           contentHash == verified.payloadSHA256,
+           contentOrdering == verified.dataAsOf {
+            releasableOperation = releasable
+            return .notCommitted
+        }
+        return .unknown
+    }
+
+    /// Releases the pending operation that the last `reconcilePending` of this coordinator
+    /// found not committed: its phase returns to `.reserved` with its kind, operation ID and
+    /// hash kept, so a later `export` of other bytes proceeds and a never-created file is
+    /// still created under its reserved ID. Any other identity or operation throws
+    /// `staleCompletion`. It makes no request.
+    public func releasePending(
+        reportDate: String,
+        accountID: String,
+        folderID: String,
+        operationToken: String = UUID().uuidString
+    ) throws {
+        guard activeOperationID == nil else { throw DailyDriveExportFailure.busy }
+        guard let releasable = releasableOperation,
+              releasable.accountID == accountID,
+              releasable.folderID == folderID,
+              releasable.reportDate == reportDate else {
+            throw DailyDriveExportFailure.staleCompletion
+        }
+        guard var registry = try loadRegistryForReading(),
+              let index = registry.exactIndex(
+                accountID: accountID,
+                folderID: folderID,
+                reportDate: reportDate
+              ),
+              let pending = registry.identities[index].pending,
+              pending.operationID == releasable.operationID,
+              pending.phase != .reserved else {
+            throw DailyDriveExportFailure.staleCompletion
+        }
+        registry.identities[index].pending?.phase = .reserved
+        try persist(registry)
+        releasableOperation = nil
+    }
+
     public func recover(
         selectedFileID: String,
         reportDate: String,
@@ -563,11 +829,11 @@ public actor DailyDriveExportCoordinator {
             throw DailyDriveExportFailure.identityRecoveryAmbiguous
         }
 
-        let marker = try store.installationMarker()
+        let marker = try mappingLock { try store.installationMarker() }
         guard marker == nil || marker == remoteInstallationID else {
             throw DailyDriveExportFailure.identityRecoveryAmbiguous
         }
-        var registry = try store.load()
+        var registry = try mappingLock { try store.load() }
             ?? DailyDriveExportRegistry(installationID: remoteInstallationID)
         guard registry.identities.isEmpty || registry.installationID == remoteInstallationID else {
             throw DailyDriveExportFailure.identityRecoveryAmbiguous
@@ -650,6 +916,33 @@ public actor DailyDriveExportCoordinator {
             return registry
         } catch let failure as DailyDriveExportFailure {
             throw failure
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
+        } catch is DecodingError {
+            throw DailyDriveExportFailure.identityRecoveryAmbiguous
+        } catch {
+            throw DailyDriveExportFailure.persistenceFailure
+        }
+    }
+
+    /// Loads the registry without creating one. Nil when neither a registry nor an
+    /// installation marker exists.
+    private func loadRegistryForReading() throws -> DailyDriveExportRegistry? {
+        do {
+            guard let registry = try store.load() else {
+                guard try store.installationMarker() == nil else {
+                    throw DailyDriveExportFailure.identityRecoveryAmbiguous
+                }
+                return nil
+            }
+            guard registry.version == DailyDriveExportRegistry.formatVersion else {
+                throw DailyDriveExportFailure.identityRecoveryAmbiguous
+            }
+            return registry
+        } catch let failure as DailyDriveExportFailure {
+            throw failure
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch is DecodingError {
             throw DailyDriveExportFailure.identityRecoveryAmbiguous
         } catch {
@@ -662,9 +955,41 @@ public actor DailyDriveExportCoordinator {
             try store.save(registry)
         } catch let failure as DailyDriveExportFailure {
             throw failure
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch {
             throw DailyDriveExportFailure.persistenceFailure
         }
+    }
+
+    /// Maps a locked Keychain to `protectedDataUnavailable` and passes every other error on
+    /// unchanged, for the `recover` store calls whose other errors stay raw.
+    private func mappingLock<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
+        }
+    }
+
+    /// Resets the pending operation after a definitive rejection: removed when a verified
+    /// snapshot exists, otherwise back to `.reserved` with its kind kept.
+    private func resetPendingAfterRejection(
+        _ registry: inout DailyDriveExportRegistry,
+        index: Int
+    ) throws {
+        if registry.identities[index].lastVerified != nil {
+            registry.identities[index].pending = nil
+        } else {
+            registry.identities[index].pending?.phase = .reserved
+        }
+        try persist(registry)
+    }
+
+    private func recordRetryAfter(_ error: Error) {
+        guard let operationToken = activeOperationToken,
+              let carrier = error as? RetryAfterCarrying else { return }
+        retryAfterRecord = (operationToken, carrier.retryAfter)
     }
 
     private func validatedToken(
@@ -717,11 +1042,16 @@ public actor DailyDriveExportCoordinator {
             )
             return token
         } catch DailyDriveAPI.Failure.httpStatus(401, _) {
-            let refreshed = try await validatedToken(
-                forceRefresh: true,
-                expectedAccountID: expectedAccountID,
-                tokenProvider: tokenProvider
-            )
+            let refreshed: String
+            do {
+                refreshed = try await validatedToken(
+                    forceRefresh: true,
+                    expectedAccountID: expectedAccountID,
+                    tokenProvider: tokenProvider
+                )
+            } catch {
+                throw UnauthorizedRefreshFailure(underlying: error)
+            }
             try await submit(
                 identity: identity,
                 descriptor: descriptor,
@@ -814,6 +1144,8 @@ public actor DailyDriveExportCoordinator {
         let current: DailyDriveExportRegistry?
         do {
             current = try store.load()
+        } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch {
             throw DailyDriveExportFailure.persistenceFailure
         }
@@ -886,7 +1218,7 @@ public actor DailyDriveExportCoordinator {
     }
 
     private func isDefinitiveRejection(_ error: Error) -> Bool {
-        guard case let DailyDriveAPI.Failure.httpStatus(code, reason) = error else {
+        guard case let .httpStatus(code, reason)? = DailyDriveAPI.Failure.unwrapped(error) else {
             return false
         }
         if code == 403, reason == "userRateLimitExceeded" { return false }
@@ -894,7 +1226,8 @@ public actor DailyDriveExportCoordinator {
     }
 
     private func map(_ error: Error) -> DailyDriveExportFailure {
-        guard case let DailyDriveAPI.Failure.httpStatus(code, reason) = error else {
+        recordRetryAfter(error)
+        guard case let .httpStatus(code, reason)? = DailyDriveAPI.Failure.unwrapped(error) else {
             return .transportFailure
         }
         switch code {

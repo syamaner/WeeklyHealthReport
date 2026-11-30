@@ -49,6 +49,7 @@ final class AppGraph: AppGraphHandling {
     let healthStore: HKHealthStore
     let viewModel: WeeklyReportViewModel
     let dailyExport: DailyDriveSessionController
+    let driveServices: DailyDriveServices
     let todaySoFar: TodaySoFarHealthModel
     let foodLedger: FoodLedgerCompositionRoot?
     let foodHome: FoodHomeModel
@@ -61,8 +62,12 @@ final class AppGraph: AppGraphHandling {
         healthStore = store
         let foodLedger = try? FoodLedgerCompositionRoot()
         self.foodLedger = foodLedger
-        // Export prepares the food file from the same ledger (#287).
-        dailyExport = DailyDriveSessionController(foodLedger: foodLedger)
+        // The Drive services are built once, here, beside the food ledger, so only while
+        // protected data is readable (#560 P2 D21). Export prepares the food file from the same
+        // ledger (#287).
+        let driveServices = DailyDriveServices.production()
+        self.driveServices = driveServices
+        dailyExport = DailyDriveSessionController(services: driveServices, foodLedger: foodLedger)
         foodHome = FoodHomeModel(root: foodLedger)
         settings = WeeklyHealthReportApp.makeSettings(
             foodLedger: foodLedger,
@@ -97,12 +102,14 @@ final class AppGraph: AppGraphHandling {
     func protectedDataDidBecomeAvailable() {
         dailyExport.notes.retryStorageAccess()
         foodLedger?.recheckSavedKeys()
+        driveServices.protectedDataDidBecomeAvailable()
     }
 
     /// A saved key the Keychain could not return at launch is read again on return to the
     /// foreground as well as on unlock (#493).
     func willEnterForeground() {
         foodLedger?.recheckSavedKeys()
+        driveServices.willEnterForeground()
     }
 
     func openURL(_ url: URL) {
