@@ -12,7 +12,7 @@ import XCTest
 
 // MARK: Doubles
 
-private enum LaneFixture {
+enum LaneFixture {
     static let reportDate = "2026-09-06"
     static let zone = "Europe/London"
     static let accountID = "account-a"
@@ -42,7 +42,7 @@ private enum LaneFixture {
     }
 }
 
-private struct LanePolicy: DrivePayloadIdentityPolicy {
+struct LanePolicy: DrivePayloadIdentityPolicy {
     let kind: ExportFileKind
     struct Invalid: Error {}
 
@@ -67,7 +67,7 @@ private struct LanePolicy: DrivePayloadIdentityPolicy {
     var orderingPropertyKey: String { "whrGeneration" }
 }
 
-private final class LaneSecureStore: DailyDriveSecurePersisting, @unchecked Sendable {
+final class LaneSecureStore: DailyDriveSecurePersisting, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
     private var lockedLoads = false
@@ -97,7 +97,7 @@ private final class LaneSecureStore: DailyDriveSecurePersisting, @unchecked Send
 }
 
 /// A scripted Drive transport. A gate can hold the next call of a kind until it is opened.
-private actor LaneTransport: DailyDriveSessionTransporting {
+actor LaneTransport: DailyDriveSessionTransporting {
     enum Call: String { case account, create, update, metadata, content }
 
     private(set) var log: [String] = []
@@ -107,6 +107,7 @@ private actor LaneTransport: DailyDriveSessionTransporting {
     private var gateWaiter: CheckedContinuation<Void, Never>?
     private var gateOpen: CheckedContinuation<Void, Never>?
     private var failNext: [Call: Error] = [:]
+    private var failAfterCommit: [Call: Error] = [:]
 
     var submissions: [String] { log.filter { $0.hasPrefix("create") || $0.hasPrefix("update") } }
 
@@ -121,6 +122,8 @@ private actor LaneTransport: DailyDriveSessionTransporting {
         gateOpen = nil
     }
     func fail(_ call: Call, with error: Error) { failNext[call] = error }
+    /// The next create or update commits on the server, then its response is lost.
+    func loseResponse(_ call: Call, with error: Error) { failAfterCommit[call] = error }
 
     private func pass(_ call: Call) async throws {
         log.append(call.rawValue)
@@ -156,11 +159,13 @@ private actor LaneTransport: DailyDriveSessionTransporting {
     func createFile(_ descriptor: DailyDriveUploadDescriptor, content: Data, accessToken: String) async throws {
         try await pass(.create)
         store(descriptor, content: content)
+        if let error = failAfterCommit.removeValue(forKey: .create) { throw error }
     }
 
     func updateFile(_ descriptor: DailyDriveUploadDescriptor, content: Data, accessToken: String) async throws {
         try await pass(.update)
         store(descriptor, content: content)
+        if let error = failAfterCommit.removeValue(forKey: .update) { throw error }
     }
 
     private func store(_ descriptor: DailyDriveUploadDescriptor, content: Data) {
@@ -203,14 +208,14 @@ private actor LaneTransport: DailyDriveSessionTransporting {
     }
 }
 
-private final class LaneObserver: ManualExportObserving, @unchecked Sendable {
+final class LaneObserver: ManualExportObserving, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [ManualExportRecord] = []
     var records: [ManualExportRecord] { lock.withLock { stored } }
     func manualExportVerified(_ record: ManualExportRecord) async { lock.withLock { stored.append(record) } }
 }
 
-private final class LaneHeldItems: HeldItemResolving, @unchecked Sendable {
+final class LaneHeldItems: HeldItemResolving, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [String] = []
     var calls: [String] { lock.withLock { stored } }
@@ -224,7 +229,7 @@ private final class LaneHeldItems: HeldItemResolving, @unchecked Sendable {
 }
 
 @MainActor
-private final class LaneSession: DriveOAuthSessionProviding {
+final class LaneSession: DriveOAuthSessionProviding {
     var hasStoredSession: Bool
     var revocationToken: String? { nil }
     var onAuthorizationError: (@MainActor (DailyDriveCredentialFailure) -> Void)?
@@ -245,7 +250,7 @@ private final class LaneSession: DriveOAuthSessionProviding {
     func resumeRedirect(_ url: URL) -> Bool { false }
 }
 
-private final class LaneHarness {
+final class LaneHarness {
     let transport = LaneTransport()
     let secure = LaneSecureStore()
     let healthStore: KeychainDailyDriveExportIdentityStore

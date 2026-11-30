@@ -232,9 +232,9 @@ struct DailyFoodExportService {
         return prepare(reader: reader, reportDate: health.reportDate, timeZone: zone, dataAsOf: dataAsOf, exportedAt: exportedAt)
     }
 
-    /// The food file for one report date and the refresh's two instants (the envelope's, above).
-    /// Internal seam: the envelope path above calls it, and tests call it directly with a fixed date,
-    /// zone and instants; no other production caller.
+    /// The food file for one report date and two instants: the envelope's (above), or a window the
+    /// automatic food reader froze itself when health was not captured in the same run (#560 P2
+    /// D17, `FoodSnapshotReader`). Tests also call it directly with a fixed date, zone and instants.
     @MainActor
     func prepare(reportDate: String, timeZone zone: TimeZone, dataAsOf: Date, exportedAt: Date) -> DailyFoodExportPreparation {
         guard let reader else { return .unavailable }

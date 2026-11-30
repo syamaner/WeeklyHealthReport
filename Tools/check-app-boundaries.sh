@@ -9,7 +9,9 @@
 #   WeeklyHealthReport/BackgroundExport (including any subfolder) never imports Network,
 #   DriveExportKit, DriveExportOAuth or AppAuth and never names a transport or provider type;
 #   the diagnostics screen has no share, copy or Full Page action; and the coordinator imports
-#   only Foundation, Combine and BackgroundExportDomain.
+#   only Foundation, Combine and BackgroundExportDomain. One named exception (#560 P2 D15):
+#   BackgroundExport/ExportNetworkPathMonitor.swift may import Network, but it may not name
+#   URLSession, URLRequest, NWConnection or any Drive type, and may import no Drive module.
 # - Cancellation by operation token (#560 P2, docs/background-export-v1-p2.md D1): no file
 #   under WeeklyHealthReport calls the tokenless `requestCancellation()`, which cancels
 #   whatever a shared Drive coordinator is running; app code passes its own operation token.
@@ -49,6 +51,7 @@ self_test_background_export() {
   printf 'import BackgroundTasks\nimport HealthKit\nimport UIKit\nstruct Platform { let session = "no transport" }\n' \
     > "$base/WeeklyHealthReport/BackgroundExport/BackgroundExportPlatform.swift"
   printf 'import Foundation\nstruct Helper {}\n' > "$base/WeeklyHealthReport/BackgroundExport/Nested/Helper.swift"
+  printf 'import Foundation\nimport Network\nlet monitor = NWPathMonitor()\n' > "$base/WeeklyHealthReport/BackgroundExport/ExportNetworkPathMonitor.swift"
   printf 'import SwiftUI\nstruct BackgroundExportDiagnosticsView: View { var body: some View { Text("Shared nothing") } }\n' \
     > "$base/WeeklyHealthReport/Views/BackgroundExportDiagnosticsView.swift"
   mkdir -p "$base/WeeklyHealthReport/GoogleDrive"
@@ -61,7 +64,8 @@ self_test_background_export() {
     drive_api session_controller export_coordinator appauth_session open_food_facts open_router \
     share_link pasteboard activity_controller full_page coordinator_healthkit coordinator_uikit \
     coordinator_background_tasks coordinator_attribute tokenless_cancel tokenless_cancel_spaced \
-    background_coordinator file_queue transfer_adapter file_queue_import; do
+    background_coordinator file_queue transfer_adapter file_queue_import monitor_connection monitor_drive_import \
+    monitor_session; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
@@ -96,6 +100,9 @@ self_test_background_export() {
       file_queue) printf 'let queue = FileExportQueueStore(directory: url, hashing: h, protection: p)\n' >> "$app/GoogleDrive/Cancel.swift" ;;
       transfer_adapter) printf 'let adapter = DriveExportTransferAdapter(lane: lane)\n' >> "$app/Views/BackgroundExportDiagnosticsView.swift" ;;
       file_queue_import) printf '@preconcurrency import BackgroundExportFileQueue\n' >> "$app/GoogleDrive/Cancel.swift" ;;
+      monitor_connection) printf 'let connection: NWConnection? = nil\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
+      monitor_drive_import) printf 'import DriveExportKit\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
+      monitor_session) printf 'let session = URLSession.shared\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
     esac
     if CHECK_APP_BOUNDARIES_ROOT="$scratch/$fixture" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
       echo "check-app-boundaries self-test: the $fixture fixture must fail" >&2; status=1
@@ -107,7 +114,7 @@ self_test_background_export() {
 
 if [[ -z "${CHECK_APP_BOUNDARIES_SKIP_SELF_TEST:-}" ]]; then
   self_test_background_export || exit 1
-  echo "Background export boundary self-tests: baseline passes, 27 fixtures fail"
+  echo "Background export boundary self-tests: baseline passes, 30 fixtures fail"
 fi
 
 files=()
@@ -180,17 +187,26 @@ fi
 
 transport_import='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(Network|DriveExportKit|DriveExportOAuth|AppAuth)([.[:space:]]|$)'
 transport_names='(^|[^A-Za-z0-9_])(URLSession|URLRequest|DailyDriveAPI|DailyDriveSessionController|DailyDriveExportCoordinator|AppAuthDriveSession|OpenFoodFacts[A-Za-z0-9_]*|OpenRouter[A-Za-z0-9_]*)([^A-Za-z0-9_]|$)'
+network_monitor="$background_export/ExportNetworkPathMonitor.swift"
+monitor_import='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(DriveExportKit|DriveExportOAuth|AppAuth)([.[:space:]]|$)'
+monitor_names='(^|[^A-Za-z0-9_])(URLSession|URLRequest|NWConnection|DailyDriveAPI|DailyDriveSessionController|DailyDriveExportCoordinator|AppAuthDriveSession|OpenFoodFacts[A-Za-z0-9_]*|OpenRouter[A-Za-z0-9_]*)([^A-Za-z0-9_]|$)'
 egress=""
 for file in "${export_files[@]}"; do
+  file_import="$transport_import"
+  file_names="$transport_names"
+  if [[ "$file" == "$network_monitor" ]]; then
+    file_import="$monitor_import"
+    file_names="$monitor_names"
+  fi
   while IFS= read -r line; do
     text="${line#*:}"
-    if [[ "$text" =~ $transport_import ]]; then
+    if [[ "$text" =~ $file_import ]]; then
       egress+="$file:$line"$'\n'
     fi
   done < <(import_lines "$file")
   while IFS= read -r line; do
     egress+="$file:$line"$'\n'
-  done < <(grep -nE "$transport_names" "$file" || true)
+  done < <(grep -nE "$file_names" "$file" || true)
 done
 
 if [[ -n "$egress" ]]; then
