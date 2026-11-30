@@ -75,6 +75,7 @@ final class LaneSecureStore: DailyDriveSecurePersisting, @unchecked Sendable {
 
     var saveCount: Int { lock.withLock { saves } }
     func value(_ account: String) -> Data? { lock.withLock { values[account] } }
+    func snapshot() -> [String: Data] { lock.withLock { values } }
     func setValue(_ data: Data?, account: String) { lock.withLock { values[account] = data } }
     func setLockedLoads(_ locked: Bool) { lock.withLock { lockedLoads = locked } }
 

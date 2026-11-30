@@ -21,11 +21,15 @@ final class BackgroundExportBindingStore: @unchecked Sendable {
     }
 
     private let keychain: any DailyDriveSecurePersisting
+    private let key: String
     private let newReference: @Sendable () -> String
     private let lock = NSLock()
 
-    init(keychain: any DailyDriveSecurePersisting, newReference: @escaping @Sendable () -> String = { UUID().uuidString }) {
+    /// `key` defaults to the real item; the Debug synthetic route passes its own (D14).
+    init(keychain: any DailyDriveSecurePersisting, key: String = keychainKey,
+         newReference: @escaping @Sendable () -> String = { UUID().uuidString }) {
         self.keychain = keychain
+        self.key = key
         self.newReference = newReference
     }
 
@@ -99,13 +103,13 @@ final class BackgroundExportBindingStore: @unchecked Sendable {
     }
 
     private func load() throws -> [String: Binding] {
-        guard let data = try mapLock({ try keychain.load(account: Self.keychainKey) }) else { return [:] }
+        guard let data = try mapLock({ try keychain.load(account: key) }) else { return [:] }
         return try Self.decode(data)
     }
 
     private func save(_ entries: [String: Binding]) throws {
         let data = try Self.encode(entries)
-        try mapLock { try keychain.save(data, account: Self.keychainKey) }
+        try mapLock { try keychain.save(data, account: key) }
     }
 
     private func mapLock<T>(_ body: () throws -> T) throws -> T {

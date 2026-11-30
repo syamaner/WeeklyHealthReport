@@ -38,6 +38,15 @@ struct DeveloperToolsSettingsView: View {
                 }
             }
             #if DEBUG
+            if let dailyExport {
+                Section {
+                    DebugTransferRouteLink(session: dailyExport)
+                } header: {
+                    Text("Background export")
+                } footer: {
+                    Text("Debug builds only. Sends generated synthetic JSON to a folder you pick, only when you tap an action.")
+                }
+            }
             Section("Health report") {
                 NavigationLink(value: AppRoute.diagnostics) {
                     Label("Developer diagnostics", systemImage: "stethoscope")

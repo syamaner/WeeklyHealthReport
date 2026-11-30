@@ -385,6 +385,11 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     var hasStoredGoogleSession: Bool { oauthSession.hasStoredSession }
+    /// The connected account's manual destination, read only (the Debug synthetic route compares
+    /// its own folder against it and never changes it).
+    var activeDestinationBinding: (accountID: String, folderID: String)? {
+        activeDestination.map { ($0.accountID, $0.folderID) }
+    }
     var storedNutritionSourceBundleIdentifier: String? {
         selectedNutritionSourceBundleIdentifier
     }

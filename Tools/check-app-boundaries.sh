@@ -19,6 +19,8 @@
 #   `BackgroundExportCoordinator`, `FileExportQueueStore` or `DriveExportTransferAdapter`, and
 #   `import BackgroundExportFileQueue`, appear only in the two Debug synthetic route files
 #   (GoogleDrive/SyntheticTransferCheck.swift and Views/SyntheticTransferCheckView.swift).
+# - The Debug route is contained (#560 P2 D15): no other file under WeeklyHealthReport names
+#   `SyntheticTransferCheck`, and both route files are wholly inside `#if DEBUG`.
 # Every rule has fixture self-tests, run before the real tree (set
 # CHECK_APP_BOUNDARIES_ROOT to check another tree; the self-tests use it).
 set -euo pipefail
@@ -55,6 +57,9 @@ self_test_background_export() {
   printf 'import SwiftUI\nstruct BackgroundExportDiagnosticsView: View { var body: some View { Text("Shared nothing") } }\n' \
     > "$base/WeeklyHealthReport/Views/BackgroundExportDiagnosticsView.swift"
   mkdir -p "$base/WeeklyHealthReport/GoogleDrive"
+  printf '#if DEBUG\nimport BackgroundExportFileQueue\nfinal class SyntheticTransferCheck { let q = FileExportQueueStore(d) }\n#endif\n' \
+    > "$base/WeeklyHealthReport/GoogleDrive/SyntheticTransferCheck.swift"
+  printf '#if DEBUG\nstruct SyntheticTransferCheckView {}\n#endif\n' > "$base/WeeklyHealthReport/Views/SyntheticTransferCheckView.swift"
   printf 'func cancel() async { await coordinator.requestCancellation(operationToken: token) }\n' \
     > "$base/WeeklyHealthReport/GoogleDrive/Cancel.swift"
   if ! CHECK_APP_BOUNDARIES_ROOT="$base" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
@@ -65,7 +70,7 @@ self_test_background_export() {
     share_link pasteboard activity_controller full_page coordinator_healthkit coordinator_uikit \
     coordinator_background_tasks coordinator_attribute tokenless_cancel tokenless_cancel_spaced \
     background_coordinator file_queue transfer_adapter file_queue_import monitor_connection monitor_drive_import \
-    monitor_session; do
+    monitor_session route_named_elsewhere route_not_debug; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
@@ -103,6 +108,8 @@ self_test_background_export() {
       monitor_connection) printf 'let connection: NWConnection? = nil\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
       monitor_drive_import) printf 'import DriveExportKit\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
       monitor_session) printf 'let session = URLSession.shared\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
+      route_named_elsewhere) printf 'let check: SyntheticTransferCheck? = nil\n' >> "$app/GoogleDrive/Cancel.swift" ;;
+      route_not_debug) printf 'import Foundation\nfinal class SyntheticTransferCheck {}\n' > "$app/GoogleDrive/SyntheticTransferCheck.swift" ;;
     esac
     if CHECK_APP_BOUNDARIES_ROOT="$scratch/$fixture" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
       echo "check-app-boundaries self-test: the $fixture fixture must fail" >&2; status=1
@@ -114,7 +121,7 @@ self_test_background_export() {
 
 if [[ -z "${CHECK_APP_BOUNDARIES_SKIP_SELF_TEST:-}" ]]; then
   self_test_background_export || exit 1
-  echo "Background export boundary self-tests: baseline passes, 30 fixtures fail"
+  echo "Background export boundary self-tests: baseline passes, 32 fixtures fail"
 fi
 
 files=()
@@ -267,8 +274,31 @@ if [[ -n "$automatic_work" ]]; then
   exit 1
 fi
 
+route_files=("$app_sources/GoogleDrive/SyntheticTransferCheck.swift" "$app_sources/Views/SyntheticTransferCheckView.swift")
+route_leaks=""
+while IFS= read -r -d '' file; do
+  [[ "$file" == "${route_files[0]}" || "$file" == "${route_files[1]}" ]] && continue
+  while IFS= read -r line; do
+    route_leaks+="$file:$line"$'\n'
+  done < <(grep -n 'SyntheticTransferCheck' "$file" || true)
+done < <(swift_files "$app_sources")
+for file in "${route_files[@]}"; do
+  [[ -f "$file" ]] || continue
+  first="$(grep -v '^[[:space:]]*$' "$file" | head -n 1)"
+  last="$(grep -v '^[[:space:]]*$' "$file" | tail -n 1)"
+  if [[ "$first" != "#if DEBUG" || "$last" != "#endif" ]]; then
+    route_leaks+="$file: must be wholly inside #if DEBUG"$'\n'
+  fi
+done
+if [[ -n "$route_leaks" ]]; then
+  echo "The Debug synthetic transfer route must stay in its two #if DEBUG files (#560 P2 D15):" >&2
+  printf '%s' "$route_leaks" >&2
+  exit 1
+fi
+
 echo "App presentation boundary: ${#files[@]} files import Foundation only"
 echo "App model boundary: ${#model_files[@]} files import no HealthKit, SwiftUI or UIKit"
 echo "Background export boundary: ${#export_files[@]} files name no transport; the diagnostics screen shares nothing; the coordinator imports Foundation, Combine and BackgroundExportDomain only"
 echo "Drive cancellation boundary: no app file calls the tokenless requestCancellation()"
 echo "Automatic work boundary: no app file outside the Debug route builds the background coordinator, file queue or transfer adapter"
+echo "Debug route boundary: the synthetic transfer route stays in its two #if DEBUG files"
