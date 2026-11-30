@@ -59,11 +59,14 @@ final class AppGraph: AppGraphHandling {
     /// screens use: the same object, except in a Debug UI fixture launch (D1, M1).
     let automaticExport: AutomaticExportComposition?
     let automaticExportScreens: AutomaticExportComposition?
+    /// Automatic export's settings and Export status (D11 to D16), over the screens' composition.
+    let automaticExportSettings: AutomaticExportSettingsModel?
 
     /// - Parameter localDataChanged: automatic export's `localDataChange` source, called after a
     ///   person's saved note or Log action (docs/background-export-v1-p3.md D8).
     init(launchLatch: LaunchActivationLatch, localDataChanged: @escaping @MainActor () -> Void = {},
-         automaticExport: AutomaticExportComposition? = nil, automaticExportScreens: AutomaticExportComposition? = nil) {
+         automaticExport: AutomaticExportComposition? = nil, automaticExportScreens: AutomaticExportComposition? = nil,
+         automaticExportMechanisms: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.launchLatch = launchLatch
         self.automaticExport = automaticExport
         self.automaticExportScreens = automaticExportScreens ?? automaticExport
@@ -81,11 +84,41 @@ final class AppGraph: AppGraphHandling {
         dailyExport.notes.onNoteSaved = { localDataChanged() }
         foodLedger?.onFoodLogged = { localDataChanged() }
         foodHome = FoodHomeModel(root: foodLedger)
+        let screens = automaticExportScreens ?? automaticExport
+        let session = dailyExport
+        let automaticSettings = screens.map { composition in
+            AutomaticExportSettingsModel(
+                composition: composition,
+                binding: { [weak session] in
+                    #if DEBUG
+                    if composition !== automaticExport {
+                        return AutomaticExportBinding(accountID: AutomaticExportUITestFixture.accountID,
+                                                      folderID: AutomaticExportUITestFixture.folderID,
+                                                      accountEmail: AutomaticExportUITestFixture.accountEmail,
+                                                      folderName: AutomaticExportUITestFixture.folderName)
+                    }
+                    #endif
+                    return session?.automaticExportBinding
+                },
+                mechanisms: automaticExportMechanisms
+            )
+        }
+        automaticExportSettings = automaticSettings
+        if let automaticSettings {
+            // Disconnect turns automatic export off first; a rebinding asks for consent again;
+            // a sign-in clears its block (D15).
+            dailyExport.automaticExportHooks = AutomaticExportSessionHooks(
+                turnOff: { [weak automaticSettings] in await automaticSettings?.turnOff() },
+                destinationRebound: { [weak automaticSettings] in await automaticSettings?.destinationRebound() },
+                signedIn: { [weak automaticSettings] in await automaticSettings?.signedIn() }
+            )
+        }
         settings = WeeklyHealthReportApp.makeSettings(
             foodLedger: foodLedger,
             defaults: .standard,
             medicationAccessAvailable: WeeklyHealthReportApp.medicationAccessAvailable,
-            driveExportAvailable: DailyDriveSessionController.bundleHasOAuthConfiguration
+            driveExportAvailable: DailyDriveSessionController.bundleHasOAuthConfiguration,
+            automaticExport: automaticSettings
         )
         let healthClient = HealthKitClient(store: store)
         // One shared request: the report and Home both ask on launch (#199).

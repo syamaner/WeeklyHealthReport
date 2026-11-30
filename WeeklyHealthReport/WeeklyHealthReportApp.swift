@@ -31,7 +31,10 @@ struct WeeklyHealthReportApp: App {
         appRoot = AppRoot(
             factory: { latch in
                 AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() },
-                         automaticExport: composition, automaticExportScreens: screenComposition)
+                         automaticExport: composition, automaticExportScreens: screenComposition,
+                         automaticExportMechanisms: screenComposition === composition ? { on in
+                             if on { automatic?.startMechanisms() } else { automatic?.stopMechanisms() }
+                         } : { _ in })
             },
             status: status,
             startProtectedData: { ProtectedDataAvailability.start() },
@@ -110,10 +113,11 @@ struct WeeklyHealthReportApp: App {
         foodLedger: FoodLedgerCompositionRoot?,
         defaults: UserDefaults,
         medicationAccessAvailable: Bool,
-        driveExportAvailable: Bool = true
+        driveExportAvailable: Bool = true,
+        automaticExport: AutomaticExportSettingsModel? = nil
     ) -> AppSettings {
         var sections = foodLedger?.settingsSections() ?? []
-        sections.append(ExportSettingsContribution.section(driveExportAvailable: driveExportAvailable))
+        sections.append(ExportSettingsContribution.section(driveExportAvailable: driveExportAvailable, automaticExport: automaticExport))
         if let appleHealth = AppleHealthSettingsContribution.section(
             medicationAccessAvailable: medicationAccessAvailable
         ) {
@@ -152,6 +156,7 @@ struct AppRootView: View {
                 medicationAccess: MedicationAccessRequest(store: graph.healthStore),
                 foodLedger: graph.foodLedger,
                 settings: graph.settings,
+                automaticExport: graph.automaticExportSettings,
                 launchLatch: graph.launchLatch,
                 backgroundExport: root.diagnostic
             )

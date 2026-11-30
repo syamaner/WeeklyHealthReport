@@ -339,6 +339,13 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
 
     // MARK: Status (P3 gate D16)
 
+    /// The protected consent record, for the settings screen. Nil when there is none or it
+    /// cannot be read now.
+    public func consentRecord() -> ExportConsentRecord? {
+        guard deps.protectedData.isAvailable, case let .state(state) = load() else { return nil }
+        return state.consent
+    }
+
     /// The closed status projection: values only, never bytes, hashes or identifiers.
     public func status(now: Date) -> AutomaticExportStatus {
         guard deps.protectedData.isAvailable else { return .unreadable }

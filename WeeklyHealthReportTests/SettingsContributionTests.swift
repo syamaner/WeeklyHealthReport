@@ -16,7 +16,8 @@ final class SettingsContributionTests: XCTestCase {
             .commonFoods, .foodReresolution, .medicationAccess, .privacy, .developerTools
         ])
         XCTAssertEqual(Set(settings.linkedRoutes).count, settings.linkedRoutes.count)
-        XCTAssertEqual(settings.availableRoutes, Set(AppRoute.allCases))
+        // Automatic export is linked only in a build that offers it (#560 P3 D11).
+        XCTAssertEqual(settings.availableRoutes, Set(AppRoute.allCases).subtracting([.automaticExport]))
     }
 
     func testSectionsWithoutFoodLedgerOrMedicationAccess() {

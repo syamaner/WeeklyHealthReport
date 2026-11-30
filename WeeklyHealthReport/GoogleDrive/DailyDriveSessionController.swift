@@ -203,6 +203,9 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     @Published private(set) var busy = false
+    /// Automatic export's hooks (docs/background-export-v1-p3.md D15): turning it off before a
+    /// disconnect, a rebinding notice and a successful sign-in. Set by the app graph.
+    var automaticExportHooks: AutomaticExportSessionHooks?
     @Published private(set) var exporting = false
     @Published private(set) var accountLabel = "Not connected"
     @Published private(set) var destinationLabel = "No destination"
@@ -504,10 +507,26 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         }
     }
 
+    /// The account and folder manual export is bound to now, for automatic export's consent.
+    var automaticExportBinding: AutomaticExportBinding? {
+        guard let account, let destination = destinationCoordinator.activeDestination(for: account.id) else { return nil }
+        return AutomaticExportBinding(accountID: account.id, folderID: destination.folderID,
+                                      accountEmail: account.emailAddress, folderName: destination.folderName)
+    }
+
+    /// Runs `body`, then tells automatic export when the bound account or folder changed.
+    private func noticingRebinding(_ body: () async -> Void) async {
+        let before = automaticExportBinding.map { [$0.accountID, $0.folderID] }
+        await body()
+        let after = automaticExportBinding.map { [$0.accountID, $0.folderID] }
+        if before != after { await automaticExportHooks?.destinationRebound() }
+    }
+
     func connect() async {
         await run("Opening Google consent…") {
             let result = try await self.authorize(.connect)
             self.accept(account: result.account)
+            await self.automaticExportHooks?.signedIn()
             let state = await self.preparationOrchestrator.prepareAfterGoogleConnection(
                 context: DailyExportGoogleContext(
                     account: result.account,
@@ -554,6 +573,10 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     func createDestination() async {
+        await noticingRebinding { await performCreateDestination() }
+    }
+
+    private func performCreateDestination() async {
         await run("Creating the dedicated Drive destination…") {
             let context = try await self.currentContext()
             try await self.createDefaultDestination(
@@ -574,6 +597,10 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     func forgetTrashedDestination() async {
+        await noticingRebinding { await performForgetTrashedDestination() }
+    }
+
+    private func performForgetTrashedDestination() async {
         await run("Forgetting the confirmed trashed destination…") {
             let context = try await self.currentContext()
             guard let candidate = self.destinationCoordinator.trashedDestination(
@@ -596,6 +623,10 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     }
 
     func chooseDestination() async {
+        await noticingRebinding { await performChooseDestination() }
+    }
+
+    private func performChooseDestination() async {
         await run("Opening explicit folder selection…") {
             guard let expectedAccountID = self.account?.id else {
                 throw Failure.noAccount
@@ -855,7 +886,7 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             default:
                 break
             }
-            status += " Food file: \(resolution.statusOverride ?? "Export failed. No background retry was queued.")"
+            status += " Food file: \(resolution.statusOverride ?? "Export failed. This Export was not retried automatically.")"
         }
         mirrorDestinationState()
         refreshLastExportOfSelectedDay()
@@ -1036,6 +1067,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             status = "Nothing to revoke."
             return
         }
+        // Disconnecting turns automatic export off first (spec 8.4).
+        await automaticExportHooks?.turnOff()
         await run("Revoking the Google grant…") {
             guard let token = self.oauthSession.revocationToken else {
                 throw Failure.noRefreshToken
@@ -1575,4 +1608,20 @@ private extension UIApplication {
             .windows.first { $0.isKeyWindow }?
             .rootViewController
     }
+}
+
+/// The account and folder manual export is bound to (P3 gate D11, D13). Values only.
+struct AutomaticExportBinding: Equatable, Sendable {
+    let accountID: String
+    let folderID: String
+    let accountEmail: String
+    let folderName: String
+}
+
+/// What the session controller tells automatic export (P3 gate D15).
+@MainActor
+struct AutomaticExportSessionHooks {
+    var turnOff: @MainActor () async -> Void
+    var destinationRebound: @MainActor () async -> Void
+    var signedIn: @MainActor () async -> Void
 }

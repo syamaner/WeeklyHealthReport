@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BE0560D00000000000000010 /* AutomaticExportSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */; };
+		BE0560D00000000000000009 /* AutomaticExportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */; };
+		BE0560D00000000000000008 /* AutomaticExportSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */; };
+		BE0560D00000000000000007 /* AutomaticExportText.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000007 /* AutomaticExportText.swift */; };
 		BE0560D00000000000000006 /* AutomaticExportCompositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000006 /* AutomaticExportCompositionTests.swift */; };
 		BE0560D00000000000000005 /* AutomaticExportUITestFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000005 /* AutomaticExportUITestFixture.swift */; };
 		BE0560D00000000000000004 /* AutomaticExportComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000004 /* AutomaticExportComposition.swift */; };
@@ -214,6 +218,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsTests.swift; sourceTree = "<group>"; };
+		BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsView.swift; sourceTree = "<group>"; };
+		BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsModel.swift; sourceTree = "<group>"; };
+		BE0560C00000000000000007 /* AutomaticExportText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportText.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000006 /* AutomaticExportCompositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportCompositionTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000005 /* AutomaticExportUITestFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportUITestFixture.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000004 /* AutomaticExportComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportComposition.swift; sourceTree = "<group>"; };
@@ -535,6 +543,7 @@
 		G00000000000000000000005 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */,
 				BE0560A00000000000000008 /* BackgroundExportDiagnosticsView.swift */,
 				BE0560A00000000000000072 /* SyntheticTransferCheckView.swift */,
 				B00000000000000000000006 /* WeeklyReportViewModel.swift */,
@@ -571,6 +580,7 @@
 		G00000000000000000000006 /* WeeklyHealthReportTests */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */,
 				BE0560C00000000000000006 /* AutomaticExportCompositionTests.swift */,
 				BE0560C00000000000000003 /* AutomaticExportPlatformTests.swift */,
 				BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */,
@@ -669,6 +679,7 @@
 		G0000000000000000000000A /* GoogleDrive */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */,
 				BE0560C00000000000000005 /* AutomaticExportUITestFixture.swift */,
 				BE0560C00000000000000004 /* AutomaticExportComposition.swift */,
 				B0000000000000000000002F /* DailyDriveExportCoordinator.swift */,
@@ -700,6 +711,7 @@
 		G0000000000000000000000D /* Presentation */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560C00000000000000007 /* AutomaticExportText.swift */,
 				BE0560A00000000000000007 /* BackgroundExportDiagnosticSummary.swift */,
 				B0000000000000000000004B /* MetricState.swift */,
 				B0000000000000000000004C /* ReportPresentationSnapshot.swift */,
@@ -866,6 +878,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0560D00000000000000009 /* AutomaticExportSettingsView.swift in Sources */,
+				BE0560D00000000000000008 /* AutomaticExportSettingsModel.swift in Sources */,
+				BE0560D00000000000000007 /* AutomaticExportText.swift in Sources */,
 				BE0560D00000000000000005 /* AutomaticExportUITestFixture.swift in Sources */,
 				BE0560D00000000000000004 /* AutomaticExportComposition.swift in Sources */,
 				BE0560D00000000000000002 /* AutomaticExportPlatformSupport.swift in Sources */,
@@ -982,6 +997,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0560D00000000000000010 /* AutomaticExportSettingsTests.swift in Sources */,
 				BE0560D00000000000000006 /* AutomaticExportCompositionTests.swift in Sources */,
 				BE0560D00000000000000003 /* AutomaticExportPlatformTests.swift in Sources */,
 				BE0560B00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift in Sources */,

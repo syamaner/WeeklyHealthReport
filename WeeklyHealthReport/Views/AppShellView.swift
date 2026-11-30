@@ -14,6 +14,8 @@ struct AppShellView: View {
     let medicationAccess: MedicationAccessRequest
     let foodLedger: FoodLedgerCompositionRoot?
     let settings: AppSettings
+    /// Automatic export's settings and status (#560 P3 D11, D16), nil when not composed.
+    var automaticExport: AutomaticExportSettingsModel? = nil
     /// Fires when the app is or becomes active (#560 D9).
     let launchLatch: LaunchActivationLatch
     var backgroundExport: BackgroundExportDiagnostic?
@@ -201,7 +203,7 @@ struct AppShellView: View {
             HealthReportView(viewModel: viewModel, presentationState: presentationState)
                 .navigationTitle("Health report")
         case .dailyExport:
-            DailyExportView(session: dailyExport) { navigation.openDriveSetupFromExport() }
+            DailyExportView(session: dailyExport, automaticExport: automaticExport) { navigation.openDriveSetupFromExport() }
         case .genericFoodSearch:
             if let foodLedger,
                let flow = GenericFoodSearchFlowView(root: foodLedger) {
@@ -291,6 +293,9 @@ struct AppShellView: View {
                 }, openRecipes: openRecipes)
             }
             else { ContentUnavailableView("Add food unavailable", systemImage: "exclamationmark.triangle", description: Text("The local food ledger could not be opened.")) }
+        case .automaticExport:
+            if let automaticExport { AutomaticExportSettingsView(model: automaticExport) }
+            else { ContentUnavailableView("Automatic export unavailable", systemImage: "exclamationmark.triangle", description: Text("This build does not offer automatic export.")) }
         case .exportDestination:
             DriveDestinationSettingsView(session: dailyExport,
                                          returnToExport: navigation.exportSetupReturnsToExport ? { navigation.returnToExport() } : nil)
