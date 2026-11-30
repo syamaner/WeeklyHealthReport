@@ -85,8 +85,9 @@ public enum ExportUploadOrder {
 
     /// Items that may upload once their track's backoff allows, the one rule the upload order
     /// and the next scheduling request share (P2 review): not blocked, not of a stopped kind,
-    /// and not a replaceable capture whose key holds a held item (spec 4.4) or whose track waits
-    /// on a retry limit or another unresolved operation. Backoff is ignored here.
+    /// not on a track that waits on a retry limit (held items included, spec 4.7), and not a
+    /// replaceable capture whose key holds a held item (spec 4.4) or whose track waits on another
+    /// unresolved operation. Backoff is ignored here.
     public static func eligibleItems(_ items: [ExportQueueItem], tracks: [ExportTrack]) -> [ExportQueueItem] {
         let trackByKey = Dictionary(tracks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let stoppedKinds = ExportTrackPolicy.stoppedKinds(tracks)

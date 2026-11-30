@@ -176,7 +176,9 @@ final class ReviewFindingTests: XCTestCase {
             h.transfer.scriptedSubmits.set([.waiting(wait)])
             await h.run()
             if wait == .locked {
-                XCTAssertTrue(h.scheduler.uploads.get().allSatisfy { $0 >= h.clock.now().addingTimeInterval(900) }, "\(wait)")
+                let uploads = h.scheduler.uploads.get()
+                XCTAssertFalse(uploads.isEmpty, "\(wait) still asks again")
+                XCTAssertTrue(uploads.allSatisfy { $0 >= h.clock.now().addingTimeInterval(900) }, "\(wait)")
             } else {
                 XCTAssertEqual(h.scheduler.uploads.get(), [h.clock.now().addingTimeInterval(900)], "\(wait)")
             }

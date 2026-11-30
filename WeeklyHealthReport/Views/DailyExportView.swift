@@ -10,6 +10,7 @@ struct DailyExportView: View {
     private let openDriveSetup: (() -> Void)?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isVisible = false
     @State private var exactJSON: ExactJSONInspection?
     @State private var copiedExactJSON = false
     @State private var showingTrashedDestinationConfirmation = false
@@ -142,16 +143,23 @@ struct DailyExportView: View {
         .navigationTitle("Export")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            isVisible = true
             session.exportScreenDidAppear()
             session.reassertReportDay()
             Task { await session.prepareForPresentation() }
         }
-        .onDisappear { session.exportScreenDidDisappear() }
+        .onDisappear {
+            isVisible = false
+            session.exportScreenDidDisappear()
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                session.exportScreenDidAppear()
                 notes.activate()
+                // A screen pushed over Export (notes, destination) keeps Export in the stack but
+                // not on screen; only a visible Export marks itself presented and prepares.
+                guard isVisible else { break }
+                session.exportScreenDidAppear()
                 Task { await session.prepareForPresentation() }
             case .background:
                 // In the background Export is not on screen; a restore then stays local.
