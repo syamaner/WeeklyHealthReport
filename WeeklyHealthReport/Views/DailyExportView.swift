@@ -306,7 +306,7 @@ struct DailyExportView: View {
         } header: {
             Text("Status")
         } footer: {
-            Text("Opening this screen prepares the file on this device. Nothing is sent until you choose Export.")
+            Text("Opening this screen prepares the file on this device. Nothing is sent until you choose Export, or Automatic export sends it while it is on.")
         }
     }
 

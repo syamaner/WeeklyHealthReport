@@ -37,13 +37,20 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private var mechanismCalls: [Bool] = []
     private var status = Readable()
 
-    private func make(offered: Bool = true) -> AutomaticExportSettingsModel {
-        let root = FileManager.default.temporaryDirectory.appending(path: "automatic-export-settings-\(UUID().uuidString)")
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        directory = root.appending(path: "background-export-v1", directoryHint: .isDirectory)
-        let name = "automatic-export-settings-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+    private var sharedDefaults: UserDefaults?
+
+    /// `reuse`: the same queue directory and mirror as the previous model (another build).
+    private func make(offered: Bool = true, reuse: Bool = false) -> AutomaticExportSettingsModel {
+        if !reuse {
+            let root = FileManager.default.temporaryDirectory.appending(path: "automatic-export-settings-\(UUID().uuidString)")
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            directory = root.appending(path: "background-export-v1", directoryHint: .isDirectory)
+            let name = "automatic-export-settings-\(UUID().uuidString)"
+            let fresh = UserDefaults(suiteName: name)!
+            addTeardownBlock { fresh.removePersistentDomain(forName: name) }
+            sharedDefaults = fresh
+        }
+        let defaults = sharedDefaults!
         let composition = AutomaticExportComposition(
             offer: AutomaticExportOffer(isOffered: offered), mirror: AutomaticExportMirrorStore(defaults: defaults),
             status: status, platform: nil, queueDirectory: directory, transferFactory: { AutomaticExportCompositionTests.Recording() },
@@ -392,5 +399,29 @@ final class AutomaticExportSettingsTests: XCTestCase {
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
         XCTAssertEqual(names, ["readable-sentinel"])
         XCTAssertFalse(model.composition.mirror.isEnabled)
+    }
+
+    /// Review I3: re-confirming on the same binding clears the rebinding's destination block.
+    func testReconfirmingOnTheSameBindingClearsTheDestinationBlock() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        await model.destinationRebound()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        guard case let .recorded(_, kinds, _) = model.status else { return XCTFail("recorded") }
+        XCTAssertFalse(kinds.contains { if case .personNeeded(.chooseFolder, _) = $0.line { true } else { false } })
+        XCTAssertEqual(model.rowDetail, .on)
+    }
+
+    /// Review I6: a failed reset in a build that does not offer automatic export restores nothing.
+    func testAFailedResetInAnOfferOffBuildRestoresNothing() async {
+        let offered = make()
+        await offered.turnOn(kinds: [.health], interval: .oneHour)
+        let downgraded = make(offered: false, reuse: true)
+        await downgraded.refresh()
+        mechanismCalls = []
+        status.isReadable = false
+        await downgraded.resetQueue()
+        XCTAssertFalse(downgraded.composition.mirror.isEnabled)
+        XCTAssertEqual(mechanismCalls, [false])
     }
 }

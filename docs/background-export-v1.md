@@ -595,7 +595,7 @@ App target:
 
 DriveExportKit (new `DriveExportKitTests` target, `swift test --package-path Packages/DriveExportKit`): `reconcilePending` by hash with no local bytes, for committed, not committed and every unknown case (trashed, moved, metadata mismatch, third content, update 404, transport failure), never submits; a 401 followed by a failed refresh resets the pending operation; the registry decodes and re-encodes unchanged; `releasePending` on an update and on a create without `lastVerified`, after which `export` creates the file under its reserved ID; the locked outcome at every store call; `rateLimited` from the account call with its delay read through `retryAfter(operationToken:)`, and a 429 or 403 rate limit on create or update staying uncertain with its delay kept by `retryAfter(operationToken:)`; cancellation by operation token. Boundary script: fixture self-tests for the new package section, in P1.
 
-## 12. Contract amendments (accepted; not yet in force)
+## 12. Contract amendments (accepted; part A in force from the P1 PR, the slice B note from the P2 PR, and part B and the remaining notes from the P3 PR)
 
 ### 12.1 Daily export contract
 

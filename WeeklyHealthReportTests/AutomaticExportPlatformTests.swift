@@ -95,12 +95,20 @@ final class AutomaticExportPlatformTests: XCTestCase {
             heldReads = []
             held.forEach { $0() }
         }
-        func scheduledTask(_ kind: AutomaticExportTaskKind) async {
+        private(set) var taskTokens: [String] = []
+        private(set) var expiredTokens: [String] = []
+        private(set) var afterExpiries = 0
+        func scheduledTask(_ kind: AutomaticExportTaskKind, token: String) async {
             tasks.append(kind)
+            taskTokens.append(token)
             events.append("automatic.\(kind)")
             if let taskGate { await taskGate.wait() }
         }
-        func expire() { expires += 1 }
+        func expire(token: String) {
+            expires += 1
+            expiredTokens.append(token)
+        }
+        func afterExpiry() async { afterExpiries += 1 }
     }
 
     /// A runner that records every opportunity and calls `onReadsFinished` at once.
@@ -390,6 +398,9 @@ final class AutomaticExportPlatformTests: XCTestCase {
 
     func testTheArbiterSubmitsOnlyWithNothingPendingOrAnEarlierDate() async {
         let (platform, scheduler, _, _) = makePlatform()
+        // Both clients on: the arbiter checks each one after its pending read (review D2).
+        platform.automaticExportEffectivelyOn = { true }
+        _ = attachDiagnostic(platform, enabled: true)
         let refresh = platform.identifiers.refresh
         await platform.requestRefresh(notBefore: now.addingTimeInterval(3_600), from: .automaticExport)
         XCTAssertEqual(scheduler.submitted.map(\.earliestBeginDate), [now.addingTimeInterval(3_600)])
@@ -407,6 +418,9 @@ final class AutomaticExportPlatformTests: XCTestCase {
         for (first, second) in [(TimeInterval(3_600), TimeInterval(900)), (900, 3_600)] {
             let (platform, scheduler, _, _) = makePlatform()
             let gate = AsyncGate()
+            // Both clients on: the arbiter checks each one after its pending read (review D2).
+            platform.automaticExportEffectivelyOn = { true }
+            _ = attachDiagnostic(platform, enabled: true)
             scheduler.pendingGate = gate
             let a = Task { await platform.requestRefresh(notBefore: self.now.addingTimeInterval(first), from: .automaticExport) }
             let b = Task { await platform.requestRefresh(notBefore: self.now.addingTimeInterval(second), from: .diagnostic) }
@@ -431,6 +445,28 @@ final class AutomaticExportPlatformTests: XCTestCase {
         await waitUntil { scheduler.pendingReads >= 1 }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertTrue(scheduler.submitted.isEmpty, "an earlier pending refresh is kept")
+    }
+
+    /// Review D2: a request queued behind a pending read submits nothing once its client is off.
+    func testATurnOffDuringThePendingReadIsNotUndone() async {
+        for client in [BackgroundExportPlatform.Client.diagnostic, .automaticExport] {
+            let (platform, scheduler, _, _) = makePlatform()
+            var automaticOn = true
+            platform.automaticExportEffectivelyOn = { automaticOn }
+            let harness = attachDiagnostic(platform, enabled: true)
+            let gate = AsyncGate()
+            scheduler.pendingGate = gate
+            let request = Task { await platform.requestRefresh(notBefore: self.now.addingTimeInterval(900), from: client) }
+            await waitUntil { scheduler.pendingReads == 1 }
+            switch client {
+            case .diagnostic: platform.diagnostic?.turnOff()
+            case .automaticExport: automaticOn = false
+            }
+            _ = harness
+            gate.open()
+            await request.value
+            XCTAssertFalse(scheduler.submitted.contains { $0.identifier == platform.identifiers.refresh }, "\(client)")
+        }
     }
 
     // MARK: D6, the scheduling adapter
@@ -526,8 +562,8 @@ final class AutomaticExportPlatformTests: XCTestCase {
             sources.opportunities.protectedDataBecameAvailable()
             sources.opportunities.enteredForeground()
             sources.opportunities.localDataChanged()
-            await sources.opportunities.scheduledTask(.refresh)
-            await sources.opportunities.scheduledTask(.upload)
+            await sources.opportunities.scheduledTask(.refresh, token: "t")
+            await sources.opportunities.scheduledTask(.upload, token: "t")
             var finished = 0
             await sources.opportunities.observerChanged { finished += 1 }
             for _ in 0..<30 { await Task.yield() }
@@ -541,8 +577,8 @@ final class AutomaticExportPlatformTests: XCTestCase {
     func testDeadlinesFollowTheTriggerAndTheApplicationState() async {
         for active in [true, false] {
             let sources = makeSources(active: active)
-            await sources.opportunities.scheduledTask(.refresh)
-            await sources.opportunities.scheduledTask(.upload)
+            await sources.opportunities.scheduledTask(.refresh, token: "t")
+            await sources.opportunities.scheduledTask(.upload, token: "t")
             await sources.opportunities.observerChanged {}
             sources.opportunities.localDataChanged()
             sources.opportunities.protectedDataBecameAvailable()
@@ -577,8 +613,8 @@ final class AutomaticExportPlatformTests: XCTestCase {
     func testTasksHoldNoAssertionAndForegroundRunsDo() async {
         let assertions = Assertions()
         let sources = makeSources(active: true, assertions: assertions)
-        await sources.opportunities.scheduledTask(.refresh)
-        await sources.opportunities.scheduledTask(.upload)
+        await sources.opportunities.scheduledTask(.refresh, token: "t")
+        await sources.opportunities.scheduledTask(.upload, token: "t")
         XCTAssertEqual(assertions.log, [], "a task has its own expiration")
         sources.opportunities.enteredForeground()
         await waitUntil { assertions.log == ["begin", "end"] }

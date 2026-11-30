@@ -52,7 +52,7 @@ All screenshots are taken in the iOS Simulator with invented values. The reposit
 
 - **Today** shows what you have logged so far and opens **Add food**. Every route (search, barcode, a pasted list, a nutrition label or a favourite) ends on the same Confirm screen.
 - **Health** is the completed-day report: pick a period, read the summary tiles and sections, and use **Copy all** or the screenshot editor's Full Page for a plain-text or PDF version.
-- **Export** prepares one day's files, shows exactly what is included and sends it to a Drive folder you chose, only when you tap Export.
+- **Export** prepares one day's files, shows exactly what is included and sends it to a Drive folder you chose, only when you tap Export (or, with the opt-in Automatic export setting on, by itself; see [background-export-v1.md](docs/background-export-v1.md)).
 - **Developer Diagnostics** shows the per-day values behind every figure, so each one can be checked against Apple Health.
 
 ## What it covers

@@ -160,8 +160,6 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
     private let isHostedTest: Bool
     private let settleSubmissions: @MainActor () async -> Void
     private let makeToken: () -> String
-    /// The token of the task run in progress, for its expiration (review F5).
-    private var taskToken: String?
     private var mirrorUnreadableAtLaunch = false
     private var downgradePending = false
     /// Opportunities forwarded to the runner (tests).
@@ -296,24 +294,29 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         await run(.healthKitChange, readsFinished: readsFinished)
     }
 
-    func scheduledTask(_ kind: AutomaticExportTaskKind) async {
+    func scheduledTask(_ kind: AutomaticExportTaskKind, token: String) async {
         guard isEffectivelyOn else { return }
-        await run(kind == .refresh ? .scheduledRefresh : .scheduledProcessing, readsFinished: nil)
+        await run(kind == .refresh ? .scheduledRefresh : .scheduledProcessing, readsFinished: nil, token: token)
     }
 
-    func expire() {
+    /// Each task carries its own token from the platform's handler, so an expiry reaches only
+    /// its own run, latched if that run has not started yet (review D3).
+    func expire(token: String) {
         guard let runner = runner() else { return }
-        let token = taskToken
-        Task {
-            if let token { await runner.expire(token: token) } else { await runner.expire() }
-        }
+        Task { await runner.expire(token: token) }
+    }
+
+    func afterExpiry() async {
+        guard isEffectivelyOn else { return }
+        await platform?.requestAutomaticRefresh(after: mirror.interval.seconds)
+        await settleSubmissions()
     }
 
     /// One run. A run that is not a task holds background time from its start, before any
     /// HealthKit completion, and ends it when the run ends; the assertion's expiry calls
     /// `expire()` (D7, H4, L1). Deadlines: none for a processing task or a run while active;
     /// 20 seconds for every other background opportunity (D7).
-    private func run(_ trigger: ExportTrigger, readsFinished: (@MainActor () -> Void)?) async {
+    private func run(_ trigger: ExportTrigger, readsFinished: (@MainActor () -> Void)?, token taskToken: String? = nil) async {
         prepareGraph()
         guard let runner = runner() else {
             readsFinished?()
@@ -328,8 +331,7 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         case .protectedDataAvailable, .localDataChange: background ? receivedAt.addingTimeInterval(Self.backgroundBudget) : nil
         }
         let isTask = trigger == .scheduledRefresh || trigger == .scheduledProcessing
-        let token = makeToken()
-        if isTask { taskToken = token }
+        let token = taskToken ?? makeToken()
         let endAssertion = isTask ? nil : holdBackgroundTime("background-export.automatic-run") {
             Task { await runner.expire(token: token) }
         }
@@ -338,14 +340,14 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         }
         let summary = await runner.handle(ExportOpportunity(trigger: trigger, receivedAt: receivedAt, deadline: deadline,
                                                             onReadsFinished: signal, expiryToken: token))
-        // A run that stopped before it could request its next opportunities (locked) asks for
-        // the next refresh from the mirror's interval, readable while locked (review F3).
-        if summary.stop == .locked {
+        // A run that stopped before it could request its next opportunities (locked, or a task
+        // folded behind a person's check or reset) asks for the next refresh from the mirror's
+        // interval, readable while locked (review F3, D4).
+        if summary.stop == .locked || (isTask && summary.stop == .coalesced) {
             await platform?.requestAutomaticRefresh(after: mirror.interval.seconds)
         }
         // Submissions settle before the task completes or background time ends (F2).
         await settleSubmissions()
-        if isTask, taskToken == token { taskToken = nil }
         endAssertion?()
     }
 }

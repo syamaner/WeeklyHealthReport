@@ -449,8 +449,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 continue
             }
             let outcomes = await deps.transfer.reconcileRetained(kind: kind, reportDate: date, expectedSHA256: payload.sha256)
-            // No binding holds a pending operation of these bytes and none verified them: it was
-            // never sent. It is kept until the person removes it, and shown as not sent (F6).
+            // No binding holds a pending operation of these bytes and none verified them; whether
+            // Drive received them cannot be confirmed. Kept until the person removes it (F6, I5).
             if outcomes.isEmpty {
                 retainedNotSent.insert(payload.id)
                 notSent += 1
@@ -518,7 +518,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         return .reset(retained: kept, stateWritten: true)
     }
 
-    /// Retained payloads the last "Check pending uploads" found never sent (review F6).
+    /// Retained payloads the last "Check pending uploads" found neither pending nor verified
+    /// anywhere; whether Drive received them cannot be confirmed (review F6, I5).
     public func retainedNotSentIDs() -> Set<String> { retainedNotSent }
 
     /// Retained payloads for Developer tools. Nil while unreadable.

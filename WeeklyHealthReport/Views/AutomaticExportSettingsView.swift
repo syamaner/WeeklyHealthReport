@@ -185,7 +185,7 @@ enum AutomaticExportCheckText {
         case .nothingPending: "Nothing pending"
         case let .checked(resolved, unresolved, notSent):
             [unresolved == 0 ? "Checked: \(resolved) resolved." : "Checked: \(resolved) resolved, \(unresolved) still unresolved.",
-             notSent == 0 ? nil : "\(notSent) never sent: no upload of it is pending or verified. It stays until you remove it."]
+             notSent == 0 ? nil : "\(notSent) not confirmed: No pending or verified upload of it was found; whether Drive received it cannot be confirmed. It stays until you remove it."]
                 .compactMap { $0 }.joined(separator: " ")
         }
     }
@@ -249,7 +249,7 @@ struct AutomaticExportDeveloperSection: View {
 
     static func state(of payload: RetainedPayloadSummary, notSent: Set<String>) -> String {
         if payload.origin == .forgottenDestination { return "Destination forgotten; not resolved" }
-        return notSent.contains(payload.id) ? "Not sent: no upload of it is pending or verified" : "Not resolved"
+        return notSent.contains(payload.id) ? "No pending or verified upload of it was found; whether Drive received it cannot be confirmed" : "Not resolved"
     }
 
     static func kindName(_ kind: ExportFileKind?) -> String {

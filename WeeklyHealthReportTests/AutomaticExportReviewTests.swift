@@ -136,7 +136,7 @@ final class AutomaticExportReviewTests: XCTestCase {
         )
         platform.automaticExport = opportunities
         retained.append(opportunities)
-        await opportunities.scheduledTask(.refresh)
+        await opportunities.scheduledTask(.refresh, token: "token-1")
         XCTAssertEqual(scheduler.submitted.map(\.identifier), [platform.identifiers.refresh], "submitted before scheduledTask returned")
         opportunities.localDataChanged()
         await waitUntil { log.count == 1 }
@@ -162,7 +162,7 @@ final class AutomaticExportReviewTests: XCTestCase {
         )
         platform.automaticExport = opportunities
         retained.append(opportunities)
-        await opportunities.scheduledTask(.upload)
+        await opportunities.scheduledTask(.upload, token: "token-1")
         XCTAssertEqual(scheduler.submitted, [DiagnosticTaskRequest(identifier: platform.identifiers.refresh,
                                                                    earliestBeginDate: now.addingTimeInterval(4 * 3_600), processing: false)])
     }
@@ -180,11 +180,97 @@ final class AutomaticExportReviewTests: XCTestCase {
             isReadable: { true }, diagnosticMayBeOn: { false }, isActive: { false },
             holdBackgroundTime: { _, _ in {} }, isHostedTest: false, makeToken: { "token-1" }
         )
-        let run = Task { await opportunities.scheduledTask(.refresh) }
+        let run = Task { await opportunities.scheduledTask(.refresh, token: "token-1") }
         await waitUntil { runner.opportunities.count == 1 }
-        opportunities.expire()
+        opportunities.expire(token: "token-1")
         await waitUntil { runner.expiredTokens == ["token-1"] }
         gate.open()
         await run.value
+    }
+
+    // MARK: Second round (revision 6)
+
+    /// D1: with automatic export on, an expiring task holds background time across its
+    /// completion until the next refresh is requested and submissions settle.
+    func testAnExpiringTaskHoldsBackgroundTimeUntilTheNextRefreshIsRequested() async {
+        for kind in ["refresh", "upload"] {
+            var log: [String] = []
+            let scheduler = P.Scheduler()
+            let platform = BackgroundExportPlatform(
+                identifiers: .init(bundleIdentifier: "example.invalid.d1-\(UUID().uuidString)"),
+                scheduler: scheduler, health: P.Health(), isHostedTest: false,
+                holdBackgroundTime: { _ in
+                    log.append("begin")
+                    return { log.append("end \(scheduler.submitted.count)") }
+                }
+            )
+            let mirror = AutomaticExportMirrorStore(defaults: defaults())
+            mirror.setEnabled(interval: .fourHours)
+            platform.automaticExportEffectivelyOn = { mirror.isEnabled }
+            let runner = P.Runner()
+            let gate = AsyncGate()
+            runner.during = { await gate.wait() }
+            let opportunities = AutomaticExportOpportunities(
+                offer: AutomaticExportOffer(isOffered: true), mirror: mirror, platform: platform, runner: { runner },
+                isReadable: { true }, diagnosticMayBeOn: { false }, isActive: { false },
+                holdBackgroundTime: { _, _ in {} }, isHostedTest: false
+            )
+            platform.automaticExport = opportunities
+            retained.append(opportunities)
+            let task = Task_(identifier: kind == "refresh" ? platform.identifiers.refresh : platform.identifiers.upload)
+            task.onComplete = { log.append("completed") }
+            if kind == "refresh" { platform.handle(task, kind: .refresh) } else { platform.handleUpload(task) }
+            await waitUntil { runner.opportunities.count == 1 }
+            task.expirationHandler?()
+            await waitUntil { log.last?.hasPrefix("end") == true }
+            XCTAssertEqual(log, ["begin", "completed", "end 1"], "\(kind): held across the completion, ended after the refresh")
+            XCTAssertEqual(scheduler.submitted.map(\.identifier), [platform.identifiers.refresh], kind)
+            gate.open()
+        }
+    }
+
+    /// D3: each task's expiry carries that task's own token.
+    func testEachTaskExpiryCarriesItsOwnToken() async {
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.d3-\(UUID().uuidString)"),
+                                                scheduler: P.Scheduler(), health: P.Health(), isHostedTest: false,
+                                                holdBackgroundTime: { _ in {} })
+        var next = 0
+        platform.makeTaskToken = { next += 1; return "task-\(next)" }
+        let client = P.Client()
+        let gate = AsyncGate()
+        client.taskGate = gate
+        platform.automaticExport = client
+        retained.append(client)
+        let first = Task_(identifier: platform.identifiers.upload)
+        let second = Task_(identifier: platform.identifiers.upload)
+        platform.handleUpload(first)
+        platform.handleUpload(second)
+        await waitUntil { client.taskTokens.count == 2 }
+        second.expirationHandler?()
+        XCTAssertEqual(client.expiredTokens, ["task-2"], "never the other task's run")
+        gate.open()
+    }
+
+    /// D4: a task run folded behind a person's check or reset requests the next refresh.
+    func testACoalescedTaskRunRequestsTheNextRefresh() async {
+        let scheduler = P.Scheduler()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.d4-\(UUID().uuidString)"),
+                                                scheduler: scheduler, health: P.Health(), isHostedTest: false, now: { now },
+                                                holdBackgroundTime: { _ in {} })
+        let mirror = AutomaticExportMirrorStore(defaults: defaults())
+        mirror.setEnabled(interval: .daily)
+        platform.automaticExportEffectivelyOn = { mirror.isEnabled }
+        let runner = P.Runner()
+        runner.stop = .coalesced
+        let opportunities = AutomaticExportOpportunities(
+            offer: AutomaticExportOffer(isOffered: true), mirror: mirror, platform: platform, runner: { runner },
+            isReadable: { true }, diagnosticMayBeOn: { false }, isActive: { false }, now: { now },
+            holdBackgroundTime: { _, _ in {} }, isHostedTest: false
+        )
+        platform.automaticExport = opportunities
+        retained.append(opportunities)
+        await opportunities.scheduledTask(.refresh, token: "t")
+        XCTAssertEqual(scheduler.submitted.map(\.earliestBeginDate), [now.addingTimeInterval(86_400)])
     }
 }

@@ -158,7 +158,7 @@ struct HealthReportView: View {
                 }
                 .accessibilityIdentifier("health.export")
             } footer: {
-                Text("Nothing is exported until you choose Export on the next screen.")
+                Text("Opening the next screen exports nothing; Export there sends the file. Automatic export, when on, sends by itself.")
             }
         }
         .listSectionSpacing(.compact)

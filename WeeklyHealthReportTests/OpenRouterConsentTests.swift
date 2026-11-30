@@ -117,9 +117,12 @@ final class OpenRouterConsentTests: XCTestCase {
     func testThePolicySplitsIntoItsPinnedTitleBlockAndHeadings() throws {
         let policy = try PrivacyPolicy.bundledText()
         let split = PrivacyPolicySections.split(policy)
-        // #560 P3: the effective date is the P3 merge date, set in the final commit before the merge,
-        // together with this pin.
-        XCTAssertEqual(split.titleBlock, "WeeklyHealthReport privacy policy\nEffective [P3 MERGE DATE PLACEHOLDER: the orchestrator sets this line in the final commit before the #560 P3 merge]")
+        // The title block is the title line and one "Effective " line; the date is set at each
+        // policy change without a test edit (#560 P3).
+        let titleLines = split.titleBlock.components(separatedBy: "\n")
+        XCTAssertEqual(titleLines.count, 2)
+        XCTAssertEqual(titleLines.first, "WeeklyHealthReport privacy policy")
+        XCTAssertTrue(titleLines.last?.hasPrefix("Effective ") == true)
         XCTAssertEqual(split.sections.map(\.heading), [
             "", "Apple Health", "Sharing and Google Drive", "Local food records and notes", "Optional online food search", "OpenRouter",
             "Voice", "Permissions, diagnostics and policy changes", "Private evaluation tooling outside the app",

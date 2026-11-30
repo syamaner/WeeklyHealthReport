@@ -81,8 +81,12 @@ final class BackgroundExportPlatformTests: XCTestCase {
         let identifier: String
         var expirationHandler: (() -> Void)?
         private(set) var completions = 0
+        var onComplete: () -> Void = {}
         init(identifier: String) { self.identifier = identifier }
-        func setTaskCompleted(success: Bool) { completions += 1 }
+        func setTaskCompleted(success: Bool) {
+            onComplete()
+            completions += 1
+        }
     }
 
     private let identifiers = BackgroundExportTaskIdentifiers(bundleIdentifier: "example.invalid.app")
@@ -166,6 +170,8 @@ final class BackgroundExportPlatformTests: XCTestCase {
 
     func testOnlyIdentifiersWithNothingPendingAreSubmittedWithTheirEarliestDates() async {
         let (platform, scheduler, _) = makePlatform()
+        // The arbiter submits the shared refresh only for a client that is on (P3 review D2).
+        _ = connect(platform, enabled: true)
         scheduler.pending = [identifiers.probe]
         await platform.submitIfNotPending { true }
         XCTAssertEqual(scheduler.submitted, [DiagnosticTaskRequest(identifier: identifiers.refresh,
@@ -181,6 +187,8 @@ final class BackgroundExportPlatformTests: XCTestCase {
     /// Fix 7: the submission runs inside background time, ended after it finishes.
     func testSubmissionHoldsBackgroundTimeUntilItFinishes() async {
         let (platform, scheduler, _) = makePlatform()
+        // The arbiter submits the shared refresh only for a client that is on (P3 review D2).
+        _ = connect(platform, enabled: true)
         let gate = AsyncGate()
         scheduler.pendingGate = gate
         let submission = Task { await platform.submitIfNotPending { true } }
@@ -261,11 +269,15 @@ final class BackgroundExportPlatformTests: XCTestCase {
         let gate = AsyncGate()
         harness.capture.gate = gate
         let task = FakeTask(identifier: identifiers.refresh)
+        var submittedAtCompletion: [String] = []
+        task.onComplete = { submittedAtCompletion = scheduler.submitted.map(\.identifier) }
         platform.handle(task, kind: .refresh)
         await waitUntil { harness.capture.captured.count == 1 }
         task.expirationHandler?()
         await waitUntil { platform.expirationsHandled == 1 && harness.store.written.count == 1 }
         XCTAssertEqual(task.completions, 1)
+        // As in P1, the next refresh is submitted before the expiring task completes (review D1).
+        XCTAssertEqual(submittedAtCompletion, [identifiers.refresh])
         gate.open()
         XCTAssertEqual(task.completions, 1, "the finished run does not complete again")
         XCTAssertEqual(scheduler.submitted.map(\.identifier), [identifiers.refresh])

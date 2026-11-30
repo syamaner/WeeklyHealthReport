@@ -193,9 +193,9 @@ final class AutomaticExportSettingsModel: ObservableObject {
         composition.mirror.setEnabled(interval: Self.domain(interval))
         rebindNoticeShown = false
         differenceDismissed = nil
-        if existing?.bindingRef != nil, existing?.bindingRef != bindingRef {
-            _ = await composition.coordinator.causeCleared(.destination)
-        }
+        // Any confirmation clears a rebinding's destination block, on a new binding or the same
+        // one (folder A to B and back, or sign out and connect the same account; review I3).
+        _ = await composition.coordinator.causeCleared(.destination)
         mechanisms(true)
         await refresh()
         return true
@@ -288,7 +288,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         switch outcome {
         case .reset, .nothingToReset: break
         case .busy, .unavailable, .failed:
-            if let record, record.enabled {
+            if isOffered, let record, record.enabled {
                 composition.mirror.setEnabled(interval: record.interval)
                 mechanisms(true)
             }
