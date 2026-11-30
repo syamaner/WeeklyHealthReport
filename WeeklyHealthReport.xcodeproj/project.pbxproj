@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BE0560D00000000000000001 /* AutomaticExportOffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000001 /* AutomaticExportOffer.swift */; };
 		BE0560B00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */; };
 		BE0560B00000000000000025 /* BackgroundExportPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */; };
 		BE0560B00000000000000024 /* AppRootTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000024 /* AppRootTests.swift */; };
@@ -208,6 +209,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		BE0560C00000000000000001 /* AutomaticExportOffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportOffer.swift; sourceTree = "<group>"; };
 		BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticSummaryTests.swift; sourceTree = "<group>"; };
 		BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportPlatformTests.swift; sourceTree = "<group>"; };
 		BE0560A00000000000000024 /* AppRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRootTests.swift; sourceTree = "<group>"; };
@@ -428,6 +430,7 @@
 		BE0560G00000000000000001 /* BackgroundExport */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560C00000000000000001 /* AutomaticExportOffer.swift */,
 				BE0560A00000000000000006 /* BackgroundExportDiagnosticLog.swift */,
 				BE0560A00000000000000005 /* BackgroundExportDiagnosticCapture.swift */,
 				BE0560A00000000000000004 /* BackgroundExportPlatform.swift */,
@@ -848,6 +851,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0560D00000000000000001 /* AutomaticExportOffer.swift in Sources */,
 				BE0560B00000000000000008 /* BackgroundExportDiagnosticsView.swift in Sources */,
 				BE0560B00000000000000072 /* SyntheticTransferCheckView.swift in Sources */,
 				BE0560B00000000000000007 /* BackgroundExportDiagnosticSummary.swift in Sources */,
@@ -1084,6 +1088,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				WHR_AUTOMATIC_EXPORT_OFFER = NO;
 			};
 			name = Debug;
 		};
@@ -1107,6 +1112,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				WHR_AUTOMATIC_EXPORT_OFFER = NO;
 			};
 			name = Release;
 		};

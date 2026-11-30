@@ -15,10 +15,22 @@
 # - Cancellation by operation token (#560 P2, docs/background-export-v1-p2.md D1): no file
 #   under WeeklyHealthReport calls the tokenless `requestCancellation()`, which cancels
 #   whatever a shared Drive coordinator is running; app code passes its own operation token.
-# - No automatic work in production (#560 P2 D10): under WeeklyHealthReport, constructing
+# - No automatic work outside one production composition (#560 P2 D10, relaxed by P3 D3,
+#   docs/background-export-v1-p3.md): under WeeklyHealthReport, constructing
 #   `BackgroundExportCoordinator`, `FileExportQueueStore` or `DriveExportTransferAdapter`, and
 #   `import BackgroundExportFileQueue`, appear only in the two Debug synthetic route files
-#   (GoogleDrive/SyntheticTransferCheck.swift and Views/SyntheticTransferCheckView.swift).
+#   (GoogleDrive/SyntheticTransferCheck.swift and Views/SyntheticTransferCheckView.swift) and in
+#   GoogleDrive/AutomaticExportComposition.swift, which constructs each of the three at most once.
+# - The automatic export offer stays off in every checked-in file (#560 P3 D1): both app-target
+#   configurations in project.pbxproj set the offer build setting to exactly NO, and no other
+#   build configuration, xcconfig, example, scheme, workflow or script assigns it (prose under
+#   docs/ and Tools/*/README.md excepted); no workflow, CI script or Tools shell script names the
+#   xcconfig environment override or the xcconfig command-line flag; Info.plist's
+#   WHRAutomaticExportOffered is exactly the build setting; BackgroundExport/AutomaticExportOffer.swift
+#   has no static var and reads no process arguments or environment; only the Debug UI fixture
+#   (GoogleDrive/AutomaticExportUITestFixture.swift) constructs an offered value, it is wholly
+#   inside `#if DEBUG` and names no Drive adapter, services or API type; and the fixture's launch
+#   argument is read at most once, in WeeklyHealthReportApp.swift, inside `#if DEBUG`.
 # - The Debug route is contained (#560 P2 D15): no other file under WeeklyHealthReport names
 #   `SyntheticTransferCheck`, and both route files are wholly inside `#if DEBUG`.
 # Every rule has fixture self-tests, run before the real tree (set
@@ -41,7 +53,7 @@ import_lines() {
 # Fixture self-tests for the background export rules: a clean baseline must pass and each
 # fixture must fail. They run once, against scratch trees, before the real tree is checked.
 self_test_background_export() {
-  local scratch base fixture status=0
+  local scratch base fixture status=0 count=0
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-app-boundaries.XXXXXX")"
   base="$scratch/base"
   mkdir -p "$base/WeeklyHealthReport/Presentation" "$base/WeeklyHealthReport/Models" \
@@ -62,6 +74,37 @@ self_test_background_export() {
   printf '#if DEBUG\nstruct SyntheticTransferCheckView {}\n#endif\n' > "$base/WeeklyHealthReport/Views/SyntheticTransferCheckView.swift"
   printf 'func cancel() async { await coordinator.requestCancellation(operationToken: token) }\n' \
     > "$base/WeeklyHealthReport/GoogleDrive/Cancel.swift"
+  # The P3 offer gate baseline: app-target configurations set to NO, the plist key, the offer
+  # type, the app entry with its one Debug read site, the composition and the UI fixture, and
+  # prose that may mention the setting.
+  mkdir -p "$base/WeeklyHealthReport.xcodeproj" "$base/Config" "$base/.github/workflows" "$base/.github/scripts" \
+    "$base/Tools/Interop" "$base/docs/nested"
+  {
+    printf '\t\tC1 /* Debug */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n'
+    printf '\t\t\t\tINFOPLIST_FILE = WeeklyHealthReport/Info.plist;\n\t\t\t\t%s = NO;\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n' "$offer_setting"
+    printf '\t\tC2 /* Release */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n'
+    printf '\t\t\t\tINFOPLIST_FILE = WeeklyHealthReport/Info.plist;\n\t\t\t\t%s = NO;\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n' "$offer_setting"
+    printf '\t\tC3 /* Debug */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n'
+    printf '\t\t\t\tGENERATE_INFOPLIST_FILE = YES;\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n'
+  } > "$base/WeeklyHealthReport.xcodeproj/project.pbxproj"
+  printf '<dict>\n\t<key>%s</key>\n\t<string>$(%s)</string>\n</dict>\n' "$offer_key" "$offer_setting" \
+    > "$base/WeeklyHealthReport/Info.plist"
+  printf 'import Foundation\nstruct AutomaticExportOffer {\n    static let infoPlistKey = "k"\n    let isOffered: Bool\n}\n' \
+    > "$base/WeeklyHealthReport/BackgroundExport/AutomaticExportOffer.swift"
+  printf 'struct App {\n    init() {\n        #if DEBUG\n        let fixture = CommandLine.arguments.contains("%s")\n        #endif\n    }\n}\n' \
+    "$fixture_argument" > "$base/WeeklyHealthReport/WeeklyHealthReportApp.swift"
+  printf 'import BackgroundExportFileQueue\nlet queue = FileExportQueueStore(directory: d)\nlet c = BackgroundExportCoordinator(x)\nlet a = DriveExportTransferAdapter(lane: l)\n' \
+    > "$base/WeeklyHealthReport/GoogleDrive/AutomaticExportComposition.swift"
+  printf '#if DEBUG\nlet offer = AutomaticExportOffer(isOffered: true)\n#endif\n' \
+    > "$base/WeeklyHealthReport/GoogleDrive/AutomaticExportUITestFixture.swift"
+  printf '#include? "Signing.local.xcconfig"\n' > "$base/Config/Signing.xcconfig"
+  printf 'steps:\n  - run: xcodebuild test CODE_SIGNING_ALLOWED=NO\n' > "$base/.github/workflows/ci.yml"
+  printf 'print("classifier")\n' > "$base/.github/scripts/ci.py"
+  printf '#!/usr/bin/env bash\nxcodebuild build\n' > "$base/Tools/build.sh"
+  printf 'Build with %s=YES and %s Tools/Interop/sim.xcconfig.\n' "$offer_setting" "$xcconfig_flag" \
+    > "$base/Tools/Interop/README.md"
+  printf 'The gate sets %s = NO; P4 passes %s=YES, %s or %s.\n' "$offer_setting" "$offer_setting" \
+    "$xcconfig_env" "$xcconfig_flag" > "$base/docs/nested/gate.md"
   if ! CHECK_APP_BOUNDARIES_ROOT="$base" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
     echo "check-app-boundaries self-test: the baseline fixture must pass" >&2; status=1
   fi
@@ -70,12 +113,21 @@ self_test_background_export() {
     share_link pasteboard activity_controller full_page coordinator_healthkit coordinator_uikit \
     coordinator_background_tasks coordinator_attribute tokenless_cancel tokenless_cancel_spaced \
     background_coordinator file_queue transfer_adapter file_queue_import monitor_connection monitor_drive_import \
-    monitor_session route_named_elsewhere route_not_debug; do
+    monitor_session route_named_elsewhere route_not_debug \
+    composition_second_coordinator composition_second_queue composition_second_adapter queue_import_elsewhere \
+    offer_yes_debug offer_yes_release offer_missing_debug offer_missing_release offer_other_configuration \
+    offer_xcconfig offer_example offer_scheme offer_workflow offer_tools_script offer_github_script \
+    xcconfig_env_workflow xcconfig_flag_workflow xcconfig_env_ci_script xcconfig_flag_tools_script \
+    plist_value_changed plist_key_missing offer_static_var offer_process_info offer_command_line \
+    offered_elsewhere fixture_argument_second_site fixture_argument_not_debug fixture_not_debug \
+    fixture_names_adapter fixture_names_services fixture_names_api; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
     local view="$app/Views/BackgroundExportDiagnosticsView.swift"
     local coord="$app/BackgroundExport/BackgroundExportDiagnostic.swift"
+    local root="$scratch/$fixture"
+    local pbxproj="$root/WeeklyHealthReport.xcodeproj/project.pbxproj"
     case "$fixture" in
       network_import) printf 'import Network\n' >> "$platform" ;;
       drive_import) printf 'import DriveExportKit\n' >> "$platform" ;;
@@ -110,18 +162,71 @@ self_test_background_export() {
       monitor_session) printf 'let session = URLSession.shared\n' >> "$app/BackgroundExport/ExportNetworkPathMonitor.swift" ;;
       route_named_elsewhere) printf 'let check: SyntheticTransferCheck? = nil\n' >> "$app/GoogleDrive/Cancel.swift" ;;
       route_not_debug) printf 'import Foundation\nfinal class SyntheticTransferCheck {}\n' > "$app/GoogleDrive/SyntheticTransferCheck.swift" ;;
+      composition_second_coordinator) printf 'let d = BackgroundExportCoordinator(y)\n' >> "$app/GoogleDrive/AutomaticExportComposition.swift" ;;
+      composition_second_queue) printf 'let r = FileExportQueueStore(directory: e)\n' >> "$app/GoogleDrive/AutomaticExportComposition.swift" ;;
+      composition_second_adapter) printf 'let b = DriveExportTransferAdapter(lane: m)\n' >> "$app/GoogleDrive/AutomaticExportComposition.swift" ;;
+      queue_import_elsewhere) printf 'import BackgroundExportFileQueue\n' >> "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
+      offer_yes_debug) sed -i.bak "1,9s/$offer_setting = NO;/$offer_setting = YES;/" "$pbxproj" ;;
+      offer_yes_release) sed -i.bak "10,18s/$offer_setting = NO;/$offer_setting = YES;/" "$pbxproj" ;;
+      offer_missing_debug) sed -i.bak "1,9{/$offer_setting = NO;/d;}" "$pbxproj" ;;
+      offer_missing_release) sed -i.bak "10,18{/$offer_setting = NO;/d;}" "$pbxproj" ;;
+      offer_other_configuration) sed -i.bak "s/GENERATE_INFOPLIST_FILE = YES;/$offer_setting = NO;/" "$pbxproj" ;;
+      offer_xcconfig) printf '%s = YES\n' "$offer_setting" >> "$root/Config/Signing.xcconfig" ;;
+      offer_example) printf '%s=YES\n' "$offer_setting" > "$root/Config/Signing.local.xcconfig.example" ;;
+      offer_scheme) mkdir -p "$root/WeeklyHealthReport.xcodeproj/xcshareddata/xcschemes"
+        printf '<BuildableReference value="%s=YES"/>\n' "$offer_setting" \
+          > "$root/WeeklyHealthReport.xcodeproj/xcshareddata/xcschemes/App.xcscheme" ;;
+      offer_workflow) printf '  - run: xcodebuild build %s=YES\n' "$offer_setting" >> "$root/.github/workflows/ci.yml" ;;
+      offer_tools_script) printf 'xcodebuild archive %s=YES\n' "$offer_setting" >> "$root/Tools/build.sh" ;;
+      offer_github_script) printf 'args = ["%s=YES"]\n' "$offer_setting" >> "$root/.github/scripts/ci.py" ;;
+      xcconfig_env_workflow) printf '    env:\n      %s: offer.xcconfig\n' "$xcconfig_env" >> "$root/.github/workflows/ci.yml" ;;
+      xcconfig_flag_workflow) printf '  - run: xcodebuild build %s offer.xcconfig\n' "$xcconfig_flag" >> "$root/.github/workflows/ci.yml" ;;
+      xcconfig_env_ci_script) printf 'env = {"%s": "offer.xcconfig"}\n' "$xcconfig_env" >> "$root/.github/scripts/ci.py" ;;
+      xcconfig_flag_tools_script) printf 'xcodebuild build %s offer.xcconfig\n' "$xcconfig_flag" >> "$root/Tools/build.sh" ;;
+      plist_value_changed) printf '<dict>\n\t<key>%s</key>\n\t<string>YES</string>\n</dict>\n' "$offer_key" > "$app/Info.plist" ;;
+      plist_key_missing) printf '<dict>\n</dict>\n' > "$app/Info.plist" ;;
+      offer_static_var) printf 'extension AutomaticExportOffer { static var override: Bool? = nil }\n' \
+        >> "$app/BackgroundExport/AutomaticExportOffer.swift" ;;
+      offer_process_info) printf 'let forced = ProcessInfo.processInfo.environment["OFFER"]\n' \
+        >> "$app/BackgroundExport/AutomaticExportOffer.swift" ;;
+      offer_command_line) printf 'let forced = CommandLine.arguments.contains("-Offer")\n' \
+        >> "$app/BackgroundExport/AutomaticExportOffer.swift" ;;
+      offered_elsewhere) printf 'let offer = AutomaticExportOffer(isOffered: true)\n' >> "$app/GoogleDrive/Cancel.swift" ;;
+      fixture_argument_second_site) printf '#if DEBUG\nlet again = CommandLine.arguments.contains("%s")\n#endif\n' \
+        "$fixture_argument" >> "$app/Models/Model.swift" ;;
+      fixture_argument_not_debug) printf 'let early = CommandLine.arguments.contains("%s")\n' \
+        "$fixture_argument" > "$app/WeeklyHealthReportApp.swift" ;;
+      fixture_not_debug) printf 'let offer = AutomaticExportOffer(isOffered: true)\n' > "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
+      fixture_names_adapter) sed -i.bak 's/^#endif$/let a: DriveExportTransferAdapter? = nil\
+#endif/' "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
+      fixture_names_services) sed -i.bak 's/^#endif$/let s: DailyDriveServices? = nil\
+#endif/' "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
+      fixture_names_api) sed -i.bak 's/^#endif$/let s: DailyDriveAPI? = nil\
+#endif/' "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
     esac
+    find "$scratch/$fixture" -name '*.bak' -delete
     if CHECK_APP_BOUNDARIES_ROOT="$scratch/$fixture" CHECK_APP_BOUNDARIES_SKIP_SELF_TEST=1 bash "$script_path" >/dev/null 2>&1; then
       echo "check-app-boundaries self-test: the $fixture fixture must fail" >&2; status=1
     fi
+    count=$((count + 1))
   done
   rm -rf "$scratch"
+  fixture_count="$count"
   return "$status"
 }
 
+# Built from pieces so this script never itself contains an assignment of the offer setting or
+# an xcconfig override, which its own rules forbid in Tools/ scripts.
+offer_setting="WHR_AUTOMATIC_EXPORT""_OFFER"
+offer_key="WHRAutomaticExport""Offered"
+xcconfig_env="XCODE_XCCONFIG""_FILE"
+xcconfig_flag="-xc""config"
+fixture_argument="-AutomaticExport""UITestFixture"
+
 if [[ -z "${CHECK_APP_BOUNDARIES_SKIP_SELF_TEST:-}" ]]; then
+  fixture_count=0
   self_test_background_export || exit 1
-  echo "Background export boundary self-tests: baseline passes, 32 fixtures fail"
+  echo "Background export boundary self-tests: baseline passes, $fixture_count fixtures fail"
 fi
 
 files=()
@@ -258,18 +363,28 @@ if [[ -n "$tokenless_cancel" ]]; then
   exit 1
 fi
 
+composition_file="$app_sources/GoogleDrive/AutomaticExportComposition.swift"
 automatic_work=""
 while IFS= read -r -d '' file; do
   case "$file" in
     "$app_sources/GoogleDrive/SyntheticTransferCheck.swift"|"$app_sources/Views/SyntheticTransferCheckView.swift") continue ;;
+    "$composition_file") continue ;;
   esac
   while IFS= read -r line; do
     automatic_work+="$file:$line"$'\n'
   done < <(grep -nE '(^|[^A-Za-z0-9_])(BackgroundExportCoordinator|FileExportQueueStore|DriveExportTransferAdapter)[[:space:]]*\(|^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+BackgroundExportFileQueue([.[:space:]]|$)' "$file" || true)
 done < <(swift_files "$app_sources")
+if [[ -f "$composition_file" ]]; then
+  for constructor in BackgroundExportCoordinator FileExportQueueStore DriveExportTransferAdapter; do
+    constructed="$(grep -cE "(^|[^A-Za-z0-9_])$constructor[[:space:]]*\\(" "$composition_file" || true)"
+    if [[ "$constructed" -gt 1 ]]; then
+      automatic_work+="$composition_file: constructs $constructor $constructed times; at most once (#560 P3 D3)"$'\n'
+    fi
+  done
+fi
 
 if [[ -n "$automatic_work" ]]; then
-  echo "WeeklyHealthReport may not build the background coordinator, file queue or transfer adapter outside the Debug route (#560 P2 D10):" >&2
+  echo "WeeklyHealthReport may build the background coordinator, file queue or transfer adapter only in the Debug route and, once each, in GoogleDrive/AutomaticExportComposition.swift (#560 P2 D10, P3 D3):" >&2
   printf '%s' "$automatic_work" >&2
   exit 1
 fi
@@ -296,9 +411,128 @@ if [[ -n "$route_leaks" ]]; then
   exit 1
 fi
 
+# The automatic export offer (#560 P3 D1, docs/background-export-v1-p3.md).
+offer_leaks=""
+pbxproj="$repo_root/WeeklyHealthReport.xcodeproj/project.pbxproj"
+if [[ ! -f "$pbxproj" ]]; then
+  offer_leaks+="$pbxproj: missing"$'\n'
+else
+  # Each XCBuildConfiguration block, by its `name`: app-target blocks (the app's Info.plist) must
+  # set the offer to exactly NO once; no other block may mention it.
+  offer_leaks+="$(awk -v setting="$offer_setting" -v file="$pbxproj" '
+    /isa = XCBuildConfiguration;/ { inside = 1; app = 0; offers = 0; good = 0; first = NR; next }
+    inside && /INFOPLIST_FILE = WeeklyHealthReport\/Info.plist;/ { app = 1 }
+    inside && index($0, setting " =") { offers++; if ($0 ~ ("^[[:space:]]*" setting " = NO;[[:space:]]*$")) good++ }
+    inside && /^[[:space:]]*name = [A-Za-z]+;/ {
+      inside = 0
+      if (app) {
+        apps++
+        if (offers != 1 || good != 1) printf "%s:%d: app-target configuration must set %s = NO exactly once\n", file, first, setting
+      } else if (offers > 0) {
+        printf "%s:%d: only the app-target configurations may set %s\n", file, first, setting
+      }
+    }
+    END { if (apps != 2) printf "%s: expected 2 app-target configurations, found %d\n", file, apps }
+  ' "$pbxproj")"
+  [[ -n "$offer_leaks" ]] && offer_leaks+=$'\n'
+fi
+
+# Every other file in the tree (checked in or new, ignored files excluded in a git checkout).
+tree_files() {
+  if git -C "$repo_root" rev-parse --show-toplevel >/dev/null 2>&1 \
+    && [[ "$(cd "$(git -C "$repo_root" rev-parse --show-toplevel)" && pwd -P)" == "$(cd "$repo_root" && pwd -P)" ]]; then
+    git -C "$repo_root" ls-files -z --cached --others --exclude-standard
+  else
+    local path
+    while IFS= read -r -d '' path; do
+      printf '%s\0' "${path#./}"
+    done < <(cd "$repo_root" && find . -type d -name .git -prune -o -type f -print0)
+  fi
+}
+while IFS= read -r -d '' relative; do
+  [[ -f "$repo_root/$relative" ]] || continue
+  case "$relative" in
+    WeeklyHealthReport.xcodeproj/project.pbxproj) continue ;;
+    docs/*.md|Tools/*/README.md) continue ;;
+  esac
+  while IFS= read -r line; do
+    offer_leaks+="$relative:$line"$'\n'
+  done < <(grep -nE "$offer_setting[[:space:]]*=" "$repo_root/$relative" 2>/dev/null || true)
+  case "$relative" in
+    .github/workflows/*|.github/scripts/*|Tools/*.sh|Tools/*/*.sh|Tools/*/*/*.sh)
+      while IFS= read -r line; do
+        offer_leaks+="$relative:$line"$'\n'
+      done < <(grep -nE -e "$xcconfig_env|(^|[^A-Za-z0-9_])$xcconfig_flag([^A-Za-z0-9_]|$)" "$repo_root/$relative" 2>/dev/null || true)
+      ;;
+  esac
+done < <(tree_files)
+
+plist="$app_sources/Info.plist"
+plist_value="$(grep -A1 "<key>$offer_key</key>" "$plist" 2>/dev/null | sed -n 2p | tr -d '[:space:]' || true)"
+if [[ "$plist_value" != "<string>\$($offer_setting)</string>" ]]; then
+  offer_leaks+="$plist: $offer_key must be exactly \$($offer_setting)"$'\n'
+fi
+
+offer_type="$app_sources/BackgroundExport/AutomaticExportOffer.swift"
+if [[ ! -f "$offer_type" ]]; then
+  offer_leaks+="$offer_type: missing"$'\n'
+else
+  while IFS= read -r line; do
+    offer_leaks+="$offer_type:$line"$'\n'
+  done < <(grep -nE '(^|[^A-Za-z0-9_])(static|class)[[:space:]]+(var|func[[:space:]]+set)|(^|[^A-Za-z0-9_])(ProcessInfo|CommandLine|getenv)([^A-Za-z0-9_]|$)' "$offer_type" || true)
+fi
+
+ui_fixture="$app_sources/GoogleDrive/AutomaticExportUITestFixture.swift"
+app_entry="$app_sources/WeeklyHealthReport""App.swift"
+while IFS= read -r -d '' file; do
+  [[ "$file" == "$ui_fixture" ]] && continue
+  while IFS= read -r line; do
+    offer_leaks+="$file:$line: only the Debug UI fixture may construct an offered value"$'\n'
+  done < <(grep -nE 'AutomaticExportOffer[[:space:]]*\([[:space:]]*isOffered:[[:space:]]*true' "$file" || true)
+  [[ "$file" == "$app_entry" ]] && continue
+  while IFS= read -r line; do
+    offer_leaks+="$file:$line: the UI fixture argument is read only in WeeklyHealthReportApp.swift"$'\n'
+  done < <(grep -nF -e "$fixture_argument" "$file" || true)
+done < <(swift_files "$app_sources")
+if [[ -f "$app_entry" ]]; then
+  argument_sites="$(grep -cF -e "$fixture_argument" "$app_entry" || true)"
+  if [[ "$argument_sites" -gt 1 ]]; then
+    offer_leaks+="$app_entry: reads the UI fixture argument $argument_sites times; at most once"$'\n'
+  fi
+  # Each line naming the argument must sit inside an `#if DEBUG` block.
+  while IFS= read -r line; do
+    offer_leaks+="$app_entry:$line"$'\n'
+  done < <(awk -v argument="$fixture_argument" '
+    /^[[:space:]]*#if[[:space:]]/ { depth++; debug[depth] = ($0 ~ /^[[:space:]]*#if[[:space:]]+DEBUG[[:space:]]*$/); next }
+    /^[[:space:]]*#endif/ { if (depth > 0) depth--; next }
+    index($0, argument) {
+      inside = 0
+      for (i = 1; i <= depth; i++) if (debug[i]) inside = 1
+      if (!inside) printf "%d: the UI fixture argument is read outside #if DEBUG\n", NR
+    }
+  ' "$app_entry")
+fi
+if [[ -f "$ui_fixture" ]]; then
+  first="$(grep -v '^[[:space:]]*$' "$ui_fixture" | head -n 1)"
+  last="$(grep -v '^[[:space:]]*$' "$ui_fixture" | tail -n 1)"
+  if [[ "$first" != "#if DEBUG" || "$last" != "#endif" ]]; then
+    offer_leaks+="$ui_fixture: must be wholly inside #if DEBUG"$'\n'
+  fi
+  while IFS= read -r line; do
+    offer_leaks+="$ui_fixture:$line"$'\n'
+  done < <(grep -nE '(^|[^A-Za-z0-9_])(DriveExportTransferAdapter|DailyDriveServices|DailyDriveAPI)([^A-Za-z0-9_]|$)' "$ui_fixture" || true)
+fi
+
+if [[ -n "$offer_leaks" ]]; then
+  echo "The automatic export offer must stay off in every checked-in file (#560 P3 D1):" >&2
+  printf '%s' "$offer_leaks" >&2
+  exit 1
+fi
+
 echo "App presentation boundary: ${#files[@]} files import Foundation only"
 echo "App model boundary: ${#model_files[@]} files import no HealthKit, SwiftUI or UIKit"
 echo "Background export boundary: ${#export_files[@]} files name no transport; the diagnostics screen shares nothing; the coordinator imports Foundation, Combine and BackgroundExportDomain only"
 echo "Drive cancellation boundary: no app file calls the tokenless requestCancellation()"
-echo "Automatic work boundary: no app file outside the Debug route builds the background coordinator, file queue or transfer adapter"
+echo "Automatic work boundary: only the Debug route and the one production composition build the background coordinator, file queue or transfer adapter"
+echo "Automatic export offer boundary: both app-target configurations set the offer to NO, nothing else assigns it or an xcconfig override, and only the Debug fixture is offered"
 echo "Debug route boundary: the synthetic transfer route stays in its two #if DEBUG files"
