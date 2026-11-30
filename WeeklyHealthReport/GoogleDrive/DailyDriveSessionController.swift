@@ -1232,11 +1232,19 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         restoreLastVerifiedLabel(for: account.id)
     }
 
-    /// After the services restored a session or destinations that were unreadable, the screen
-    /// prepares again, as it does when it appears, so it is not left stale.
+    /// Whether the Export screen is on screen; only then may a restore trigger the screen's own
+    /// networked prepare (Drive requests happen only from Export, privacy-and-egress.md).
+    private(set) var exportScreenPresented = false
+
+    func exportScreenDidAppear() { exportScreenPresented = true }
+    func exportScreenDidDisappear() { exportScreenPresented = false }
+
+    /// After the services restored a session or destinations that were unreadable: the restored
+    /// local state is mirrored with no network request. The networked prepare runs only while
+    /// Export is on screen; otherwise Export's own appearance runs it, as it always does.
     private func refreshAfterRestore() {
         mirrorDestinationState()
-        guard isConfigured, oauthSession.hasStoredSession, !busy else { return }
+        guard exportScreenPresented, isConfigured, oauthSession.hasStoredSession, !busy else { return }
         Task { await prepareForPresentation() }
     }
 

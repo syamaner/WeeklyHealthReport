@@ -563,36 +563,50 @@ final class DailyExportLaneTests: XCTestCase {
 
     // MARK: Test 47: the OAuth session is restored after unlock only when it holds no state
 
-    /// Invariant review (b): after a locked cold launch the session is restored on unlock and the
-    /// Export screen prepares again without a relaunch (spec test 23).
+    /// Invariant review (b) and its egress fix: after a locked cold launch the session is restored
+    /// on unlock with no Drive request while Export is not on screen; with Export on screen, the
+    /// restore runs exactly one networked prepare (spec test 23, privacy-and-egress.md).
     @MainActor
-    func testARestoreOnUnlockRefreshesTheExportScreen() async throws {
-        let secure = LaneSecureStore()
-        let session = LaneSession(hasStoredSession: false)
-        let notesStore = EmptyDailyNotesStore()
-        let controller = DailyDriveSessionController(
-            keychain: secure, drive: LaneTransport(),
-            exportService: DailyHealthExportService(healthData: StubHealthExportProvider(), notesStore: notesStore),
-            identityStore: KeychainDailyDriveExportIdentityStore(keychain: secure, registryKey: "h", markerKey: "hm"),
-            nutritionSourceSelection: UserDefaultsNutritionSourceSelectionStore(defaults: UserDefaults(suiteName: "lane-restore-\(UUID().uuidString)")!),
-            notes: DailyNotesController(store: notesStore),
-            oauthSession: session,
-            oauthConfiguration: {
-                try DriveOAuthClientConfiguration(infoDictionary: [
-                    "GoogleOAuthClientID": "invented.apps.googleusercontent.com",
-                    "GoogleOAuthRedirectScheme": "com.googleusercontent.apps.invented"
-                ])
-            },
-            foodIdentityStore: KeychainDailyDriveExportIdentityStore(keychain: secure, registryKey: "f", markerKey: "fm")
-        )
-        XCTAssertEqual(controller.presentationState, .needsGoogleConnection)
-        // The Keychain becomes readable: the next restore finds the stored session.
-        session.restoreFindsSession = true
-        let restoresBefore = session.restores
-        controller.services.protectedDataDidBecomeAvailable()
-        XCTAssertEqual(session.restores, restoresBefore + 1)
-        await waitUntil { controller.presentationState != .needsGoogleConnection }
-        XCTAssertTrue(controller.hasStoredGoogleSession)
+    func testARestoreOnUnlockMakesNoDriveRequestOutsideExportAndOnePrepareOnIt() async throws {
+        for presented in [false, true] {
+            let secure = LaneSecureStore()
+            let session = LaneSession(hasStoredSession: false)
+            let transport = LaneTransport()
+            let notesStore = EmptyDailyNotesStore()
+            let controller = DailyDriveSessionController(
+                keychain: secure, drive: transport,
+                exportService: DailyHealthExportService(healthData: StubHealthExportProvider(), notesStore: notesStore),
+                identityStore: KeychainDailyDriveExportIdentityStore(keychain: secure, registryKey: "h", markerKey: "hm"),
+                nutritionSourceSelection: UserDefaultsNutritionSourceSelectionStore(defaults: UserDefaults(suiteName: "lane-restore-\(UUID().uuidString)")!),
+                notes: DailyNotesController(store: notesStore),
+                oauthSession: session,
+                oauthConfiguration: {
+                    try DriveOAuthClientConfiguration(infoDictionary: [
+                        "GoogleOAuthClientID": "invented.apps.googleusercontent.com",
+                        "GoogleOAuthRedirectScheme": "com.googleusercontent.apps.invented"
+                    ])
+                },
+                foodIdentityStore: KeychainDailyDriveExportIdentityStore(keychain: secure, registryKey: "f", markerKey: "fm")
+            )
+            XCTAssertEqual(controller.presentationState, .needsGoogleConnection)
+            if presented { controller.exportScreenDidAppear() }
+            // The Keychain becomes readable: the next restore finds the stored session.
+            session.restoreFindsSession = true
+            let restoresBefore = session.restores
+            controller.services.protectedDataDidBecomeAvailable()
+            XCTAssertEqual(session.restores, restoresBefore + 1)
+            XCTAssertTrue(controller.hasStoredGoogleSession, "the restored session is mirrored locally")
+            if presented {
+                await waitUntil { controller.presentationState != .needsGoogleConnection }
+                for _ in 0..<50 { await Task.yield() }
+                let accountChecks = await transport.log.filter { $0 == "account" }.count
+                XCTAssertEqual(accountChecks, 1, "exactly one prepare while Export is on screen")
+            } else {
+                for _ in 0..<200 { await Task.yield() }
+                let log = await transport.log
+                XCTAssertTrue(log.isEmpty, "no Drive request while Export is not on screen")
+            }
+        }
     }
 
     @MainActor

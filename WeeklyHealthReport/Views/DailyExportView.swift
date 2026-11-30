@@ -142,9 +142,11 @@ struct DailyExportView: View {
         .navigationTitle("Export")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            session.exportScreenDidAppear()
             session.reassertReportDay()
             Task { await session.prepareForPresentation() }
         }
+        .onDisappear { session.exportScreenDidDisappear() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:

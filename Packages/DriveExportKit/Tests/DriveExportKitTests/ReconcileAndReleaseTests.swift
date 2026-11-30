@@ -206,6 +206,30 @@ final class ReconcileAndReleaseTests: XCTestCase {
         XCTAssertEqual(submissions, ["create:file-1"])
     }
 
+    /// Question (a): reconcile took a 404 on a pending create as not committed and released it,
+    /// but the earlier create was still in flight and landed first. The next export's create
+    /// under the same reserved ID conflicts; that is unresolved (uncertain to the transfer
+    /// adapter), never verified, and the earlier file's bytes are not taken as this export's.
+    func testAnEarlierCreateLandingAfterARelease404IsUnresolvedNeverVerified() async throws {
+        let harness = Harness()
+        try harness.seed(lastVerified: nil, pending: Fixture.pending(1, kind: .create, phase: .uncertain))
+        let reconciled = try await harness.reconcile()
+        XCTAssertEqual(reconciled, .notCommitted)
+        try await harness.release()
+
+        // The in-flight create lands now, then the new create under the same ID conflicts.
+        await harness.transport.putFile(id: "file-1", content: Fixture.payload(1), appProperties: Fixture.properties(for: 1))
+        await harness.transport.scriptCreate(.fail(DailyDriveAPI.Failure.httpStatus(409, "duplicate")))
+        do {
+            _ = try await harness.export(2)
+            XCTFail("A conflict with the earlier file must not verify")
+        } catch DailyDriveExportFailure.unresolvedRequest {}
+        let identity = try XCTUnwrap(harness.identity())
+        XCTAssertNil(identity.lastVerified, "never verified")
+        XCTAssertEqual(identity.pending?.phase, .uncertain)
+        XCTAssertEqual(identity.pending?.payloadSHA256, Fixture.hash(Fixture.payload(2)))
+    }
+
     func testReleaseRefusesAnotherIdentityAndAFollowingOperation() async throws {
         let harness = Harness()
         try harness.seed(lastVerified: Fixture.verified(1), pending: Fixture.pending(2, kind: .update, phase: .uncertain))
