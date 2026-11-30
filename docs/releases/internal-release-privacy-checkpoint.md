@@ -12,6 +12,8 @@ The release prerequisite adds one policy source, `docs/privacy-policy.txt`, bund
 
 Stable invariants: no HealthKit writes, no new network service, no provider payload expansion, no automatic export, no data deletion/migration, no account or permission expansion. Storage policy stays outside the pure food and reporting domains. The policy is bundled once by an Xcode file reference rather than copied into a second source.
 
+*Note (#560 P3):* "no automatic export" held for the builds this checkpoint covers, until the #560 P3 pull request, which adds Automatic export as an opt-in setting offered only in builds made with the offer on ([background-export-v1-p3.md](../background-export-v1-p3.md)).
+
 ## Data-flow review
 
 | Flow | Code and consent | Retention/control |

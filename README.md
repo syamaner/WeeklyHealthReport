@@ -21,6 +21,7 @@ These rules are closed: they change only through a versioned contract, and tests
 4. **HealthKit does the arithmetic.** Cumulative values use HealthKit statistics, so iPhone and Apple Watch samples are never added up by hand, and blood-pressure readings stay as intact pairs.
 5. **Every food entry is your decision.** Search results and label readings only pre-fill the shared Confirm screen. No entry is logged without an explicit Log, and saved records are versioned and append-only.
 6. **Nothing leaves without a choice.** There is no backend, analytics or background sync. The daily export (the health Daily JSON and, with Food log on, the food daily file) goes to Drive only after you review it and tap Export. Online food lookups, such as Open Food Facts or OpenRouter with your own key, run only when you enable or start them. Every outbound destination is listed in the [egress policy](docs/privacy-and-egress.md).
+   *Amendment, background daily export v1 (#560 P3, [background-export-v1.md](docs/background-export-v1.md)):* this passage stays true of manual export. While the person keeps Automatic export on, the app also sends the files they chose at setup, with the inclusions confirmed at consent, to the same destination under its standing consent.
 
 ## How it works
 

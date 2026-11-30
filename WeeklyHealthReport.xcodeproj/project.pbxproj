@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BE0560D00000000000000011 /* AutomaticExportRecordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000011 /* AutomaticExportRecordsTests.swift */; };
 		BE0560D00000000000000010 /* AutomaticExportSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */; };
 		BE0560D00000000000000009 /* AutomaticExportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */; };
 		BE0560D00000000000000008 /* AutomaticExportSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */; };
@@ -218,6 +219,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		BE0560C00000000000000011 /* AutomaticExportRecordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportRecordsTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsView.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsModel.swift; sourceTree = "<group>"; };
@@ -580,6 +582,7 @@
 		G00000000000000000000006 /* WeeklyHealthReportTests */ = {
 			isa = PBXGroup;
 			children = (
+				BE0560C00000000000000011 /* AutomaticExportRecordsTests.swift */,
 				BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */,
 				BE0560C00000000000000006 /* AutomaticExportCompositionTests.swift */,
 				BE0560C00000000000000003 /* AutomaticExportPlatformTests.swift */,
@@ -997,6 +1000,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0560D00000000000000011 /* AutomaticExportRecordsTests.swift in Sources */,
 				BE0560D00000000000000010 /* AutomaticExportSettingsTests.swift in Sources */,
 				BE0560D00000000000000006 /* AutomaticExportCompositionTests.swift in Sources */,
 				BE0560D00000000000000003 /* AutomaticExportPlatformTests.swift in Sources */,

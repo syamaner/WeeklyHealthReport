@@ -22,6 +22,7 @@ Manual same-day JSON for the following morning's 06:00 Cowork plan. One canonica
 file per local reporting date; refreshed snapshots replace that file by Drive ID.
 Cowork handles weekly reports. Retain existing app summaries with their actual
 windows. No treadmill intervals, background scheduling or medical interpretation.
+*Amendment, background daily export v1 (#560 P3, [background-export-v1.md](background-export-v1.md)):* this passage stays true of manual export. While the person keeps Automatic export on, the app also sends the files they chose at setup, with the inclusions confirmed at consent, to the same destination under its standing consent.
 
 User approved a narrow exception to the previous no-account/no-network/no-persistence
 rules: explicit Google consent, direct user-initiated Drive export, secure credential
@@ -178,6 +179,7 @@ relaunch/reconciliation, account changes, token expiry/revocation and stale comp
 The user skipped prolonged Files offline testing: keep no automatic offline queue,
 but test timeouts/network loss mid-request deterministically and with a bounded real
 API test. Untested failures are not passes. Preserve the last good file on failure.
+*Amendment, background daily export v1 (#560 P3, [background-export-v1.md](background-export-v1.md)):* this passage stays true of manual export. While the person keeps Automatic export on, the app also sends the files they chose at setup, with the inclusions confirmed at consent, to the same destination under its standing consent.
 
 ### Local slice-B implementation, 6 September 2026
 

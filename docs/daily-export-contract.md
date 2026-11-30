@@ -279,7 +279,7 @@ The versioned [glucose readings contract](glucose-readings-export-contract-v1.md
 
 Drive admits schema 9 with the reviewed exact-byte and `historical-v2` ordering rules, requires the block and checks it for self-consistency, and still rejects both canonical-food fields. The daily and hourly glucose statistics in the metric contract above are unchanged and are still queried through HealthKit statistics; the readings are a separate sample read, grouped by source and never merged by hand.
 
-## Background export amendment (accepted 29 November 2026, in force from #560 P3)
+## Background export amendment (accepted 29 November 2026, in force from the #560 P3 pull request)
 
 [Background daily export v1](background-export-v1.md) (#560, owner decisions BE1 to BE5 and P0-Q1 to P0-Q4) lets the person turn on automatic upload of this file to the already-bound Drive folder. It changes when a snapshot is captured and sent, not what a snapshot is. From the P3 pull request that wires it:
 

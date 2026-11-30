@@ -13,7 +13,7 @@ This is the full reference for the app: what each screen shows, the export workf
 | Fitness estimates | Latest VO₂ max with four-week, three-month and six-month averages, plus blood oxygen |
 | Glucose | A weekly average calculated from daily values, observed range and days with data |
 | Medications | Taken medication events, dose and time on iOS 26 or later |
-| Daily JSON only | Source-filtered nutrition totals, completed-day averages and trends for all 39 Apple Health dietary quantity types, plus private date-bound notes you type and explicitly export |
+| Daily JSON only | Source-filtered nutrition totals, completed-day averages and trends for all 39 Apple Health dietary quantity types, plus private date-bound notes you type and explicitly export (or that Automatic export sends, while you keep it on) |
 
 The app opens on **Today**, from which the **Health summaries** row on the **Health · today so far** card opens **Health**, the completed-day report: a period picker with its visible range, summary tiles that repeat a few section values, and collapsible sections. **Health → Export a day** opens the manual **Export** screen for the Daily JSON file; the Google Drive account and folder live in **Settings → Export**, and opening that screen sends no request. A separate Developer Diagnostics screen checks daily values against Apple Health. **Copy all** (in the toolbar or below the sections) puts a human-readable version of every section, with all details shown, on the iOS clipboard; the summary tiles are not copied.
 
@@ -47,10 +47,12 @@ Every value and name is invented.
 
 ## Export daily JSON to Google Drive
 
-Daily export is a separate, manual workflow. Opening **Export** (from
+Daily export is a separate, manual workflow (Automatic export, an opt-in setting, is
+described below). Opening **Export** (from
 **Health → Export a day**) restores any known account, destination and
 nutrition-source choices, then prepares a fresh immutable snapshot in memory.
-Nothing is uploaded until you review that snapshot and tap **Export**.
+Nothing is uploaded until you review that snapshot and tap **Export**. This stays true
+of manual export; Automatic export, below, is a separate setting that is off by default.
 
 1. In **Settings → Export**, connect the Google account that should receive the
    file. Opening that screen sends no request. The app requests only
@@ -279,15 +281,37 @@ in the selected destination. The filename is a convention; the securely stored
 Drive file ID is its identity. A later export for the same date updates that
 exact file without deleting it first. The app reports success only after reading
 back the account, folder and file metadata and confirming that the remote bytes
-exactly match the reviewed snapshot.
+exactly match the reviewed snapshot (for Automatic export, the validated snapshot it
+captured).
 
-There is no automatic export, background sync or offline queue. Disconnecting
+Apart from the opt-in Automatic export below, there is no background sync, and manual
+export keeps no offline queue. Disconnecting
 Google or changing the app's destination does not delete files already stored in
 Drive. For the normative field and state rules, see the
 [daily export contract](daily-export-contract.md). Developers enabling Drive
 in a local build should also read the
 [product setup notes](google-drive-product-setup.md).
 
+
+### Automatic export
+
+Automatic export ([background-export-v1.md](background-export-v1.md), #560) is off by
+default and appears in **Settings → Export** only in a build made with the automatic export
+offer on; no build from `main` offers it, and Developer tools says whether this build does.
+Turning it on needs a bound account and folder and opens a confirmation that names them,
+offers the Health file and the Food file as separate choices (both off), the interval (1
+hour, 4 hours or daily) and what each file contains. Nothing is written until you tap
+**Turn on**. The health file's glucose readings and nutrition source are copied from the
+Export screen at that moment; if you later change them on the Export screen, the setting
+shows "Export screen choices differ; review" until you confirm or keep the earlier ones.
+While it is on, the app sends today's chosen files at most once per interval and each day
+once more as a complete day after 10:00 the next morning, when iOS lets it run and the
+iPhone is unlocked; nothing is guaranteed. The Export screen shows one status line per
+chosen file, such as "Sent automatically at 10:42", "Waiting for a network" or "Left to
+manual export", and which path wrote the current Drive file. Developer tools offers
+"Check pending uploads", a read-only check of files whose delivery could not be confirmed,
+and "Reset automatic export queue" for a queue that needs attention; each reads "Nothing
+pending" or "Nothing to reset" and makes no request when there is nothing to do.
 ## Privacy
 
 Read the [privacy policy](privacy-policy.txt), also available offline from **Today → Settings → Privacy policy**.
@@ -308,11 +332,13 @@ Daily JSON schema 7 includes visible workout and activity heart-rate minimum/ave
 The optional Drive feature:
 
 - requests only Google's `drive.file` permission, never a whole-Drive scope;
-- sends the exact reviewed health JSON directly from the app to Google Drive;
+- sends the exact reviewed health JSON directly from the app to Google Drive (and, while
+  Automatic export is on, the same validated files under its standing consent);
 - stores OAuth credentials and minimal account, destination and canonical-file
   identity in this-device-only Keychain items;
-- has no analytics, telemetry, backend, database, hosted component, automatic
-  export, background sync or offline queue;
+- has no analytics, telemetry, backend, database or hosted component, and no
+  background sync or offline queue apart from opt-in Automatic export's protected
+  local queue;
 - never enumerates destination contents or treats limited Drive visibility as proof
   that a folder is empty; and
 - supports one active exporting installation and blocks ambiguous identity recovery.
@@ -320,7 +346,7 @@ The optional Drive feature:
 Typed notes and unfinished drafts are stored in this app's Application Support
 directory with iOS file protection. Drafts are never exported. Saved notes enter
 only a newly refreshed JSON preview and remain on-device until you review and
-explicitly export those exact bytes. An edit or deletion makes an existing preview
+explicitly export those exact bytes, or Automatic export sends them while you keep it on. An edit or deletion makes an existing preview
 stale. Verified prior-day notes are removed lazily only when the same unchanged
 revision was remotely verified; drafts are retained.
 
@@ -352,7 +378,7 @@ The app asks only for read access to the HealthKit types it uses. HealthKit does
 
 The app requests read access to Body Mass, Body Fat Percentage, Waist Circumference, Blood Glucose, Blood Pressure Systolic, Blood Pressure Diastolic, VO₂ Max, Oxygen Saturation, Step Count, Walking/Running Distance, Heart Rate, Resting Heart Rate, Heart Rate Variability (SDNN), Sleep Analysis, Active Energy, Apple Exercise Time and Workouts. The Daily JSON Export flow separately requests read-only access to Apple's 39 dietary quantity types when you refresh visible nutrition sources. On iOS 26 or later, it can also request access to medications that you select individually.
 
-It never asks for write access or clinical health records. It uses HealthKit background delivery only while the opt-in background export diagnostic in Developer tools is on, to wake the app for reads on the device; that sends nothing by itself. Turning it off disables delivery, and a disable that iOS does not confirm is retried at the next launch. If you installed an older build before a metric was added, iOS should offer the new read permission the next time the app runs.
+It never asks for write access or clinical health records. It uses HealthKit background delivery only while the opt-in background export diagnostic in Developer tools or Automatic export is on, to wake the app for reads on the device; that sends nothing by itself. Turning it off disables delivery, and a disable that iOS does not confirm is retried at the next launch. If you installed an older build before a metric was added, iOS should offer the new read permission the next time the app runs.
 
 </details>
 
