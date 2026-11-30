@@ -568,7 +568,8 @@ final class DailyExportLaneTests: XCTestCase {
     /// restore runs exactly one networked prepare (spec test 23, privacy-and-egress.md).
     @MainActor
     func testARestoreOnUnlockMakesNoDriveRequestOutsideExportAndOnePrepareOnIt() async throws {
-        for presented in [false, true] {
+        // (Export pushed on screen, then the app moved to the background)
+        for (presented, backgrounded) in [(false, false), (true, false), (true, true)] {
             let secure = LaneSecureStore()
             let session = LaneSession(hasStoredSession: false)
             let transport = LaneTransport()
@@ -590,13 +591,15 @@ final class DailyExportLaneTests: XCTestCase {
             )
             XCTAssertEqual(controller.presentationState, .needsGoogleConnection)
             if presented { controller.exportScreenDidAppear() }
+            // The view clears the flag on scenePhase .background (review at d2c67ce3).
+            if backgrounded { controller.exportScreenDidDisappear() }
             // The Keychain becomes readable: the next restore finds the stored session.
             session.restoreFindsSession = true
             let restoresBefore = session.restores
             controller.services.protectedDataDidBecomeAvailable()
             XCTAssertEqual(session.restores, restoresBefore + 1)
             XCTAssertTrue(controller.hasStoredGoogleSession, "the restored session is mirrored locally")
-            if presented {
+            if presented && !backgrounded {
                 await waitUntil { controller.presentationState != .needsGoogleConnection }
                 for _ in 0..<50 { await Task.yield() }
                 let accountChecks = await transport.log.filter { $0 == "account" }.count
@@ -604,7 +607,7 @@ final class DailyExportLaneTests: XCTestCase {
             } else {
                 for _ in 0..<200 { await Task.yield() }
                 let log = await transport.log
-                XCTAssertTrue(log.isEmpty, "no Drive request while Export is not on screen")
+                XCTAssertTrue(log.isEmpty, "no Drive request while Export is not on screen or the app is in the background")
             }
         }
     }

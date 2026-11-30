@@ -168,7 +168,13 @@ actor DriveExportTransferAdapter: ExportTransferring {
     func requestCancellationOfAutomaticWork() async {
         for token in activeTokens {
             await lane.health.requestCancellation(operationToken: token)
+            // The call may have finished and forgotten its token while this cancel was suspended.
+            guard activeTokens.contains(token) else {
+                await forget(token)
+                continue
+            }
             await lane.food.requestCancellation(operationToken: token)
+            if !activeTokens.contains(token) { await forget(token) }
         }
     }
 

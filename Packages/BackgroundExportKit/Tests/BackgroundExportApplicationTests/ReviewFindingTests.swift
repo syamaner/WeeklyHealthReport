@@ -144,6 +144,45 @@ final class ReviewFindingTests: XCTestCase {
         XCTAssertEqual(h.item("held")?.state, .uncertain)
     }
 
+    // MARK: Round 3 (review at d2c67ce3)
+
+    func testTheRetryLimitStopsAHeldItemUntilThePersonsRetry() async {
+        let h = H()
+        let held = h.queued("held", state: .uncertain, submittedOnce: true)
+        // No kind is eligible yet, so no capture shares the scripted outcomes.
+        h.enable(kinds: [.food], enabledOn: "2026-12-31", items: [held])
+        h.transfer.scriptedSubmits.set(Array(repeating: .retryable(after: nil), count: 8))
+        for _ in 1...8 {
+            await h.run()
+            h.clock.advance(7 * 3_600)
+        }
+        XCTAssertEqual(h.state.track(held.0.trackKey)?.block, .retryLimit)
+        let healthSubmissions = h.transfer.submissions.get().filter { $0.kind == .health }.count
+        XCTAssertEqual(healthSubmissions, 8)
+        let uploadsBefore = h.scheduler.uploads.get().count
+        await h.run()
+        XCTAssertEqual(h.transfer.submissions.get().filter { $0.kind == .health }.count, 8, "no ninth submit")
+        XCTAssertEqual(h.scheduler.uploads.get().count, uploadsBefore, "and no upload request for it")
+
+        await h.coordinator.retry(kind: .health, reportDate: "2026-11-29", timeZoneID: H.zone)
+        await h.run()
+        XCTAssertNil(h.item("held"), "the person's Retry resumes it, and it verifies")
+    }
+
+    func testAWaitingRunAsksAgainNoSoonerThanFifteenMinutes() async {
+        for wait in [TransferWait.offline, .lowDataMode, .locked] {
+            let h = H()
+            h.enable(kinds: [.health])
+            h.transfer.scriptedSubmits.set([.waiting(wait)])
+            await h.run()
+            if wait == .locked {
+                XCTAssertTrue(h.scheduler.uploads.get().allSatisfy { $0 >= h.clock.now().addingTimeInterval(900) }, "\(wait)")
+            } else {
+                XCTAssertEqual(h.scheduler.uploads.get(), [h.clock.now().addingTimeInterval(900)], "\(wait)")
+            }
+        }
+    }
+
     // MARK: Finding 5: a displaced held item is superseded, not left unknown
 
     func testADisplacedHeldItemIsRemovedAsSuperseded() async {

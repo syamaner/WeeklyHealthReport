@@ -259,3 +259,13 @@ The open owner question from revision 1 (403 `rateLimitExceeded`) was decided by
 | R3, R4 | `reconcilePending` ignored a cancel after it started; a cancelled reconcile counted as `unknown` | It stops before the next read and never finalises; the adapter returns the new `notAttempted`, which is not counted |
 | R6 | The adapter classified after leaving the lane | `pendingState` and `retryAfter` are read inside the same lane operation |
 | R7 | Late cancels could still leave tokens | The adapter drops its token before forgetting it; a lane cancel forgets again if the action finished meanwhile |
+
+**Reviews at d2c67ce3 (revision 7, continued).** Invariant PASS; the defect review found one Medium. All fixed with tests:
+
+| # | Finding | Fix |
+|---|---|---|
+| T1 | A retry limit never stopped a held item, which was resubmitted every run | A retry limit stops every submission of its track, the held item's included, until the person's Retry |
+| T2 | An adapter cancel could record a token after its call forgot it | After each cancel the adapter forgets the token again if the call has ended |
+| T3 | A run that ended `waiting` requested an immediate upload every time | Author's pick: the next upload is requested no sooner than 15 minutes after a run that waited (`BackgroundExportCoordinator.waitingUploadDelay`); observers and later opportunities still apply |
+| T4 | "Export presented" stayed set in the background | The view clears it on `scenePhase` `.background` and sets it on `.active` |
+| T5 | The Debug picker could discard another flow's pending grant | `DriveOAuthSessionProviding.hasPendingAuthorization` (false by default); the route refuses to start beside a pending grant and discards only the grant it started |

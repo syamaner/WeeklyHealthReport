@@ -37,6 +37,7 @@ final class SyntheticTransferCheck: ObservableObject {
         case pickedFolderUnreadable
         case manualDestinationInvalid
         case noSyntheticFolder
+        case otherAuthorizationPending
 
         /// Plain-language copy for the screen.
         var message: String {
@@ -48,6 +49,7 @@ final class SyntheticTransferCheck: ObservableObject {
             case .pickedFolderUnreadable: "That folder cannot be read with the connected session; it was not used."
             case .manualDestinationInvalid: "The export folder no longer validates; check it on the Export screen."
             case .noSyntheticFolder: "Choose a synthetic folder first."
+            case .otherAuthorizationPending: "Another Google sign-in is in progress; finish it first."
             }
         }
     }
@@ -111,9 +113,14 @@ final class SyntheticTransferCheck: ObservableObject {
     /// read with the stored session's own token, and the manual destination must still validate.
     func chooseFolder() async {
         await perform("Choose synthetic folder") {
-            defer { self.deps.session.discardPendingAuthorization() }
+            // Never start beside another flow's pending grant, so the discard below only ever
+            // drops the grant this route started.
+            guard !self.deps.session.hasPendingAuthorization else { throw Failure.otherAuthorizationPending }
             guard let manual = self.deps.manualBinding() else { throw Failure.noManualDestination }
+            var started = false
+            defer { if started { self.deps.session.discardPendingAuthorization() } }
             guard let userAgent = self.deps.userAgent() else { throw DailyDriveCredentialFailure.missing }
+            started = true
             let outcome = try await self.deps.session.authorize(
                 DriveAuthorizationRequest(purpose: .chooseFolder, loginHint: nil),
                 configuration: try self.deps.oauthConfiguration(),

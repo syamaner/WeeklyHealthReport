@@ -516,7 +516,8 @@ final class BackgroundExportCoordinatorTests: XCTestCase {
         h.transfer.scriptedSubmits.set([.waiting(.offline)])
         await h.run()
         XCTAssertEqual(h.scheduler.refreshes.get(), [h.clock.now().addingTimeInterval(3_600)])
-        XCTAssertEqual(h.scheduler.uploads.get(), [h.clock.now()])
+        XCTAssertEqual(h.scheduler.uploads.get(), [h.clock.now().addingTimeInterval(BackgroundExportCoordinator.waitingUploadDelay)],
+                       "a run that waited asks again no sooner than 15 minutes")
         XCTAssertEqual(h.state.items.first?.state, .captured, "waiting is not an attempt")
         XCTAssertEqual(h.state.tracks.first?.attempts ?? 0, 0)
     }

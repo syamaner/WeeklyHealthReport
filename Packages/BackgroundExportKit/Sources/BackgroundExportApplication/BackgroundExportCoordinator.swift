@@ -62,9 +62,14 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         case stopRun(ExportRunSummary.Stop)
     }
 
+    /// After a run that ended `waiting` (locked, offline, Low Data Mode), the next upload is
+    /// requested no sooner than this; observers and later opportunities still apply (P2 review).
+    public static let waitingUploadDelay: TimeInterval = 15 * 60
+
     private let deps: Dependencies
     private var running = false
     private var expired = false
+    private var runWaited = false
 
     public init(_ dependencies: Dependencies) {
         deps = dependencies
@@ -76,6 +81,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         guard !running else { return ExportRunSummary(stop: .coalesced) }
         running = true
         expired = false
+        runWaited = false
         defer { running = false }
         let deadline = opportunity.deadline
             ?? (opportunity.trigger == .healthKitChange
@@ -518,6 +524,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
             case let .waiting(wait):
                 step = wait == .locked ? .stopRun(.locked) : .stopUploads
+                self.runWaited = true
                 return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
             case .blocked(.pendingOther):
                 // Nothing was sent by this call (spec 6.1): blocked in the replaceable slot,
@@ -565,6 +572,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 return Changes()
             case let .waiting(wait):
                 step = wait == .locked ? .stopRun(.locked) : .stopUploads
+                self.runWaited = true
                 return Changes()
             case let .blocked(block):
                 state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: ExportBlock(block))
@@ -752,7 +760,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         guard !pending.isEmpty else { return }
         // A ready item with no wait (stopped by the deadline or the per-run cap) makes it now.
         let waits = pending.map { state.track($0.trackKey)?.nextAttemptAt.map { max(now, $0) } ?? now }
-        try? deps.scheduler.requestUpload(notBefore: waits.min() ?? now)
+        let earliest = waits.min() ?? now
+        try? deps.scheduler.requestUpload(notBefore: runWaited ? max(earliest, now.addingTimeInterval(Self.waitingUploadDelay)) : earliest)
     }
 
     private func load() -> Loaded {

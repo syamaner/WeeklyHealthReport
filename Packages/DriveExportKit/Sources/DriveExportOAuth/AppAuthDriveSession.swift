@@ -8,6 +8,7 @@ public final class AppAuthDriveSession: NSObject, DriveOAuthSessionProviding {
     nonisolated public static let userCancelledAuthorizationFlowCode = -3
 
     public var hasStoredSession: Bool { authState != nil }
+    public var hasPendingAuthorization: Bool { pendingAuthState != nil || authorizationFlow != nil }
     public var revocationToken: String? {
         authState?.refreshToken ?? authState?.lastTokenResponse?.accessToken
     }

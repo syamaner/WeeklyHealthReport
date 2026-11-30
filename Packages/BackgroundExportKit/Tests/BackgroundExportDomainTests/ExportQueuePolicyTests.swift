@@ -135,7 +135,7 @@ final class ExportQueuePolicyTests: XCTestCase {
         let limited = ExportTrack(key: health.trackKey, attempts: 8, block: .retryLimit)
         let heldHealth = item("held", state: .uncertain, submittedOnce: true)
         XCTAssertEqual(ExportUploadOrder.order([health, heldHealth, food], tracks: [limited], today: today, now: base).map(\.itemID),
-                       ["held", "f"], "a retry limit stops new submissions of its own track only")
+                       ["f"], "a retry limit stops every submission of its own track, the held item's included, and nothing else")
     }
 
     // MARK: Test 7, retry

@@ -21,6 +21,7 @@ private final class DummyUserAgent: NSObject, OIDExternalUserAgent {
 @MainActor
 private final class PickerSession: DriveOAuthSessionProviding {
     var hasStoredSession = true
+    var hasPendingAuthorization = false
     var revocationToken: String? { nil }
     var onAuthorizationError: (@MainActor (DailyDriveCredentialFailure) -> Void)?
     var outcome: Result<DriveAuthorizationOutcome, Error> = .success(DriveAuthorizationOutcome(accessToken: "grant-token", pickedItemID: "folder-synthetic"))
@@ -144,20 +145,23 @@ final class SyntheticTransferCheckTests: XCTestCase {
     /// on a device an ordinary refresh may rewrite it (D14), which this route does not cause.
     @MainActor
     func testThePickerNeverTouchesTheManualStateAndAlwaysDiscardsItsGrantWithNoTokenRefresh() async {
-        let cases: [(String, (RouteHarness) async -> Void, Bool)] = [
-            ("success", { _ in }, true),
-            ("another account", { await $0.drive.setGrantAccount("account-b") }, false),
-            ("the manual folder", { $0.session.outcome = .success(DriveAuthorizationOutcome(accessToken: "grant-token", pickedItemID: LaneFixture.folderID)) }, false),
-            ("unreadable with the stored session", { await $0.drive.makeUnreadable("folder-synthetic") }, false),
-            ("manual destination no longer valid", { await $0.drive.makeUnreadable(LaneFixture.folderID) }, false),
-            ("picker cancelled", { $0.session.outcome = .failure(DailyDriveCredentialFailure.missing) }, false),
-            ("no manual destination", { $0.manual = nil }, false)
+        // (name, arrange, folder chosen, the route started a grant of its own)
+        let cases: [(String, (RouteHarness) async -> Void, Bool, Bool)] = [
+            ("success", { _ in }, true, true),
+            ("another account", { await $0.drive.setGrantAccount("account-b") }, false, true),
+            ("the manual folder", { $0.session.outcome = .success(DriveAuthorizationOutcome(accessToken: "grant-token", pickedItemID: LaneFixture.folderID)) }, false, true),
+            ("unreadable with the stored session", { await $0.drive.makeUnreadable("folder-synthetic") }, false, true),
+            ("manual destination no longer valid", { await $0.drive.makeUnreadable(LaneFixture.folderID) }, false, true),
+            ("picker cancelled", { $0.session.outcome = .failure(DailyDriveCredentialFailure.missing) }, false, true),
+            ("no manual destination", { $0.manual = nil }, false, false),
+            ("another flow's grant pending", { $0.session.hasPendingAuthorization = true }, false, false)
         ]
-        for (name, arrange, chosen) in cases {
+        for (name, arrange, chosen, started) in cases {
             let h = RouteHarness()
             await arrange(h)
             await h.check.chooseFolder()
-            XCTAssertEqual(h.session.discards, 1, "\(name): the pending grant is discarded")
+            XCTAssertEqual(h.session.discards, started ? 1 : 0,
+                           "\(name): only a grant this route started is discarded, never another flow's")
             XCTAssertEqual(h.session.accepts, 0, "\(name): the stored session is never replaced")
             XCTAssertTrue(h.session.hasStoredSession, name)
             XCTAssertEqual(h.check.storedFolder() != nil, chosen, name)
@@ -227,6 +231,17 @@ final class SyntheticTransferCheckTests: XCTestCase {
         XCTAssertEqual(h.check.lines.last, "Upload 1 MiB stopped: Choose a synthetic folder first.")
         let log = await h.drive.log
         XCTAssertTrue(log.isEmpty)
+    }
+
+    @MainActor
+    func testThePickerRefusesToStartBesideAnotherFlowsPendingGrant() async {
+        let h = RouteHarness()
+        h.session.hasPendingAuthorization = true
+        await h.check.chooseFolder()
+        XCTAssertEqual(h.check.lines.last, "Choose synthetic folder stopped: Another Google sign-in is in progress; finish it first.")
+        XCTAssertEqual(h.session.discards, 0)
+        let calls = await h.drive.calls
+        XCTAssertTrue(calls.isEmpty)
     }
 
     @MainActor

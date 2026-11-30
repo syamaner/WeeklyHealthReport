@@ -94,9 +94,12 @@ public enum ExportUploadOrder {
         return items.filter { item in
             guard item.state != .blocked, !stoppedKinds.contains(item.kind) else { return false }
             if item.slot == .replaceable, heldKeys.contains(item.trackKey) { return false }
-            if let block = trackByKey[item.trackKey]?.block, block == .retryLimit || block == .pendingOther,
-               item.slot == .replaceable {
-                return false
+            if let block = trackByKey[item.trackKey]?.block {
+                // A retry limit stops every submission of its track, the held item's resubmits
+                // included, until the person's Retry (spec 4.6, 4.7). Another unresolved
+                // operation stops only the newer capture; the held item may resolve it.
+                if block == .retryLimit { return false }
+                if block == .pendingOther, item.slot == .replaceable { return false }
             }
             return true
         }

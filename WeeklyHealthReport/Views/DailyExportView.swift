@@ -150,9 +150,12 @@ struct DailyExportView: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                session.exportScreenDidAppear()
                 notes.activate()
                 Task { await session.prepareForPresentation() }
             case .background:
+                // In the background Export is not on screen; a restore then stays local.
+                session.exportScreenDidDisappear()
                 notes.flushDraft()
             default:
                 break
