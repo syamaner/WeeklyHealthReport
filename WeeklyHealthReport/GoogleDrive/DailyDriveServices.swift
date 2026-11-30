@@ -1,3 +1,4 @@
+import BackgroundExportApplication
 import DriveExportKit
 import DriveExportOAuth
 import Foundation
@@ -30,7 +31,10 @@ final class DailyDriveServices {
         drive: any DailyDriveSessionTransporting,
         identityStore: any DailyDriveExportIdentityPersisting,
         foodIdentityStore: any DailyDriveExportIdentityPersisting,
-        oauthSession: any DriveOAuthSessionProviding
+        oauthSession: any DriveOAuthSessionProviding,
+        manualObserver: (any ManualExportObserving)? = nil,
+        heldItems: (any HeldItemResolving)? = nil,
+        bindingRef: @escaping @Sendable (_ accountID: String, _ folderID: String) -> String? = { _, _ in nil }
     ) {
         self.keychain = keychain
         self.drive = drive
@@ -44,7 +48,8 @@ final class DailyDriveServices {
         foodCoordinator = DailyDriveExportCoordinator(
             transport: drive, store: foodIdentityStore, policy: DailyFoodExportIdentityPolicy()
         )
-        lane = DailyExportLane(health: healthCoordinator, food: foodCoordinator)
+        lane = DailyExportLane(health: healthCoordinator, food: foodCoordinator, manualObserver: manualObserver,
+                               heldItems: heldItems, bindingRef: bindingRef)
         // The root owns the session's error callback and fans it out (spec 6).
         self.oauthSession.onAuthorizationError = { [weak self] failure in
             self?.authorizationErrorSubscribers.forEach { $0(failure) }
@@ -52,18 +57,32 @@ final class DailyDriveServices {
     }
 
     /// The production services: the concrete AppAuth session is created here, its save-failure
-    /// report set, and only then stored behind the protocol.
-    static func production() -> DailyDriveServices {
+    /// report set, and only then stored behind the protocol. With automatic export's composition
+    /// (docs/background-export-v1-p3.md D4) the lane takes the coordinator as its manual observer
+    /// and held-item resolver and the binding store's existing reference, and the composition then
+    /// attaches the real transfer adapter and snapshot reader to its forwarders.
+    static func production(automaticExport composition: AutomaticExportComposition? = nil) -> DailyDriveServices {
         let keychain = DailyDriveKeychainStore()
         let session = AppAuthDriveSession(secureStore: keychain, authKey: authKey)
+        let bindings = BackgroundExportBindingStore(keychain: keychain)
+        let bindingRef: @Sendable (String, String) -> String?
+        if composition == nil {
+            bindingRef = { _, _ in nil }
+        } else {
+            bindingRef = { account, folder in try? bindings.existingReference(accountID: account, folderID: folder) }
+        }
         let services = DailyDriveServices(
             keychain: keychain,
             drive: DailyDriveAPI(),
             identityStore: KeychainDailyDriveExportIdentityStore(keychain: keychain),
             foodIdentityStore: KeychainDailyDriveExportIdentityStore.food(keychain: keychain),
-            oauthSession: session
+            oauthSession: session,
+            manualObserver: composition?.coordinator,
+            heldItems: composition?.coordinator,
+            bindingRef: bindingRef
         )
         session.onStateSaveFailure = { [weak services] _ in services?.lastStateSaveFailed = true }
+        composition?.attach(services: services, bindings: bindings)
         return services
     }
 

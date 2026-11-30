@@ -16,10 +16,22 @@ struct WeeklyHealthReportApp: App {
         let offer = AutomaticExportOffer(isOffered: AutomaticExportOffer.bundleOffers(.main))
         let mirror = AutomaticExportMirrorStore()
         let diagnosticSettings = BackgroundExportDiagnosticSettings()
+        // Built before any graph and without reading protected data (D4).
+        let composition = AutomaticExportComposition(offer: offer, mirror: mirror, status: status, platform: platform)
+        // The screens use the production composition, or in a Debug build launched with the UI
+        // fixture argument, the fixture's own; the lane always keeps the production one (D1, M1).
+        var screens = composition
+        #if DEBUG
+        if CommandLine.arguments.contains("-AutomaticExportUITestFixture") {
+            screens = AutomaticExportUITestFixture.make()
+        }
+        #endif
+        let screenComposition = screens
         var automatic: AutomaticExportOpportunities?
         appRoot = AppRoot(
             factory: { latch in
-                AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() })
+                AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() },
+                         automaticExport: composition, automaticExportScreens: screenComposition)
             },
             status: status,
             startProtectedData: { ProtectedDataAvailability.start() },
@@ -53,7 +65,7 @@ struct WeeklyHealthReportApp: App {
                     offer: offer,
                     mirror: mirror,
                     platform: platform,
-                    runner: { nil },
+                    runner: { composition.runner },
                     isReadable: { status.isReadable },
                     diagnosticMayBeOn: { diagnosticSettings.isEnabled || !status.isReadable },
                     prepareGraph: { [weak root] in root?.prepareGraph() },

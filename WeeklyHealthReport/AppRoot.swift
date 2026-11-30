@@ -55,11 +55,18 @@ final class AppGraph: AppGraphHandling {
     let foodHome: FoodHomeModel
     let settings: AppSettings
     let launchLatch: LaunchActivationLatch
+    /// The production automatic export composition, which the lane observes (D4), and the one the
+    /// screens use: the same object, except in a Debug UI fixture launch (D1, M1).
+    let automaticExport: AutomaticExportComposition?
+    let automaticExportScreens: AutomaticExportComposition?
 
     /// - Parameter localDataChanged: automatic export's `localDataChange` source, called after a
     ///   person's saved note or Log action (docs/background-export-v1-p3.md D8).
-    init(launchLatch: LaunchActivationLatch, localDataChanged: @escaping @MainActor () -> Void = {}) {
+    init(launchLatch: LaunchActivationLatch, localDataChanged: @escaping @MainActor () -> Void = {},
+         automaticExport: AutomaticExportComposition? = nil, automaticExportScreens: AutomaticExportComposition? = nil) {
         self.launchLatch = launchLatch
+        self.automaticExport = automaticExport
+        self.automaticExportScreens = automaticExportScreens ?? automaticExport
         let store = HealthStoreProvider.shared
         healthStore = store
         let foodLedger = try? FoodLedgerCompositionRoot()
@@ -67,7 +74,8 @@ final class AppGraph: AppGraphHandling {
         // The Drive services are built once, here, beside the food ledger, so only while
         // protected data is readable (#560 P2 D21). Export prepares the food file from the same
         // ledger (#287).
-        let driveServices = DailyDriveServices.production()
+        let driveServices = DailyDriveServices.production(automaticExport: automaticExport)
+        automaticExport?.attachFoodLedger { [weak foodLedger] in foodLedger }
         self.driveServices = driveServices
         dailyExport = DailyDriveSessionController(services: driveServices, foodLedger: foodLedger)
         dailyExport.notes.onNoteSaved = { localDataChanged() }

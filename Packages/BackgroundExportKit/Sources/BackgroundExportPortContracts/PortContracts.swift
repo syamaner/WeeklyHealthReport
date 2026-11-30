@@ -560,11 +560,12 @@ public enum RetainedReconcileContract {
             let subject = try await makeSubject()
             let payload = subject.payload(kind: .food, reportDate: date, generation: 1)
             await subject.arrangePending(payload, kind: .food, reportDate: date, committed: false)
+            let sent = await subject.submissionCount()
             let released = await subject.transfer.reconcileRetained(kind: .food, reportDate: date, expectedSHA256: subject.sha256(payload))
             if released != [.notCommittedReleased] {
                 violations.append(ContractViolation("an uncommitted retained payload", "expected notCommittedReleased, got \(released)"))
             }
-            if await subject.submissionCount() != 0 {
+            if await subject.submissionCount() != sent {
                 violations.append(ContractViolation("reconcileRetained never submits", "a submission was made"))
             }
         } catch {

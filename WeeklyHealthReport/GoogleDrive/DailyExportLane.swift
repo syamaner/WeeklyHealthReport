@@ -55,8 +55,8 @@ actor DailyExportLane {
 
     let health: DailyDriveExportCoordinator
     let food: DailyDriveExportCoordinator
-    private let manualObserver: (any ManualExportObserving)?
-    private let heldItems: (any HeldItemResolving)?
+    nonisolated let manualObserver: (any ManualExportObserving)?
+    nonisolated let heldItems: (any HeldItemResolving)?
     private let bindingRef: @Sendable (_ accountID: String, _ folderID: String) -> String?
 
     private var running: Running?
@@ -65,7 +65,8 @@ actor DailyExportLane {
     private var waitingManual: [(continuation: CheckedContinuation<Void, Never>, operation: Running)] = []
     private var waitingAutomatic: [(continuation: CheckedContinuation<Void, Never>, operation: Running)] = []
 
-    /// `manualObserver` and `heldItems` are nil in production in P2 (D10, D27).
+    /// `manualObserver` and `heldItems` are the automatic export coordinator in production from P3
+    /// (docs/background-export-v1-p3.md D4); nil in the Debug synthetic route and tests.
     init(
         health: DailyDriveExportCoordinator,
         food: DailyDriveExportCoordinator,
