@@ -171,7 +171,8 @@ enum TransferOutcome: Sendable {
     case blocked(TransferBlock)       // needs the person
 }
 
-enum ReconcileOutcome: Sendable { case committed(orderingToken: String), notCommittedReleased, unknown, waiting(TransferWait), blocked(TransferBlock) }
+enum ReconcileOutcome: Sendable { case committed(orderingToken: String), notCommittedReleased, superseded, notAttempted, unknown, waiting(TransferWait), blocked(TransferBlock) }
+// revision 20 (P2 implementation refinements): `superseded` when this item's pending record is gone and Drive's verified file of other bytes orders at or after it; `notAttempted` when the call was cancelled before it could tell, which is not counted as a resolution call. `reconcileOnly` also takes the item's expected hash and ordering token.
 
 struct RemoteVerifiedRecord: Sendable, Equatable { let orderingToken: String; let payloadSHA256: String }
 
