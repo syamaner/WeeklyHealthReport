@@ -1,6 +1,6 @@
 # Background daily export v1, P3: consent, production wiring and part B (#560)
 
-Status: **P3 phase gate, revision 7** (30 November 2026), implemented on `feat/560-background-export-p3` except D19's capture swap, which the orchestrator deferred to a later phase (revision 4); revisions 5 to 7 fold the blind reviews of 1e2d4bbb, 4882469b and 8bb6ffc4 (section 9). Revisions 2 and 3 fold the blind architecture gates of revisions 1 and 2 (both PASS WITH CHANGES, section 9). On 29 November 2026 the owner asked for P2 and P3 to be built autonomously and approved merging each when safe; that approval covers this phase's PR, not P4. The phase applies the parts of [background-export-v1.md](background-export-v1.md) (the spec, revision 20) that P2 left to P3: sections 3.1 and 9 in production, 5.4 (reset), 8 (consent, revision, turning off, account or folder change, disconnect, cancellation), 10.1 (automatic uploads), 10.4 (the switch offered only after the owner's P4 approval), 12.1 to 12.4, and the P3 halves of the tests [background-export-v1-p2.md](background-export-v1-p2.md) section 4 split. It changes no spec decision. The decisions below settle what the spec leaves open or what the code forces.
+Status: **P3 phase gate, revision 8** (30 November 2026), implemented on `feat/560-background-export-p3` except D19's capture swap, which the orchestrator deferred to a later phase (revision 4); revisions 5 to 8 fold the blind reviews of 1e2d4bbb, 4882469b, 8bb6ffc4 and ac61a2ee (section 9). Revisions 2 and 3 fold the blind architecture gates of revisions 1 and 2 (both PASS WITH CHANGES, section 9). On 29 November 2026 the owner asked for P2 and P3 to be built autonomously and approved merging each when safe; that approval covers this phase's PR, not P4. The phase applies the parts of [background-export-v1.md](background-export-v1.md) (the spec, revision 20) that P2 left to P3: sections 3.1 and 9 in production, 5.4 (reset), 8 (consent, revision, turning off, account or folder change, disconnect, cancellation), 10.1 (automatic uploads), 10.4 (the switch offered only after the owner's P4 approval), 12.1 to 12.4, and the P3 halves of the tests [background-export-v1-p2.md](background-export-v1-p2.md) section 4 split. It changes no spec decision. The decisions below settle what the spec leaves open or what the code forces.
 
 ## 1. Outcome and scope
 
@@ -314,3 +314,16 @@ Spec section 12's heading now says which parts are in force from which PR.
 | I4 | Turn on over a corrupt queue said "Unlock your iPhone" | It says "Automatic export stopped: its local queue needs attention" |
 | I6 | A downgrade to a P1 or P2 build lost the delivery marker | The P1 key is written and cleared alongside the new one, never deleted on migration |
 | Q | The egress row listed the reset as a Drive check | The row now names "Check pending uploads" and the check before forgetting a folder, and says the reset's check reads only this iPhone's local records and makes no Drive request; the spec's wording is unchanged |
+
+
+**Focused review of ac61a2ee (revision 8): PASS WITH CHANGES.** The offer-off platform path matches P1 call for call. Fixed with tests:
+
+| # | Finding | Fix |
+|---|---|---|
+| Q2-1 | Three manual-route failure strings differed from main in every build | `AutomaticExportText.notRetriedNote(offered:)`: without the offer, "No background retry was queued." exactly as on main (rate-limited label, the catalogue's unexpected failure, the food file's failure status); with it, "This Export was not retried automatically." The offer comes from the bundle key at each call site |
+| Q3-1 | The disclosure and the settings row fell back to the raw bundle identifier | They fall back to "your saved source (unavailable)" |
+| Q3-2 | The disclosure text changed after the first gate | P3 is unreleased, so `background-export-consent-v1` stays: the text was finalised before any release, and no record carries an earlier wording |
+| Q3-3 | The Export block's refresh sat on conditional content that may never appear | The `.task` is on `DailyExportView`'s `Form`; not covered by a unit test (no view test hosts SwiftUI tasks), so journey-qa should confirm the block refreshes on the Export screen |
+| Q3-4 | `lastSubmittedRefresh` outlived a cancelled refresh | `cancelAll` and `cancelAutomatic` clear it whenever they cancel the refresh |
+| Q3-5 | The F1 test was timing-dependent | A positive control: a second task, launched after the first one's gate opens, reaches the diagnostic, and only its run records an event |
+| Coverage | The upload-expiry path of the synchronous refresh and its skip branch | A test for each |

@@ -159,7 +159,7 @@ enum DailyExportStatusCatalogue {
         case .canonicalRecovery:
             "Canonical file identity needs contextual recovery before export."
         case .unexpected:
-            "Operation failed. This Export was not retried automatically."
+            "Operation failed. \(AutomaticExportText.notRetriedNote(offered: AutomaticExportOffer.bundleOffers(.main)))"
         }
     }
 

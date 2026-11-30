@@ -73,6 +73,9 @@ struct DailyExportView: View {
                 Text("About the file")
             }
         }
+        // The automatic export block refreshes with the screen, not from inside its own
+        // conditional content, which may never appear (review Q3-3).
+        .task { await automaticExport?.refresh() }
         .sheet(item: $exactJSON, onDismiss: { copiedExactJSON = false }) { inspection in
             NavigationStack {
                 ScrollView {

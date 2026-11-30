@@ -777,7 +777,10 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     func cancelAutomatic() {
         guard !isHostedTest else { return }
         scheduler.cancel(identifier: identifiers.upload)
-        if diagnostic?.isEnabled != true { scheduler.cancel(identifier: identifiers.refresh) }
+        if diagnostic?.isEnabled != true {
+            scheduler.cancel(identifier: identifiers.refresh)
+            lastSubmittedRefresh = nil
+        }
     }
 
     /// After a task run that stopped early (locked), the next refresh is requested from the
@@ -840,7 +843,10 @@ final class BackgroundExportPlatform: DiagnosticPlatformScheduling {
     /// is not effectively on (P3 gate D5, "Cancel").
     func cancelAll() {
         guard !isHostedTest else { return }
-        if !automaticOn { scheduler.cancel(identifier: identifiers.refresh) }
+        if !automaticOn {
+            scheduler.cancel(identifier: identifiers.refresh)
+            lastSubmittedRefresh = nil
+        }
         scheduler.cancel(identifier: identifiers.probe)
     }
 

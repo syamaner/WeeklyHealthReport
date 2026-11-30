@@ -892,7 +892,7 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             default:
                 break
             }
-            status += " Food file: \(resolution.statusOverride ?? "Export failed. This Export was not retried automatically.")"
+            status += " Food file: \(resolution.statusOverride ?? "Export failed. \(AutomaticExportText.notRetriedNote(offered: AutomaticExportOffer.bundleOffers(.main)))")"
         }
         mirrorDestinationState()
         refreshLastExportOfSelectedDay()

@@ -2429,7 +2429,7 @@ final class DailyHealthExportTests: XCTestCase {
                 for: .needsAttention(.unexpected),
                 hasStoredSession: false
             ),
-            "Operation failed. This Export was not retried automatically."
+            "Operation failed. No background retry was queued."
         )
     }
 

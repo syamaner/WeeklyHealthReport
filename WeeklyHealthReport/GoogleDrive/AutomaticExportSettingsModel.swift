@@ -37,7 +37,8 @@ final class AutomaticExportSettingsModel: ObservableObject {
 
     /// The chosen source's name as the Export screen shows it, nil when none is chosen (I2).
     func nutritionSourceName(_ bundleID: String?) -> String? {
-        bundleID.flatMap { sourceName($0) ?? $0 }
+        // Never the raw identifier (review Q3-1).
+        bundleID.flatMap { sourceName($0) ?? "your saved source (unavailable)" }
     }
     @Published private(set) var differenceDismissed: Choices?
 

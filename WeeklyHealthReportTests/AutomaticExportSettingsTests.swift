@@ -229,9 +229,18 @@ final class AutomaticExportSettingsTests: XCTestCase {
 
     // MARK: D16
 
-    func testTheManualRouteLabelsStayTrueWithAutomaticExportOn() {
+    /// The hosted app does not offer automatic export: main's wording (review Q2-1); an offered
+    /// build says the Export was not retried automatically.
+    func testTheManualRouteLabelsFollowTheOffer() {
         XCTAssertEqual(DailyDriveExportFailure.rateLimited.userFacingLabel,
-                       "Drive rate-limited the request. This Export was not retried automatically.")
+                       "Drive rate-limited the request. No background retry was queued.")
+        XCTAssertEqual(AutomaticExportText.notRetriedNote(offered: true), "This Export was not retried automatically.")
+    }
+
+    /// Review Q3-1: an unknown saved source never shows its raw identifier.
+    func testAnUnknownSavedSourceNeverShowsItsIdentifier() {
+        let model = make()
+        XCTAssertEqual(model.nutritionSourceName("example.unknown"), "your saved source (unavailable)")
     }
 
     func testTheStatusBlockLinesAndWriter() {

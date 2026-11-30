@@ -76,7 +76,7 @@ extension DailyDriveExportFailure {
         case .credentialsRejected: "Google credentials were expired, denied or revoked. Reconnect before exporting."
         case .permissionDenied: "Google denied the operation. No broader permission will be requested."
         case .quotaExceeded: "Drive quota is exhausted. No retry was queued."
-        case .rateLimited: "Drive rate-limited the request. This Export was not retried automatically."
+        case .rateLimited: "Drive rate-limited the request. \(AutomaticExportText.notRetriedNote(offered: AutomaticExportOffer.bundleOffers(.main)))"
         case .remoteMissing: "The stored Drive file is missing or inaccessible. Confirm an explicit override before creating a replacement."
         case .remoteMoved: "The canonical file moved outside the validated destination. Choose its current folder, then explicitly recover that JSON file."
         case .remoteTrashed: "The stored file is trashed. Confirm replacement before creating a new file ID."

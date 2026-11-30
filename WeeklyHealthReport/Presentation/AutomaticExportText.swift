@@ -50,6 +50,12 @@ enum AutomaticExportText {
             : "This removes the note from the next refreshed export. The existing reviewed Drive file is unchanged until you export again."
     }
 
+    /// The manual-route note after a failed Export: main's wording in a build that does not
+    /// offer automatic export, and wording that stays true beside it in one that does.
+    static func notRetriedNote(offered: Bool) -> String {
+        offered ? "This Export was not retried automatically." : "No background retry was queued."
+    }
+
     enum RowDetail: Equatable {
         case off, on, needsAttention
 

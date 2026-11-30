@@ -172,7 +172,6 @@ struct AutomaticExportStatusSection: View {
                 }
             }
         }
-        .task { await model.refresh() }
     }
 }
 

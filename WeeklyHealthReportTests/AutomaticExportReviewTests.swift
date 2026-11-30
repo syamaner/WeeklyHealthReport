@@ -356,10 +356,16 @@ final class AutomaticExportReviewTests: XCTestCase {
         platform.handle(task, kind: .refresh)
         await waitUntil { client.tasks == [.refresh] }
         task.expirationHandler?()
+        // Deterministic: after the gate opens, the handler's task resumes and returns; a second
+        // task launched now (the positive control) does reach the diagnostic, so by the time it
+        // has, the first one has had every chance to start a read (review Q3-5).
         gate.open()
-        for _ in 0..<50 { await Task.yield() }
-        XCTAssertTrue(harness.capture.captured.isEmpty)
-        XCTAssertTrue(harness.store.written.isEmpty)
+        let control = Task_(identifier: platform.identifiers.refresh)
+        client.taskGate = nil
+        platform.handle(control, kind: .refresh)
+        await waitUntil { control.completions == 1 }
+        XCTAssertEqual(harness.store.written.count, 1, "only the control's run recorded an event")
+        XCTAssertEqual(task.completions, 1)
     }
 
     /// Review F2: with automatic export on, an expiring refresh submits the earliest wanted
@@ -388,6 +394,45 @@ final class AutomaticExportReviewTests: XCTestCase {
         gate.open()
     }
 
+    /// Coverage: an expiring upload task submits the earliest refresh before completion, and
+    /// skips it when this process already submitted one no later; a cancel clears that record
+    /// (review Q3-4).
+    func testAnUploadExpirySubmitsTheEarliestRefreshOrSkipsIt() async {
+        for alreadySubmitted in [false, true] {
+            let scheduler = P.Scheduler()
+            let now = Date(timeIntervalSince1970: 1_796_000_000)
+            let platform = BackgroundExportPlatform(identifiers: .init(bundleIdentifier: "example.invalid.up-\(UUID().uuidString)"),
+                                                    scheduler: scheduler, health: P.Health(), isHostedTest: false, now: { now },
+                                                    holdBackgroundTime: { _ in {} })
+            platform.automaticExportEffectivelyOn = { true }
+            platform.automaticRefreshInterval = { 3_600 }
+            let client = P.Client()
+            let gate = AsyncGate()
+            client.taskGate = gate
+            platform.automaticExport = client
+            retained.append(client)
+            if alreadySubmitted {
+                await platform.requestRefresh(notBefore: now.addingTimeInterval(600), from: .automaticExport)
+                XCTAssertEqual(scheduler.submitted.count, 1)
+            }
+            let task = Task_(identifier: platform.identifiers.upload)
+            var atCompletion: [DiagnosticTaskRequest] = []
+            task.onComplete = { atCompletion = scheduler.submitted }
+            platform.handleUpload(task)
+            await waitUntil { client.tasks == [.upload] }
+            task.expirationHandler?()
+            if alreadySubmitted {
+                XCTAssertEqual(atCompletion.map(\.earliestBeginDate), [now.addingTimeInterval(600)], "an earlier one is kept")
+                platform.cancelAutomatic()
+                XCTAssertNil(platform.lastSubmittedRefresh, "cancelling the refresh clears the record")
+            } else {
+                XCTAssertEqual(atCompletion, [DiagnosticTaskRequest(identifier: platform.identifiers.refresh,
+                                                                    earliestBeginDate: now.addingTimeInterval(3_600), processing: false)])
+            }
+            gate.open()
+        }
+    }
+
     /// Review B: copy names Automatic export only in an offered build; otherwise P1's strings.
     func testCopyNamesAutomaticExportOnlyWhenOffered() {
         XCTAssertEqual(AutomaticExportText.exportScreenFooter(offered: false),
@@ -397,6 +442,14 @@ final class AutomaticExportReviewTests: XCTestCase {
                        "Saved notes stay on this device until you export them. Once an export of an earlier day is confirmed, that day\u{2019}s notes are removed later; unfinished drafts are kept.")
         XCTAssertEqual(AutomaticExportText.noteDeletionMessage(offered: false),
                        "This removes the note from the next refreshed export. The existing reviewed Drive file is unchanged until you export again.")
+        // The three manual-route failure notes, byte-identical to main without the offer (Q2-1).
+        XCTAssertEqual("Drive rate-limited the request. \(AutomaticExportText.notRetriedNote(offered: false))",
+                       "Drive rate-limited the request. No background retry was queued.")
+        XCTAssertEqual("Operation failed. \(AutomaticExportText.notRetriedNote(offered: false))", "Operation failed. No background retry was queued.")
+        XCTAssertEqual("Export failed. \(AutomaticExportText.notRetriedNote(offered: false))", "Export failed. No background retry was queued.")
+        // The hosted app does not offer automatic export, so the live labels read as on main.
+        XCTAssertEqual(DailyDriveExportFailure.rateLimited.userFacingLabel, "Drive rate-limited the request. No background retry was queued.")
+        XCTAssertEqual(AutomaticExportText.notRetriedNote(offered: true), "This Export was not retried automatically.")
         for text in [AutomaticExportText.exportScreenFooter(offered: true), AutomaticExportText.healthReportExportFooter(offered: true),
                      AutomaticExportText.savedNotesFooter(offered: true)] {
             XCTAssertTrue(text.contains("Automatic export"), text)
