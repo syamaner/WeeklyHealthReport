@@ -15,7 +15,7 @@ enum ExportSettingsContribution {
         var rows: [SettingsRow] = [driveExportAvailable
             ? .link(rowTitle, route: .exportDestination)
             : .text("googleDrive", rowTitle, detail: DriveExportAvailability.unavailableRowValue)]
-        if driveExportAvailable, let automaticExport, automaticExport.isOffered {
+        if let automaticExport, automaticExport.isOffered, driveExportAvailable || automaticExport.showsWithoutDriveConfiguration {
             rows.append(.link(AutomaticExportText.rowTitle, route: .automaticExport,
                               detail: { [weak automaticExport] in automaticExport?.rowDetail.text },
                               changes: automaticExport.objectWillChange.map { _ in () }.eraseToAnyPublisher()))

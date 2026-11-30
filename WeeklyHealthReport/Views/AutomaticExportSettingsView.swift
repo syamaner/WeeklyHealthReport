@@ -119,6 +119,8 @@ struct AutomaticExportConsentView: View {
             }
             .navigationTitle(AutomaticExportText.screenTitle)
             .navigationBarTitleDisplayMode(.inline)
+            // A review keeps the confirmed interval; the file choices start off (P0-Q1).
+            .onAppear { if let record = model.record { interval = AutomaticExportSettingsModel.text(record.interval) } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AutomaticExportText.cancel, action: close)

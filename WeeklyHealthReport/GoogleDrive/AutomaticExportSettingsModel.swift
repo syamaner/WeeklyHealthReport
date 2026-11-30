@@ -29,6 +29,9 @@ final class AutomaticExportSettingsModel: ObservableObject {
     @Published private(set) var differenceDismissed: Choices?
 
     let composition: AutomaticExportComposition
+    /// True only for the Debug UI fixture's screens, which show the row in a build without OAuth
+    /// configuration so the simulator journey works from a fresh clone (journey-qa finding).
+    var showsWithoutDriveConfiguration = false
     private let binding: @MainActor () -> AutomaticExportBinding?
     private let choices: @MainActor () -> Choices
     private let sourceName: @MainActor (String?) -> String?
@@ -105,8 +108,9 @@ final class AutomaticExportSettingsModel: ObservableObject {
             return (record?.kinds.map(\.kind) ?? []).sorted().map {
                 KindRow(kind: $0, line: .queueNeedsAttention, writer: nil, retryTrack: nil)
             }
-        case let .recorded(_, kinds, _):
-            return kinds.map { status in
+        case let .recorded(enabled, kinds, _):
+            // While off, a kind with nothing sent or checked shows no line: "yet" would promise a send.
+            return kinds.filter { enabled || $0.line != .notYetSent }.map { status in
                 let (line, track) = Self.line(for: status.line)
                 let writer: AutomaticExportText.Writer? = status.lastWrittenBy.map { $0 == .manual ? .export : .automaticExport }
                 return KindRow(kind: status.kind, line: line, writer: writer, retryTrack: track)

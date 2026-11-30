@@ -53,9 +53,10 @@ final class FoodLogAppTests: XCTestCase {
         // #424 P1b appends one Settings route (Your food database); no Food Log route was added.
         // O1 (#551) appends one Settings route (the OpenRouter privacy anchor).
         // Recipes v1 phase 2 (#572) appends the Recipes list (every build since phase 4); still no Food Log route.
-        XCTAssertEqual(AppRoute.allCases.count, 27)
-        XCTAssertEqual(Array(AppRoute.allCases.suffix(8)), [.addFood, .exportDestination, .favourites, .todayNotes, .todayNoteEditor, .personalFoodDatabase,
-                                                           .openRouterPrivacy, .recipes])
+        // Background export P3 (#560) appends the Automatic export Settings route.
+        XCTAssertEqual(AppRoute.allCases.count, 28)
+        XCTAssertEqual(Array(AppRoute.allCases.suffix(9)), [.addFood, .exportDestination, .favourites, .todayNotes, .todayNoteEditor, .personalFoodDatabase,
+                                                           .openRouterPrivacy, .recipes, .automaticExport])
     }
 
     // MARK: No egress

@@ -103,6 +103,9 @@ final class AppGraph: AppGraphHandling {
                 mechanisms: automaticExportMechanisms
             )
         }
+        #if DEBUG
+        automaticSettings?.showsWithoutDriveConfiguration = automaticExportScreens.map { $0 !== automaticExport } ?? false
+        #endif
         automaticExportSettings = automaticSettings
         if let automaticSettings {
             // Disconnect turns automatic export off first; a rebinding asks for consent again;

@@ -250,5 +250,17 @@ final class AutomaticExportSettingsTests: XCTestCase {
         await model.turnOn(kinds: [.food], interval: .oneHour)
         XCTAssertTrue(model.hasRecord)
         XCTAssertEqual(model.kindRows.map(\.line), [.notYetSent])
+        await model.turnOff()
+        XCTAssertTrue(model.hasRecord)
+        XCTAssertEqual(model.kindRows, [], "while off, nothing promises a send")
+    }
+
+    /// journey-qa: the Debug fixture's screens show the row without OAuth configuration.
+    func testTheFixtureRowShowsWithoutDriveConfiguration() {
+        let model = make()
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: false, automaticExport: model).rows.compactMap(\.route), [])
+        model.showsWithoutDriveConfiguration = true
+        XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: false, automaticExport: model).rows.compactMap(\.route),
+                       [.automaticExport])
     }
 }
