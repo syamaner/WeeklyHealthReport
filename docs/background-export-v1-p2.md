@@ -1,6 +1,6 @@
 # Background daily export v1, P2: queue, lane and transfer without consent (#560)
 
-Status: **P2 phase gate, revision 5** (30 November 2026), draft for the owner's go-ahead. Revisions 2 and 3 fold the blind gates of revisions 1 (FAIL) and 2 (PASS WITH CHANGES); revisions 4 and 5 record implementation refinements from slices 1 to 3 (section 9). Documentation only: no production code exists for anything below. The phase applies sections 2 to 8, 10.4 and 11 of [background-export-v1.md](background-export-v1.md) (the spec, revision 18), except what the spec gives to P3. It brings the spec's slice B note in [google-drive-export-plan.md](google-drive-export-plan.md) into force and adds one "In force, internal testing only" line to [privacy-and-egress.md](privacy-and-egress.md). It changes no spec decision; the port shape refinements the spec allows (section 3, "names may be refined in P2") are D2 and D18, and the Debug-only second lane is D14.
+Status: **P2 phase gate, revision 6** (30 November 2026), draft for the owner's go-ahead. Revisions 2 and 3 fold the blind gates of revisions 1 (FAIL) and 2 (PASS WITH CHANGES); revisions 4 to 6 record implementation refinements from slices 1 to 5 (section 9). Documentation only: no production code exists for anything below. The phase applies sections 2 to 8, 10.4 and 11 of [background-export-v1.md](background-export-v1.md) (the spec, revision 18), except what the spec gives to P3. It brings the spec's slice B note in [google-drive-export-plan.md](google-drive-export-plan.md) into force and adds one "In force, internal testing only" line to [privacy-and-egress.md](privacy-and-egress.md). It changes no spec decision; the port shape refinements the spec allows (section 3, "names may be refined in P2") are D2 and D18, and the Debug-only second lane is D14.
 
 ## 1. Outcome and scope
 
@@ -216,3 +216,14 @@ The open owner question from revision 1 (403 `rateLimitExceeded`) was decided by
 - A manual verification notice clears `signInNeeded` and resets its own track (or, with a held item still naming it, resets its attempts and retry limit). The person's Retry clears that kind's person-needed blocks; payload blocks stay until a fresh capture.
 - A provisional capture never replaces a queued complete-day item; a skipped failed-state complete-day capture uses one of the 3 retries; `blocked(.pendingOther)` also sets that block on the track; `waiting(.locked)` stops the run, offline and Low Data Mode stop only uploads; a kind-wide block survives track pruning.
 - `updateConsent`, `retry`, `causeCleared`, `destinationRebound` and `expire` exist for P3 and slice 5; production calls none of them (D10).
+
+**Revision 6 (slices 4 and 5 as built): implementation refinements, not review folds.**
+
+- The app and app test targets link `BackgroundExportApplication`, so the lane can take `ManualExportObserving` and `HeldItemResolving`; both are nil in production and the D10 rule (with fixtures) keeps the background coordinator, file queue and transfer adapter out of production code.
+- The lane maps an account and folder to a `bindingRef` through an injected closure, nil in production until slice 6's binding store supplies it.
+- D27: inside `abandonDestination` the held items are resolved and then retained at once, because the person's confirmation comes before the call in today's flow.
+- A manual notice's window comes from the verified ordering token (a complete-day token gives `completeDay`).
+- D26 writers throw `DailyDriveExportFailure.protectedDataUnavailable`, reusing slice 1's label; `DailyExportPreparationFailure` gains no case.
+- `cancelExport` sets the lane request's flag synchronously, then cancels its token; the lane forgets the token when the action ends.
+- `onStateSaveFailure` in production records `lastStateSaveFailed` on the services; nothing shows it yet.
+- Slice 5's tests sit in one new file, `DailyExportLaneTests.swift` (D24). The file queue writes request `.completeFileProtection` on macOS too, which Foundation accepts, so no compile-time condition was needed (D13).
