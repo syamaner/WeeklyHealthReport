@@ -244,6 +244,51 @@ final class AutomaticExportSettingsModel: ObservableObject {
         await refresh()
     }
 
+    // MARK: Developer tools (D17, D18)
+
+    @Published private(set) var hasResettableContent: Bool?
+    @Published private(set) var retained: [RetainedPayloadSummary] = []
+    @Published private(set) var developerMessage: String?
+
+    func refreshDeveloperTools() async {
+        await refresh()
+        hasResettableContent = await composition.coordinator.hasResettableContent()
+        retained = await composition.coordinator.retainedPayloads() ?? []
+    }
+
+    /// "Check pending uploads": with nothing held or retained it makes no request.
+    func checkPendingUploads() async {
+        composition.refreshProtectedData()
+        developerMessage = AutomaticExportCheckText.text(await composition.coordinator.checkPendingUploads())
+        await refreshDeveloperTools()
+    }
+
+    /// "Reset automatic export queue", after the person's confirmation: the mirror is cleared and
+    /// observers stop first, then the queue is reset; the feature returns to off (spec 5.4).
+    func resetQueue() async {
+        composition.refreshProtectedData()
+        composition.mirror.clear()
+        mechanisms(false)
+        let outcome = await composition.coordinator.resetQueue(
+            keep: { AutomaticExportComposition.identity(of: $0) != nil }, changedAt: now()
+        )
+        developerMessage = switch outcome {
+        case .nothingToReset: "Nothing to reset"
+        case let .reset(kept, _): kept.isEmpty ? "Reset. No payload needed keeping." : "Reset. \(kept.count) kept as not resolved."
+        case .busy: "An automatic export is running. Try again shortly."
+        case .unavailable: AutomaticExportText.unlockAndRetry
+        case .failed: "The queue could not be reset."
+        }
+        await refreshDeveloperTools()
+    }
+
+    /// Removes one retained payload, after a confirmation that it cannot be undone.
+    func removeRetained(id: String) async {
+        composition.refreshProtectedData()
+        _ = await composition.coordinator.removeRetainedPayload(id: id)
+        await refreshDeveloperTools()
+    }
+
     // MARK: Values
 
     static func domain(_ interval: AutomaticExportText.Interval) -> BackgroundExportDomain.ExportInterval {

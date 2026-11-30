@@ -188,3 +188,66 @@ enum AutomaticExportCheckText {
         }
     }
 }
+
+/// Developer tools rows for automatic export (docs/background-export-v1-p3.md D1, D17, D18). They
+/// are reachable in every build, so a person who installed an offer-off build over an offered one
+/// can still resolve what is pending. Outside a person's tap nothing makes a request.
+struct AutomaticExportDeveloperSection: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+    @State private var confirmingReset = false
+    @State private var removing: RetainedPayloadSummary?
+
+    var body: some View {
+        Section {
+            LabeledContent("Automatic export", value: model.isOffered ? "Offered in this build" : "Not offered in this build")
+            if model.pending?.anythingToCheck == true {
+                Button(AutomaticExportText.checkPendingUploads) { Task { await model.checkPendingUploads() } }
+            } else {
+                LabeledContent(AutomaticExportText.checkPendingUploads, value: "Nothing pending")
+            }
+            if model.hasResettableContent == true {
+                Button("Reset automatic export queue", role: .destructive) { confirmingReset = true }
+            } else {
+                LabeledContent("Reset automatic export queue", value: "Nothing to reset")
+            }
+            ForEach(model.retained, id: \.id) { payload in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("\(payload.reportDate ?? "Unknown date"), \(Self.kindName(payload.kind))")
+                        Text(payload.origin == .reset ? "Not resolved" : "Destination forgotten; not resolved")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remove", role: .destructive) { removing = payload }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text("Automatic export")
+        } footer: {
+            if let message = model.developerMessage { Text(message) }
+        }
+        .task { await model.refreshDeveloperTools() }
+        .confirmationDialog("Reset automatic export queue?", isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button("Reset", role: .destructive) { Task { await model.resetQueue() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Automatic export turns off. Files whose delivery cannot be confirmed are kept on this iPhone as not resolved, for Check pending uploads; nothing is sent.")
+        }
+        .confirmationDialog("Remove this file?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { payload in
+            Button("Remove", role: .destructive) { Task { await model.removeRetained(id: payload.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This cannot be undone. Whether Drive received it stays unknown.")
+        }
+    }
+
+    static func kindName(_ kind: ExportFileKind?) -> String {
+        switch kind {
+        case .health?: "health file"
+        case .food?: "food file"
+        case nil: "unrecognised file"
+        }
+    }
+}

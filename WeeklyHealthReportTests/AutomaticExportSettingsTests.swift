@@ -263,4 +263,66 @@ final class AutomaticExportSettingsTests: XCTestCase {
         XCTAssertEqual(ExportSettingsContribution.section(driveExportAvailable: false, automaticExport: model).rows.compactMap(\.route),
                        [.automaticExport])
     }
+    // MARK: Slice 7: Developer tools (D17, D18, G15, G16)
+
+    /// G15 (M3): a never-consented person's journey leaves no queue state, no retained folder and
+    /// no mirror key: launch (the composition exists), a manual export notice, a rebinding, a
+    /// sign-in, a disconnect, "Check pending uploads" and opening the Developer tools rows.
+    func testANeverConsentedJourneyLeavesNoQueueState() async {
+        let model = make()
+        await model.refresh()
+        await model.composition.coordinator.manualExportVerified(ManualExportRecord(
+            kind: .health, reportDate: "2026-11-29", timeZoneID: "Europe/London", window: .provisionalToday,
+            transportSHA256: "invented", orderingToken: "2026-11-29|1"
+        ))
+        await model.destinationRebound()
+        await model.signedIn()
+        await model.turnOff()
+        await model.checkPendingUploads()
+        await model.refreshDeveloperTools()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "no queue-state.json and no retained/")
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertEqual(model.developerMessage, "Nothing pending")
+        XCTAssertEqual(model.hasResettableContent, false)
+    }
+
+    /// G16 (M4): with no state document and no payload files Reset writes nothing.
+    func testResetWithNothingToResetWritesNothing() async {
+        let model = make()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        await model.resetQueue()
+        XCTAssertEqual(model.developerMessage, "Nothing to reset")
+        XCTAssertFalse(stateExists)
+    }
+
+    /// D18: a reset turns the feature off with a new revision; retained payloads are listed and
+    /// removed one at a time on request.
+    func testResetTurnsOffAndRetainedPayloadsAreListedAndRemoved() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let revision = try XCTUnwrap(model.record?.revision)
+        // A stray payload as a lost state document would leave; it does not validate, so the reset
+        // deletes it, and a forgotten folder's payload is listed.
+        try Data("not a payload".utf8).write(to: directory.appending(path: "payload-stray.json"))
+        try FileManager.default.createDirectory(at: directory.appending(path: "retained"), withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: directory.appending(path: "retained/forgotten-held.json"))
+        await model.refreshDeveloperTools()
+        XCTAssertEqual(model.hasResettableContent, true)
+        await model.resetQueue()
+        XCTAssertEqual(model.record?.enabled, false)
+        XCTAssertEqual(model.record?.revision, revision + 1)
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertEqual(mechanismCalls.last, false)
+        XCTAssertEqual(model.retained.map(\.id), ["held"])
+        XCTAssertEqual(model.retained.first?.origin, .forgottenDestination)
+        await model.removeRetained(id: "held")
+        XCTAssertEqual(model.retained, [])
+    }
+
+    func testDeveloperToolsShowTheOfferState() {
+        XCTAssertTrue(make(offered: true).isOffered)
+        XCTAssertFalse(make(offered: false).isOffered)
+        XCTAssertEqual(AutomaticExportDeveloperSection.kindName(.health), "health file")
+        XCTAssertEqual(AutomaticExportDeveloperSection.kindName(nil), "unrecognised file")
+    }
 }

@@ -11,6 +11,8 @@ struct DeveloperToolsSettingsView: View {
     var dailyExport: DailyDriveSessionController?
     /// The background export diagnostic (#560 P1), in every build (D1).
     var backgroundExport: BackgroundExportDiagnostic?
+    /// Automatic export's offer state and person-started checks (#560 P3 D1, D17, D18).
+    var automaticExport: AutomaticExportSettingsModel?
 
     var body: some View {
         Form {
@@ -37,6 +39,7 @@ struct DeveloperToolsSettingsView: View {
                     Text("Records when iOS lets the app run in the background. Off by default; nothing is sent.")
                 }
             }
+            if let automaticExport { AutomaticExportDeveloperSection(model: automaticExport) }
             #if DEBUG
             // Only builds with Google OAuth configuration can run the check.
             if let dailyExport, driveExportConfigured == true {

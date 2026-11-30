@@ -285,7 +285,7 @@ struct AppShellView: View {
         case .developerTools:
             DeveloperToolsSettingsView(toggle: settings.developerTools, diagnostics: foodLedger?.searchDiagnostics,
                                        driveExportConfigured: dailyExport.isConfigured, dailyExport: dailyExport,
-                                       backgroundExport: backgroundExport)
+                                       backgroundExport: backgroundExport, automaticExport: automaticExport)
         case .addFood:
             if let foodLedger {
                 AddFoodFlowView(root: foodLedger, finish: FoodEntryFinish(entryDay: navigation.addFoodEntryDay) { day in
