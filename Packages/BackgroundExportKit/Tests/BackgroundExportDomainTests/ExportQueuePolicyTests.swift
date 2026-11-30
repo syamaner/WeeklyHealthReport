@@ -320,8 +320,10 @@ final class ExportQueuePolicyTests: XCTestCase {
         let stale = ExportTrack(key: ExportTrackKey(day: day("2026-11-10"), kind: .health), attempts: 3)
         let heldStale = ExportTrack(key: ExportTrackKey(day: day("2026-11-11"), kind: .food), attempts: 4)
         let held = item("h", date: "2026-11-11", kind: .food, state: .uncertain, submittedOnce: true)
-        let kept = ExportTrackPolicy.pruned([inWindow, stale, heldStale], items: [held], window: [day("2026-11-29")])
-        XCTAssertEqual(kept, [inWindow, heldStale])
+        let kindBlock = ExportTrack(key: ExportTrackKey(day: day("2026-11-12"), kind: .health), block: .signInNeeded)
+        let ownBlock = ExportTrack(key: ExportTrackKey(day: day("2026-11-13"), kind: .health), block: .retryLimit)
+        let kept = ExportTrackPolicy.pruned([inWindow, stale, heldStale, kindBlock, ownBlock], items: [held], window: [day("2026-11-29")])
+        XCTAssertEqual(kept, [inWindow, heldStale, kindBlock], "a kind-wide block outlives its date")
         XCTAssertEqual(ExportTrackPolicy.stoppedKinds([ExportTrack(key: heldStale.key, block: .nutritionSourceMissing)]), [.food])
         XCTAssertEqual(ExportTrackPolicy.stoppedKinds([ExportTrack(key: heldStale.key, block: .retryLimit)]), [])
     }

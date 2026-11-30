@@ -882,84 +882,204 @@ check_imports FoodLedgerArchive '^(Foundation|FoodLedgerApplication|FoodLedgerGR
 check_imports FoodLedgerTestSupport '^(Foundation|FoodLedgerApplication|FoodLedgerDomain)$'
 check_imports FoodLedgerGRDB '^(Foundation|FoodLedgerApplication|FoodLedgerDomain|GRDB)$'
 
-# Background daily export (#560, docs/background-export-v1.md section 2): the pure domain imports
-# Foundation only, and the package declares exactly its known targets, each with only allowed
-# dependencies. Later phases add BackgroundExportApplication and BackgroundExportFileQueue here.
+# Background daily export (#560, docs/background-export-v1.md section 2; P2 gate D11). Per target:
+# BackgroundExportDomain imports Foundation and declares no dependencies; BackgroundExportApplication
+# imports Foundation and BackgroundExportDomain and depends on the domain only;
+# BackgroundExportFileQueue and BackgroundExportPortContracts import Foundation, BackgroundExportDomain
+# and BackgroundExportApplication and depend on those two only (the contract suites never import
+# XCTest). Test targets depend only on the package's own targets. The package declares exactly these
+# targets, no package dependency, binary target or plugin, and no source names a platform, storage,
+# provider or Drive module. A second check reads the app project: the app target links only the
+# Domain, Application and FileQueue products, and only the app test target links PortContracts.
 background_export_root="$app_root/Packages/BackgroundExportKit"
+background_export_allowed_imports() {
+  case "$1" in
+    BackgroundExportDomain) echo 'Foundation' ;;
+    BackgroundExportApplication) echo 'Foundation BackgroundExportDomain' ;;
+    BackgroundExportFileQueue|BackgroundExportPortContracts) echo 'Foundation BackgroundExportDomain BackgroundExportApplication' ;;
+    *) echo '' ;;
+  esac
+}
+background_export_allowed_dependencies() {
+  case "$1" in
+    BackgroundExportDomain) echo '' ;;
+    BackgroundExportApplication) echo 'BackgroundExportDomain' ;;
+    BackgroundExportFileQueue|BackgroundExportPortContracts) echo 'BackgroundExportApplication BackgroundExportDomain' ;;
+    BackgroundExportDomainTests) echo 'BackgroundExportDomain' ;;
+    BackgroundExportApplicationTests) echo 'BackgroundExportApplication BackgroundExportDomain BackgroundExportPortContracts' ;;
+    BackgroundExportFileQueueTests) echo 'BackgroundExportFileQueue BackgroundExportApplication BackgroundExportDomain BackgroundExportPortContracts' ;;
+    *) echo 'unknown' ;;
+  esac
+}
 background_export_violations() {
-  local pkg="$1" violations="" declarations line name
+  local pkg="$1" violations="" declarations line name dependency allowed
   declarations="$(package_targets "$pkg/Package.swift")"
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     name="$(sed -nE 's/^[^"]*name:[[:space:]]*"([^"]+)".*$/\1/p' <<<"$line")"
-    case "$name" in
-      BackgroundExportDomain)
-        if grep -qE 'dependencies:' <<<"$line"; then violations+="BackgroundExportDomain declares dependencies"$'\n'; fi ;;
-      BackgroundExportDomainTests)
-        if grep -oE '"[A-Za-z]+"' <<<"$line" | tr -d '"' | grep -vxE 'BackgroundExportDomainTests|BackgroundExportDomain' | grep -q .; then
-          violations+="BackgroundExportDomainTests depends on more than BackgroundExportDomain"$'\n'
-        fi ;;
-      *) violations+="unexpected BackgroundExportKit target: ${name:-unparsed}"$'\n' ;;
-    esac
+    allowed="$(background_export_allowed_dependencies "${name:-}")"
+    if [[ "$allowed" == "unknown" ]]; then
+      violations+="unexpected BackgroundExportKit target: ${name:-unparsed}"$'\n'; continue
+    fi
+    if grep -qE 'dependencies:' <<<"$line"; then
+      if [[ -z "$allowed" ]]; then violations+="$name declares dependencies"$'\n'; fi
+      for dependency in $(sed -E 's/.*dependencies:[[:space:]]*\[([^]]*)\].*/\1/' <<<"$line" | grep -oE '"[A-Za-z]+"' | tr -d '"'); do
+        if ! tr ' ' '\n' <<<"$allowed" | grep -qxF "$dependency"; then
+          violations+="$name may not depend on $dependency"$'\n'
+        fi
+      done
+    fi
   done <<<"$declarations"
   if grep -qE '\.package\(' "$pkg/Package.swift"; then violations+="BackgroundExportKit declares a package dependency"$'\n'; fi
   if grep -qE '\.(binaryTarget|plugin)\(|plugins:' "$pkg/Package.swift"; then violations+="BackgroundExportKit declares a binary target or plugin"$'\n'; fi
-  # Every source file, at any depth, imports Foundation only (P1 has one pure target).
-  local swift module
-  while IFS= read -r -d '' swift; do
-    for module in $(module_imports "$swift"); do
-      [[ "$module" == "Foundation" ]] || violations+="$swift imports $module"$'\n'
-    done
-  done < <(find "$pkg/Sources" -name '*.swift' -print0)
+  # Every source file, at any depth, imports only what its target allows.
+  local target_dir target swift module
+  for target_dir in "$pkg"/Sources/*/; do
+    target="$(basename "$target_dir")"
+    allowed="$(background_export_allowed_imports "$target")"
+    if [[ -z "$allowed" ]]; then violations+="unexpected BackgroundExportKit source directory: $target"$'\n'; continue; fi
+    while IFS= read -r -d '' swift; do
+      for module in $(module_imports "$swift"); do
+        tr ' ' '\n' <<<"$allowed" | grep -qxF "$module" || violations+="$swift imports $module"$'\n'
+      done
+    done < <(find "$target_dir" -name '*.swift' -print0)
+  done
   local file
-  for file in $(files_importing '(SwiftUI|UIKit|HealthKit|BackgroundTasks|Network|GRDB|Security|CryptoKit|DriveExportKit|FoodLedgerDomain|FoodLedgerApplication)' "$pkg/Sources"); do
+  for file in $(files_importing '(SwiftUI|UIKit|HealthKit|BackgroundTasks|Network|GRDB|Security|CryptoKit|XCTest|DriveExportKit|FoodLedgerDomain|FoodLedgerApplication)' "$pkg/Sources"); do
     violations+="$file imports a forbidden module"$'\n'
   done
   printf '%s' "$violations"
 }
+# The BackgroundExportKit products each native target of an Xcode project links, as
+# "<target> <product>" lines.
+pbxproj_background_export_links() {
+  awk '
+    /Begin PBXNativeTarget section/ { inside = 1 }
+    /End PBXNativeTarget section/ { inside = 0 }
+    inside && /^[[:space:]]*name = / { target = $3; sub(/;$/, "", target); gsub(/"/, "", target) }
+    inside && /packageProductDependencies = \(/ { listing = 1; next }
+    inside && listing && /\);/ { listing = 0 }
+    inside && listing && match($0, /\/\* BackgroundExport[A-Za-z]+ \*\//) {
+      product = substr($0, RSTART + 3, RLENGTH - 6); print target, product
+    }
+  ' "$1"
+}
+pbxproj_background_export_violations() {
+  local target product violations=""
+  while read -r target product; do
+    [[ -z "${target:-}" ]] && continue
+    case "$product" in
+      BackgroundExportPortContracts)
+        [[ "$target" == "WeeklyHealthReportTests" ]] || violations+="$target links $product"$'\n' ;;
+      BackgroundExportDomain|BackgroundExportApplication|BackgroundExportFileQueue) ;;
+      *) violations+="$target links an unknown product $product"$'\n' ;;
+    esac
+  done < <(pbxproj_background_export_links "$1")
+  printf '%s' "$violations"
+}
 self_test_background_export() {
-  local scratch status=0 fixture
+  local scratch status=0 fixture base_sources
   scratch="$(mktemp -d)"
-  mkdir -p "$scratch/base/Sources/BackgroundExportDomain"
+  base_sources="${scratch:?}/base/Sources"
+  mkdir -p "$base_sources/BackgroundExportDomain" "$base_sources/BackgroundExportApplication" "$base_sources/BackgroundExportPortContracts"
   cat > "$scratch/base/Package.swift" <<'SWIFT'
 let package = Package(
     name: "BackgroundExportKit",
     targets: [
         .target(name: "BackgroundExportDomain"),
-        .testTarget(name: "BackgroundExportDomainTests", dependencies: ["BackgroundExportDomain"])
+        .target(name: "BackgroundExportApplication", dependencies: ["BackgroundExportDomain"]),
+        .target(name: "BackgroundExportPortContracts", dependencies: ["BackgroundExportApplication", "BackgroundExportDomain"]),
+        .testTarget(name: "BackgroundExportDomainTests", dependencies: ["BackgroundExportDomain"]),
+        .testTarget(name: "BackgroundExportApplicationTests", dependencies: ["BackgroundExportApplication", "BackgroundExportDomain", "BackgroundExportPortContracts"])
     ]
 )
 SWIFT
-  echo 'import Foundation' > "$scratch/base/Sources/BackgroundExportDomain/Policy.swift"
+  echo 'import Foundation' > "$base_sources/BackgroundExportDomain/Policy.swift"
+  printf 'import BackgroundExportDomain\nimport Foundation\n' > "$base_sources/BackgroundExportApplication/Ports.swift"
+  printf 'import BackgroundExportApplication\nimport BackgroundExportDomain\nimport Foundation\n' > "$base_sources/BackgroundExportPortContracts/Suites.swift"
   if [[ -n "$(background_export_violations "$scratch/base")" ]]; then
     echo "check-boundaries self-test: the BackgroundExportKit baseline must pass" >&2; status=1
   fi
-  for fixture in healthkit_import uikit_import extra_target domain_dependency package_dependency subfolder_import binary_target plugin; do
-    rm -rf "$scratch/$fixture"; cp -R "$scratch/base" "$scratch/$fixture"
+  for fixture in healthkit_import uikit_import extra_target domain_dependency package_dependency subfolder_import binary_target plugin \
+    domain_imports_application application_imports_contracts application_dependency contracts_xctest contracts_cryptokit \
+    test_dependency unknown_source_directory; do
+    rm -rf "${scratch:?}/${fixture:?}"; cp -R "$scratch/base" "$scratch/$fixture"
+    local sources="$scratch/$fixture/Sources" manifest="$scratch/$fixture/Package.swift"
     case "$fixture" in
-      healthkit_import) echo 'import HealthKit' >> "$scratch/$fixture/Sources/BackgroundExportDomain/Policy.swift" ;;
-      uikit_import) echo '@preconcurrency import UIKit' >> "$scratch/$fixture/Sources/BackgroundExportDomain/Policy.swift" ;;
-      extra_target) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain"), .target(name: "Extra"),|' "$scratch/$fixture/Package.swift" ;;
-      domain_dependency) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain", dependencies: ["GRDB"]),|' "$scratch/$fixture/Package.swift" ;;
-      package_dependency) perl -pi -e 's|name: "BackgroundExportKit",|name: "BackgroundExportKit", dependencies: [.package(path: "../X")],|' "$scratch/$fixture/Package.swift" ;;
-      subfolder_import) mkdir -p "$scratch/$fixture/Sources/BackgroundExportDomain/Deep"
-        echo 'import Combine' > "$scratch/$fixture/Sources/BackgroundExportDomain/Deep/Nested.swift" ;;
-      binary_target) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain"), .binaryTarget(name: "Blob", path: "b.xcframework"),|' "$scratch/$fixture/Package.swift" ;;
-      plugin) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain", plugins: ["Lint"]),|' "$scratch/$fixture/Package.swift" ;;
+      healthkit_import) echo 'import HealthKit' >> "$sources/BackgroundExportDomain/Policy.swift" ;;
+      uikit_import) echo '@preconcurrency import UIKit' >> "$sources/BackgroundExportApplication/Ports.swift" ;;
+      extra_target) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain"), .target(name: "Extra"),|' "$manifest" ;;
+      domain_dependency) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain", dependencies: ["GRDB"]),|' "$manifest" ;;
+      package_dependency) perl -pi -e 's|name: "BackgroundExportKit",|name: "BackgroundExportKit", dependencies: [.package(path: "../X")],|' "$manifest" ;;
+      subfolder_import) mkdir -p "$sources/BackgroundExportDomain/Deep"
+        echo 'import Combine' > "$sources/BackgroundExportDomain/Deep/Nested.swift" ;;
+      binary_target) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain"), .binaryTarget(name: "Blob", path: "b.xcframework"),|' "$manifest" ;;
+      plugin) perl -pi -e 's|\.target\(name: "BackgroundExportDomain"\),|.target(name: "BackgroundExportDomain", plugins: ["Lint"]),|' "$manifest" ;;
+      domain_imports_application) echo 'import BackgroundExportApplication' >> "$sources/BackgroundExportDomain/Policy.swift" ;;
+      application_imports_contracts) echo '@testable import BackgroundExportPortContracts' >> "$sources/BackgroundExportApplication/Ports.swift" ;;
+      application_dependency) perl -pi -e 's|dependencies: \["BackgroundExportDomain"\]\),|dependencies: ["BackgroundExportDomain", "BackgroundExportPortContracts"]),|' "$manifest" ;;
+      contracts_xctest) echo 'import XCTest' >> "$sources/BackgroundExportPortContracts/Suites.swift" ;;
+      contracts_cryptokit) echo 'import CryptoKit' >> "$sources/BackgroundExportPortContracts/Suites.swift" ;;
+      test_dependency) perl -pi -e 's|\.testTarget\(name: "BackgroundExportDomainTests", dependencies: \["BackgroundExportDomain"\]\)|.testTarget(name: "BackgroundExportDomainTests", dependencies: ["BackgroundExportDomain", "GRDB"])|' "$manifest" ;;
+      unknown_source_directory) mkdir -p "$sources/BackgroundExportExtra"; echo 'import Foundation' > "$sources/BackgroundExportExtra/X.swift" ;;
     esac
     if [[ -z "$(background_export_violations "$scratch/$fixture")" ]]; then
       echo "check-boundaries self-test: the BackgroundExportKit $fixture fixture must fail" >&2; status=1
     fi
   done
-  rm -rf "$scratch"
+  # The project link check: a baseline passes and each fixture fails.
+  cat > "$scratch/project.pbxproj" <<'PBX'
+/* Begin PBXNativeTarget section */
+		A1 /* WeeklyHealthReport */ = {
+			isa = PBXNativeTarget;
+			name = WeeklyHealthReport;
+			packageProductDependencies = (
+				X1 /* DriveExportKit */,
+				X2 /* BackgroundExportDomain */,
+				X3 /* BackgroundExportApplication */,
+				X4 /* BackgroundExportFileQueue */,
+			);
+		};
+		A2 /* WeeklyHealthReportTests */ = {
+			isa = PBXNativeTarget;
+			name = WeeklyHealthReportTests;
+			packageProductDependencies = (
+				X5 /* BackgroundExportDomain */,
+				X6 /* BackgroundExportPortContracts */,
+			);
+		};
+/* End PBXNativeTarget section */
+PBX
+  if [[ -n "$(pbxproj_background_export_violations "$scratch/project.pbxproj")" ]]; then
+    echo "check-boundaries self-test: the project link baseline must pass" >&2; status=1
+  fi
+  for fixture in app_links_contracts app_links_unknown; do
+    cp "$scratch/project.pbxproj" "$scratch/$fixture.pbxproj"
+    case "$fixture" in
+      app_links_contracts) perl -pi -e 's|X4 /\* BackgroundExportFileQueue \*/,|X4 /* BackgroundExportFileQueue */,\n\t\t\t\tX7 /* BackgroundExportPortContracts */,|' "$scratch/$fixture.pbxproj" ;;
+      app_links_unknown) perl -pi -e 's|X4 /\* BackgroundExportFileQueue \*/,|X4 /* BackgroundExportFileQueue */,\n\t\t\t\tX8 /* BackgroundExportExtra */,|' "$scratch/$fixture.pbxproj" ;;
+    esac
+    if [[ -z "$(pbxproj_background_export_violations "$scratch/$fixture.pbxproj")" ]]; then
+      echo "check-boundaries self-test: the project link $fixture fixture must fail" >&2; status=1
+    fi
+  done
+  rm -rf "${scratch:?}"
   return "$status"
 }
 self_test_background_export
 check_imports BackgroundExportDomain '^(Foundation)$' "$background_export_root"
+check_imports BackgroundExportApplication '^(Foundation|BackgroundExportDomain)$' "$background_export_root"
+check_imports BackgroundExportPortContracts '^(Foundation|BackgroundExportDomain|BackgroundExportApplication)$' "$background_export_root"
 background_export_unexpected="$(background_export_violations "$background_export_root")"
 if [[ -n "$background_export_unexpected" ]]; then
   echo "Packages/BackgroundExportKit breaks its boundary rules:" >&2
   echo "$background_export_unexpected" >&2
+  exit 1
+fi
+background_export_links="$(pbxproj_background_export_violations "$app_root/WeeklyHealthReport.xcodeproj/project.pbxproj")"
+if [[ -n "$background_export_links" ]]; then
+  echo "WeeklyHealthReport.xcodeproj links BackgroundExportKit products it may not:" >&2
+  echo "$background_export_links" >&2
   exit 1
 fi
 

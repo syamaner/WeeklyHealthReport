@@ -1,0 +1,748 @@
+import BackgroundExportDomain
+import Foundation
+
+/// Run orchestration for automatic export (docs/background-export-v1.md sections 3 to 8).
+///
+/// It is the only writer of the queue. Every queue change is load, modify and commit inside one
+/// actor section with no `await` between them, always against the latest committed state, so a
+/// manual notice that re-enters the actor while a run is suspended is never lost (test 39).
+public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObserving, HeldItemResolving {
+    public struct Dependencies: Sendable {
+        public let reader: any DailySnapshotReading
+        public let queue: any ExportQueueStoring
+        public let transfer: any ExportTransferring
+        public let scheduler: any ExportRunScheduling
+        public let clock: any ExportClock
+        /// The reporting calendar; its time zone is the reporting time zone.
+        public let calendar: @Sendable () -> Calendar
+        public let randomness: any ExportRandomness
+        public let protectedData: any ExportProtectedDataStatus
+        public let mirror: any ExportConsentMirrorReading
+
+        public init(
+            reader: any DailySnapshotReading,
+            queue: any ExportQueueStoring,
+            transfer: any ExportTransferring,
+            scheduler: any ExportRunScheduling,
+            clock: any ExportClock,
+            calendar: @escaping @Sendable () -> Calendar,
+            randomness: any ExportRandomness,
+            protectedData: any ExportProtectedDataStatus,
+            mirror: any ExportConsentMirrorReading
+        ) {
+            self.reader = reader
+            self.queue = queue
+            self.transfer = transfer
+            self.scheduler = scheduler
+            self.clock = clock
+            self.calendar = calendar
+            self.randomness = randomness
+            self.protectedData = protectedData
+            self.mirror = mirror
+        }
+    }
+
+    /// A self-imposed budget for opportunities iOS gives no deadline (spec 3.1).
+    public static let healthKitChangeBudget: TimeInterval = 20
+
+    private struct Changes {
+        var added: [String: Data] = [:]
+        var removed: Set<String> = []
+        var retained: Set<String> = []
+    }
+
+    private enum Loaded {
+        case state(ExportQueueState)
+        case stop(ExportRunSummary.Stop)
+    }
+
+    private enum UploadStep {
+        case next
+        case stopUploads
+        case stopRun(ExportRunSummary.Stop)
+    }
+
+    private let deps: Dependencies
+    private var running = false
+    private var expired = false
+
+    public init(_ dependencies: Dependencies) {
+        deps = dependencies
+    }
+
+    // MARK: Opportunities
+
+    public func handle(_ opportunity: ExportOpportunity) async -> ExportRunSummary {
+        guard !running else { return ExportRunSummary(stop: .coalesced) }
+        running = true
+        expired = false
+        defer { running = false }
+        let deadline = opportunity.deadline
+            ?? (opportunity.trigger == .healthKitChange
+                ? opportunity.receivedAt.addingTimeInterval(Self.healthKitChangeBudget) : nil)
+        var summary = ExportRunSummary(stop: .finished)
+
+        guard deps.mirror.mirrorEnabled else { return ExportRunSummary(stop: .off) }
+        guard deps.protectedData.isAvailable else { return ExportRunSummary(stop: .locked) }
+        let loaded: ExportQueueState
+        switch load() {
+        case let .state(state): loaded = state
+        case let .stop(stop): return ExportRunSummary(stop: stop)
+        }
+        guard let consent = loaded.consent, consent.enabled, let bindingRef = consent.bindingRef else {
+            return ExportRunSummary(stop: .off)
+        }
+
+        let calendar = deps.calendar()
+        guard mutate({ state in
+            Self.normalise(&state, now: self.deps.clock.now(), calendar: calendar)
+        }) != nil else {
+            return ExportRunSummary(stop: .locked)
+        }
+
+        // Due reads: finalisations oldest first, then today.
+        for work in dueWork(calendar: calendar) {
+            if let stop = stageStop(deadline: deadline) {
+                summary.stop = stop
+                finish(calendar: calendar)
+                return summary
+            }
+            switch await read(work, consent: consent, bindingRef: bindingRef, calendar: calendar, summary: &summary) {
+            case .next, .stopUploads: continue
+            case let .stopRun(stop):
+                summary.stop = stop
+                finish(calendar: calendar)
+                return summary
+            }
+        }
+
+        // Uploads, in the order of spec 4.5, at most 2 attempts per item per run and at most one
+        // resolution call per held item per run.
+        var calls: [String: Int] = [:]
+        uploads: while true {
+            if let stop = stageStop(deadline: deadline) {
+                summary.stop = stop
+                break
+            }
+            guard case let .state(state) = load() else { summary.stop = .locked; break }
+            let today = ExportDuePolicy.reportDays(at: deps.clock.now(), calendar: calendar)[0]
+            let candidates = ExportUploadOrder.order(state.items, tracks: state.tracks, today: today, now: deps.clock.now())
+            guard let item = candidates.first(where: { item in
+                let limit = item.slot == .held ? 1 : ExportRetryPolicy.attemptsPerItemPerRun
+                return calls[item.itemID, default: 0] < limit
+            }) else { break }
+            calls[item.itemID, default: 0] += 1
+            summary.uploadCalls += 1
+            switch await upload(item, consent: state.consent) {
+            case .next: continue
+            case .stopUploads: break uploads
+            case let .stopRun(stop):
+                summary.stop = stop
+                break uploads
+            }
+        }
+        finish(calendar: calendar)
+        return summary
+    }
+
+    /// Expiration: the run stops before its next stage, and the transfer's automatic work is
+    /// cancelled (spec 5.3).
+    public func expire() async {
+        guard running else { return }
+        expired = true
+        await deps.transfer.requestCancellationOfAutomaticWork()
+    }
+
+    // MARK: Manual export observation (spec 3.5)
+
+    public func manualExportVerified(_ record: ManualExportRecord) async {
+        guard deps.protectedData.isAvailable else { return }
+        let now = deps.clock.now()
+        _ = mutate { state in
+            var changes = Changes()
+            let day = ReportDay(date: record.reportDate, timeZoneID: record.timeZoneID)
+            let key = ExportTrackKey(day: day, kind: record.kind)
+            Self.upsertLastVerified(&state, ExportLastVerified(
+                day: day, kind: record.kind, window: record.window, fingerprint: nil,
+                transportSHA256: record.transportSHA256, orderingToken: record.orderingToken,
+                verifiedAt: now, path: .manual
+            ))
+            for removed in ExportSupersession.removedByManualVerification(of: key, in: state.items) {
+                state.items.removeAll { $0.itemID == removed.itemID }
+                changes.removed.insert(removed.itemID)
+            }
+            // A verified manual export resets its track (spec 4.6), unless a held item still
+            // names it, and is a successful use of the session (spec 4.7).
+            if state.items.contains(where: { $0.trackKey == key && $0.slot == .held }) {
+                if let track = state.track(key) { state.setTrack(ExportRetryPolicy.personRetry(track)) }
+            } else {
+                state.tracks = ExportTrackPolicy.afterVerified(state.tracks, key: key)
+            }
+            state.tracks = ExportTrackPolicy.clearing(state.tracks, block: .signInNeeded)
+            return changes
+        }
+    }
+
+    // MARK: Person's actions and observed causes
+
+    /// The person's Retry for (date, zone, kind): resets the track and returns its blocked
+    /// items to where they were. Payload blocks need a fresh capture and stay.
+    @discardableResult
+    public func retry(kind: ExportFileKind, reportDate: String, timeZoneID: String) -> Bool {
+        let key = ExportTrackKey(day: ReportDay(date: reportDate, timeZoneID: timeZoneID), kind: kind)
+        return mutate { state in
+            if let track = state.track(key) { state.setTrack(ExportRetryPolicy.personRetry(track)) }
+            for block in ExportBlock.allCases where block.stopsItsKind {
+                state.tracks = ExportTrackPolicy.clearing(state.tracks, block: block, kind: kind)
+            }
+            Self.unblock(&state) { $0.trackKey == key }
+            return Changes()
+        } != nil
+    }
+
+    /// A cause observed to clear (for example a new destination binding for `.destination`).
+    @discardableResult
+    public func causeCleared(_ block: ExportBlock, kind: ExportFileKind? = nil) -> Bool {
+        mutate { state in
+            state.tracks = ExportTrackPolicy.clearing(state.tracks, block: block, kind: kind)
+            Self.unblock(&state) { $0.block == block && (kind == nil || $0.kind == kind) }
+            return Changes()
+        } != nil
+    }
+
+    /// A manual destination rebinding (spec 8.2, test 41): every automatic kind is blocked until
+    /// the person confirms automatic export again.
+    @discardableResult
+    public func destinationRebound() -> Bool {
+        let calendar = deps.calendar()
+        let today = ExportDuePolicy.reportDays(at: deps.clock.now(), calendar: calendar)[0]
+        return mutate { state in
+            for kind in state.consent?.chosenKinds ?? [] {
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: ExportTrackKey(day: today, kind: kind), block: .destination)
+            }
+            return Changes()
+        } != nil
+    }
+
+    /// Writes a consent change (spec 8.2 and 8.3). A change that needs one gets a new revision;
+    /// older-revision replaceable items are removed in the same commit, and turning it off
+    /// removes every replaceable item and keeps held ones. Turning off cancels scheduled work
+    /// even when the queue cannot be written. Returns whether the record was written.
+    @discardableResult
+    public func updateConsent(_ proposed: ExportConsentRecord) async -> Bool {
+        if !proposed.enabled {
+            deps.scheduler.cancelAll()
+            await deps.transfer.requestCancellationOfAutomaticWork()
+        }
+        guard deps.protectedData.isAvailable else { return false }
+        return mutate { state in
+            var changes = Changes()
+            var next = proposed
+            let current = state.consent
+            next.revision = ExportConsentRevisionPolicy.needsNewRevision(from: current, to: proposed)
+                ? max(current?.revision ?? 0, proposed.revision - 1) + 1
+                : (current?.revision ?? proposed.revision)
+            let removed: [ExportQueueItem]
+            if next.enabled {
+                let result = ExportConsentRevisionPolicy.applying(revision: next.revision, to: state.items)
+                state.items = result.kept
+                removed = result.removed
+            } else {
+                removed = state.items.filter { $0.slot == .replaceable }
+                state.items.removeAll { $0.slot == .replaceable }
+            }
+            changes.removed = Set(removed.map(\.itemID))
+            state.consent = next
+            return changes
+        } != nil
+    }
+
+    // MARK: Held items of a forgotten folder (D27, test 28)
+
+    public func resolveHeldItems(bindingRef: String) async -> HeldItemResolution {
+        guard deps.protectedData.isAvailable, case let .state(state) = load() else {
+            return HeldItemResolution(resolved: 0, unresolved: 0)
+        }
+        var resolved = 0
+        var unresolved = 0
+        for item in state.items where item.bindingRef == bindingRef && item.slot == .held {
+            let outcome = await deps.transfer.reconcileOnly(
+                kind: item.kind, reportDate: item.day.date, bindingRef: bindingRef,
+                expectedSHA256: item.transportSHA256
+            )
+            switch outcome {
+            case let .committed(token):
+                _ = mutate { state in self.verified(item.itemID, token: token, in: &state) }
+                resolved += 1
+            case .notCommittedReleased:
+                _ = mutate { state in Self.remove(item.itemID, from: &state) }
+                resolved += 1
+            case .unknown, .waiting, .blocked:
+                unresolved += 1
+            }
+        }
+        return HeldItemResolution(resolved: resolved, unresolved: unresolved)
+    }
+
+    public func moveUnresolvedToRetained(bindingRef: String) async throws {
+        let result = mutate { state in
+            var changes = Changes()
+            for item in state.items where item.bindingRef == bindingRef {
+                if item.slot == .held { changes.retained.insert(item.itemID) } else { changes.removed.insert(item.itemID) }
+            }
+            state.items.removeAll { $0.bindingRef == bindingRef }
+            return changes
+        }
+        if result == nil { throw QueueCommitFailure.unavailable }
+    }
+
+    // MARK: Reads
+
+    private func dueWork(calendar: Calendar) -> [ExportDueWork] {
+        guard case let .state(state) = load(), let consent = state.consent else { return [] }
+        let stopped = ExportTrackPolicy.stoppedKinds(state.tracks)
+        // A queued complete-day item suppresses further finalisation reads of its (date, kind),
+        // except when its payload is missing or corrupt (spec 4.1).
+        let suppressed = state.items.filter {
+            $0.window == .completeDay && $0.block != .payloadMissing && $0.block != .payloadCorrupt
+        }.map { ExportFinalisationKey(day: $0.day, kind: $0.kind) }
+        return ExportDuePolicy.dueWork(ExportDueInputs(
+            now: deps.clock.now(),
+            calendar: calendar,
+            enabled: consent.enabled,
+            interval: consent.interval,
+            kinds: consent.kinds.filter { !stopped.contains($0.kind) }.compactMap { $0.enablement() },
+            reads: state.reads,
+            finalised: state.finalisedKeys.union(suppressed)
+        ))
+    }
+
+    private func read(
+        _ work: ExportDueWork,
+        consent: ExportConsentRecord,
+        bindingRef: String,
+        calendar: Calendar,
+        summary: inout ExportRunSummary
+    ) async -> UploadStep {
+        let startedAt = deps.clock.now()
+        let intent = ExportReadIntent(day: work.day, window: work.window, kinds: work.kinds, startedAt: startedAt)
+        guard mutate({ state in
+            state.intents.removeAll { $0.day == intent.day && $0.window == intent.window }
+            state.intents.append(intent)
+            return Changes()
+        }) != nil else { return .stopRun(.locked) }
+
+        let cutoff: Date
+        switch work.window {
+        case .provisionalToday: cutoff = startedAt
+        case .completeDay: cutoff = Self.nextMidnight(of: work.day, calendar: calendar) ?? startedAt
+        }
+        let request = CaptureRequest(
+            reportDate: work.day.date, timeZoneID: work.day.timeZoneID, cutoff: cutoff,
+            window: work.window, kinds: work.kinds, healthInclusions: consent.healthInclusions,
+            consentRevision: consent.revision
+        )
+        let outcome = await deps.reader.capture(request)
+
+        if expired {
+            // A read in progress at expiration commits nothing; the read is still recorded.
+            _ = mutate { state in
+                state.intents.removeAll { $0 == intent }
+                state.reads.append(ExportReadRecord(day: work.day, window: work.window, kinds: work.kinds, startedAt: startedAt, outcome: .failed))
+                return Changes()
+            }
+            return .stopRun(.expired)
+        }
+
+        let files: [CapturedFile]
+        let blocks: [ExportFileKind: CaptureBlock]
+        let readOutcome: ExportReadOutcome?
+        switch outcome {
+        case let .captured(captured):
+            files = captured; blocks = [:]; readOutcome = .captured
+        case let .partial(captured, blocked):
+            files = captured; blocks = blocked; readOutcome = .partial
+        case let .inaccessible(afterQuery):
+            files = []; blocks = [:]; readOutcome = afterQuery ? .inaccessibleAfterQuery : .inaccessibleBeforeQuery
+        case .failed(.windowChanged):
+            files = []; blocks = [:]; readOutcome = nil
+        case .failed:
+            files = []; blocks = [:]; readOutcome = .failed
+        }
+
+        // The skip rule needs the registry's verified hash; read it before the commit.
+        var registryHashes: [ExportFileKind: String] = [:]
+        if case let .state(state) = load() {
+            for file in files where state.lastVerified.contains(where: {
+                $0.day == work.day && $0.kind == file.kind && $0.window == work.window
+                    && $0.fingerprint == file.contentFingerprint
+            }) {
+                registryHashes[file.kind] = await deps.transfer.lastVerified(
+                    kind: file.kind, reportDate: work.day.date, bindingRef: bindingRef
+                )?.payloadSHA256
+            }
+        }
+
+        let now = deps.clock.now()
+        let committed = mutate { state in
+            var changes = Changes()
+            state.intents.removeAll { $0 == intent }
+            if let readOutcome {
+                state.reads.append(ExportReadRecord(day: work.day, window: work.window, kinds: work.kinds, startedAt: startedAt, outcome: readOutcome))
+            }
+            for (kind, block) in blocks where block == .nutritionSourceMissing {
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: ExportTrackKey(day: work.day, kind: kind), block: .nutritionSourceMissing)
+            }
+            for file in files where work.kinds.contains(file.kind) {
+                let key = ExportTrackKey(day: work.day, kind: file.kind)
+                if ExportSkipRule.skips(
+                    fingerprint: file.contentFingerprint, day: work.day, kind: file.kind, window: work.window,
+                    lastVerified: state.lastVerified, registryVerifiedSHA256: registryHashes[file.kind]
+                ) {
+                    for older in state.items where older.trackKey == key && older.slot == .replaceable {
+                        changes.removed.insert(older.itemID)
+                    }
+                    state.items.removeAll { $0.trackKey == key && $0.slot == .replaceable }
+                    if work.window == .completeDay {
+                        Self.recordCompleteDayVerification(&state, key: key, carriesFailedState: file.carriesFailedState,
+                                                           fingerprint: file.contentFingerprint, token: file.orderingToken, at: now)
+                    }
+                    continue
+                }
+                let item = ExportQueueItem(
+                    itemID: self.deps.randomness.identifier(), day: work.day, kind: file.kind, window: work.window,
+                    cutoff: cutoff, consentRevision: consent.revision, bindingRef: bindingRef,
+                    transportSHA256: file.transportSHA256, contentFingerprint: file.contentFingerprint,
+                    fingerprintVersion: file.fingerprintVersion, orderingToken: file.orderingToken,
+                    byteCount: file.bytes.count, carriesFailedState: file.carriesFailedState,
+                    capturedAt: now, updatedAt: now
+                )
+                if case let .admitted(items, removed) = ExportSupersession.admit(item, into: state.items) {
+                    state.items = items
+                    changes.added[item.itemID] = file.bytes
+                    changes.removed.formUnion(removed.map(\.itemID))
+                }
+            }
+            return changes
+        }
+        guard let committed else { return .stopRun(.locked) }
+        if readOutcome?.counts == true { summary.reads += 1 }
+        summary.committedItems += committed.added.count
+        return .next
+    }
+
+    // MARK: Uploads
+
+    private func upload(_ item: ExportQueueItem, consent: ExportConsentRecord?) async -> UploadStep {
+        if item.slot == .held, ExportConsentRevisionPolicy.isReconcileOnly(item, consent: consent) {
+            let outcome = await deps.transfer.reconcileOnly(
+                kind: item.kind, reportDate: item.day.date, bindingRef: item.bindingRef,
+                expectedSHA256: item.transportSHA256
+            )
+            return applyReconcile(outcome, to: item)
+        }
+
+        let payload: Data
+        do {
+            payload = try deps.queue.payload(for: item.itemID, expectedSHA256: item.transportSHA256)
+        } catch let failure as PayloadReadFailure {
+            if failure == .unavailable { return .stopRun(.locked) }
+            let block: ExportBlock = failure == .missing ? .payloadMissing : .payloadCorrupt
+            guard mutate({ state in
+                Self.update(item.itemID, in: &state) { current in
+                    if current.state == .uncertain || current.state == .submitting { current.submittedOnce = true }
+                    current.state = .blocked
+                    current.block = block
+                }
+                return Changes()
+            }) != nil else { return .stopRun(.locked) }
+            return .next
+        } catch {
+            return .stopRun(.locked)
+        }
+
+        let wasUncertain = item.state == .uncertain
+        guard mutate({ state in
+            Self.update(item.itemID, in: &state) { $0.state = .submitting }
+            return Changes()
+        }) != nil else { return .stopRun(.locked) }
+
+        let outcome = await deps.transfer.submit(kind: item.kind, reportDate: item.day.date, payload: payload, bindingRef: item.bindingRef)
+        var supersedingRecord: RemoteVerifiedRecord?
+        if outcome == .superseded, item.window == .completeDay {
+            supersedingRecord = await deps.transfer.lastVerified(kind: item.kind, reportDate: item.day.date, bindingRef: item.bindingRef)
+        }
+        let now = deps.clock.now()
+        let jitter = deps.randomness.unit()
+        var step = UploadStep.next
+        let committed = mutate { state in
+            switch outcome {
+            case let .verified(token, _), let .unchangedVerified(token):
+                return self.verified(item.itemID, token: token, in: &state)
+            case .superseded:
+                if let record = supersedingRecord,
+                   ExportFinalisationPolicy.isCompleteDayToken(record.orderingToken, kind: item.kind, day: item.day),
+                   !state.finalisedKeys.contains(ExportFinalisationKey(day: item.day, kind: item.kind)) {
+                    state.finalised.append(ExportFinalisedRecord(day: item.day, kind: item.kind, fingerprint: nil, orderingToken: record.orderingToken, verifiedAt: now))
+                }
+                return Self.remove(item.itemID, from: &state)
+            case .uncertain:
+                Self.update(item.itemID, in: &state) {
+                    $0.state = .uncertain
+                    $0.submittedOnce = true
+                }
+                if wasUncertain { Self.countUnresolvedResolution(item, in: &state, now: now, jitter: jitter) }
+                return Changes()
+            case .notSubmitted:
+                return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
+            case let .retryable(after):
+                let track = state.track(item.trackKey) ?? ExportTrack(key: item.trackKey)
+                state.setTrack(ExportRetryPolicy.afterAttempt(
+                    track, kind: wasUncertain ? .uncertainNotCommitted : .retryable, now: now,
+                    jitterUnit: jitter, retryAfter: after.map(Self.seconds)
+                ))
+                return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
+            case let .waiting(wait):
+                step = wait == .locked ? .stopRun(.locked) : .stopUploads
+                return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
+            case .blocked(.pendingOther):
+                // Nothing was sent by this call (spec 6.1): blocked in the replaceable slot,
+                // not an attempt, until the other operation is resolved.
+                var changes = Changes()
+                let newer = state.items.contains { $0.trackKey == item.trackKey && $0.slot == .replaceable && $0.itemID != item.itemID }
+                if wasUncertain {
+                    Self.update(item.itemID, in: &state) { $0.state = .uncertain }
+                } else if newer {
+                    changes = Self.remove(item.itemID, from: &state)
+                } else {
+                    Self.update(item.itemID, in: &state) {
+                        $0.state = .blocked
+                        $0.block = .pendingOther
+                    }
+                }
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: .pendingOther)
+                return changes
+            case let .blocked(block):
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: ExportBlock(block))
+                return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
+            }
+        }
+        guard committed != nil else { return .stopRun(.locked) }
+        return step
+    }
+
+    private func applyReconcile(_ outcome: ReconcileOutcome, to item: ExportQueueItem) -> UploadStep {
+        let now = deps.clock.now()
+        let jitter = deps.randomness.unit()
+        var step = UploadStep.next
+        let committed = mutate { state in
+            switch outcome {
+            case let .committed(token):
+                return self.verified(item.itemID, token: token, in: &state)
+            case .notCommittedReleased:
+                return Self.remove(item.itemID, from: &state)
+            case .unknown:
+                Self.countUnresolvedResolution(item, in: &state, now: now, jitter: jitter)
+                return Changes()
+            case let .waiting(wait):
+                step = wait == .locked ? .stopRun(.locked) : .stopUploads
+                return Changes()
+            case let .blocked(block):
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: ExportBlock(block))
+                return Changes()
+            }
+        }
+        guard committed != nil else { return .stopRun(.locked) }
+        return step
+    }
+
+    // MARK: State helpers
+
+    /// A verified file: the item and its payload are removed, `last_verified` recorded with the
+    /// fingerprint, the track reset, and a complete day finalised (spec 4.2 and 5.3).
+    private func verified(_ itemID: String, token: String, in state: inout ExportQueueState) -> Changes {
+        guard let item = state.items.first(where: { $0.itemID == itemID }) else { return Changes() }
+        let now = deps.clock.now()
+        Self.upsertLastVerified(&state, ExportLastVerified(
+            day: item.day, kind: item.kind, window: item.window, fingerprint: item.contentFingerprint,
+            transportSHA256: item.transportSHA256, orderingToken: token, verifiedAt: now, path: .automatic
+        ))
+        state.tracks = ExportTrackPolicy.afterVerified(state.tracks, key: item.trackKey)
+        if item.window == .completeDay {
+            Self.recordCompleteDayVerification(&state, key: item.trackKey, carriesFailedState: item.carriesFailedState,
+                                               fingerprint: item.contentFingerprint, token: token, at: now)
+        }
+        return Self.remove(itemID, from: &state)
+    }
+
+    private static func recordCompleteDayVerification(
+        _ state: inout ExportQueueState,
+        key: ExportTrackKey,
+        carriesFailedState: Bool,
+        fingerprint: String,
+        token: String,
+        at now: Date
+    ) {
+        let finalKey = ExportFinalisationKey(day: key.day, kind: key.kind)
+        guard !state.finalisedKeys.contains(finalKey) else { return }
+        let earlier = state.finalisationRetries.first { $0.key == finalKey }?.failedStateCaptures ?? 0
+        if ExportFinalisationPolicy.finalises(carriesFailedState: carriesFailedState, earlierFailedStateCaptures: earlier) {
+            state.finalised.append(ExportFinalisedRecord(day: key.day, kind: key.kind, fingerprint: fingerprint, orderingToken: token, verifiedAt: now))
+            state.finalisationRetries.removeAll { $0.key == finalKey }
+        } else if let index = state.finalisationRetries.firstIndex(where: { $0.key == finalKey }) {
+            state.finalisationRetries[index].failedStateCaptures += 1
+        } else {
+            state.finalisationRetries.append(ExportFinalisationRetry(key: finalKey, failedStateCaptures: 1))
+        }
+    }
+
+    private static func countUnresolvedResolution(_ item: ExportQueueItem, in state: inout ExportQueueState, now: Date, jitter: Double) {
+        let track = state.track(item.trackKey) ?? ExportTrack(key: item.trackKey)
+        let result = ExportRetryPolicy.afterUnresolvedResolution(track, now: now, jitterUnit: jitter)
+        state.setTrack(result.track)
+        if result.needsAttention {
+            update(item.itemID, in: &state) {
+                $0.state = .blocked
+                $0.submittedOnce = true
+                $0.block = .needsAttention
+            }
+        }
+    }
+
+    /// Back to where the item was before this call: `uncertain` if it was, otherwise `captured`
+    /// in the replaceable slot, unless a newer capture took that slot meanwhile, in which case it
+    /// is dropped.
+    private static func revert(_ itemID: String, wasUncertain: Bool, in state: inout ExportQueueState) -> Changes {
+        guard let item = state.items.first(where: { $0.itemID == itemID }) else { return Changes() }
+        if wasUncertain {
+            update(itemID, in: &state) { $0.state = .uncertain }
+            return Changes()
+        }
+        if state.items.contains(where: { $0.trackKey == item.trackKey && $0.slot == .replaceable && $0.itemID != itemID }) {
+            return remove(itemID, from: &state)
+        }
+        update(itemID, in: &state) { $0.state = .captured }
+        return Changes()
+    }
+
+    private static func unblock(_ state: inout ExportQueueState, where predicate: (ExportQueueItem) -> Bool) {
+        for index in state.items.indices where state.items[index].state == .blocked && predicate(state.items[index]) {
+            guard let block = state.items[index].block, block != .payloadMissing, block != .payloadCorrupt else { continue }
+            let held = state.items[index].slot == .held
+            state.items[index].state = held ? .uncertain : .captured
+            state.items[index].block = nil
+        }
+    }
+
+    private static func remove(_ itemID: String, from state: inout ExportQueueState) -> Changes {
+        state.items.removeAll { $0.itemID == itemID }
+        return Changes(removed: [itemID])
+    }
+
+    private static func update(_ itemID: String, in state: inout ExportQueueState, _ change: (inout ExportQueueItem) -> Void) {
+        guard let index = state.items.firstIndex(where: { $0.itemID == itemID }) else { return }
+        change(&state.items[index])
+        if state.items[index].state != .blocked { state.items[index].block = nil }
+    }
+
+    private static func upsertLastVerified(_ state: inout ExportQueueState, _ record: ExportLastVerified) {
+        state.lastVerified.removeAll { $0.day == record.day && $0.kind == record.kind && $0.window == record.window }
+        state.lastVerified.append(record)
+    }
+
+    /// At load: `submitting` becomes `uncertain`; records outside the window and the day before
+    /// are dropped; replaceable items whose date left the window expire; tracks are pruned.
+    private static func normalise(_ state: inout ExportQueueState, now: Date, calendar: Calendar) -> Changes {
+        var changes = Changes()
+        for index in state.items.indices where state.items[index].state == .submitting {
+            state.items[index].state = .uncertain
+            state.items[index].submittedOnce = true
+        }
+        let window = ExportDuePolicy.reportDays(at: now, calendar: calendar)
+        let windowSet = Set(window)
+        var kept = windowSet
+        if let oldest = window.last,
+           let start = calendar.date(from: DateComponents(
+               year: Int(oldest.date.prefix(4)), month: Int(oldest.date.dropFirst(5).prefix(2)), day: Int(oldest.date.suffix(2))
+           )),
+           let before = calendar.date(byAdding: .day, value: -1, to: start) {
+            kept.insert(ReportDay(date: ExportDuePolicy.dateString(before, calendar: calendar), timeZoneID: calendar.timeZone.identifier))
+        }
+        state.reads.removeAll { !kept.contains($0.day) }
+        state.intents.removeAll { !kept.contains($0.day) }
+        state.finalised.removeAll { !kept.contains($0.day) }
+        state.lastVerified.removeAll { !kept.contains($0.day) }
+        state.finalisationRetries.removeAll { !kept.contains($0.key.day) }
+        for item in state.items where item.slot == .replaceable && !windowSet.contains(item.day) {
+            changes.removed.insert(item.itemID)
+        }
+        state.items.removeAll { changes.removed.contains($0.itemID) }
+        state.tracks = ExportTrackPolicy.pruned(state.tracks, items: state.items, window: windowSet)
+        return changes
+    }
+
+    private static func nextMidnight(of day: ReportDay, calendar: Calendar) -> Date? {
+        let parts = day.date.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else {
+            return nil
+        }
+        return calendar.date(byAdding: .day, value: 1, to: start)
+    }
+
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    private func stageStop(deadline: Date?) -> ExportRunSummary.Stop? {
+        if expired { return .expired }
+        let remaining = deadline.map { $0.timeIntervalSince(deps.clock.now()) }
+        return ExportRetryPolicy.mayStartStage(remaining: remaining) ? nil : .expired
+    }
+
+    /// Requests the next opportunities: an upload for remaining work, and the next refresh.
+    private func finish(calendar: Calendar) {
+        guard case let .state(state) = load(), let consent = state.consent, consent.enabled else { return }
+        let now = deps.clock.now()
+        try? deps.scheduler.requestRefresh(notBefore: now.addingTimeInterval(consent.interval.seconds))
+        let pending = state.items.filter { $0.state != .blocked }
+        guard !pending.isEmpty else { return }
+        let waits = pending.compactMap { state.track($0.trackKey)?.nextAttemptAt }
+        try? deps.scheduler.requestUpload(notBefore: max(now, waits.min() ?? now))
+    }
+
+    private func load() -> Loaded {
+        do {
+            return .state(try deps.queue.load())
+        } catch let failure as QueueLoadFailure {
+            switch failure {
+            case .unavailable: return .stop(.locked)
+            case .corrupt, .unsupportedVersion: return .stop(.queueNeedsAttention)
+            case .missing: return .stop(.off)
+            }
+        } catch {
+            return .stop(.queueNeedsAttention)
+        }
+    }
+
+    /// Load, change and commit against the latest committed state, with no suspension between
+    /// them. Nil when the queue could not be read or written.
+    private func mutate(_ change: (inout ExportQueueState) -> Changes) -> Changes? {
+        guard deps.protectedData.isAvailable, case var .state(state) = load() else { return nil }
+        let original = state
+        let changes = change(&state)
+        guard state != original || !changes.added.isEmpty || !changes.removed.isEmpty || !changes.retained.isEmpty else {
+            return changes
+        }
+        do {
+            try deps.queue.commit(ExportQueueTransaction(
+                state: state, addedPayloads: changes.added,
+                removedPayloads: changes.removed.subtracting(changes.added.keys),
+                retainedPayloads: changes.retained
+            ))
+            return changes
+        } catch {
+            return nil
+        }
+    }
+}

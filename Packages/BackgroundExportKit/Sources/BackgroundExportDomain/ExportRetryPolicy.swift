@@ -112,10 +112,14 @@ public enum ExportTrackPolicy {
     }
 
     /// The tracks to keep: those for dates in `window`, plus any named by a held item whatever
-    /// its date. A track for a date outside the window with no held item is dropped.
+    /// its date, plus any carrying a block that stops its kind (that block is the kind's, and
+    /// clears only when the person acts or its cause clears). Any other track for a date outside
+    /// the window is dropped.
     public static func pruned(_ tracks: [ExportTrack], items: [ExportQueueItem], window: Set<ReportDay>) -> [ExportTrack] {
         let held = Set(items.filter { $0.slot == .held }.map(\.trackKey))
-        return tracks.filter { window.contains($0.key.day) || held.contains($0.key) }
+        return tracks.filter {
+            window.contains($0.key.day) || held.contains($0.key) || $0.block?.stopsItsKind == true
+        }
     }
 
     /// The track for `key` after a verified upload: removed, since the track resets only then.

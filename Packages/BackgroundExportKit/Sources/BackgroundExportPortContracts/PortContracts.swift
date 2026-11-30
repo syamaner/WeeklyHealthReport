@@ -1,0 +1,363 @@
+import BackgroundExportApplication
+import BackgroundExportDomain
+import Foundation
+
+// Shared port contract suites (docs/background-export-v1.md section 11, P2 gate D11). Each suite
+// drives a conformer through its cases and returns the violations it found; every test target
+// asserts that the list is empty with its own XCTest. Foundation only: no XCTest here.
+
+public struct ContractViolation: Equatable, Sendable, CustomStringConvertible {
+    public let contractCase: String
+    public let message: String
+
+    public init(_ contractCase: String, _ message: String) {
+        self.contractCase = contractCase
+        self.message = message
+    }
+
+    public var description: String { "\(contractCase): \(message)" }
+}
+
+// MARK: ExportQueueStoring
+
+public enum ExportQueueCommitBoundary: Sendable {
+    /// New payload files are written; the state document is not yet replaced.
+    case payloadsWritten
+    /// The state document is replaced; removed payloads are not yet deleted.
+    case stateReplaced
+}
+
+/// One conformer under test, with the hooks the suite needs to reach each boundary.
+public protocol ExportQueueContractSubject: AnyObject {
+    var store: any ExportQueueStoring { get }
+    /// Makes the store's storage unavailable (as when the device is locked) or available.
+    func setUnavailable(_ unavailable: Bool)
+    /// Runs `transaction` but stops after `boundary`, as a crash there would.
+    func commitInterrupted(_ transaction: ExportQueueTransaction, after boundary: ExportQueueCommitBoundary) throws
+    /// Payload identifiers in active storage, named by the state or not.
+    func storedPayloadIDs() -> Set<String>
+    /// Payload identifiers kept in `retained/`.
+    func retainedPayloadIDs() -> Set<String>
+    /// Replaces a stored payload's bytes.
+    func overwritePayload(_ itemID: String, with data: Data)
+    /// Deletes a stored payload.
+    func deletePayload(_ itemID: String)
+}
+
+public enum ExportQueueStoringContract {
+    /// Runs every case, each against a fresh subject.
+    public static func run(
+        hashing: any ExportHashing,
+        makeSubject: () throws -> any ExportQueueContractSubject
+    ) -> [ContractViolation] {
+        var violations: [ContractViolation] = []
+        func check(_ name: String, _ body: (any ExportQueueContractSubject, inout [ContractViolation]) throws -> Void) {
+            do {
+                let subject = try makeSubject()
+                try body(subject, &violations)
+            } catch {
+                violations.append(ContractViolation(name, "unexpected error \(error)"))
+            }
+        }
+        let first = Data(#"{"synthetic":1}"#.utf8)
+        let second = Data(#"{"synthetic":2}"#.utf8)
+        let stateOne = sampleState(itemIDs: ["item-1"], hashes: ["item-1": hashing.sha256(first)])
+        let stateTwo = sampleState(itemIDs: ["item-2"], hashes: ["item-2": hashing.sha256(second)])
+
+        check("empty load") { subject, violations in
+            let state = try subject.store.load()
+            if state != .empty { violations.append(ContractViolation("empty load", "a new queue must load empty")) }
+        }
+
+        check("round trip") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            if try subject.store.load() != stateOne {
+                violations.append(ContractViolation("round trip", "the committed state must load unchanged"))
+            }
+            if try subject.store.payload(for: "item-1", expectedSHA256: hashing.sha256(first)) != first {
+                violations.append(ContractViolation("round trip", "payload bytes must round trip exactly"))
+            }
+        }
+
+        check("round trip under a changed default time zone") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            let original = NSTimeZone.default
+            defer { NSTimeZone.default = original }
+            for zone in ["Pacific/Kiritimati", "America/Adak"] {
+                NSTimeZone.default = TimeZone(identifier: zone)!
+                if try subject.store.load() != stateOne {
+                    violations.append(ContractViolation("round trip under a changed default time zone", "state differs under \(zone)"))
+                }
+            }
+        }
+
+        check("payload checks") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            subject.overwritePayload("item-1", with: second)
+            expect(PayloadReadFailure.hashMismatch, "payload checks", "a changed payload is a hash mismatch", &violations) {
+                _ = try subject.store.payload(for: "item-1", expectedSHA256: hashing.sha256(first))
+            }
+            subject.deletePayload("item-1")
+            expect(PayloadReadFailure.missing, "payload checks", "a deleted payload is missing", &violations) {
+                _ = try subject.store.payload(for: "item-1", expectedSHA256: hashing.sha256(first))
+            }
+        }
+
+        check("unavailable is not empty") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            subject.setUnavailable(true)
+            expect(QueueLoadFailure.unavailable, "unavailable is not empty", "load while unavailable", &violations) {
+                _ = try subject.store.load()
+            }
+            expect(PayloadReadFailure.unavailable, "unavailable is not empty", "payload while unavailable", &violations) {
+                _ = try subject.store.payload(for: "item-1", expectedSHA256: hashing.sha256(first))
+            }
+            expect(QueueCommitFailure.unavailable, "unavailable is not empty", "commit while unavailable", &violations) {
+                try subject.store.commit(ExportQueueTransaction(state: stateTwo, addedPayloads: ["item-2": second], removedPayloads: ["item-1"]))
+            }
+            subject.setUnavailable(false)
+            if try subject.store.load() != stateOne {
+                violations.append(ContractViolation("unavailable is not empty", "nothing may change while unavailable"))
+            }
+        }
+
+        check("crash after new payloads") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            try subject.commitInterrupted(
+                ExportQueueTransaction(state: stateTwo, addedPayloads: ["item-2": second], removedPayloads: ["item-1"]),
+                after: .payloadsWritten
+            )
+            if try subject.store.load() != stateOne {
+                violations.append(ContractViolation("crash after new payloads", "load must return the state before the commit"))
+            }
+            if subject.storedPayloadIDs() != ["item-1"] {
+                violations.append(ContractViolation("crash after new payloads", "an orphan payload must be deleted on load"))
+            }
+        }
+
+        check("crash after the state") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            try subject.commitInterrupted(
+                ExportQueueTransaction(state: stateTwo, addedPayloads: ["item-2": second], removedPayloads: ["item-1"]),
+                after: .stateReplaced
+            )
+            if try subject.store.load() != stateTwo {
+                violations.append(ContractViolation("crash after the state", "load must return the state after the commit"))
+            }
+            if subject.storedPayloadIDs() != ["item-2"] {
+                violations.append(ContractViolation("crash after the state", "a removed payload must be deleted on load"))
+            }
+        }
+
+        check("retained payloads") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            try subject.store.commit(ExportQueueTransaction(state: .empty, retainedPayloads: ["item-1"]))
+            if !subject.storedPayloadIDs().isEmpty || subject.retainedPayloadIDs() != ["item-1"] {
+                violations.append(ContractViolation("retained payloads", "a retained payload moves to retained/ and is never deleted"))
+            }
+            _ = try subject.store.load()
+            if subject.retainedPayloadIDs() != ["item-1"] {
+                violations.append(ContractViolation("retained payloads", "orphan cleanup must leave retained/ alone"))
+            }
+        }
+        return violations
+    }
+
+    /// A state with one captured item per identifier, every optional field set where it has one.
+    public static func sampleState(itemIDs: [String], hashes: [String: String]) -> ExportQueueState {
+        let day = ReportDay(date: "2026-11-29", timeZoneID: "Europe/London")
+        let instant = Date(timeIntervalSince1970: 1_796_000_000.123)
+        return ExportQueueState(
+            consent: ExportConsentRecord(
+                revision: 3, enabled: true,
+                kinds: [ExportKindConsent(kind: .health, enabledOn: "2026-11-29", timeZoneID: "Europe/London")],
+                interval: .oneHour, bindingRef: "binding-1",
+                healthInclusions: HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: "invented.source"),
+                disclosureVersion: "background-export-consent-v1", changedAt: instant
+            ),
+            reads: [ExportReadRecord(day: day, window: .provisionalToday, kinds: [.health], startedAt: instant, outcome: .captured)],
+            tracks: [ExportTrack(key: ExportTrackKey(day: day, kind: .health), attempts: 1, nextAttemptAt: instant)],
+            items: itemIDs.map { id in
+                ExportQueueItem(
+                    itemID: id, day: day, kind: .health, window: .provisionalToday, cutoff: instant,
+                    consentRevision: 3, bindingRef: "binding-1", transportSHA256: hashes[id] ?? "",
+                    contentFingerprint: "fp-\(id)", fingerprintVersion: ContentFingerprint.version,
+                    orderingToken: "token-\(id)", byteCount: 15, capturedAt: instant, updatedAt: instant
+                )
+            }
+        )
+    }
+
+    private static func expect<Failure: Error & Equatable>(
+        _ expected: Failure,
+        _ contractCase: String,
+        _ message: String,
+        _ violations: inout [ContractViolation],
+        _ body: () throws -> Void
+    ) {
+        do {
+            try body()
+            violations.append(ContractViolation(contractCase, "\(message): expected \(expected), nothing thrown"))
+        } catch let failure as Failure where failure == expected {
+        } catch {
+            violations.append(ContractViolation(contractCase, "\(message): expected \(expected), got \(error)"))
+        }
+    }
+}
+
+// MARK: ExportTransferring
+
+public protocol ExportTransferContractSubject: AnyObject {
+    var transfer: any ExportTransferring { get }
+    var bindingRef: String { get }
+    /// A valid payload of `kind` for `reportDate`; a higher generation orders later.
+    func payload(kind: ExportFileKind, reportDate: String, generation: Int) -> Data
+    func sha256(_ data: Data) -> String
+    /// Create and update submissions made so far.
+    func submissionCount() async -> Int
+    /// The next submission commits remotely but its response is lost, and the read-back that
+    /// would reconcile it fails too.
+    func arrangeLostResponse() async
+    /// Protected data is unavailable for the next call.
+    func arrangeLocked() async
+    /// The network path is unsatisfied for the next call.
+    func arrangeOffline() async
+    /// Automatic work is cancelled before the next call submits.
+    func arrangeCancellationBeforeSubmission() async
+    /// What the Drive registry records as verified for the identity.
+    func registryVerified(kind: ExportFileKind, reportDate: String) async -> RemoteVerifiedRecord?
+}
+
+public enum ExportTransferringContract {
+    public static func run(makeSubject: () async throws -> any ExportTransferContractSubject) async -> [ContractViolation] {
+        var violations: [ContractViolation] = []
+        let date = "2026-11-29"
+
+        do {
+            let subject = try await makeSubject()
+            await subject.arrangeLostResponse()
+            let outcome = await subject.transfer.submit(kind: .health, reportDate: date, payload: subject.payload(kind: .health, reportDate: date, generation: 1), bindingRef: subject.bindingRef)
+            if case .retryable = outcome {
+                violations.append(ContractViolation("no retryable after a possible submission", "a lost response gave retryable"))
+            }
+            let sent = await subject.submissionCount()
+            let reconciled = await subject.transfer.reconcileOnly(
+                kind: .health, reportDate: date, bindingRef: subject.bindingRef,
+                expectedSHA256: subject.sha256(subject.payload(kind: .health, reportDate: date, generation: 1))
+            )
+            if await subject.submissionCount() != sent {
+                violations.append(ContractViolation("reconcileOnly never submits", "reconcileOnly made a submission (\(reconciled))"))
+            }
+        } catch {
+            violations.append(ContractViolation("no retryable after a possible submission", "unexpected error \(error)"))
+        }
+
+        for (name, arrange, expected) in [
+            ("waiting while locked", { (subject: any ExportTransferContractSubject) async in await subject.arrangeLocked() }, TransferOutcome.waiting(.locked)),
+            ("waiting while offline", { (subject: any ExportTransferContractSubject) async in await subject.arrangeOffline() }, TransferOutcome.waiting(.offline)),
+            ("notSubmitted before submission", { (subject: any ExportTransferContractSubject) async in await subject.arrangeCancellationBeforeSubmission() }, TransferOutcome.notSubmitted)
+        ] {
+            do {
+                let subject = try await makeSubject()
+                await arrange(subject)
+                let outcome = await subject.transfer.submit(kind: .food, reportDate: date, payload: subject.payload(kind: .food, reportDate: date, generation: 1), bindingRef: subject.bindingRef)
+                if outcome != expected { violations.append(ContractViolation(name, "expected \(expected), got \(outcome)")) }
+                if await subject.submissionCount() != 0 { violations.append(ContractViolation(name, "a submission was made")) }
+            } catch {
+                violations.append(ContractViolation(name, "unexpected error \(error)"))
+            }
+        }
+
+        do {
+            let subject = try await makeSubject()
+            let payload = subject.payload(kind: .health, reportDate: date, generation: 2)
+            let outcome = await subject.transfer.submit(kind: .health, reportDate: date, payload: payload, bindingRef: subject.bindingRef)
+            guard case .verified = outcome else {
+                violations.append(ContractViolation("lastVerified reflects the registry", "a clean submit gave \(outcome)"))
+                return violations
+            }
+            let reported = await subject.transfer.lastVerified(kind: .health, reportDate: date, bindingRef: subject.bindingRef)
+            let registry = await subject.registryVerified(kind: .health, reportDate: date)
+            if reported != registry || reported?.payloadSHA256 != subject.sha256(payload) {
+                violations.append(ContractViolation("lastVerified reflects the registry", "reported \(String(describing: reported)), registry \(String(describing: registry))"))
+            }
+            if await subject.transfer.lastVerified(kind: .food, reportDate: date, bindingRef: subject.bindingRef) != nil {
+                violations.append(ContractViolation("lastVerified reflects the registry", "an identity with nothing verified must be nil"))
+            }
+        } catch {
+            violations.append(ContractViolation("lastVerified reflects the registry", "unexpected error \(error)"))
+        }
+        return violations
+    }
+}
+
+// MARK: DailySnapshotReading
+
+public protocol DailySnapshotReadingContractSubject: AnyObject {
+    var reader: any DailySnapshotReading { get }
+    /// Protected data becomes unavailable while `kind` is being read.
+    func arrangeLock(during kind: ExportFileKind) async
+    /// The read of `kind` fails.
+    func arrangeFailure(of kind: ExportFileKind) async
+    /// The live Export screen's choices, which a capture must never use.
+    func setLiveInclusions(_ inclusions: HealthInclusions) async
+    /// The inclusions the last health read used.
+    func lastUsedInclusions() async -> HealthInclusions?
+    /// A request for a synthetic day the subject's stores hold.
+    func request(kinds: Set<ExportFileKind>, inclusions: HealthInclusions) -> CaptureRequest
+}
+
+public enum DailySnapshotReadingContract {
+    public static func run(makeSubject: () async throws -> any DailySnapshotReadingContractSubject) async -> [ContractViolation] {
+        var violations: [ContractViolation] = []
+        let inclusions = HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: nil)
+
+        for kind in ExportFileKind.allCases {
+            let name = "a lock during the \(kind.rawValue) read"
+            do {
+                let subject = try await makeSubject()
+                await subject.arrangeLock(during: kind)
+                let outcome = await subject.reader.capture(subject.request(kinds: [kind], inclusions: inclusions))
+                guard case .inaccessible = outcome else {
+                    violations.append(ContractViolation(name, "must be inaccessible, never captured or an empty day; got \(outcome)"))
+                    continue
+                }
+            } catch {
+                violations.append(ContractViolation(name, "unexpected error \(error)"))
+            }
+        }
+
+        for failing in ExportFileKind.allCases {
+            let other: ExportFileKind = failing == .health ? .food : .health
+            let name = "the \(other.rawValue) file survives a failed \(failing.rawValue) read"
+            do {
+                let subject = try await makeSubject()
+                await subject.arrangeFailure(of: failing)
+                let outcome = await subject.reader.capture(subject.request(kinds: [.health, .food], inclusions: inclusions))
+                let files: [CapturedFile]
+                switch outcome {
+                case let .captured(captured), let .partial(captured, _): files = captured
+                case .inaccessible, .failed: files = []
+                }
+                if !files.contains(where: { $0.kind == other }) || files.contains(where: { $0.kind == failing }) {
+                    violations.append(ContractViolation(name, "kinds must succeed and fail independently; got \(outcome)"))
+                }
+            } catch {
+                violations.append(ContractViolation(name, "unexpected error \(error)"))
+            }
+        }
+
+        do {
+            let subject = try await makeSubject()
+            await subject.setLiveInclusions(HealthInclusions(glucoseReadings: true, nutritionSourceBundleID: "invented.live"))
+            let requested = HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: "invented.consented")
+            _ = await subject.reader.capture(subject.request(kinds: [.health], inclusions: requested))
+            if await subject.lastUsedInclusions() != requested {
+                violations.append(ContractViolation("the request's inclusions", "a capture must use the request's inclusions, not live settings"))
+            }
+        } catch {
+            violations.append(ContractViolation("the request's inclusions", "unexpected error \(error)"))
+        }
+        return violations
+    }
+}
