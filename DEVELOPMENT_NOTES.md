@@ -5631,10 +5631,10 @@ Claude Code (`claude-opus-5-5`, session `3ce000f1`) built P3 of background daily
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P3 gate, implementation, reviews and folds | 298,871,143 (291,466,238) | 7,402,811 | 922,946 | 299,794,089 | **$114.11** |
 
-Method: `phase_usage.py --format claude --since 2026-11-30T02:52:24Z --until 2026-11-30T06:25:17Z --include-subagents`, from the start of P3 after the P2 merge to just before this edit (exact USD 114.1105476; 7,290,828 5-minute and 111,983 1-hour cache writes). Every subagent is included; the implementation agent accounts for most of the usage, much of it re-reading its own long context across fix rounds. The cache-write tokens are part of the input figure.
+Method: `phase_usage.py --format claude --since 2026-11-30T02:52:24Z --until 2026-11-30T06:25:17Z --include-subagents`, from the start of P3 after the P2 merge to just before this edit (exact USD 114.1105476; 7,290,828 5-minute and 111,983 1-hour cache writes). Every subagent is included. Split: the main session alone, measured over the same window without `--include-subagents`, is USD 4.9287544 (16,920,675 tokens); the subagents' USD 109.18 is derived by subtraction, most of it the implementation agent re-reading its own long context across fix rounds. The cache-write tokens are part of the input figure.
 
-Excluded: this edit, the final gate run, the review at the PR head and any fold, the pull request, hosted checks, the merge, and the owner's P4 approval and device runs.
+Excluded: this edit, the final gate run, the review at the PR head and its fold, the pull request, hosted checks, the merge, and the owner's P4 approval and device runs.
 
-Core rework: measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories` and reported on #560.
+Core rework: measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories --details` and reported on #560.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 30 November. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
