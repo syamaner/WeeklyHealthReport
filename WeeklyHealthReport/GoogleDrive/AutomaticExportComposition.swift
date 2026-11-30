@@ -136,7 +136,7 @@ final class AutomaticExportComposition {
 /// The runner: refreshes the protected-data value on the main actor before each run.
 struct AutomaticExportCompositionRunner: AutomaticExportRunning {
     let coordinator: BackgroundExportCoordinator
-    let refresh: @MainActor () -> Void
+    let refresh: @MainActor @Sendable () -> Void
 
     func handle(_ opportunity: ExportOpportunity) async -> ExportRunSummary {
         await refresh()
