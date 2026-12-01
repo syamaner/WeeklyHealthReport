@@ -185,6 +185,9 @@ final class LabelPhotoPresentationTests: XCTestCase {
         var status = LabelPhotoReadSession.Status(day: .open(reads: 3), routeUnavailable: false)
         var hold = false
         var finishedReads = 0
+        /// The shared first-use key step's answer (K1.2) and how often it ran.
+        var readiness: OpenRouterKeyReadiness = .ready
+        var keyChecks = 0
     }
 
     func screen(_ script: Script, prepare: LabelImagePreparationError? = nil) throws -> LabelPhotoScreenModel {
@@ -205,6 +208,12 @@ final class LabelPhotoPresentationTests: XCTestCase {
             status: { script.status },
             keyState: { script.key }, isOnline: { script.online },
             consentOn: { script.consented },
+            ensureKey: {
+                script.keyChecks += 1
+                if script.readiness == .ready { script.key = .valid }
+                if script.readiness == .rejected { script.key = .missing }
+                return script.readiness
+            },
             makeConfirm: { _, _, _ in source }))
     }
 
@@ -232,9 +241,9 @@ final class LabelPhotoPresentationTests: XCTestCase {
         XCTAssertEqual(model.blocker?.text, "Add your OpenRouter key in Settings.")
         XCTAssertEqual(model.blocker?.action, "OpenRouter settings")
         script.key = .notValidated
-        XCTAssertEqual(model.blocker, .openRouter(.keyNotValidated))
-        XCTAssertEqual(model.blocker?.text, "Validate your OpenRouter key in Settings.")
-        XCTAssertEqual(model.blocker?.action, "OpenRouter settings")
+        XCTAssertNil(model.blocker, "a saved key not yet validated is validated on first use, not blocked (K1.3)")
+        XCTAssertTrue(model.canRead)
+        XCTAssertEqual(script.keyChecks, 0, "reading the screen's state sends nothing")
         script.key = .valid; script.online = false
         XCTAssertEqual(model.blocker, .offline)
         XCTAssertEqual(model.blocker?.action, "Paste nutrition label")
@@ -324,6 +333,40 @@ final class LabelPhotoPresentationTests: XCTestCase {
         XCTAssertEqual(model.phase, .editing)
         XCTAssertEqual(model.blocker, .openRouter(.noKey))
         XCTAssertFalse(LabelPhotoText.failure(.keyMissing).contains("unavailable"))
+    }
+
+    /// docs/openrouter-key-first-use-v1-amendment.md K1.7: a not-validated key is checked after the tap,
+    /// once, and the read is sent only when the check passed.
+    func testANotValidatedKeyIsCheckedOnTheTapThenRead() async throws {
+        let script = Script(); script.key = .notValidated
+        let model = try screen(script)
+        await ready(model)
+        XCTAssertEqual(script.keyChecks, 0, "opening the screen sends nothing")
+        model.readTapped()
+        try await waitUntil { script.reads == 1 && !model.isBusy }
+        XCTAssertEqual(script.keyChecks, 1)
+        model.readTapped()
+        try await waitUntil { script.reads == 2 && !model.isBusy }
+        XCTAssertEqual(script.keyChecks, 1, "a key validated this session is not checked again")
+    }
+
+    func testAKeyCheckThatDoesNotPassSendsNoRead() async throws {
+        let cases: [(OpenRouterKeyReadiness, LabelPhotoScreenModel.Phase)] = [
+            (.rejected, .failed(LabelPhotoText.failure(.keyRejected))),
+            (.notValidated, .failed("Validate your OpenRouter key in Settings.")),
+            (.notPermitted, .editing), (.noKey, .editing),
+        ]
+        for (readiness, phase) in cases {
+            let script = Script(); script.key = .notValidated; script.readiness = readiness
+            let model = try screen(script)
+            await ready(model)
+            model.readTapped()
+            if readiness == .notPermitted { script.consented = false }
+            if readiness == .noKey { script.key = .missing }
+            try await waitUntil { script.keyChecks == 1 && !model.isBusy }
+            XCTAssertEqual(script.reads, 0, "\(readiness): nothing else is sent")
+            XCTAssertEqual(model.phase, phase, "\(readiness)")
+        }
     }
 
     func testOutcomesShowTheirCopyAndTryAgainIsANewTap() async throws {

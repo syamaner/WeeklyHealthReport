@@ -36,6 +36,8 @@ public struct GeminiFoodSearch: FoodSearchEnriching {
     }
 
     private func run(_ query: FoodSearchRemoteQuery, expires: ContinuousClock.Instant) async throws -> GenericFoodSearchOutcome {
+        // The shared first-use key step (docs/openrouter-key-first-use-v1-amendment.md K1.2).
+        guard await credentials.ensureValidatedKey() == .ready else { throw FoodSearchEnrichmentError.unavailable }
         let grant = try await credentials.credentialForRequest()
         try Self.check(expires)
         do {

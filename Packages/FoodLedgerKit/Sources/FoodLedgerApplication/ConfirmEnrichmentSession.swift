@@ -7,20 +7,22 @@ public enum ConfirmEnrichmentRequestTag {}
 /// One app session's Confirm enrichment requests (docs/confirm-enrichment-openrouter-v1.md CE1.1 to
 /// CE1.3 and section 6; phase gate sections 2.5, 2.6 and 6). For each request, in order:
 ///
-/// 0. The preconditions, a state read: the part is available, OpenRouter and enrichment are on, the
-///    key is valid in this session and the app is active. Otherwise nothing, cached or not.
+/// 0. The preconditions, a state read: the part is available, OpenRouter and enrichment are on, a key
+///    is saved and the app is active. Otherwise nothing, cached or not.
 /// 1. The cache, unless `Ask again`: a hit whose bytes still pass the checks sends and counts nothing.
 ///    A Confirm opened by re-log or quick add stops here (cache only).
 /// 2. The ledger's admission (an unreadable record closes the day, written at once).
-/// 3. The gate for the part's use.
+/// 3. The gate for the part's use; then, for a saved key not yet validated in this app session, the
+///    shared first-use key check (docs/openrouter-key-first-use-v1-amendment.md K1.2), so a key is
+///    validated only immediately before a request that would be sent anyway.
 /// 4. The route check when due (first request of the session and of each local day, and after a check
 ///    that could not connect), asking the gate for the catalogue use first.
 /// 5. The reservation, at the whole per-request cap.
 /// 6. Attempts within the whole-request cap, the 60 s deadline and 30 s per attempt, with backoff.
 /// 7. The reconcile or release, retried once; then the part closes for the app session.
 ///
-/// A cancelled or late answer is discarded and never cached. It never validates a key and never runs
-/// in the background.
+/// A cancelled or late answer is discarded and never cached. It validates a key only at step 3 and never
+/// runs in the background.
 public actor ConfirmEnrichmentSession {
     public struct Routes: Sendable {
         public let details: ConfirmEnrichmentRoute
@@ -41,7 +43,8 @@ public actor ConfirmEnrichmentSession {
         public init(openRouterOn: Bool, enrichmentOn: Bool, keyState: OpenRouterKeyState) {
             self.openRouterOn = openRouterOn; self.enrichmentOn = enrichmentOn; self.keyState = keyState
         }
-        var hold: Bool { openRouterOn && enrichmentOn && keyState == .valid }
+        /// A saved key not yet validated in this session holds: step 3 validates it first (K1.2).
+        var hold: Bool { openRouterOn && enrichmentOn && keyState != .missing }
     }
 
     /// Automatic on Confirm, a tap of `Ask again` (skips the cache), or a Confirm opened by re-log or
@@ -62,6 +65,10 @@ public actor ConfirmEnrichmentSession {
         /// The gate refused a retry after an earlier attempt was sent.
         case notPermittedAfterSending
         case cancelled
+        /// The first-use key check did not complete: nothing else was sent (K1.3).
+        case keyNotValidated
+        /// The first-use key check found the key rejected (401); it was removed (K1.3).
+        case keyRejected
     }
 
     public enum DetailsOutcome: Equatable, Sendable {
@@ -93,6 +100,8 @@ public actor ConfirmEnrichmentSession {
     let encoder: any CanonicalEncoding
     let digester: any Digesting
     let diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)?
+    /// The shared first-use key step (K1.2). Nil leaves a saved key that is not yet validated unsent.
+    let keyReadiness: (any OpenRouterKeyReadying)?
 
     private var active = true
     /// The day each part's route check passed on, with its prices.
@@ -107,11 +116,13 @@ public actor ConfirmEnrichmentSession {
                 ledger: any ConfirmEnrichmentSpendLedger, egress: any OpenRouterEgressPermitting, delaying: any ConfirmEnrichmentDelaying,
                 timing: any ConfirmEnrichmentElapsedTiming, jitter: any ConfirmEnrichmentJittering, clock: any LedgerClock,
                 timeZone: TimeZone, ids: any LedgerIDGenerating, encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder(),
-                digester: any Digesting, diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)? = nil) {
+                digester: any Digesting, diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)? = nil,
+                keyReadiness: (any OpenRouterKeyReadying)? = nil) {
         self.availability = availability; self.routes = routes; detailsAdapter = details; nutrientAdapter = nutrients
         self.checker = checker; self.cache = cache; self.ledger = ledger; self.egress = egress; self.delaying = delaying
         self.timing = timing; self.jitter = jitter; self.clock = clock; self.timeZone = timeZone; self.ids = ids
         self.encoder = encoder; self.digester = digester; self.diagnostics = diagnostics
+        self.keyReadiness = keyReadiness
     }
 
     public nonisolated var routeValues: Routes { routes }
@@ -275,6 +286,17 @@ public actor ConfirmEnrichmentSession {
         }
         // 3. The gate for the request use.
         guard egress.permits(part.use) else { return .failed(.notPermitted) }
+        // 3a. A saved key not yet validated in this app session: the key-only check first (K1.2).
+        if preconditions.keyState == .notValidated {
+            guard let keyReadiness else { return .failed(.keyNotValidated) }
+            switch await keyReadiness.ensureValidatedKey() {
+            case .ready: break
+            case .notPermitted: return .failed(.notPermitted)
+            case .rejected, .noKey: return .failed(.keyRejected)
+            case .notValidated: return .failed(.keyNotValidated)
+            }
+            if stopped() { return .failed(.cancelled) }
+        }
         // 4. The route check, when due.
         guard unavailableOn[part] != today else { return .failed(.notAvailable) }
         let prices: ConfirmEnrichmentPrices

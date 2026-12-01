@@ -153,10 +153,11 @@ public final class ConfirmEnrichmentController: ObservableObject {
         guard offersAskAgain(part), let plan = plan(state()) else { return }
         let preconditions = context.preconditions()
         if !preconditions.openRouterOn { blocked = .switchOff; return }
+        // A saved key not yet validated in this session is validated by the session immediately
+        // before it sends (docs/openrouter-key-first-use-v1-amendment.md K1.2).
         switch preconditions.keyState {
         case .missing: blocked = .noKey; return
-        case .notValidated: blocked = .keyNotValidated; return
-        case .valid: blocked = nil
+        case .notValidated, .valid: blocked = nil
         }
         stopped = false
         switch part {
@@ -207,7 +208,15 @@ public final class ConfirmEnrichmentController: ObservableObject {
         tasks[part] = nil
         loading.remove(part)
         guard let failure else { return }
-        if mode == .askAgain, failure == .notPermitted || failure == .notPermittedAfterSending { blocked = .switchOff }
+        if mode == .askAgain {
+            switch failure {
+            case .notPermitted, .notPermittedAfterSending: blocked = .switchOff
+            // The first-use key check did not pass (K1.3): a removed key shows the no-key row.
+            case .keyRejected: blocked = .noKey
+            case .keyNotValidated: blocked = .keyNotValidated
+            default: break
+            }
+        }
         if let text = ConfirmEnrichmentText.note(failure) { note = text }
     }
 

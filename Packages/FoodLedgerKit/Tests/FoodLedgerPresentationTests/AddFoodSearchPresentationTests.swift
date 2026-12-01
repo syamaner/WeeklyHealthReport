@@ -348,6 +348,7 @@ private actor CountingProposalReview: GenericFoodProposalReviewing {
 @MainActor
 private final class CountingCredentials: FoodWebCredentialAuthorizing {
     var reads = 0
+    func ensureValidatedKey() async -> OpenRouterKeyReadiness { .ready }
     func credentialForRequest() throws -> FoodWebRequestCredential { reads += 1; return .init(key: "synthetic-key-never-sent", generation: 0) }
     func isCurrent(_ credential: FoodWebRequestCredential) -> Bool { true }
     func reject(_ credential: FoodWebRequestCredential) {}

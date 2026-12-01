@@ -212,6 +212,7 @@ final class FoodLedgerCompositionRoot {
             defaults: userDefaults, consent: consent, preference: enrichmentPreference, database: ActiveReleaseEntryReader(index: index),
             ids: ids, keys: openRouterKeys, directory: root,
             keyState: { OpenRouterAccess.keyState(hasSavedKey: discovery.hasSavedKey, keyIsUsable: discovery.keyIsUsable) },
+            keyReadiness: discovery,
             clock: confirmationClock, timeZone: confirmationCalendar.timeZone,
             diagnostics: ConfirmEnrichmentDiagnosticsForwarder(log: diagnosticsLog))
         foodSearchWithDatabase = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda],
@@ -1977,16 +1978,20 @@ extension FoodLedgerCompositionRoot {
         let live = mode == .live, credentials = webDiscovery, consent = openRouterConsent
         let connectivity = Self.labelPhotoConnectivity
         // The key state comes from the mode's own source: the `-LabelPhotoKey` argument in a scripted
-        // mode, the shared key model live; never a fresh Keychain read (O1.2).
+        // mode, the shared key model live; never a fresh Keychain read (O1.2). A scripted `unvalidated`
+        // key validates on first use with the scripted check, which always passes and sends nothing
+        // (docs/openrouter-key-first-use-v1-amendment.md K1.6).
+        let scriptedCheck = ScriptedLabelPhotoKeyCheck()
         let keyState: () -> LabelPhotoScreenModel.KeyState = {
             if live { return credentials.keyIsUsable ? .valid : credentials.hasSavedKey ? .notValidated : .missing }
-            return keyArgument == "missing" ? .missing : keyArgument == "unvalidated" ? .notValidated : .valid
+            if keyArgument == "missing" { return .missing }
+            return keyArgument == "unvalidated" && !scriptedCheck.passed ? .notValidated : .valid
         }
         return LabelPhotoScreenModel(environment: .init(
             prepare: { flow.prepare($0, crop: $1) },
             read: { image, progress in
                 // Switch off gives the switch-off row; a removed key with the switch on the no-key row.
-                // A not-validated key passes: the screen's row already stops the tap before this runs.
+                // A not-validated key passes: the screen validates it first (K1.2) before this runs.
                 if let refusal = Self.labelPhotoReadRefusal(consentOn: consent.permits(.labelPhotoRead), keyState: keyState().openRouter) {
                     return .failed(refusal)
                 }
@@ -1996,6 +2001,12 @@ extension FoodLedgerCompositionRoot {
             keyState: keyState,
             isOnline: { live ? connectivity.isOnline : !defaults.bool(forKey: "LabelPhotoOffline") },
             consentOn: { consent.permits(.labelPhotoRead) },
+            ensureKey: {
+                if live { return await credentials.ensureValidatedKey() }
+                guard consent.permits(.keyValidation) else { return .notPermitted }
+                scriptedCheck.passed = true
+                return .ready
+            },
             makeConfirm: { review, image, details in
                 try LabelPhotoSourceModel(review: review, imageBytes: image.bytes, details: details, builder: builder,
                     imageEvidenceID: ids.makeID(EvidenceTag.self), manifestEvidenceID: ids.makeID(EvidenceTag.self),
@@ -2004,13 +2015,18 @@ extension FoodLedgerCompositionRoot {
     }
 
     /// The read closure's decision (O1.2), pure: switch off refuses as `.notPermitted`, a missing key
-    /// as `.keyMissing`; a not-validated key passes.
+    /// as `.keyMissing`; a not-validated key passes (the screen's first-use check runs before the read).
     nonisolated static func labelPhotoReadRefusal(consentOn: Bool, keyState: OpenRouterKeyState) -> LabelImageReadingFailure? {
         switch OpenRouterAccess.blockedReason(consentOn: consentOn, keyState: keyState) {
         case .switchOff: .notPermitted
         case .noKey: .keyMissing
         case .keyNotValidated, nil: nil
         }
+    }
+
+    /// The scripted label photo key's first-use check for this screen (K1.6): nothing is sent.
+    @MainActor final class ScriptedLabelPhotoKeyCheck {
+        var passed = false
     }
 
     /// Settings › OpenRouter (O1.1, CE1 section 8). The label reads and Confirm suggestions rows show
@@ -2367,10 +2383,12 @@ struct ConfirmEnrichmentRootBranch: Sendable {
     }
 
     /// `directory` is the backup-excluded, file-protected FoodLedger root; `keyState` reads the shared
-    /// key model and is called on the main actor.
+    /// key model and is called on the main actor; `keyReadiness` is the shared key model's first-use
+    /// step (docs/openrouter-key-first-use-v1-amendment.md K1.2), used by the live session only.
     static func make(defaults: UserDefaults, consent: OpenRouterConsentPreference, preference: ConfirmEnrichmentPreference,
                      database: any PersonalFoodDatabaseEntryReading, ids: any LedgerIDGenerating, keys: any FoodWebKeyStoring,
                      directory: URL, keyState: @escaping @MainActor @Sendable () -> OpenRouterKeyState,
+                     keyReadiness: (any OpenRouterKeyReadying)? = nil,
                      clock: any LedgerClock, timeZone: TimeZone,
                      diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)?) -> ConfirmEnrichmentRootBranch {
         #if DEBUG
@@ -2402,7 +2420,7 @@ struct ConfirmEnrichmentRootBranch: Sendable {
             checker: ConfirmEnrichmentRouteChecker(egress: egress, transport: transport), cache: cache,
             ledger: ledger, egress: egress, delaying: TaskConfirmEnrichmentDelaying(),
             timing: ContinuousConfirmEnrichmentTiming(), jitter: SystemConfirmEnrichmentJitter(), clock: clock,
-            timeZone: timeZone, ids: ids, digester: SHA256Digester(), diagnostics: diagnostics)
+            timeZone: timeZone, ids: ids, digester: SHA256Digester(), diagnostics: diagnostics, keyReadiness: keyReadiness)
         return ConfirmEnrichmentRootBranch(mode: .live, session: session, preconditions: {
             ConfirmEnrichmentSession.Preconditions(openRouterOn: consent.isOn, enrichmentOn: preference.isOn, keyState: keyState())
         }, database: database, cache: cache, ledger: ledger)

@@ -11,8 +11,9 @@ import SwiftUI
 public final class LabelPhotoScreenModel: ObservableObject {
     /// Why Read label with AI is disabled before any tap (section 9), each with its 7.2 copy.
     public enum Blocker: Equatable, Sendable {
-        /// The O1.4 blocked row (switch off, no key, key not validated), in place of the earlier
-        /// `turnedOff`, `noKey` and `keyNotValidated` blockers.
+        /// The O1.4 blocked row (switch off, no key), in place of the earlier `turnedOff`, `noKey` and
+        /// `keyNotValidated` blockers. A saved key not yet validated in this session does not block: the
+        /// tap validates it first (docs/openrouter-key-first-use-v1-amendment.md K1.3).
         case openRouter(OpenRouterBlockedReason)
         case offline, dailyLimit, paused, routeUnavailable
 
@@ -68,15 +69,19 @@ public final class LabelPhotoScreenModel: ObservableObject {
         /// The gate's answer for a label photo read (Settings › OpenRouter), asked before every tap,
         /// so turning the switch off shows the blocked row and stops the next send (O1.2).
         public let consentOn: () -> Bool
+        /// The shared first-use step (K1.2), awaited after the tap and before the read only while the key
+        /// state is `notValidated`; the read is sent only when it answers `ready`.
+        public let ensureKey: () async -> OpenRouterKeyReadiness
         public let makeConfirm: (LabelPhotoReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel
 
         public init(prepare: @escaping (Data, LabelCropRect) -> Result<PreparedLabelImage, LabelImagePreparationError>,
                     read: @escaping (PreparedLabelImage, @escaping @Sendable (Int) -> Void) async -> LabelPhotoReadFlow.Outcome,
                     status: @escaping () async -> LabelPhotoReadSession.Status, keyState: @escaping () -> KeyState, isOnline: @escaping () -> Bool,
                     consentOn: @escaping () -> Bool,
+                    ensureKey: @escaping () async -> OpenRouterKeyReadiness = { .notValidated },
                     makeConfirm: @escaping (LabelPhotoReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel) {
             self.prepare = prepare; self.read = read; self.status = status; self.keyState = keyState; self.isOnline = isOnline
-            self.consentOn = consentOn; self.makeConfirm = makeConfirm
+            self.consentOn = consentOn; self.ensureKey = ensureKey; self.makeConfirm = makeConfirm
         }
     }
 
@@ -222,7 +227,8 @@ public final class LabelPhotoScreenModel: ObservableObject {
         phase = .reading
         let details = PastedLabelDetails(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                                          brand: brand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : brand)
-        let read = environment.read
+        let read = environment.read, ensureKey = environment.ensureKey
+        let needsKeyCheck = environment.keyState() == .notValidated
         let generation = photoGeneration
         // Only the current photo's read may show its retry attempt (Qodo review of #454).
         let progress: @Sendable (Int) -> Void = { [weak self] attempt in
@@ -233,6 +239,21 @@ public final class LabelPhotoScreenModel: ObservableObject {
             }
         }
         readTask = Task { [weak self] in
+            if needsKeyCheck {
+                let readiness = await ensureKey()
+                guard let self, self.photoGeneration == generation else { return }
+                guard !Task.isCancelled else { self.readTask = nil; self.phase = .editing; return }
+                if let stop = Self.keyCheckStop(readiness) {
+                    await self.finish(.failed(stop), image: image, details: details, generation: generation)
+                    return
+                }
+                if readiness == .notValidated {
+                    // The key check did not complete: nothing else is sent (K1.3).
+                    self.readTask = nil
+                    self.phase = .failed(OpenRouterBlockedText.keyNotValidated)
+                    return
+                }
+            }
             let outcome = await read(image, progress)
             await self?.finish(outcome, image: image, details: details, generation: generation)
         }
@@ -262,6 +283,17 @@ public final class LabelPhotoScreenModel: ObservableObject {
             objectWillChange.send()
         case let .failed(failure):
             phase = .failed(LabelPhotoText.failure(failure))
+        }
+    }
+
+    /// The read failure a first-use check that did not pass ends the tap with (K1.3): a refusal and a
+    /// missing key show the blocked row, a rejected key the existing rejected-key copy.
+    nonisolated static func keyCheckStop(_ readiness: OpenRouterKeyReadiness) -> LabelImageReadingFailure? {
+        switch readiness {
+        case .ready, .notValidated: nil
+        case .notPermitted: .notPermitted
+        case .noKey: .keyMissing
+        case .rejected: .keyRejected
         }
     }
 

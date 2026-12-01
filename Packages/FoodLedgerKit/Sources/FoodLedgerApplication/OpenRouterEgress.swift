@@ -70,18 +70,54 @@ public enum OpenRouterKeyState: Equatable, Sendable {
 }
 
 /// Why a journey cannot send because of consent or the key (O1.4), checked in this order.
+/// `keyNotValidated` is shown only after the first-use check did not complete (K1.3).
 public enum OpenRouterBlockedReason: Equatable, Sendable, CaseIterable {
     case switchOff, noKey, keyNotValidated
 }
 
+/// What making sure the saved key is validated in this app session found
+/// (docs/openrouter-key-first-use-v1-amendment.md K1.2). Only `ready` lets the journey send its request.
+public enum OpenRouterKeyReadiness: Equatable, Sendable {
+    /// Validated earlier in this session, or just now by the key-only check.
+    case ready
+    /// Settings › OpenRouter does not permit key validation: nothing was sent.
+    case notPermitted
+    /// No saved key could be read: nothing was sent.
+    case noKey
+    /// OpenRouter rejected the key (401): it was removed from the device.
+    case rejected
+    /// The check did not complete (connection, provider error, cancelled, or another validation running).
+    case notValidated
+
+    /// The O1.4 row a journey shows when its send stops here, or nil when it may send.
+    public var blockedReason: OpenRouterBlockedReason? {
+        switch self {
+        case .ready: nil
+        case .notPermitted: .switchOff
+        case .noKey, .rejected: .noKey
+        case .notValidated: .keyNotValidated
+        }
+    }
+}
+
+/// The one shared step every OpenRouter send site takes immediately before it sends
+/// (docs/openrouter-key-first-use-v1-amendment.md K1.2). With a saved key that is not yet validated in
+/// this app session, and key validation permitted, it sends the key-only check first; concurrent callers
+/// share one check. It never runs at launch, on foreground, on unlock or on opening a screen.
+@MainActor
+public protocol OpenRouterKeyReadying: AnyObject, Sendable {
+    func ensureValidatedKey() async -> OpenRouterKeyReadiness
+}
+
 public enum OpenRouterAccess {
     /// The O1.4 reason, in the order of its table, or nil when the journey may offer its send action.
+    /// A saved key not yet validated in this session does not block: the send validates it first
+    /// (docs/openrouter-key-first-use-v1-amendment.md K1.3).
     public static func blockedReason(consentOn: Bool, keyState: OpenRouterKeyState) -> OpenRouterBlockedReason? {
         guard consentOn else { return .switchOff }
         switch keyState {
         case .missing: return .noKey
-        case .notValidated: return .keyNotValidated
-        case .valid: return nil
+        case .notValidated, .valid: return nil
         }
     }
 

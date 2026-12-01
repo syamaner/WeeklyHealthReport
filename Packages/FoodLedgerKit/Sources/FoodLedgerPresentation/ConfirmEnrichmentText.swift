@@ -33,7 +33,7 @@ public enum ConfirmEnrichmentText {
         switch failure {
         case .notAvailable: notAvailable
         case .limitReached: limitReached
-        case .silent, .notPermitted, .notPermittedAfterSending, .cancelled: nil
+        case .silent, .notPermitted, .notPermittedAfterSending, .cancelled, .keyNotValidated, .keyRejected: nil
         }
     }
 

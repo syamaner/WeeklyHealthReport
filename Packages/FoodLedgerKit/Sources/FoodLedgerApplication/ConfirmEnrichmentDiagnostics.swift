@@ -67,6 +67,8 @@ public struct ConfirmEnrichmentDiagnostics: Equatable, Sendable {
         case .notPermitted: "not_permitted"
         case .notPermittedAfterSending: "not_permitted_after_sending"
         case .cancelled: "cancelled"
+        case .keyNotValidated: "key_not_validated"
+        case .keyRejected: "key_rejected"
         }
     }
 }

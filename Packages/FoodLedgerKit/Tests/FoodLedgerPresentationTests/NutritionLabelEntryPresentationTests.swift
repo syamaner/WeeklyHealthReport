@@ -279,7 +279,7 @@ final class NutritionLabelEntryPresentationTests: XCTestCase {
 
     func testWithEachBlockerAPastedImageKeepsReadDisabled() async {
         let blockers: [(LabelPhotoScreenModel.Blocker, (Script) -> Void)] = [
-            (.openRouter(.switchOff), { $0.consented = false }), (.openRouter(.noKey), { $0.key = .missing }), (.openRouter(.keyNotValidated), { $0.key = .notValidated }), (.offline, { $0.online = false }),
+            (.openRouter(.switchOff), { $0.consented = false }), (.openRouter(.noKey), { $0.key = .missing }), (.offline, { $0.online = false }),
             (.dailyLimit, { $0.status = .init(day: .limitReached, routeUnavailable: false) }),
             (.paused, { $0.status = .init(day: .paused, routeUnavailable: false) }),
             (.routeUnavailable, { $0.status = .init(day: .open(reads: 1), routeUnavailable: true) }),

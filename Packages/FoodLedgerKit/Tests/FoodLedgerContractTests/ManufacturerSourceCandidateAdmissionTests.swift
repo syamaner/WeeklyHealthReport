@@ -158,6 +158,7 @@ enum ManufacturerAdmissionFixtures {
 
 @MainActor
 private final class ManufacturerFixtureCredentials: FoodWebCredentialAuthorizing {
+    func ensureValidatedKey() async -> OpenRouterKeyReadiness { .ready }
     func credentialForRequest() throws -> FoodWebRequestCredential { .init(key: "synthetic-manufacturer-contract-key", generation: 0) }
     func isCurrent(_ credential: FoodWebRequestCredential) -> Bool { credential.generation == 0 }
     func reject(_ credential: FoodWebRequestCredential) { XCTFail("Source review must not reject the Google key") }
