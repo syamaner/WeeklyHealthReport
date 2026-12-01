@@ -115,6 +115,12 @@ saving a new key, or an explicit Revalidate saved key that passes, does. After t
 cannot tell it apart), so it is validated on first use; Settings still shows it saved, with Remove key.
 Before this amendment it needed an explicit Revalidate in the new session.
 
+Accepted limit: a key typed into the key field and rejected while the Keychain cannot be read is
+treated as a new key, because the app cannot tell whether it matches the saved one at that moment.
+If the person re-typed their saved key, that saved key is not marked as retained and may be checked
+once more on first use after unlock (one extra key-only `v1/key` request to the listed destination,
+no food data). With the Keychain readable, the same case removes the key as usual.
+
 ### K1.6 Scripted and test modes
 
 - `-LabelPhotoKey unvalidated` (Debug, scripted label photo): the key now validates on first use with
