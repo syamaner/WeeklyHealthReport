@@ -111,6 +111,10 @@ Before this amendment it needed an explicit Revalidate in the new session.
 - `-LabelPhotoKey missing` and the default (valid) are unchanged. The scripted Confirm enrichment key
   source stays `valid`.
 
+### K1.7 Contract tests
+
+The tests listed in section 3 under "Contract tests"; code and tests cite them as K1.7.
+
 ## 3. Architecture gate
 
 - **Responsibilities.** Application (`FoodLedgerApplication/OpenRouterEgress.swift`): the
