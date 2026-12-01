@@ -5,7 +5,7 @@ import FoodLedgerDomain
 /// ("UK reference · cooked · 248 kcal for 150 g"); no text is produced here.
 public struct FoodSearchResultSummary: Equatable, Sendable {
     public enum SourceFamily: Equatable, Sendable {
-        case ukReference, usReference, taiwanReference, frenchReference, packagedProduct, webSource, yourFoods, yourFoodDatabase, otherSource
+        case ukReference, usReference, taiwanReference, japanReference, frenchReference, packagedProduct, webSource, yourFoods, yourFoodDatabase, otherSource
     }
     public enum Energy: Equatable, Sendable {
         /// Energy scaled to the amount: kcal rounded to a whole number, half away from zero.
@@ -81,6 +81,7 @@ public struct FoodSearchResultSummary: Equatable, Sendable {
         if id.contains("cofid") { return .ukReference }
         if id.contains("usda") { return .usReference }
         if id == "tfda-taiwan" { return .taiwanReference }
+        if id == "mext-japan" { return .japanReference }
         if id == "ciqual" { return .frenchReference }
         if id.contains("openfoodfacts") || id.contains("open-food-facts") { return .packagedProduct }
         if id == "reviewed-web-proposal" { return .webSource }

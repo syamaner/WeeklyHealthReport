@@ -5638,3 +5638,24 @@ Excluded: this edit, the final gate run, the review at the PR head and its fold,
 Core rework: measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories --details` and reported on #560.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 30 November. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-590-2026-12-01: Claude Code Japan food catalogue v1 (#590)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) scoped app changes for the owner's trip to Japan, mapped what a Japanese label photo route would need (not built), then built the Japan food catalogue in its own worktree after the owner chose it:
+- the contract and architecture gate (`docs/japan-food-catalogue-v1.md`), the licence check and the owner-approved download of the MEXT workbook (kept outside the repository);
+- a standard-library projector with its tests, a 156-record reviewed selection with 602 aliases, and the `MEXTGenericFoodSearch` adapter, a Japan food market and `regional-source-order-v2`, with tests;
+- one validator run and two blind reviews (invariant and defect), whose findings were folded (one source record dropped after an energy cross-check, misleading aliases removed, one reviewed override), then a second full gate run.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Trip scoping and label route mapping | 5,347,875 (5,186,606) | 161,183 | 27,052 | 5,374,927 | $2.83 |
+| Catalogue contract, build, reviews and folds | 40,644,672 (40,046,424) | 597,848 | 176,667 | 40,821,339 | $15.24 |
+| **Total** | 45,992,547 (45,233,030) | 759,031 | 203,719 | 46,196,266 | **$18.07** |
+
+Method: `phase_usage.py --format claude --include-subagents` over this session, `--since 2026-12-01T20:04:38Z` (the owner's first message) and `--since 2026-12-01T20:35:32Z` (the owner's choice of the catalogue), both `--until 2026-12-01T22:15:40Z` (the owner's yes to delivery); the scoping row is the difference (exact USD 18.069608 and 15.2410448). The main session alone over the whole window is USD 12.5216996; the subagents' share is derived by subtraction. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit, the pull request, the review at the PR head and any fold, hosted checks, the merge, any TestFlight build and the owner's device check.
+
+Core rework: to be measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories --details` and reported on #590.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 1 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

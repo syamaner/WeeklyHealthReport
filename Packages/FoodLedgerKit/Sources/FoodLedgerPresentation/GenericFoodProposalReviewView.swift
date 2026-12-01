@@ -4,7 +4,7 @@ import FoodLedgerApplication
 import FoodLedgerDomain
 
 public enum FoodReviewMarket: String, CaseIterable, Identifiable {
-    case unspecified = "Unspecified", taiwan = "Taiwan", unitedKingdom = "United Kingdom"
+    case unspecified = "Unspecified", taiwan = "Taiwan", japan = "Japan", unitedKingdom = "United Kingdom"
     public var id: String { rawValue }
 }
 
