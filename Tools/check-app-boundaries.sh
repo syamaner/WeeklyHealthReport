@@ -116,7 +116,7 @@ self_test_background_export() {
     background_coordinator file_queue transfer_adapter file_queue_import monitor_connection monitor_drive_import \
     monitor_session route_named_elsewhere route_not_debug \
     composition_second_coordinator composition_second_queue composition_second_adapter queue_import_elsewhere \
-    offer_yes_debug offer_no_release offer_missing_debug offer_missing_release offer_other_configuration \
+    offer_yes_debug offer_no_release offer_two_release offer_missing_debug offer_missing_release offer_other_configuration \
     offer_xcconfig offer_example offer_scheme offer_workflow offer_tools_script offer_github_script \
     xcconfig_env_workflow xcconfig_flag_workflow xcconfig_env_ci_script xcconfig_flag_tools_script \
     plist_value_changed plist_key_missing offer_static_var offer_process_info offer_command_line \
@@ -168,6 +168,7 @@ self_test_background_export() {
       composition_second_adapter) printf 'let b = DriveExportTransferAdapter(lane: m)\n' >> "$app/GoogleDrive/AutomaticExportComposition.swift" ;;
       queue_import_elsewhere) printf 'import BackgroundExportFileQueue\n' >> "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
       offer_yes_debug) sed -i.bak "1,9s/$offer_setting = NO;/$offer_setting = YES;/" "$pbxproj" ;;
+      offer_two_release) sed -i.bak "1,9s/name = Debug;/name = Release;/; 1,9s/$offer_setting = NO;/$offer_setting = YES;/" "$pbxproj" ;;
       offer_no_release) sed -i.bak "10,18s/$offer_setting = YES;/$offer_setting = NO;/" "$pbxproj" ;;
       offer_missing_debug) sed -i.bak "1,9{/$offer_setting = NO;/d;}" "$pbxproj" ;;
       offer_missing_release) sed -i.bak "10,18{/$offer_setting = YES;/d;}" "$pbxproj" ;;
@@ -436,12 +437,16 @@ else
       expected = name == "Release" ? "YES" : "NO"
       if (app) {
         apps++
+        names[name]++
         if (offers != 1 || value != expected) printf "%s:%d: app-target %s configuration must set %s = %s exactly once\n", file, first, name, setting, expected
       } else if (offers > 0) {
         printf "%s:%d: only the app-target configurations may set %s\n", file, first, setting
       }
     }
-    END { if (apps != 2) printf "%s: expected 2 app-target configurations, found %d\n", file, apps }
+    END {
+      if (apps != 2) printf "%s: expected 2 app-target configurations, found %d\n", file, apps
+      if (names["Debug"] != 1 || names["Release"] != 1) printf "%s: expected one Debug and one Release app-target configuration\n", file
+    }
   ' "$pbxproj")"
   [[ -n "$offer_leaks" ]] && offer_leaks+=$'\n'
 fi

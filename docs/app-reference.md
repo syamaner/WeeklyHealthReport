@@ -297,7 +297,7 @@ in a local build should also read the
 
 Automatic export ([background-export-v1.md](background-export-v1.md), #560) is off by
 default and appears in **Settings → Export** only in a build made with the automatic export
-offer on; no build from `main` offers it, and Developer tools says whether this build does.
+offer on; Release builds from `main` offer it and Debug builds do not (#587, 1 December 2026), and Developer tools says whether this build does.
 Turning it on needs a bound account and folder and opens a confirmation that names them,
 offers the Health file and the Food file as separate choices (both off), the interval (1
 hour, 4 hours or daily) and what each file contains. Nothing is written until you tap
