@@ -106,6 +106,10 @@ public final class LabelPhotoScreenModel: ObservableObject {
     /// Retake or a new photo on the visit's shared model) cannot change the screen or open Confirm
     /// with the earlier photo's reading (Qodo review of #454).
     private var photoGeneration = 0
+    /// The tap whose first-use key check is pending (K1.2), or nil. Cancel clears it at once, so the
+    /// shared check may still finish in the background but its answer never starts a read.
+    private var keyCheckTap: Int?
+    private var taps = 0
     private var refreshes = 0
     private let environment: Environment
 
@@ -207,7 +211,15 @@ public final class LabelPhotoScreenModel: ObservableObject {
     }
 
     /// Cancel during Reading or Retrying: stops at once; the session charges per E10.
-    public func cancel() { readTask?.cancel() }
+    public func cancel() {
+        readTask?.cancel()
+        if keyCheckTap != nil {
+            // Nothing beyond the key-only check was sent: back to editing now, not when it answers.
+            keyCheckTap = nil
+            readTask = nil
+            phase = .editing
+        }
+    }
 
     /// Leave without saving: the photo and every answer are discarded from memory.
     public func leave() {
@@ -219,6 +231,7 @@ public final class LabelPhotoScreenModel: ObservableObject {
     private func dropRead() {
         readTask?.cancel()
         readTask = nil
+        keyCheckTap = nil
         photoGeneration += 1
     }
 
@@ -230,6 +243,9 @@ public final class LabelPhotoScreenModel: ObservableObject {
         let read = environment.read, ensureKey = environment.ensureKey
         let needsKeyCheck = environment.keyState() == .notValidated
         let generation = photoGeneration
+        taps += 1
+        let tap = taps
+        if needsKeyCheck { keyCheckTap = tap }
         // Only the current photo's read may show its retry attempt (Qodo review of #454).
         let progress: @Sendable (Int) -> Void = { [weak self] attempt in
             guard attempt > 1 else { return }
@@ -241,8 +257,9 @@ public final class LabelPhotoScreenModel: ObservableObject {
         readTask = Task { [weak self] in
             if needsKeyCheck {
                 let readiness = await ensureKey()
-                guard let self, self.photoGeneration == generation else { return }
-                guard !Task.isCancelled else { self.readTask = nil; self.phase = .editing; return }
+                // Cancelled, retaken or replaced while the key was checked: this tap is over.
+                guard let self, self.keyCheckTap == tap, self.photoGeneration == generation, !Task.isCancelled else { return }
+                self.keyCheckTap = nil
                 if let stop = Self.keyCheckStop(readiness) {
                     await self.finish(.failed(stop), image: image, details: details, generation: generation)
                     return

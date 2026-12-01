@@ -602,6 +602,32 @@ final class FoodWebDiscoveryFirstUseTests: XCTestCase {
         XCTAssertEqual(model.searchMessage, "OpenRouter rejected the API key. Replace or revalidate it.")
     }
 
+    func testARejectedKeyThatCannotBeDeletedIsNeverSentAgainAndReadsAsMissing() async {
+        let keys = MemoryWebKeys(key: key, deleteFails: true)
+        let provider = DiscoverySpy(error: .credentialRejected)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys, operatorName: "OpenRouter")
+        model.foodTerms = "milk"
+        await model.searchTheWeb()
+        XCTAssertEqual(try keys.load(), key, "the delete failed, so the rejected key is still stored")
+        XCTAssertEqual(model.keyState, .missing, "journeys see no usable key (K1.5)")
+        XCTAssertEqual(model.blockedReason, .noKey, "the O1.4 no-key row")
+        XCTAssertFalse(model.canSearch)
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        await model.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0], "a known-rejected key is never sent again")
+    }
+
+    func testAFailedRemovalReadsAsMissing() async {
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(),
+                                              keys: MemoryWebKeys(key: key, deleteFails: true))
+        XCTAssertEqual(model.keyState, .notValidated)
+        model.removeKey()
+        XCTAssertEqual(model.keyState, .missing)
+        XCTAssertEqual(model.blockedReason, .noKey)
+    }
+
     func testAFailedCheckKeepsTheKeyAndSendsNothingElse() async {
         let keys = MemoryWebKeys(key: key)
         let provider = DiscoverySpy(error: .connectionFailed)

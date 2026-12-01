@@ -69,6 +69,8 @@ public actor ConfirmEnrichmentSession {
         case keyNotValidated
         /// The first-use key check found the key rejected (401); it was removed (K1.3).
         case keyRejected
+        /// The first-use key check found no usable saved key (K1.3, K1.5): nothing was sent.
+        case keyMissing
     }
 
     public enum DetailsOutcome: Equatable, Sendable {
@@ -286,19 +288,21 @@ public actor ConfirmEnrichmentSession {
         }
         // 3. The gate for the request use.
         guard egress.permits(part.use) else { return .failed(.notPermitted) }
+        // A part found unavailable today sends nothing, so its key is not checked either.
+        guard unavailableOn[part] != today else { return .failed(.notAvailable) }
         // 3a. A saved key not yet validated in this app session: the key-only check first (K1.2).
         if preconditions.keyState == .notValidated {
             guard let keyReadiness else { return .failed(.keyNotValidated) }
             switch await keyReadiness.ensureValidatedKey() {
             case .ready: break
             case .notPermitted: return .failed(.notPermitted)
-            case .rejected, .noKey: return .failed(.keyRejected)
+            case .rejected: return .failed(.keyRejected)
+            case .noKey: return .failed(.keyMissing)
             case .notValidated: return .failed(.keyNotValidated)
             }
             if stopped() { return .failed(.cancelled) }
         }
         // 4. The route check, when due.
-        guard unavailableOn[part] != today else { return .failed(.notAvailable) }
         let prices: ConfirmEnrichmentPrices
         if let passed = checked[part], passed.day == today {
             prices = passed.prices

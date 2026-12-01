@@ -212,7 +212,7 @@ public final class ConfirmEnrichmentController: ObservableObject {
             switch failure {
             case .notPermitted, .notPermittedAfterSending: blocked = .switchOff
             // The first-use key check did not pass (K1.3): a removed key shows the no-key row.
-            case .keyRejected: blocked = .noKey
+            case .keyRejected, .keyMissing: blocked = .noKey
             case .keyNotValidated: blocked = .keyNotValidated
             default: break
             }

@@ -69,6 +69,7 @@ public struct ConfirmEnrichmentDiagnostics: Equatable, Sendable {
         case .cancelled: "cancelled"
         case .keyNotValidated: "key_not_validated"
         case .keyRejected: "key_rejected"
+        case .keyMissing: "key_missing"
         }
     }
 }

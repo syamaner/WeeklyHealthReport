@@ -592,7 +592,7 @@ final class ConfirmEnrichmentSessionTests: XCTestCase {
     @MainActor
     func testARejectedOrFailedCheckSendsNothingElse() async throws {
         for (outcome, failure) in [(OpenRouterKeyReadiness.rejected, ConfirmEnrichmentSession.Failure.keyRejected),
-                                   (.notValidated, .keyNotValidated), (.noKey, .keyRejected), (.notPermitted, .notPermitted)] {
+                                   (.notValidated, .keyNotValidated), (.noKey, .keyMissing), (.notPermitted, .notPermitted)] {
             let readiness = ScriptedOpenRouterKeyReadiness(outcome)
             let h = harness([try Self.ok()], keyReadiness: readiness)
             eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale), .failed(failure))
@@ -611,6 +611,50 @@ final class ConfirmEnrichmentSessionTests: XCTestCase {
         XCTAssertTrue(h.adapter.bodies.isEmpty)
         let off = ConfirmEnrichmentSession.Preconditions(openRouterOn: false, enrichmentOn: true, keyState: .notValidated)
         eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: off, locale: Self.locale), .failed(.silent))
+    }
+
+    @MainActor
+    func testAPartUnavailableTodayNeverChecksTheKey() async throws {
+        let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+        let h = harness([try Self.ok()], checks: [.unavailable], keyReadiness: readiness)
+        eq(await h.session.nutrients(try request(), mode: .automatic, preconditions: Self.on, locale: Self.locale), .failed(.notAvailable))
+        eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale),
+           .failed(.notAvailable))
+        XCTAssertEqual(readiness.checks, 0, "nothing would be sent today, so the key is not checked")
+        XCTAssertTrue(h.adapter.bodies.isEmpty)
+    }
+
+    @MainActor
+    func testADayAtItsLimitOrPausedNeverChecksTheKey() async throws {
+        for stored in [ConfirmEnrichmentSpendPolicy.Day(localDay: "2026-11-18", requests: 100),
+                       ConfirmEnrichmentSpendPolicy.Day(localDay: "2026-11-18", paused: [.nutrients])] {
+            let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+            let h = harness([try Self.ok()], ledger: ConfirmEnrichmentTestLedger(.day(stored)), keyReadiness: readiness)
+            h.clock.set(Date(timeIntervalSince1970: 1_795_000_000))  // 2026-11-18 in London
+            eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale),
+               .failed(.limitReached))
+            XCTAssertEqual(readiness.checks, 0)
+            XCTAssertTrue(h.adapter.bodies.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testAClosedPartNeverChecksTheKey() async throws {
+        let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+        let ledger = ConfirmEnrichmentTestLedger()
+        let timing = ConfirmEnrichmentTestTiming()
+        let session = ConfirmEnrichmentSession(
+            availability: .init(details: true, nutrients: true), routes: .init(details: Self.detailsRoute, nutrients: Self.route),
+            details: ConfirmEnrichmentTestAdapter([], use: .confirmEnrichmentDetails),
+            nutrients: FailingSettleAdapter(ledger: ledger, reply: try Self.ok()), checker: ConfirmEnrichmentTestRouteChecker(),
+            cache: ConfirmEnrichmentTestCache(), ledger: ledger, egress: PermittingOpenRouterEgress(),
+            delaying: ConfirmEnrichmentTestDelaying(timing: timing), timing: timing, jitter: ConfirmEnrichmentTestJitter(),
+            clock: ConfirmEnrichmentTestClock(), timeZone: TimeZone(identifier: "Europe/London")!, ids: ConfirmEnrichmentTestIDs(),
+            digester: SHA256Digester(), keyReadiness: readiness)
+        _ = await session.nutrients(try request(), mode: .automatic, preconditions: Self.on, locale: Self.locale)
+        eq(await session.nutrients(try request(eligible: [.fiber]), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale),
+           .failed(.limitReached), "the part is closed for the app session")
+        XCTAssertEqual(readiness.checks, 0)
     }
 
     func testWithoutAKeyStepANotValidatedKeySendsNothing() async throws {

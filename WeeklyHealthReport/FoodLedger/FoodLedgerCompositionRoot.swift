@@ -211,7 +211,7 @@ final class FoodLedgerCompositionRoot {
         confirmEnrichment = ConfirmEnrichmentRootBranch.make(
             defaults: userDefaults, consent: consent, preference: enrichmentPreference, database: ActiveReleaseEntryReader(index: index),
             ids: ids, keys: openRouterKeys, directory: root,
-            keyState: { OpenRouterAccess.keyState(hasSavedKey: discovery.hasSavedKey, keyIsUsable: discovery.keyIsUsable) },
+            keyState: { discovery.keyState },
             keyReadiness: discovery,
             clock: confirmationClock, timeZone: confirmationCalendar.timeZone,
             diagnostics: ConfirmEnrichmentDiagnosticsForwarder(log: diagnosticsLog))
@@ -1983,7 +1983,14 @@ extension FoodLedgerCompositionRoot {
         // (docs/openrouter-key-first-use-v1-amendment.md K1.6).
         let scriptedCheck = ScriptedLabelPhotoKeyCheck()
         let keyState: () -> LabelPhotoScreenModel.KeyState = {
-            if live { return credentials.keyIsUsable ? .valid : credentials.hasSavedKey ? .notValidated : .missing }
+            if live {
+                // The shared key model's journey state: a key whose removal failed reads as missing (K1.5).
+                switch credentials.keyState {
+                case .valid: return .valid
+                case .notValidated: return .notValidated
+                case .missing: return .missing
+                }
+            }
             if keyArgument == "missing" { return .missing }
             return keyArgument == "unvalidated" && !scriptedCheck.passed ? .notValidated : .valid
         }

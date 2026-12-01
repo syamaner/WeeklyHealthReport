@@ -53,6 +53,13 @@ site would send an OpenRouter request it sends anyway:
 
 The send site sends its own request only after `ready`.
 
+A key-only check, once started by an action, is not cancelled when that action is: if the journey
+closes, the tap is cancelled or the app goes inactive while it is in flight, the check may still
+complete in the background. Its result updates only the shared key model (a valid key for the session,
+or a rejected key removed); the cancelled action sends nothing else, and on label photo Cancel returns
+to editing at once. This is accepted: the check sends only the key, which the action had already
+authorised.
+
 ### K1.3 Journeys
 
 A saved key not yet validated in this session no longer blocks a journey's send action: the O1.4
@@ -78,12 +85,13 @@ suggestions' automatic start) validates the key first. When the first-use step d
   first.
 - **Confirm suggestions** (`ConfirmEnrichmentSession`): the precondition is now "a key is saved", not
   "the key is valid in this session". The step runs inside the request loop after the cache, the
-  cache-only stop, the closed-part stop, the ledger's admission and the gate for the part's use, and
-  before the route check and the reservation, so the key is validated only when a request would be sent
+  cache-only stop, the closed-part stop, the ledger's admission, the gate for the part's use and the
+  part-unavailable-today stop, and before the route check and the reservation, so the key is validated only when a request would be sent
   anyway, under the existing automatic-start rules (both switches on, a fresh Confirm, the debounce, once
   per subject) or on Ask again. A cached answer for the subject is shown without validating, as a cache
-  hit sends nothing. Two new failures, `keyNotValidated` and `keyRejected`, show no note (CE1 section 6)
-  and on Ask again set the row above.
+  hit sends nothing. Three new failures, `keyNotValidated`, `keyRejected` and `keyMissing` (diagnostics
+  `key_not_validated`, `key_rejected`, `key_missing`), show no note (CE1 section 6) and on Ask again set
+  the row above (`keyMissing`, like `keyRejected`, the no-key row).
 - **Unwired adapter.** `GeminiFoodSearch` takes the same step before it asks for a request credential.
 
 ### K1.4 Key screen copy
@@ -95,9 +103,12 @@ used`. No other string changes.
 
 ### K1.5 A key whose removal failed
 
-If Remove key fails (the Keychain could not delete the key), the retained key is never validated on
-first use for the rest of that session: the step answers `noKey` and web lookup stays disabled, as the
-removal message says. After the app restarts, the retained key is a saved key like any other (the app
+If Remove key fails (the Keychain could not delete the key), or OpenRouter rejects the key (401) and
+the Keychain cannot delete it, the retained key is never validated on first use for the rest of that
+session, so a key the person asked to remove, or a key known to be rejected, is never sent again: the
+step answers `noKey`, and the shared key model's journey state (`keyState`, which the composition root
+passes to web lookup, label photo and Confirm suggestions) reads `missing`, so each journey shows the
+O1.4 no-key row. Saving a new key clears this. After the app restarts, the retained key is a saved key like any other (the app
 cannot tell it apart), so it is validated on first use; Settings still shows it saved, with Remove key.
 Before this amendment it needed an explicit Revalidate in the new session.
 
@@ -141,12 +152,15 @@ The tests listed in section 3 under "Contract tests"; code and tests cite them a
   4. A 401 on the first-use check removes the key, sends nothing else and shows the rejected-key copy.
   5. A connection failure keeps the key, sends nothing else and answers `notValidated`.
   6. With the switch off nothing is sent and no key state changes; no saved key sends nothing.
+  6a. A 401 whose delete fails, or a failed Remove key, leaves the key state `missing`; a second first
+     use sends nothing.
   7. Web lookup review: a not-validated key is checked once before Look up; each non-ready answer
      sends no lookup and grants no credential; only a key that stops being usable cancels a lookup.
   8. Label photo: the tap validates once, then reads; each non-ready answer sends no read and shows its
-     copy; the screen with a not-validated key is not blocked and sends nothing.
+     copy; Cancel during a pending check returns to editing at once and its later answer starts no read; the screen with a not-validated key is not blocked and sends nothing.
   9. Confirm suggestions: a not-validated key is validated once immediately before the first send; a
-     cache hit or a cache-only Confirm never validates; each non-ready answer sends nothing else and
+     cache hit, a cache-only Confirm, a closed part, a part unavailable today and a day at its limit or
+     paused never validate; each non-ready answer sends nothing else and
      makes no route check; with the switch off the key is never checked; without a step a not-validated
      key sends nothing.
   10. `OpenRouterAccess.blockedReason` returns nil for `notValidated`, and each readiness maps to its

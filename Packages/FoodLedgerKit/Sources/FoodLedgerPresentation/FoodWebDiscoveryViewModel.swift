@@ -38,9 +38,11 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// What the last validation of this model ended with, so the first-use step can tell a rejected
     /// key from one that could not be checked. Cleared when a validation starts.
     private var lastValidationFailure: FoodWebDiscoveryError?
-    /// Remove key failed this session: the retained key is never validated on first use, so a key
-    /// the person asked to remove is not reactivated by a later send (until a new key is saved).
-    private var removalFailed = false
+    /// Remove key failed, or a key OpenRouter rejected could not be deleted, this session: the retained
+    /// key is never validated on first use and journeys see no usable key (the O1.4 no-key row), so a
+    /// key the person asked to remove, or a known-rejected key, is never sent again (K1.5). A new key
+    /// clears it.
+    @Published private var removalFailed = false
 
     public init(egress: any OpenRouterEgressPermitting, provider: any FoodWebDiscovering, keys: any FoodWebKeyStoring,
                 providerName: String = "Gemini", operatorName: String = "Google", keyManagementName: String = "AI Studio") {
@@ -93,7 +95,9 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     private static let unreadKeyMessage = "The device Keychain is unavailable, so the saved key could not be read yet. It is checked again when you unlock your device or return to the app."
 
     /// The key as a journey sees it (section 6): a usable key is valid, else a saved key is not validated.
-    public var keyState: OpenRouterKeyState { OpenRouterAccess.keyState(hasSavedKey: hasSavedKey, keyIsUsable: keyIsUsable) }
+    public var keyState: OpenRouterKeyState {
+        OpenRouterAccess.keyState(hasSavedKey: hasSavedKey && !removalFailed, keyIsUsable: keyIsUsable)
+    }
 
     /// Whether Settings › OpenRouter permits key validation now. Read on demand, never stored.
     public var validationPermitted: Bool { egress.permits(.keyValidation) }
@@ -438,7 +442,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             try keys.delete()
             hasSavedKey = false
             keyLoadFailed = false
-        } catch { keyMessage = "The rejected key could not be removed. Unlock your device and retry Remove key." }
+        } catch {
+            removalFailed = true
+            keyMessage = "The rejected key could not be removed. Unlock your device and retry Remove key."
+        }
     }
 
     public func removeKey() {
