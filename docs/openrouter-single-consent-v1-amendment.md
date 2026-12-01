@@ -1,5 +1,7 @@
 # One OpenRouter consent in Settings, explained in Privacy (O1)
 
+**Amendment, 1 December 2026 (#586): the saved key is validated on first use in a session ([K1](openrouter-key-first-use-v1-amendment.md)).** A saved key not yet validated in this session no longer blocks a journey: the first OpenRouter action of the session sends the key-only check first, while the switch is on. O1.4's key-not-validated row, O1-D2 and the section 3.5a policy text are amended in place below; the rest stands.
+
 Status: **approved by the owner on 20 November 2026, with decisions O1-D1 to O1-D3 as recommended;
 implemented in #554 (section 8 records the implementation).** Architecture gate PASS at round eight (section 8). Written for #551 against `main` at
 `91fa7479`. Nothing in this document changes app behaviour, [privacy and egress](privacy-and-egress.md)
@@ -263,6 +265,8 @@ checked in this order:
 | No key saved | `Add your OpenRouter key in Settings.` | `OpenRouter settings` |
 | Key not validated this session | `Validate your OpenRouter key in Settings.` | `OpenRouter settings` |
 
+Since [K1](openrouter-key-first-use-v1-amendment.md) (1 December 2026) the third row is shown only when the first-use check did not complete; a saved key is otherwise validated on first use, immediately before the journey's request.
+
 - **Label photo.** The row replaces the blockers `turnedOff`, `noKey` and `keyNotValidated` and their
   buttons (`OpenRouter settings`, `Validate key`), with the same `labelPhoto.blocker` identifier; the
   other blockers stay as they are. Read label with AI stays disabled while the row shows.
@@ -513,7 +517,8 @@ suggestions entry of CE1 section 11.2 joins the list after Label photo reading; 
 owner on 22 November 2026, "each only when you start it:" becomes "each only when you start it or
 turn it on:", because Confirm suggestions start automatically on Confirm once both switches are on,
 so the earlier sentence would no longer be true. No other sentence changes. The policy's Effective
-date moves to 22 November 2026. From this PR the OpenRouter section reads, word for word:
+date moves to 22 November 2026. From this PR the OpenRouter section reads, word for word (with the Key
+validation entry as amended by [K1](openrouter-key-first-use-v1-amendment.md) on 1 December 2026, when the Effective date moved to 1 December 2026):
 
 ```text
 OpenRouter
@@ -522,7 +527,7 @@ The app uses OpenRouter only if you turn on Use OpenRouter for food lookups, lab
 
 While it is on, the app uses OpenRouter only in these ways, each only when you start it or turn it on:
 
-Key validation. When you save or revalidate a key. Sends only the key, to check it; never food terms or any other data.
+Key validation. When you save or revalidate a key, or, the first time in a session you use a feature that needs it, immediately before that request. Sends only the key, to check it; never food terms or any other data.
 
 Web lookup. When you tap Look up or start a source review. Opening the screen, typing food terms or storing a key does not submit a food query. Each review uses at most one search request; for each source tried, one source-selection request, three website connections including redirects, one extraction request and one applicability check; and if the first source gives no usable values, one more suggested source may be tried in the same way, without a new search. The app has no monetary spending cap for web lookup; set credit limits at OpenRouter. A search sends the displayed food terms, tagged with the food market set in Settings when one is set, through OpenRouter to its configured model and the Exa search service; source selection also uses the returned page titles, addresses and excerpts. Supplying a public HTTPS source address skips search and source selection. The app fetches the chosen public page directly, without sending your key to that publisher. The captured page text and the displayed food terms then go to OpenRouter's configured extraction and applicability providers for a structured proposal and a separate check against the requested food. A page is sent whole up to a fixed size; for a larger page only its nutrition tables and lists, the lines and headings around them, its main heading and its structured data are sent, and the review says that only part of the page was read. When a page gives more than one set of values for the same food, those sets are also sent for the check. Never sent: Apple Health records, saved food or diary history, notes, receipts, photos or audio. If a model request fails for a temporary reason, such as a lost connection, a timeout or a busy service, the app may send the same request again, unchanged, at most twice; it never retries fetches of publisher pages. The current app uses Azure-hosted Luna for discovery, source selection and applicability checking and xAI-hosted Grok for extraction; Jev ranking is not enabled in the default flow. Avoid entering private or sensitive information in food terms.
 
@@ -662,7 +667,7 @@ Asked one at a time on #551, each with a recommendation. Approval of the amendme
   today, so a key validated earlier in the session is never sent in place of the new one. The Settings
   detail then reads `Revalidate key`, and turning
   the switch on validates nothing by itself (the owner taps Revalidate saved key, or the journey's
-  blocked row says to). A test proves nothing is sent while saving. The alternative allows validation with
+  blocked row says to); since [K1](openrouter-key-first-use-v1-amendment.md) the first OpenRouter action of the session validates it, immediately before its request. A test proves nothing is sent while saving. The alternative allows validation with
   the switch off, since it sends only the key, but then "off" has an exception the policy has to
   explain.
 - **O1-D3. The label photo switch.** **Decided as recommended (20 November 2026).** Recommendation: **replace it with the consent switch**: the photo

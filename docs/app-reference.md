@@ -174,7 +174,8 @@ dried variants require their descriptors. Values stay per 100 g edible portion,
 without a count weight or milk density. Unreviewed TFDA records are not shipped.
 
 **Web nutrition review** opens an explicit OpenRouter search and source-review flow.
-Add or revalidate your key under **API key and privacy**, then submit displayed food
+Add your key under **API key and privacy** (a saved key is checked the first time you
+use it in a session), then submit displayed food
 terms or a public HTTPS source URL. Typing, opening the screen and storing a key do
 not submit food terms. The key uses a separate ThisDeviceOnly Keychain namespace;
 an existing Gemini key cannot authorise OpenRouter requests. The food-market picker
