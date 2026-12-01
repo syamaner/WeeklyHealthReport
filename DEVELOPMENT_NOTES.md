@@ -5642,7 +5642,7 @@ Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 Novemb
 ## WHR-586-587-2026-12-01: Claude Code key validation on first use (#586) and automatic export offered in Release builds (#587)
 
 Claude Code (`claude-opus-5-5`, session `3ce000f1`) did both changes from one boundary, on the owner's request of 1 December 2026 after the P4 device run on build 49:
-- #587 (PR 588): Release sets `WHR_AUTOMATIC_EXPORT_OFFER = YES`, Debug keeps `NO`; boundary rule and fixtures, P3 and egress amendments; two blind invariant reviews, both folded. Done in the main session.
+- #587 (PR 588): Release turns the automatic export offer on, Debug keeps it off; boundary rule and fixtures, P3 and egress amendments; two blind invariant reviews, both folded. Done in the main session.
 - #586 (PR 589): one implementation agent for the K1 amendment, the shared first-use key check and its four journeys, then one blind invariant review and one blind defect review (both NEEDS-WORK, minor), folded by the same agent with regression tests.
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
