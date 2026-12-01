@@ -15,7 +15,7 @@ public enum MEXTSearchError: Error, Equatable { case missingCorpus, hashMismatch
 public final class MEXTGenericFoodSearch: GenericFoodSearching, @unchecked Sendable {
     public static let sourceID = "mext-japan"
     public static let matcherVersion = "mext-reviewed-ranking-v1"
-    public static let corpusSHA256 = "0453c5a067f242c038bb9e87399f86b3d17d76765555f8b62e6bc77cf5295e37"
+    public static let corpusSHA256 = "d39840d736412f067d070ca5985de1b69588d694e21de7a912c6ac59f3134d93"
     /// The citation MEXT asks applications to show (日本食品標準成分表・資源に関する取組, 食品成分データの利用及び引用について).
     public static let citation = "日本食品標準成分表（八訂）増補2023年から引用"
     private let corpus: MEXTCorpus

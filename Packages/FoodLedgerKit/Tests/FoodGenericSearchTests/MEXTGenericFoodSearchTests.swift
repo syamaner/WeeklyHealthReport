@@ -115,6 +115,20 @@ final class MEXTGenericFoodSearchTests: XCTestCase {
         }
         let ramen = try self.route(source, "ramen").matches.map(\.candidate.name.value)
         XCTAssertTrue(ramen.allSatisfy { $0.localizedCaseInsensitiveContains("noodles") }, "\(ramen)")
+        // Undiluted instant miso paste is never offered for a bowl of miso soup (about ten times the sodium).
+        XCTAssertFalse(ids(try self.route(source, "miso soup")).contains("mext:17050"))
+        XCTAssertEqual(ids(try self.route(source, "miso soup")).first, "mext:18028")
+        // Generic senbei and leek words do not land as exact names on a different food.
+        for word in ["rice cracker", "leek", "calamari", "cod roe", "whitebait", "chutoro"] {
+            if case let .confirmation(found) = try source.search(request(word)) {
+                XCTAssertFalse(found.matches.contains { $0.isExactName }, word)
+            }
+        }
+        XCTAssertFalse(try self.route(source, "senbei").matches.contains { $0.isExactName })
+        // A kana word with two meanings (peach or thigh) reaches both through source names; neither is chosen for the person.
+        let momo = ids(try self.route(source, "もも"))
+        XCTAssertTrue(momo.contains("mext:07136") && momo.contains("mext:11221"), "\(momo)")
+        XCTAssertFalse(try self.route(source, "もも").matches.contains { $0.isExactName })
         // Toppings are never offered as the whole rice bowl.
         if case let .confirmation(found) = try source.search(request("親子丼")) { XCTAssertFalse(ids(found).contains("mext:18030")) }
     }

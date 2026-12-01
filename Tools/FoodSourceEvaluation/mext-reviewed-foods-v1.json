@@ -513,7 +513,6 @@
       "preparation": "raw",
       "aliases": [
         "negi",
-        "leek",
         "long onion",
         "naganegi",
         "ねぎ",
@@ -869,7 +868,6 @@
         "toro",
         "fatty tuna",
         "otoro",
-        "chutoro",
         "トロ",
         "まぐろ 脂身"
       ]
@@ -989,7 +987,6 @@
       "preparation": "unknown",
       "aliases": [
         "shirasu",
-        "whitebait",
         "しらす",
         "しらす干し"
       ]
@@ -1012,7 +1009,6 @@
       "aliases": [
         "tarako",
         "pollock roe",
-        "cod roe",
         "たらこ"
       ]
     },
@@ -1076,7 +1072,6 @@
       "aliases": [
         "squid",
         "ika",
-        "calamari",
         "いか"
       ]
     },
@@ -1385,7 +1380,6 @@
       "aliases": [
         "nikuman",
         "pork bun",
-        "steamed bun",
         "meat bun",
         "肉まん"
       ]
@@ -1416,13 +1410,10 @@
     {
       "id": "15057",
       "sourceName": "＜和干菓子類＞ 米菓 揚げせんべい",
-      "name": "Fried rice cracker (age senbei)",
+      "name": "Age senbei, fried",
       "preparation": "cooked",
       "aliases": [
-        "senbei",
-        "rice cracker",
         "age senbei",
-        "せんべい",
         "揚げせんべい"
       ]
     },
@@ -1549,13 +1540,12 @@
     {
       "id": "17050",
       "sourceName": "＜調味料類＞ （みそ類） 即席みそ ペーストタイプ",
-      "name": "Instant miso soup paste",
+      "name": "Instant miso paste, undiluted",
       "preparation": "unknown",
       "aliases": [
-        "instant miso",
-        "instant miso soup",
         "即席みそ",
-        "インスタント味噌汁"
+        "instant miso paste",
+        "即席みそ ペースト"
       ]
     },
     {
@@ -1831,7 +1821,6 @@
       "name": "Ebi gratin, prawn gratin",
       "preparation": "cooked",
       "aliases": [
-        "gratin",
         "prawn gratin",
         "ebi gratin",
         "えびグラタン"

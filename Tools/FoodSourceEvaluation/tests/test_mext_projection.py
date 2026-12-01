@@ -218,6 +218,17 @@ class MEXTReviewRuleTests(unittest.TestCase):
             221,
         )
 
+    def testCompoundCookingWordsAreNeverRaw(self):
+        for name in [
+            "だいず 油揚げ 生",
+            "うなぎ かば焼",
+            "焼き竹輪 生",
+            "蒸しかまぼこ 生",
+        ]:
+            with self.assertRaises(ValueError):
+                m.preparation(name, "raw")
+        self.assertEqual(m.preparation("だいず 油揚げ 生", "unknown"), "unknown")
+
     def testACookingMethodAnywhereInTheNameMeansCooked(self):
         with self.assertRaises(ValueError):
             m.preparation("さつまいも 焼き 皮つき", "unknown")

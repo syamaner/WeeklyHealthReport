@@ -50,6 +50,7 @@ MAPPING = {
 }
 REQUIRED = ["energy_consumed", "protein", "fat_total", "carbohydrates"]
 RAW_TOKEN = "生"
+COOKED_STEMS = ("揚げ", "焼", "ゆで", "蒸し")
 COOKED_TOKENS = {
     "ゆで",
     "焼き",
@@ -224,6 +225,11 @@ def preparation(source_name, reviewed):
         raise ValueError("preparation value")
     if reviewed == "raw" and RAW_TOKEN not in tokens:
         raise ValueError("raw without 生")
+    # Compound cooking words (油揚げ, かば焼, 焼き竹輪, 蒸しかまぼこ) are never raw.
+    if reviewed == "raw" and any(
+        word in token for token in tokens for word in COOKED_STEMS
+    ):
+        raise ValueError("raw with a cooking word")
     if any(token in COOKED_TOKENS for token in tokens) and reviewed != "cooked":
         raise ValueError("cooking method not cooked")
     return reviewed

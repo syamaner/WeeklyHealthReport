@@ -5643,7 +5643,7 @@ Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 Novemb
 
 Claude Code (`claude-opus-5-5`, session `a8edc589`) scoped app changes for the owner's trip to Japan, mapped what a Japanese label photo route would need (not built), then built the Japan food catalogue in its own worktree after the owner chose it:
 - the contract and architecture gate (`docs/japan-food-catalogue-v1.md`), the licence check and the owner-approved download of the MEXT workbook (kept outside the repository);
-- a standard-library projector with its tests, a 156-record reviewed selection with 602 aliases, and the `MEXTGenericFoodSearch` adapter, a Japan food market and `regional-source-order-v2`, with tests;
+- a standard-library projector with its tests, a 156-record reviewed selection with 591 aliases, and the `MEXTGenericFoodSearch` adapter, a Japan food market and `regional-source-order-v2`, with tests;
 - one validator run and two blind reviews (invariant and defect), whose findings were folded (one source record dropped after an energy cross-check, misleading aliases removed, one reviewed override), then a second full gate run.
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
