@@ -21,8 +21,9 @@
 #   `import BackgroundExportFileQueue`, appear only in the two Debug synthetic route files
 #   (GoogleDrive/SyntheticTransferCheck.swift and Views/SyntheticTransferCheckView.swift) and in
 #   GoogleDrive/AutomaticExportComposition.swift, which constructs each of the three at most once.
-# - The automatic export offer stays off in every checked-in file (#560 P3 D1): both app-target
-#   configurations in project.pbxproj set the offer build setting to exactly NO, and no other
+# - The automatic export offer is set only in the app target (#560 P3 D1, #587): its Debug
+#   configuration sets the offer build setting to exactly NO and its Release configuration to
+#   exactly YES, so every Release archive from main offers it and Debug and CI builds do not; no other
 #   build configuration, xcconfig, example, scheme, workflow or script assigns it (prose under
 #   docs/ and Tools/*/README.md excepted); no workflow, CI script or Tools shell script names the
 #   xcconfig environment override or the xcconfig command-line flag; Info.plist's
@@ -74,7 +75,7 @@ self_test_background_export() {
   printf '#if DEBUG\nstruct SyntheticTransferCheckView {}\n#endif\n' > "$base/WeeklyHealthReport/Views/SyntheticTransferCheckView.swift"
   printf 'func cancel() async { await coordinator.requestCancellation(operationToken: token) }\n' \
     > "$base/WeeklyHealthReport/GoogleDrive/Cancel.swift"
-  # The P3 offer gate baseline: app-target configurations set to NO, the plist key, the offer
+  # The P3 offer gate baseline: app-target Debug set to NO and Release to YES (#587), the plist key, the offer
   # type, the app entry with its one Debug read site, the composition and the UI fixture, and
   # prose that may mention the setting.
   mkdir -p "$base/WeeklyHealthReport.xcodeproj" "$base/Config" "$base/.github/workflows" "$base/.github/scripts" \
@@ -83,7 +84,7 @@ self_test_background_export() {
     printf '\t\tC1 /* Debug */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n'
     printf '\t\t\t\tINFOPLIST_FILE = WeeklyHealthReport/Info.plist;\n\t\t\t\t%s = NO;\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n' "$offer_setting"
     printf '\t\tC2 /* Release */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n'
-    printf '\t\t\t\tINFOPLIST_FILE = WeeklyHealthReport/Info.plist;\n\t\t\t\t%s = NO;\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n' "$offer_setting"
+    printf '\t\t\t\tINFOPLIST_FILE = WeeklyHealthReport/Info.plist;\n\t\t\t\t%s = YES;\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n' "$offer_setting"
     printf '\t\tC3 /* Debug */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n'
     printf '\t\t\t\tGENERATE_INFOPLIST_FILE = YES;\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n'
   } > "$base/WeeklyHealthReport.xcodeproj/project.pbxproj"
@@ -115,7 +116,7 @@ self_test_background_export() {
     background_coordinator file_queue transfer_adapter file_queue_import monitor_connection monitor_drive_import \
     monitor_session route_named_elsewhere route_not_debug \
     composition_second_coordinator composition_second_queue composition_second_adapter queue_import_elsewhere \
-    offer_yes_debug offer_yes_release offer_missing_debug offer_missing_release offer_other_configuration \
+    offer_yes_debug offer_no_release offer_missing_debug offer_missing_release offer_other_configuration \
     offer_xcconfig offer_example offer_scheme offer_workflow offer_tools_script offer_github_script \
     xcconfig_env_workflow xcconfig_flag_workflow xcconfig_env_ci_script xcconfig_flag_tools_script \
     plist_value_changed plist_key_missing offer_static_var offer_process_info offer_command_line \
@@ -167,9 +168,9 @@ self_test_background_export() {
       composition_second_adapter) printf 'let b = DriveExportTransferAdapter(lane: m)\n' >> "$app/GoogleDrive/AutomaticExportComposition.swift" ;;
       queue_import_elsewhere) printf 'import BackgroundExportFileQueue\n' >> "$app/GoogleDrive/AutomaticExportUITestFixture.swift" ;;
       offer_yes_debug) sed -i.bak "1,9s/$offer_setting = NO;/$offer_setting = YES;/" "$pbxproj" ;;
-      offer_yes_release) sed -i.bak "10,18s/$offer_setting = NO;/$offer_setting = YES;/" "$pbxproj" ;;
+      offer_no_release) sed -i.bak "10,18s/$offer_setting = YES;/$offer_setting = NO;/" "$pbxproj" ;;
       offer_missing_debug) sed -i.bak "1,9{/$offer_setting = NO;/d;}" "$pbxproj" ;;
-      offer_missing_release) sed -i.bak "10,18{/$offer_setting = NO;/d;}" "$pbxproj" ;;
+      offer_missing_release) sed -i.bak "10,18{/$offer_setting = YES;/d;}" "$pbxproj" ;;
       offer_other_configuration) sed -i.bak "s/GENERATE_INFOPLIST_FILE = YES;/$offer_setting = NO;/" "$pbxproj" ;;
       offer_xcconfig) printf '%s = YES\n' "$offer_setting" >> "$root/Config/Signing.xcconfig" ;;
       offer_example) printf '%s=YES\n' "$offer_setting" > "$root/Config/Signing.local.xcconfig.example" ;;
@@ -418,16 +419,24 @@ if [[ ! -f "$pbxproj" ]]; then
   offer_leaks+="$pbxproj: missing"$'\n'
 else
   # Each XCBuildConfiguration block, by its `name`: app-target blocks (the app's Info.plist) must
-  # set the offer to exactly NO once; no other block may mention it.
+  # set the offer exactly once, to NO in Debug and YES in Release (#587); no other block may
+  # mention it.
   offer_leaks+="$(awk -v setting="$offer_setting" -v file="$pbxproj" '
-    /isa = XCBuildConfiguration;/ { inside = 1; app = 0; offers = 0; good = 0; first = NR; next }
+    /isa = XCBuildConfiguration;/ { inside = 1; app = 0; offers = 0; value = ""; first = NR; next }
     inside && /INFOPLIST_FILE = WeeklyHealthReport\/Info.plist;/ { app = 1 }
-    inside && index($0, setting " =") { offers++; if ($0 ~ ("^[[:space:]]*" setting " = NO;[[:space:]]*$")) good++ }
+    inside && index($0, setting " =") {
+      offers++
+      if ($0 ~ ("^[[:space:]]*" setting " = NO;[[:space:]]*$")) value = "NO"
+      else if ($0 ~ ("^[[:space:]]*" setting " = YES;[[:space:]]*$")) value = "YES"
+      else value = "other"
+    }
     inside && /^[[:space:]]*name = [A-Za-z]+;/ {
       inside = 0
+      name = $0; sub(/^[[:space:]]*name = /, "", name); sub(/;.*$/, "", name)
+      expected = name == "Release" ? "YES" : "NO"
       if (app) {
         apps++
-        if (offers != 1 || good != 1) printf "%s:%d: app-target configuration must set %s = NO exactly once\n", file, first, setting
+        if (offers != 1 || value != expected) printf "%s:%d: app-target %s configuration must set %s = %s exactly once\n", file, first, name, setting, expected
       } else if (offers > 0) {
         printf "%s:%d: only the app-target configurations may set %s\n", file, first, setting
       }
@@ -534,5 +543,5 @@ echo "App model boundary: ${#model_files[@]} files import no HealthKit, SwiftUI 
 echo "Background export boundary: ${#export_files[@]} files name no transport; the diagnostics screen shares nothing; the coordinator imports Foundation, Combine and BackgroundExportDomain only"
 echo "Drive cancellation boundary: no app file calls the tokenless requestCancellation()"
 echo "Automatic work boundary: only the Debug route and the one production composition build the background coordinator, file queue or transfer adapter"
-echo "Automatic export offer boundary: both app-target configurations set the offer to NO, nothing else assigns it or an xcconfig override, and only the Debug fixture is offered"
+echo "Automatic export offer boundary: the app target sets the offer to NO in Debug and YES in Release, nothing else assigns it or an xcconfig override, and only the Debug fixture is offered"
 echo "Debug route boundary: the synthetic transfer route stays in its two #if DEBUG files"
