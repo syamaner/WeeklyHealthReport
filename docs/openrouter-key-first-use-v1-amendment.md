@@ -104,11 +104,14 @@ used`. No other string changes.
 ### K1.5 A key whose removal failed
 
 If Remove key fails (the Keychain could not delete the key), or OpenRouter rejects the key (401) and
-the Keychain cannot delete it, the retained key is never validated on first use for the rest of that
+the Keychain cannot delete it or cannot even read it at that moment (the device locked during the
+check), the retained key is never validated on first use for the rest of that
 session, so a key the person asked to remove, or a key known to be rejected, is never sent again: the
 step answers `noKey`, and the shared key model's journey state (`keyState`, which the composition root
 passes to web lookup, label photo and Confirm suggestions) reads `missing`, so each journey shows the
-O1.4 no-key row. Saving a new key clears this. After the app restarts, the retained key is a saved key like any other (the app
+O1.4 no-key row. Settings › OpenRouter follows the same state: the API key detail reads `Key missing`
+and the label reads and Confirm suggestions rows are hidden. The unlock recheck does not clear this;
+saving a new key, or an explicit Revalidate saved key that passes, does. After the app restarts, the retained key is a saved key like any other (the app
 cannot tell it apart), so it is validated on first use; Settings still shows it saved, with Remove key.
 Before this amendment it needed an explicit Revalidate in the new session.
 

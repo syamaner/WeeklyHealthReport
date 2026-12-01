@@ -28,7 +28,7 @@ public struct FoodWebDiscoveryView: View {
                 Link("Manage your API keys", destination: URL(string: "https://aistudio.google.com/api-keys")!)
             }
             Section("Your Gemini API key") {
-                Text(model.keyIsUsable ? "Saved key validated" : model.hasSavedKey ? "Saved key is checked when first used" : "Web search needs a validated key")
+                Text(model.keyIsUsable ? "Saved key validated" : model.keyState != .missing ? "Saved key is checked when first used" : "Web search needs a validated key")
                 SecureField("Paste API key", text: $model.keyEntry)
                     .autocorrectionDisabled()
                     #if os(iOS)

@@ -35,7 +35,7 @@ enum FoodSearchSettingsContribution {
     /// Emits when the Web lookup detail may have changed while Settings is open, for example when a
     /// key that could not be read becomes readable after unlock (#493).
     static func webLookupChanges(_ webLookup: FoodWebDiscoveryViewModel) -> AnyPublisher<Void, Never> {
-        Publishers.CombineLatest3(webLookup.$hasSavedKey, webLookup.$keyIsUsable, webLookup.$keyLoadFailed)
+        Publishers.CombineLatest4(webLookup.$hasSavedKey, webLookup.$keyIsUsable, webLookup.$keyLoadFailed, webLookup.$removalFailed)
             .dropFirst().map { _ in () }.eraseToAnyPublisher()
     }
 

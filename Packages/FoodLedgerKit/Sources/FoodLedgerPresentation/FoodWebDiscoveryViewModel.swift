@@ -42,7 +42,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// key is never validated on first use and journeys see no usable key (the O1.4 no-key row), so a
     /// key the person asked to remove, or a known-rejected key, is never sent again (K1.5). A new key
     /// clears it.
-    @Published private var removalFailed = false
+    @Published public private(set) var removalFailed = false
 
     public init(egress: any OpenRouterEgressPermitting, provider: any FoodWebDiscovering, keys: any FoodWebKeyStoring,
                 providerName: String = "Gemini", operatorName: String = "Google", keyManagementName: String = "AI Studio") {
@@ -252,8 +252,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
                 runPendingRecheck()
                 return
             }
-            if error as? FoodWebDiscoveryError == .credentialRejected, (try? loadKey()) == key {
-                invalidateRejectedKey(expectedKey: key)
+            if error as? FoodWebDiscoveryError == .credentialRejected {
+                // A key that cannot be read now (the device locked mid-check) may still be the rejected
+                // one: it is treated as retained, so the unlock recheck never re-sends it (K1.5).
+                do { if try loadKey() == key { invalidateRejectedKey(expectedKey: key) } } catch { removalFailed = true }
             }
             keyMessage = message(for: error) + (saveNewKey ? " The new key was not saved." : "")
         }
@@ -429,6 +431,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         invalidateUsability()
         let current: String?
         do { current = try loadKey() } catch {
+            // Unreadable, so not deleted: the rejected key is treated as retained (K1.5).
+            removalFailed = true
             keyMessage = Self.unreadKeyMessage
             return
         }

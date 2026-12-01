@@ -2045,7 +2045,7 @@ extension FoodLedgerCompositionRoot {
         let consent = openRouterConsent, credentials = webDiscovery, ledgerURL = labelPhotoLiveSpendLedgerURL
         let clock = confirmationClock, calendar = confirmationCalendar, enrichment = confirmEnrichment
         return OpenRouterSettingsContribution.section(consent: consent, enrichment: confirmEnrichmentPreference, webLookup: webDiscovery,
-            readsVisible: { consent.isOn && credentials.hasSavedKey },
+            readsVisible: { consent.isOn && credentials.keyState != .missing },
             labelReads: {
                 OpenRouterSettingsContribution.readsDetail(FileLabelPhotoSpendLedger(url: ledgerURL).load(),
                                                            today: LabelPhotoSpendPolicy.dayKey(clock.now(), calendar: calendar))

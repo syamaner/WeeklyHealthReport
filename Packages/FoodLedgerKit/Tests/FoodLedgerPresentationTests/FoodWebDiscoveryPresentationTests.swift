@@ -619,6 +619,28 @@ final class FoodWebDiscoveryFirstUseTests: XCTestCase {
         XCTAssertEqual(counts, [1, 0], "a known-rejected key is never sent again")
     }
 
+    func testARejectionWhileTheKeyCannotBeReadIsNeverReSentAfterUnlock() async {
+        let keys = LockableWebKeys(key: key, failingReads: 0)
+        let provider = DiscoverySpy(error: .credentialRejected, suspended: true)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys, operatorName: "OpenRouter")
+        model.foodTerms = "milk"
+        let search = Task { await model.searchTheWeb() }
+        await provider.waitUntilPending()
+        keys.locked = true
+        await provider.release()
+        await search.value
+        keys.locked = false
+        model.recheckSavedKey()
+        XCTAssertTrue(model.hasSavedKey, "the unlock recheck finds the retained key")
+        XCTAssertEqual(model.keyState, .missing, "a key rejected while unreadable is retained, not usable (K1.5)")
+        XCTAssertEqual(model.blockedReason, .noKey)
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        await model.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0], "the known-rejected key is never sent again")
+    }
+
     func testAFailedRemovalReadsAsMissing() async {
         let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(),
                                               keys: MemoryWebKeys(key: key, deleteFails: true))

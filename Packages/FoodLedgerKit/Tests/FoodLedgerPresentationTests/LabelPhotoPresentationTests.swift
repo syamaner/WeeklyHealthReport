@@ -391,7 +391,8 @@ final class LabelPhotoPresentationTests: XCTestCase {
         XCTAssertEqual(model.phase, .editing, "Cancel returns to editing at once, before the check answers")
         XCTAssertFalse(model.isBusy)
         script.holdKeyCheck = false
-        for _ in 0..<50 { await Task.yield() }
+        try await waitUntil { script.key == .valid }
+        await Task.yield()
         XCTAssertEqual(script.reads, 0, "the check's later answer starts no read")
         XCTAssertEqual(model.phase, .editing)
         XCTAssertTrue(model.canRead, "the next tap reads with the key validated in the background")
