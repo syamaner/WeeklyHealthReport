@@ -229,7 +229,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             }
             hasSavedKey = true
             keyLoadFailed = false
-            if saveNewKey { removalFailed = false }
+            // A new key, or the saved key passing an explicit or first-use check, is usable (K1.5).
+            removalFailed = false
             validatedKey = key
             keyIsUsable = true
             keyMessage = saveNewKey
@@ -253,9 +254,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
                 return
             }
             if error as? FoodWebDiscoveryError == .credentialRejected {
-                // A key that cannot be read now (the device locked mid-check) may still be the rejected
-                // one: it is treated as retained, so the unlock recheck never re-sends it (K1.5).
-                do { if try loadKey() == key { invalidateRejectedKey(expectedKey: key) } } catch { removalFailed = true }
+                // A saved key that cannot be read now (the device locked mid-check) may still be the
+                // rejected one: it is treated as retained, so the unlock recheck never re-sends it (K1.5).
+                // A new key that was never saved leaves the saved key alone.
+                do { if try loadKey() == key { invalidateRejectedKey(expectedKey: key) } } catch { if !saveNewKey { removalFailed = true } }
             }
             keyMessage = message(for: error) + (saveNewKey ? " The new key was not saved." : "")
         }
