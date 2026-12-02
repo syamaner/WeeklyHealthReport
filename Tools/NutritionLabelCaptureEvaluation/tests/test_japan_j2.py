@@ -324,6 +324,29 @@ class ReportTests(unittest.TestCase):
                     self.assertIsNotNone(acquire_off_japan.git_checkout_containing(target), failure)
                     self.assertIsNotNone(e13_japan_report.refuse_destination(target, [], force=True), failure)
 
+    def test_git_environment_variables_cannot_hide_the_checkout(self):
+        tracked = HERE / "README.md"
+        before = tracked.read_bytes()
+        bogus = {"GIT_DIR": "/nonexistent", "GIT_WORK_TREE": "/nonexistent", "GIT_CEILING_DIRECTORIES": str(HERE.parents[2])}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, bogus):
+            records = self.write_records(Path(tmp))
+            self.assertIsNotNone(acquire_off_japan.git_checkout_containing(tracked))
+            refusal = e13_japan_report.refuse_destination(tracked, [records], force=True)
+            self.assertIsNotNone(refusal)
+            if refusal is not None:
+                self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(tracked), "--force"]), 2)
+            outside = Path(tmp) / "report.md"
+            self.assertIsNone(acquire_off_japan.git_checkout_containing(outside), "a folder outside any checkout is allowed")
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(outside)]), 0)
+        self.assertEqual(tracked.read_bytes(), before)
+
+    def test_a_git_entry_alone_marks_a_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
+            target = root / "deeper" / "report.md"
+            self.assertEqual(acquire_off_japan.git_checkout_containing(target), str(root))
+
 
 if __name__ == "__main__":
     unittest.main()
