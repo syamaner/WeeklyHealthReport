@@ -220,6 +220,41 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         }
     }
 
+    /// J2, from the J4 labels: 当り and 当 are per suffixes wherever 当たり is, and the serving units
+    /// are a closed whitelist read with the count 1 only.
+    func testShortPerSuffixesAndServingUnitsAreWhitelisted() throws {
+        for (text, basis) in [("100g当り", "per_100g"), ("100g当", "per_100g"), ("100ml当り", "per_100ml"), ("（１００ｇ当り）", "per_100g")] {
+            XCTAssertEqual(LabelPhotoJapanManifest.exactPer100Basis(text), basis, text)
+            let result = try mapped(wire(headers: header(text, basis), rows: mandatory().joined(separator: ",")))
+            XCTAssertEqual(result.candidate.headers.map(\.basis.rawValue), [basis], text)
+            XCTAssertTrue(try japan(wire(headers: header(text, basis), rows: mandatory().joined(separator: ","))).isUsable, text)
+        }
+        for text in ["100g当たりり", "100g当る", "約100g当り"] { XCTAssertNil(LabelPhotoJapanManifest.exactPer100Basis(text), text) }
+        for (text, number, unit) in [("1袋(45g)当り", "45", "g"), ("1セット(610g)当たり", "610", "g"), ("1パック(120g)当", "120", "g"),
+                                     ("1カップ(200ml)あたり", "200", "ml"), ("1杯(150ml)当たり", "150", "ml"), ("1缶(350ml)", "350", "ml"),
+                                     ("1箱(30g)当たり", "30", "g"), ("1切れ(25g)当たり", "25", "g"), ("1粒(2.5g)当たり", "2.5", "g"),
+                                     ("1人前(300g)当たり", "300", "g"), ("1包(5g)当たり", "5", "g"), ("1包装(100g)当り", "100", "g"),
+                                     ("1食分(80g)当たり", "80", "g"), ("1食(80g)当り", "80", "g")] {
+            let mass = LabelPhotoJapanManifest.exactServingMass(text)
+            XCTAssertEqual(mass?.number, number, text)
+            XCTAssertEqual(mass?.unit, unit, text)
+            XCTAssertEqual(LabelPhotoJapanManifest.printedBasis(text), "per_serving", text)
+        }
+        // Counts other than 1, unknown units and qualified weights are not exact.
+        for text in ["2個(50g)当たり", "1皿(200g)当たり", "1セット(約610g)当たり", "1セット(600～620g)当たり", "1セット(610g)当たりの"] {
+            XCTAssertNil(LabelPhotoJapanManifest.exactServingMass(text), text)
+        }
+        XCTAssertNil(LabelPhotoJapanManifest.printedBasis("2個当たり"))
+        XCTAssertNil(LabelPhotoJapanManifest.printedBasis("1皿当たり"))
+        XCTAssertNil(LabelPhotoJapanManifest.printedBasis("11セット当たり"))
+        // Mapping: 1セット(610g)当たり takes its weight; an unknown unit stays per serving with no weight.
+        let set = try mapped(wire(headers: header("1セット(610g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertEqual(set.candidate.headers.first?.servingConversion, "610g")
+        let plate = try mapped(wire(headers: header("1皿(200g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertNil(plate.candidate.headers.first?.servingConversion)
+        XCTAssertTrue(plate.candidate.warnings.contains("serving_weight_not_exact: h1"))
+    }
+
     func testWireIDsAreAdmittedOnlyWithoutControlCharactersOrAt() throws {
         let rows = mandatory().joined(separator: ",")
         XCTAssertNotNil(LabelPhotoWireJapan.decode(wire(headers: header("100g当たり", "per_100g", id: "per 100g"),

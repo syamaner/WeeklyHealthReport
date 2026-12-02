@@ -12,7 +12,8 @@ import NutritionLabelParsing
 ///   often a thousands separator, or any other digit leaves the value unread).
 /// - 未満 and 以下 after a printed amount read as upper bounds (`<` and `<=`).
 /// - A printed range (0.5～1.2 g) is not in the grammar and stays unread (`value_not_read`).
-/// - A Japanese basis header (100g, 100ml, 1食(80g), 1個, 1本, 1枚, 1袋, 1包装) must agree with the
+/// - A Japanese basis header (100g, 100ml, 1食(80g), 1個, 1本, 1枚, 1袋, 1包装, 1セット and the other
+///   `LabelPhotoJapanManifest.servingUnits`, with 当たり, あたり, 当り or 当) must agree with the
 ///   model's basis; when it does not, the header is left out with a warning and its values are
 ///   unread. A per-unit header with a printed mass takes it as the serving quantity (M3).
 /// - A value with no unit (５未満, 5.2) takes the one unit its row label prints in brackets

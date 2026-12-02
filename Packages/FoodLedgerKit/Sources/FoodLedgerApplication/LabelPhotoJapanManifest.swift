@@ -275,14 +275,28 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     public static let servingWeightNotExactPrefix = "serving_weight_not_exact: "
 
     /// The recognised exact serving weights, a whitelist: after NFKC and without white space, the
-    /// text is either a plain mass (`45g`, `200ml`), or one of the serving nouns 1袋, 1個, 1食, 1食分,
-    /// 1本, 1枚, 1包装 (or none) followed by a bracketed plain mass and optionally 当たり or あたり
-    /// (`1袋(45g)当たり`, `(80g)`). A plain mass is ASCII digits with at most one decimal part and the
-    /// unit g, ml or mL. Anything else (約45g, 40～45g, 40–45g, 45g前後, 1枚(10g×2)) is not exact.
+    /// text is either a plain mass (`45g`, `200ml`), or one of the serving units (`servingUnits`, each
+    /// with the count 1) or none, followed by a bracketed plain mass and optionally a per suffix
+    /// (`basisSuffixes`: 当たり, あたり, 当り or 当) (`1袋(45g)当たり`, `1セット(610g)当たり`,
+    /// `1袋(45g)当り`, `(80g)`). A plain mass is ASCII digits with at most one decimal part and the
+    /// unit g, ml or mL. Anything else (約45g, 40～45g, 40–45g, 45g前後, 1枚(10g×2), 2個(50g)) is not exact.
     // A constant pattern, checked by the tests, so it cannot fail at run time.
     // swiftlint:disable:next force_try
     static let exactServingPattern = try! NSRegularExpression(
-        pattern: #"^(?:([0-9]+(?:\.[0-9]+)?)(g|ml|mL)|(?:1袋|1個|1食分|1食|1本|1枚|1包装)?\(([0-9]+(?:\.[0-9]+)?)(g|ml|mL)\)(?:当たり|あたり)?)$"#)
+        pattern: #"^(?:([0-9]+(?:\.[0-9]+)?)(g|ml|mL)|(?:1(?:"# + servingUnits.joined(separator: "|") + #"))?\(([0-9]+(?:\.[0-9]+)?)(g|ml|mL)\)(?:"#
+            + basisSuffixes.joined(separator: "|") + #")?)$"#)
+
+    /// The serving units a per-serving header or serving line may name with the count 1, a closed
+    /// whitelist (J2 widened it from real labels in the J4 check: 1セット(610g)当たり). Longer units
+    /// come first so a regular expression alternation never stops at a shorter prefix (包装 before
+    /// 包, 食分 before 食). Only the count 1 is read: the frozen serving grammar has no per-n count, so
+    /// 2個(50g) is not exact and 2個当たり is no per-unit mark.
+    public static let servingUnits = ["包装", "食分", "人前", "セット", "パック", "カップ", "切れ", "食", "袋", "個", "本", "枚", "杯", "缶",
+                                      "箱", "粒", "包"]
+
+    /// The per suffixes a basis header may print after its amount, a closed whitelist: 当たり, its
+    /// kana spelling あたり, and the common short spellings 当り and 当 (100g当り, 1袋(45g)当).
+    public static let basisSuffixes = ["当たり", "あたり", "当り", "当"]
 
     /// Display-only warning: a serving line whose exact weight disagrees with a per-serving header's.
     public static let servingSizeDisagreesPrefix = "serving_size_disagrees_with_header: "
@@ -416,12 +430,13 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     }
 
     /// The per 100 g or ml basis headers recognised as exact, a whitelist: after NFKC and without white
-    /// space, an optional bracket, 100 then g, ml or mL, an optional 当たり or あたり, and the closing
-    /// bracket (100g当たり, 100 g あたり, （１００ｍｌ当たり）, 100g). Anything else (約100g, 100g～200g)
-    /// is not an exact per 100 basis.
+    /// space, an optional bracket, 100 then g, ml or mL, an optional per suffix (`basisSuffixes`), and
+    /// the closing bracket (100g当たり, 100 g あたり, 100g当り, 100g当, （１００ｍｌ当たり）, 100g).
+    /// Anything else (約100g, 100g～200g) is not an exact per 100 basis.
     // A constant pattern, checked by the tests, so it cannot fail at run time.
     // swiftlint:disable:next force_try
-    static let exactPer100Pattern = try! NSRegularExpression(pattern: #"^\(?100(g|ml|mL)(?:当たり|あたり)?\)?$"#)
+    static let exactPer100Pattern = try! NSRegularExpression(
+        pattern: #"^\(?100(g|ml|mL)(?:"# + basisSuffixes.joined(separator: "|") + #")?\)?$"#)
 
     /// Japan's mandatory rows (section 4) and the 食塩相当量 label a Japanese salt row prints.
     public static let requiredRows = ["energy_kcal", "protein", "fat", "carbohydrate", "salt"]
@@ -504,8 +519,8 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         return found
     }
 
-    /// The per-unit marks a per-serving header prints.
-    static let perUnitMarks = ["1食", "1個", "1本", "1枚", "1袋", "1包装"]
+    /// The per-unit marks a per-serving header prints: 1 and a serving unit (`servingUnits`).
+    static let perUnitMarks = servingUnits.map { "1" + $0 }
 
     /// The basis a Japanese header prints (`per_serving`, `per_100g`, `per_100ml`), or nil when it
     /// prints none this rule knows. A per-unit mark wins over a mass inside it (1袋(100g)当たり is per

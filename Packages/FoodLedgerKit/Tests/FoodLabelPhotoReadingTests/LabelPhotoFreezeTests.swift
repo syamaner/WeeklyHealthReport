@@ -22,12 +22,14 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // Japanese label photo J1 (#593, docs/label-photo-ai-japan-v1.md 10.3 test 10): the Japan wire
         // schema and mapping, the Japan gate and its script table, the label-photo-ai-japan-v1 codec,
         // attention and serving. Additive only. The J1 review folds re-pinned these files
-        // file before any release (nothing had shipped under them).
+        // file before any release (nothing had shipped under them). J2 re-pinned the manifest and
+        // mapping, still unreleased, when the J4 labels widened the basis suffix and serving unit
+        // whitelists (当り, 当, 1セット and the other `servingUnits`).
         "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "5891d1c7c0f29a48fe6f2e9d1e9b8c502237ce8e0ce188dfe879d649bc01e57e",
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "cb715d2a98878a14f49bdf0d73452563695b8fe6ac106f810a118842aa14394a",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "8c7523ad0f370af3ca27f54165af5314c4c722567929032e118a3482e32b97fd",
         "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "6e8710f16b814f94a55d31d5f2ff992a2fe69f7719d2881866971cbba9139f83",
         "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
-        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "edd44e0f8e673e914837cded2acc13fb302e6e0b046741394d08490e7f712aa6",
+        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "96f95c867788ae73fd9094e9f7f23edf87f66d425de883a08bf27c078e920974",
         "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "0021101a1a65182987c0a3be5a1334319c89f99bb739dd488a40350a33695edf",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "aaeb00207d357242a38ce373c1197daedc333a7b7888b7efdaeb0b4895d1c6cc",
         // Japanese label photo J2 (#593, section 11 J2): label-photo-instruction-japan-v1 and
