@@ -8,7 +8,7 @@ import XCTest
 
 /// The production composition, its forwarders and the Debug UI fixture
 /// (docs/background-export-v1-p3.md section 4, slice 5: test 19 extended, D1, D4, G8 to G11, G13).
-/// Hosted and offer off; nothing is sent, and no Google account is involved.
+/// Hosted (a Debug build, so offer off); nothing is sent, and no Google account is involved.
 @MainActor
 final class AutomaticExportCompositionTests: XCTestCase {
     private final class Readable: WeeklyHealthReport.ExportProtectedDataStatus {
@@ -85,6 +85,7 @@ final class AutomaticExportCompositionTests: XCTestCase {
 
     // MARK: G10 (H1)
 
+    /// The test host is a Debug build, which never offers automatic export; Release archives do (#587).
     func testTheHostBundleDoesNotOfferAutomaticExport() {
         XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "WHRAutomaticExportOffered") as? String, "NO")
         XCTAssertFalse(AutomaticExportOffer.bundleOffers(.main))
