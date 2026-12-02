@@ -87,14 +87,34 @@ extension LabelPhotoJapanContractTests {
 
     func apply(_ action: Action, _ item: String, _ builder: LabelPhotoJapanConfirmation,
                _ review: LabelPhotoJapanReview) -> LabelPhotoJapanReview {
-        let next: LabelPhotoJapanReview?
+        var next: LabelPhotoJapanReview?
         switch action {
         case .check: next = try? builder.check(item, in: review)
         case .correct: next = try? builder.correct(item, value: value(for: item), in: review)
         case .enter: next = try? builder.enter(item, value: value(for: item), in: review)
         case .leaveUnknown: next = try? builder.leaveUnknown(item, in: review)
         }
+        // The preview never throws after a permitted action.
+        if let next {
+            XCTAssertNoThrow(try builder.preview(next, details: PastedLabelDetails(name: "Synthetic rice crackers"),
+                                                 imageEvidenceID: LedgerFixtures.id(9_401, EvidenceTag.self),
+                                                 manifestEvidenceID: LedgerFixtures.id(9_400, EvidenceTag.self), locale: LedgerText("ja_JP")),
+                             "preview after \(action) \(item)")
+        }
         return next ?? review
+    }
+
+    func testThePreviewNeverAppliesAConflictingLeaveUnknown() throws {
+        let (candidate, details) = withUnread(try F.candidate(), row: "fat_2", nutrient: "fat", label: "脂質", printed: "5～15g")
+        let (builder, review) = try japanReview(candidate: candidate, details: details)
+        let corrected = try builder.correct("fat@h1", value: .init(decimalText: "1", unit: "g", comparator: "="), in: review)
+        XCTAssertThrowsError(try builder.leaveUnknown("fat_2@h1", in: corrected))
+        let preview = try builder.preview(corrected, details: PastedLabelDetails(name: "Synthetic rice crackers"),
+                                          imageEvidenceID: LedgerFixtures.id(9_401, EvidenceTag.self),
+                                          manifestEvidenceID: LedgerFixtures.id(9_400, EvidenceTag.self), locale: LedgerText("ja_JP"))
+        guard case let .measured(fat) = try XCTUnwrap(F.value(preview, .fatTotal)) else { return XCTFail("the corrected fat is shown") }
+        XCTAssertEqual(fat.amount, 1)
+        XCTAssertFalse(corrected.canLog, "the preview changes nothing: Log still waits")
     }
 
     func testEveryEnumeratedActionSequenceThatCanLogVerifiesAndSaves() throws {

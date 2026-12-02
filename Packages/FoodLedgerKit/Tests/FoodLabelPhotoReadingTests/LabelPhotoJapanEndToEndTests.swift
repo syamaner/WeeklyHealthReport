@@ -253,6 +253,23 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
                        input.candidates[0].candidate.nutrients)
     }
 
+    /// A row printing two values in one column (both unread, or one read and one unread) is declined
+    /// by the reader with its own code, so no review exists to reach Log.
+    func testARowWithTwoValuesInOneColumnIsDeclined() throws {
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        for (first, second) in [("0.5～1.2", "0.5～1.2"), ("0.1", "5～6")] {
+            let doubled = #"{"printed_label":"脂質（g）","nutrient":"fat","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"\#(first)"},{"header_id":"h1","printed_text":"\#(second)"}]}"#
+            let text = wire().replacingOccurrences(of: row("脂質（g）", "fat", "0.1"), with: doubled)
+            XCTAssertNotEqual(text, wire(), "the fat row was replaced")
+            let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+            XCTAssertEqual(reading.hardDeclines, ["duplicate_values"], "\(first) and \(second)")
+            XCTAssertFalse(reading.isUsable)
+            XCTAssertThrowsError(try confirm(reading, image: image, wireText: text)) { error in
+                XCTAssertEqual(error as? LabelPhotoConfirmationError, .notUsable(["duplicate_values"]))
+            }
+        }
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
                  entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }

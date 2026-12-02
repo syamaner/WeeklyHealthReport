@@ -33,6 +33,8 @@ import NutritionLabelParsing
 public enum LabelPhotoWireMappingJapan {
     public static let version = LabelPhotoJapanManifest.mappingVersion
     static let readyLanguages: Set<String> = ["ja", "mixed"]
+    /// The decline code for a row printing two values in one column.
+    public static let duplicateValues = "duplicate_values"
 
     public struct Result: Equatable, Sendable {
         public let candidate: LabelCaptureCandidate
@@ -169,6 +171,13 @@ public enum LabelPhotoWireMappingJapan {
                     decimalText: value.decimalText, unit: value.unit, canonicalUnit: value.canonicalUnit,
                     servingConversion: header.basis == .perServing ? (header.servingConversion ?? "unknown") : "not_applicable"))
             }
+        }
+        // A row with two values in one column (read or unread) has no single cell: the read is declined
+        // before any review exists, with its own code (no item ID may name two values).
+        let itemIDs = cells.map { $0.rowID + "\u{0}" + $0.headerID } + unreadCells.map { $0.rowID + "\u{0}" + $0.headerID }
+        if itemIDs.count != Set(itemIDs).count {
+            return Result(candidate: .declined(route: "C", inputSHA256: inputSHA256, language: language, reasons: [duplicateValues]),
+                          estimateStatement: .none, details: .empty)
         }
         let pairs = cells.map { $0.rowID + "\u{0}" + $0.headerID }
         let duplicates = pairs.count != Set(pairs).count

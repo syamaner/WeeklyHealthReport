@@ -208,8 +208,7 @@ public struct SavedFoodEntryDetail: Sendable {
         servingSize = amountIsServings && stored.quantityConversion != nil
             ? (manifest.flatMap { PastedLabelServingPolicy.storedServingSize($0, basis: stored.resolution.basis) }
                ?? labelPhoto.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoSource.projection($0), basis: stored.resolution.basis) }
-               ?? labelPhotoJapan.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoJapanSource.projection($0),
-                                                                                       basis: stored.resolution.basis) })
+               ?? labelPhotoJapan.flatMap { LabelPhotoServingPolicyJapan.storedServingSize($0, basis: stored.resolution.basis) })
             : nil
     }
 

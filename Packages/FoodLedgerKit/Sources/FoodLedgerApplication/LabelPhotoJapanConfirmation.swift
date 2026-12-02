@@ -301,8 +301,13 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     /// builds its input with `confirmation`, which refuses an unresolved review.
     public func preview(_ review: LabelPhotoJapanReview, details: PastedLabelDetails, imageEvidenceID: EvidenceID,
                         manifestEvidenceID: EvidenceID, locale: LedgerText) throws -> PopulatedFoodConfirmation {
+        // Each unresolved item is shown as left unknown; where that is refused (a sibling row of its
+        // nutrient holds the person's value) it is shown pending as checked, which for such an item (an
+        // unread row) is still unknown. The preview never applies a conflicting resolution.
         var shown = review
-        for item in review.unresolved { shown = try leaveUnknown(item, in: shown) }
+        for item in review.unresolved {
+            if let unknown = try? leaveUnknown(item, in: shown) { shown = unknown } else { shown = try check(item, in: shown) }
+        }
         return try confirmation(shown, details: details, imageEvidenceID: imageEvidenceID, manifestEvidenceID: manifestEvidenceID,
                                 attachment: nil, locale: locale)
     }

@@ -51,6 +51,17 @@ public enum LabelPhotoServingPolicyJapan {
         return size
     }
 
+    /// The serving a saved Japan entry's servings went through, with where its size came from,
+    /// under this method's exactness (the saved detail's serving line).
+    public static func storedServingSize(_ manifest: LabelPhotoJapanManifest, basis: ResolutionBasis)
+        -> (quantity: PositiveQuantity, origin: NutrientValueOrigin)? {
+        let projected = LabelPhotoJapanSource.projection(manifest)
+        let entry = projected.corrections.first { $0.nutrient == PastedLabelManifest.Correction.servingSize }
+        let origin: NutrientValueOrigin = entry.map { $0.kind == .corrected ? .correctedByYou : .enteredByYou } ?? .printed
+        guard let quantity = serving(projected, basis: basis), quantity.unit != .count else { return nil }
+        return (quantity, origin)
+    }
+
     public static func applies(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {
         serving(input, candidate: candidate) != nil
     }

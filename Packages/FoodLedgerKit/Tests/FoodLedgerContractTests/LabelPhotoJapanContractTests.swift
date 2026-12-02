@@ -297,6 +297,14 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertEqual(saved.quantityConversion?.convertedQuantity, try PositiveQuantity(value: 90, unit: .grams))
         XCTAssertEqual(saved.quantityConversion?.methodVersion.value, "label-photo-serving-japan-v1")
         XCTAssertNotNil(try service().reopen(logItemID: saved.logItem.logItemID), "reopen reverifies the conversion")
+        // The saved detail shows the 45 g serving under the Japan method, as saved and as read back.
+        let detail = SavedFoodEntryDetail(stored: saved, isEstimate: false, history: [])
+        XCTAssertTrue(detail.amountIsServings)
+        XCTAssertEqual(detail.servingSize?.quantity, try PositiveQuantity(value: 45, unit: .grams))
+        XCTAssertEqual(detail.servingSize?.origin, .printed)
+        let reread = try XCTUnwrap(try store.foodConfirmation(logItemID: saved.logItem.logItemID))
+        XCTAssertEqual(SavedFoodEntryDetail(stored: reread, isEstimate: false, history: []).servingSize?.quantity,
+                       try PositiveQuantity(value: 45, unit: .grams))
         // A bare 45g line is exact too; a qualified one offers no servings.
         for (text, expected) in [("45g", 45.0), ("1袋(約45g)", nil)] as [(String, Double?)] {
             let base = try F.candidate()
