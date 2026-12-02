@@ -231,13 +231,29 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         }.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
     }
 
-    /// J5: whether a printed row label is 糖質 (after NFKC, without white space and without the
-    /// indent marks labels print before a sub-row). Such a row is never stored, whatever the model
+    /// J5: whether a printed row label is 糖質 (after NFKC, without white space, without the indent
+    /// marks labels print before a sub-row, and without trailing bracketed groups or a bare unit,
+    /// so 糖質（g）, 糖質 (g) and 糖質[g] are 糖質 too). Such a row is never stored, whatever the model
     /// tagged it: the mapping makes it `unrecognised` and the verifier refuses anything else.
     public static func isToushitsu(_ printedLabel: String) -> Bool {
         var text = printedLabel.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
         let indents: Set<Character> = ["-", "－", "ー", "‐", "−", "–", "—", "・", "･", "·"]
         while let first = text.first, indents.contains(first) { text.removeFirst() }
+        let pairs: [Character: Character] = [")": "(", "]": "[", "】": "【", "〕": "〔", "》": "《", "〉": "〈"]
+        while let last = text.last, let open = pairs[last], let start = text.lastIndex(of: open) { text = String(text[..<start]) }
+        for unit in ["mg", "g"] where text.hasSuffix(unit) && text.count > unit.count { text = String(text.dropLast(unit.count)); break }
         return text == "糖質"
+    }
+
+    /// Recorded in the candidate's warnings when a servings-per-pack line is printed but not read
+    /// (for example a range). The line stays an attention item with an unknown value.
+    public static let servingsPerPackNotReadPrefix = "servings_per_pack_not_read: "
+    /// Recorded when the serving size comes from a per-serving header's printed weight
+    /// (1袋(45g)当たり with no separate serving line), followed by that header's ID.
+    public static let servingSizeFromHeaderPrefix = "serving_size_from_header: "
+
+    /// Whether the candidate prints a servings-per-pack line the mapping could not read.
+    public static func hasUnreadServingsPerPack(_ candidate: PastedLabelManifest.Candidate) -> Bool {
+        candidate.servingsPerPack == nil && candidate.warnings.contains { $0.hasPrefix(servingsPerPackNotReadPrefix) }
     }
 }

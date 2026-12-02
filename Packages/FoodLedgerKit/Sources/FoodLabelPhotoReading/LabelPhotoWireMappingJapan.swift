@@ -15,9 +15,15 @@ import NutritionLabelParsing
 /// - A Japanese basis header (100g, 100ml, 1食(80g), 1個, 1本, 1枚, 1袋, 1包装) must agree with the
 ///   model's basis; when it does not, the header is left out with a warning and its values are
 ///   unread. A per-unit header with a printed mass takes it as the serving quantity (M3).
-/// - J5: a row whose printed label is 糖質 is stored as `unrecognised`, whatever the model tagged
-///   it, so it is never stored. A 糖類 row whose parent is that 糖質 row keeps no parent and gets
-///   a warning; nothing is remapped.
+/// - A value with no unit (５未満, 5.2) takes the one unit its row label prints in brackets
+///   (エネルギー（kcal）, たんぱく質（g）), as M2 does for energy; an energy unit must agree with the row.
+/// - A per-serving header's printed weight (1袋(45g)当たり) becomes the serving size when no serving
+///   line is printed, recorded with `serving_size_from_header`, so the stored basis keeps the weight.
+/// - A servings-per-pack line in Japanese (1袋に2食分, 本品は2食分, 3食入り) is read; one printed but
+///   not read is recorded with `servings_per_pack_not_read` and stays an attention item.
+/// - J5: a row whose printed label is 糖質 (bracketed units included) is stored as `unrecognised`,
+///   whatever the model tagged it, so it is never stored. A 糖類 row whose parent is that 糖質 row
+///   keeps no parent and gets a warning; nothing is remapped.
 /// - J8: the estimate statement's named rows become candidate row IDs.
 public enum LabelPhotoWireMappingJapan {
     public static let version = LabelPhotoJapanManifest.mappingVersion
@@ -38,8 +44,11 @@ public enum LabelPhotoWireMappingJapan {
                           estimateStatement: .none)
         }
         var warnings: [String] = []
-        let serving = servingSize(wire.servingSizeText)
+        var serving = servingSize(wire.servingSizeText)
         let pack = servingsPerPack(wire.servingsPerPackText)
+        if pack == nil, !wire.servingsPerPackText.isEmpty, PythonText.strip(wire.servingsPerPackText).lowercased() != "unknown" {
+            warnings.append(LabelPhotoJapanManifest.servingsPerPackNotReadPrefix + PythonText.repr(wire.servingsPerPackText))
+        }
         let servingQuantity: String? = serving.flatMap { size in size.decimalText.flatMap { decimal in size.unit.map { decimal + $0 } } }
         var headers: [LabelHeader] = []
         var headerIDs: Set<String> = []
@@ -62,6 +71,15 @@ public enum LabelPhotoWireMappingJapan {
             headerIDs.insert(header.headerID)
             headers.append(Parts.header(id: header.headerID, printedText: header.printedText, basis: basis,
                                         servingConversion: basis == .perServing ? quantity : nil))
+        }
+        // The one per-serving header's printed weight is the serving size when no serving line is printed.
+        let weighed = headers.filter { $0.basis == .perServing && $0.servingConversion != nil }
+        if serving == nil, weighed.count == 1, let header = weighed.first,
+           let mass = LabelPhotoWireMapping.printedMass(nfkc(header.printedText)), isASCIIDecimal(mass.number),
+           header.servingConversion == mass.number + mass.unit {
+            serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
+                                        canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
+            warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
         }
         let byID = Dictionary(headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
         // J5: 糖質 rows are unrecognised whatever their tag; their original tags are kept for the parent rule.
@@ -152,14 +170,41 @@ public enum LabelPhotoWireMappingJapan {
         return parsed
     }
 
-    /// M2 on the NFKC label and value, with the same ASCII rule.
+    /// A bare number, optionally followed by 未満 or 以下, takes the one unit its row label prints:
+    /// M2 on the NFKC label for an energy row, else the units inside the label's brackets. The unit
+    /// must be the only one the label prints, and an energy unit must agree with the row.
     static func unitFromRowLabel(_ row: LabelPhotoWire.Row, nutrient: String, printed: String) -> LabelPhotoWireMapping.Parsed? {
-        let normalised = LabelPhotoWire.Row(printedLabel: nfkc(row.printedLabel), nutrient: nutrient, parentNutrient: row.parentNutrient,
-                                            values: [])
-        guard let parsed = LabelPhotoWireMapping.unitFromRowLabel(normalised, printed: nfkc(printed)), isASCIIDecimal(parsed.decimalText) else {
-            return nil
+        var text = PythonText.strip(nfkc(printed))
+        var suffix: LabelComparator?
+        if text.hasSuffix("未満") { suffix = .less } else if text.hasSuffix("以下") { suffix = .lessOrEqual }
+        if suffix != nil { text = PythonText.strip(String(text.dropLast(2))) }
+        guard PythonText.isBareNumber(text) else { return nil }
+        let label = nfkc(row.printedLabel)
+        let energy = nutrient == "energy_kj" || nutrient == "energy_kcal"
+        let found = energy ? LabelPhotoWireMapping.energyLabelUnits(label) : bracketUnits(label)
+        guard Set(found.compactMap(LabelPhotoWireMapping.canonical)).count == 1, let unit = found.first,
+              let parsed = LabelPhotoWireMapping.parseValue(text + unit), isASCIIDecimal(parsed.decimalText),
+              parsed.comparator == .equal || suffix == nil else { return nil }
+        if energy, parsed.canonicalUnit != (nutrient == "energy_kj" ? "kJ" : "kcal") { return nil }
+        guard let suffix else { return parsed }
+        return .init(comparator: suffix, decimalText: parsed.decimalText, unit: parsed.unit, canonicalUnit: parsed.canonicalUnit)
+    }
+
+    /// The units printed inside brackets in a row label (たんぱく質(g) gives `g`), in order.
+    static func bracketUnits(_ label: String) -> [String] {
+        var found: [String] = []
+        var inside: String?
+        for character in label {
+            if character == "(" || character == "[" { inside = ""; continue }
+            if character == ")" || character == "]" {
+                if let token = inside?.trimmingCharacters(in: .whitespaces), LabelPhotoWireMapping.canonical(token) != nil,
+                   token != "%" { found.append(token) }
+                inside = nil
+                continue
+            }
+            inside?.append(character)
         }
-        return parsed
+        return found
     }
 
     // MARK: Basis headers and serving lines
@@ -196,8 +241,24 @@ public enum LabelPhotoWireMappingJapan {
         guard !text.isEmpty, PythonText.strip(text).lowercased() != "unknown" else { return nil }
         let normalised = nfkc(text)
         guard let match = LabelPhotoWireMapping.servingsZh(normalised) ?? LabelPhotoWireMapping.servingsEnTrailing(normalised)
-                ?? LabelPhotoWireMapping.servingsEn(normalised), isASCIIDecimal(match.number) else { return nil }
+                ?? LabelPhotoWireMapping.servingsEn(normalised) ?? servingsJa(normalised), isASCIIDecimal(match.number) else { return nil }
         return Parts.servingsPerPack(printedText: text, decimalText: match.number, approximate: match.approximate)
+    }
+
+    /// `(約)?\s*(\d+(\.\d+)?)\s*(食分|食入り|食入)`, leftmost, on the NFKC text: 1袋に2食分 is 2,
+    /// 本品は約2食分 is about 2, 3食入り is 3. A range (2～3食分) is not read.
+    static func servingsJa(_ text: String) -> (number: String, approximate: Bool)? {
+        let c = Array(text)
+        for start in c.indices where PythonText.isDigit(c[start]) && (start == 0 || !PythonText.isDigit(c[start - 1])) {
+            guard let end = PythonText.decimalEnds(c, from: start, separators: ["."]).first else { continue }
+            let mark = PythonText.skipSpace(c, from: end)
+            guard ["食分", "食入り", "食入"].contains(where: { PythonText.starts(c, at: mark, with: $0) }) else { continue }
+            var before = start - 1
+            while before >= 0, PythonText.isSpace(c[before]) { before -= 1 }
+            if before >= 0, ["~", "～", "〜", "-", "－"].contains(c[before]) { return nil }
+            return (String(c[start..<end]), before >= 0 && c[before] == "約")
+        }
+        return nil
     }
 
     // MARK: Estimate statement (J8)

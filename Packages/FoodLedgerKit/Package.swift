@@ -131,7 +131,8 @@ let package = Package(
         ),
         .testTarget(
             name: "FoodLabelPhotoReadingTests",
-            dependencies: ["FoodLabelPhotoReading", "FoodLedgerApplication", "FoodLedgerDomain", "NutritionLabelParsing"],
+            // FoodLedgerTestSupport (#593 J1): the Japan end-to-end test saves and reopens through the in-memory store.
+            dependencies: ["FoodLabelPhotoReading", "FoodLedgerApplication", "FoodLedgerDomain", "NutritionLabelParsing", "FoodLedgerTestSupport"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(

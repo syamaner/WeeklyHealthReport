@@ -44,13 +44,21 @@ enum LabelPhotoJapanFixtures {
         }
     }
 
-    static func candidate(cells: [PastedLabelManifest.Candidate.Cell] = baseCells, perServing: Bool = false) throws -> PastedLabelManifest.Candidate {
-        PastedLabelManifest.Candidate(route: "C", inputSHA256: try imageSHA(), declined: false, declineReasons: [], wouldMarkReady: true,
-            language: "ja", servingSize: .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", canonicalUnit: "g"),
+    /// Per 100 g with a printed serving line 1袋(45g); or, with `perServing`, the mapping's output for
+    /// a 1袋(45g)当たり column with no serving line: the serving size is the header's printed weight,
+    /// recorded as such (`serving_size_from_header: h1`), and no separate serving record is supplied.
+    static func candidate(cells: [PastedLabelManifest.Candidate.Cell] = baseCells, perServing: Bool = false,
+                          servingsPerPackNotRead: Bool = false) throws -> PastedLabelManifest.Candidate {
+        var warnings = ["not_stored_row: row_6"]
+        if perServing { warnings.append(J.servingSizeFromHeaderPrefix + "h1") }
+        if servingsPerPackNotRead { warnings.append(J.servingsPerPackNotReadPrefix + "'1袋に2～3食分'") }
+        return PastedLabelManifest.Candidate(route: "C", inputSHA256: try imageSHA(), declined: false, declineReasons: [], wouldMarkReady: true,
+            language: "ja", servingSize: perServing ? .init(printedText: "1袋(45g)当たり", decimalText: "45", unit: "g", canonicalUnit: "g")
+                                                    : .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", canonicalUnit: "g"),
             servingsPerPack: nil,
             headers: [perServing ? .init(headerID: "h1", printedText: "1袋(45g)当たり", basis: "per_serving", servingConversion: "45g")
                                  : .init(headerID: "h1", printedText: "100g当たり", basis: "per_100g", servingConversion: nil)],
-            cells: perServing ? perServingCells : cells, warnings: ["not_stored_row: row_6"])
+            cells: perServing ? perServingCells : cells, warnings: warnings)
     }
 
     static let sodium = PastedLabelManifest.Conversion(nutrient: "sodium", rule: "salt_to_sodium_v1", ruleVersion: "pasted-label-conversions-v1",
@@ -64,7 +72,7 @@ enum LabelPhotoJapanFixtures {
                           overriding: [String: LabelPhotoAttention.Location] = [:]) -> M.Locations {
         var items = candidate.cells.map { M.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if candidate.servingSize != nil { items.append("serving_size") }
-        if candidate.servingsPerPack != nil { items.append("servings_per_pack") }
+        if candidate.servingsPerPack != nil || J.hasUnreadServingsPerPack(candidate) { items.append("servings_per_pack") }
         let defaults: [String: LabelPhotoAttention.Location] = ["protein@h1": .notFound]
         let records = items.map { item -> M.Location in
             let status = overriding[item] ?? defaults[item] ?? .found

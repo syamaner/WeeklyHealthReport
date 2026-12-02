@@ -1,0 +1,116 @@
+import FoodLabelPhotoReading
+import FoodLedgerApplication
+import FoodLedgerDomain
+import FoodLedgerTestSupport
+import Foundation
+import NutritionLabelParsing
+import XCTest
+
+/// A Japanese label read end to end through the public APIs (docs/label-photo-ai-japan-v1.md 10.3
+/// tests 2 to 6): the real reader on a synthetic wire answer, the Japan Confirm builder, Log through
+/// `FoodConfirmationService` into the in-memory store, then reopen. Nothing is hand-built between
+/// the wire text and the stored entry.
+final class LabelPhotoJapanEndToEndTests: XCTestCase {
+    struct Clock: LedgerClock { func now() -> Date { Date(timeIntervalSince1970: 1_700_000_900) } }
+
+    /// The conversion checker the composition root wires, over the frozen rule.
+    struct Conversions: PastedLabelConversionChecking {
+        func storedTextMatches(_ record: PastedLabelManifest.Conversion) -> Bool {
+            guard let rule = PastedLabelConversionRule(rawValue: record.rule) else { return false }
+            let comparator = record.comparator.flatMap(PastedLabelConversionComparator.init(rawValue:))
+            guard (record.comparator == nil) == (comparator == nil) else { return false }
+            return PastedLabelConversions.storedTextMatches(PastedLabelConversionRecord(nutrient: record.nutrient, rule: rule,
+                ruleVersion: record.ruleVersion, sourceHeaderID: record.sourceHeaderID, sourceRowID: record.sourceRowID,
+                operandText: record.operandText, operandUnit: record.operandUnit, factorText: record.factorText,
+                intermediateText: record.intermediateText, storedText: record.storedText, comparator: comparator, rounding: record.rounding))
+        }
+    }
+
+    final class Attachments: EvidenceAttachmentStoring, @unchecked Sendable {
+        func persist(_ bytes: Data, mediaKind: LedgerText) throws -> AttachmentDescriptor {
+            let hash = try SHA256Digester().sha256(bytes)
+            return try AttachmentDescriptor(sha256: hash, mediaKind: mediaKind, byteCount: bytes.count,
+                                            relativePath: LedgerText("label-photos/\(hash.value).jpg"))
+        }
+        func removeIfUnreferenced(_ descriptor: AttachmentDescriptor) throws {}
+    }
+
+    let encoder = FoundationCanonicalJSONEncoder()
+    let digester = SHA256Digester()
+    let imageBytes = Data("synthetic Japanese end-to-end label bytes, never a real photo".utf8)
+
+    func row(_ label: String, _ nutrient: String, _ value: String, parent: String = "none") -> String {
+        #"{"printed_label":"\#(label)","nutrient":"\#(nutrient)","parent_nutrient":"\#(parent)","values":[{"header_id":"h1","printed_text":"\#(value)"}]}"#
+    }
+
+    /// 1袋(45g)当たり, no serving line, energy printed as ５未満 under エネルギー（kcal）, 糖質（g） tagged
+    /// sugars, salt only, and an unread servings-per-pack range.
+    var wireText: String {
+        let rows = [row("エネルギー（kcal）", "energy_kcal", "５未満"), row("たんぱく質（g）", "protein", "0.2"), row("脂質（g）", "fat", "0.1"),
+                    row("炭水化物（g）", "carbohydrate", "1.0"), row("糖質（g）", "sugars", "0.8", parent: "carbohydrate"),
+                    row("食塩相当量（g）", "salt", "0.6")]
+        return #"{"declined":false,"decline_reasons":[],"language":"ja","serving_size_text":"unknown","servings_per_pack_text":"1袋に2～3食分","headers":[{"header_id":"h1","printed_text":"1袋(45g)当たり","basis":"per_serving"}],"rows":[\#(rows.joined(separator: ","))],"estimate_statement":{"scope":"whole_table","rows":[]}}"#
+    }
+
+    func testAJapaneseLabelReadsConfirmsSavesAndReopens() throws {
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: wireText, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        // Every printed value and line is located (the locator is J3's; here each is found).
+        var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+        items += ["serving_size", "servings_per_pack"]
+        let region = LabelPhotoManifest.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")
+        let locations = LabelPhotoManifest.Locations(locatorVersion: "label-photo-vision-locate-v3", visionRevision: 3, languages: ["ja-JP", "en-US"],
+                                                     records: items.map { .init(item: $0, status: .found, region: region) })
+        let hex = String(repeating: "ef", count: 32)
+        let request = LabelPhotoManifest.Request(model: "google/gemini-4-argon", endpoint: "google-vertex/us", reasoningLimit: 500,
+            maxOutputTokens: 2_400, instructionVersion: LabelPhotoJapanManifest.instructionVersion, instructionSHA256: hex,
+            wireSchemaVersion: LabelPhotoJapanManifest.wireSchemaVersion, wireSchemaSHA256: hex,
+            catalogueCheck: .init(at: 1_700_000_500_000, slug: "google/gemini-4-argon", endpoint: "google-vertex/us",
+                                  inputModalities: ["text", "image"], zeroDataRetention: true, promptPrice: "0.000002", completionPrice: "0.00001"))
+        let reply = LabelPhotoWireReply(wireText: wireText, model: "google/gemini-4-argon", provider: "Google", generationID: "gen-ja-e2e",
+            finishReason: "stop", attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
+            requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
+        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions())
+        var review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
+        XCTAssertTrue(review.findings.items.map(\.id).contains("servings_per_pack"), "the unread line is an item")
+        XCTAssertEqual(review.readNotStoredRows, ["row_5"], "decorated 糖質 is read, not stored")
+        // Correct the salt cell, which corrects the sodium it converts to; leave the unread line unknown.
+        review = try builder.correct("salt@h1", value: .init(decimalText: "236", unit: "mg", comparator: "="), in: review)
+        review = try builder.leaveUnknown("servings_per_pack", in: review)
+        for item in review.unresolved { review = try builder.check(item, in: review) }
+        let input = try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic konnyaku jelly", brand: nil, fortification: .no),
+            imageEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009401"), manifestEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009400"),
+            attachment: nil, locale: LedgerText("ja_JP"))
+        let candidate = input.candidates[0].candidate
+        XCTAssertEqual(candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)),
+                       "the header's printed weight reaches the stored basis")
+        let energy = candidate.nutrients.entries.first { $0.key == .energyConsumed }?.value
+        guard case let .bounded(bound) = try XCTUnwrap(energy) else { return XCTFail("energy is a bound") }
+        XCTAssertEqual(bound.upper, 5)
+        XCTAssertFalse(bound.upperClosed)
+        guard case let .measured(sodium) = try XCTUnwrap(candidate.nutrients.entries.first { $0.key == .sodium }?.value) else {
+            return XCTFail("sodium is measured")
+        }
+        XCTAssertEqual(sodium.amount, 236)
+        XCTAssertEqual(candidate.nutrients.entries.first { $0.key == .sugar }?.value, .unknown(.notDeclared))
+
+        // Log and reopen.
+        let store = InMemoryFoodLedgerStore(encoder: encoder, digester: digester)
+        let ledger = FoodLedgerService(actorID: try LedgerID("00000000-0000-0000-0000-000000000900"), committer: store, clock: Clock(),
+                                       encoder: encoder, digester: digester)
+        let service = try FoodConfirmationService(ledger: ledger, reader: store, clock: Clock(), ids: RandomLedgerIDGenerator(),
+                                                  digester: digester, pastedLabelConversions: Conversions())
+        var state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(2, .count))
+        state.answerPendingDifferences()
+        FoodConfirmationReducer.reduce(state: &state, action: .accept)
+        let saved = try service.saveLabelPhoto(state, imageBytes: imageBytes, attachmentStore: Attachments(),
+                                               operationID: try LedgerID("00000000-0000-0000-0000-000000009410"))
+        XCTAssertEqual(saved.quantityConversion?.methodVersion.value, "label-photo-serving-japan-v1")
+        XCTAssertEqual(saved.quantityConversion?.convertedQuantity, try PositiveQuantity(value: 90, unit: .grams))
+        let reopened = try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID))
+        XCTAssertEqual(reopened.input.candidates[0].candidate.identity.servingBasis, candidate.identity.servingBasis)
+        XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients, candidate.nutrients)
+    }
+}

@@ -125,7 +125,8 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     public func correct(_ item: String, value: PastedLabelManifest.Correction.Value,
                         in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
         let correction = try LabelPhotoConfirmation.correction(item, value: value, candidate: review.reading.candidate,
-                                                               storedHeaderID: review.storedHeaderID, at: clock.now())
+                                                               storedHeaderID: review.storedHeaderID, at: clock.now(),
+                                                               conversions: review.reading.conversions)
         guard review.findings.items.contains(where: { $0.id == item }) else {
             var updated = review
             updated.replaceCorrection(for: item, with: correction)

@@ -134,6 +134,22 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         var cells = F.baseCells
         cells[5] = F.cell("sugars", "sugars", "糖質", "30.1g", "30.1", "g", parent: "carbohydrate")
         XCTAssertThrowsError(try F.input(try F.manifest(candidate: try F.candidate(cells: cells))), "糖質 is never stored")
+        for label in ["糖質（g）", "糖質（ｇ）", "糖質 (g)", "－糖質[g]"] {
+            for (row, tag) in [("sugars", "sugars"), ("carbohydrate_2", "carbohydrate")] {
+                var decorated = F.baseCells
+                decorated[5] = F.cell(row, tag, label, "30.1g", "30.1", "g", parent: "carbohydrate")
+                XCTAssertThrowsError(try F.input(try F.manifest(candidate: try F.candidate(cells: decorated))), "\(label) as \(tag)")
+            }
+            var unrecognised = F.baseCells
+            unrecognised[5] = F.cell("row_6", "unrecognised", label, "30.1g", "30.1", "g", parent: "carbohydrate")
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: try F.candidate(cells: unrecognised)))), label)
+        }
+        // 糖類（g） is still sugars.
+        var torui = F.baseCells
+        torui[5] = F.cell("sugars", "sugars", "糖類（g）", "12.0g", "12.0", "g", parent: "carbohydrate")
+        let toruiInput = try F.input(try F.manifest(candidate: try F.candidate(cells: torui)))
+        guard case let .measured(sugars) = try XCTUnwrap(F.value(toruiInput, .sugar)) else { return XCTFail("糖類 is stored as sugars") }
+        XCTAssertEqual(sugars.amount, 12)
         let data = try LedgerFixtures.encoder.encode(try F.manifest())
         let tampered = String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""printed_zero_cells":["saturates@h1"]"#,
                                                                                     with: #""printed_zero_cells":[]"#)
@@ -183,21 +199,52 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertNil(detail.labelPhoto)
     }
 
-    func testASodiumCorrectionOnAConvertedValueVerifies() throws {
-        let correction = PastedLabelManifest.Correction(kind: .corrected, nutrient: "sodium", rowID: "salt", headerID: "h1",
-            recognised: .init(printedText: "0.6g", decimalText: "0.6", unit: "g", comparator: "="),
-            corrected: .init(decimalText: "236", unit: "mg", comparator: "="), at: Date(timeIntervalSince1970: 1_700_000_800))
-        let input = try F.input(try F.manifest(corrections: [correction], resolutions: ["salt@h1": .corrected]))
-        XCTAssertTrue(F.verify(input))
+    func testASodiumCorrectionOnAConvertedValueGoesThroughTheBuilderAndSurvivesSaveAndReopen() throws {
+        let (builder, review) = try japanReview()
+        // Correcting the 食塩相当量 cell corrects the sodium it converts to, bound to that cell.
+        XCTAssertThrowsError(try builder.correct("salt@h1", value: .init(decimalText: "0.6", unit: "g", comparator: "="), in: review),
+                             "the value is sodium in mg, not salt")
+        var corrected = try builder.correct("salt@h1", value: .init(decimalText: "236", unit: "mg", comparator: "="), in: review)
+        XCTAssertEqual(corrected.corrections.map(\.nutrient), ["sodium"])
+        XCTAssertEqual(corrected.corrections.first?.rowID, "salt")
+        XCTAssertEqual(corrected.resolutions["salt@h1"]?.resolution, .corrected)
+        for item in corrected.unresolved { corrected = try builder.check(item, in: corrected) }
+        let input = try log(builder, corrected)
         guard case let .measured(sodium) = try XCTUnwrap(F.value(input, .sodium)) else { return XCTFail("sodium is measured") }
         XCTAssertEqual(sodium.amount, 236)
         XCTAssertEqual(sodium.provenance.first?.sourceKind, .manualDeclaration)
+        let saved = try service().saveLabelPhoto(state(input, amount: 100, unit: .grams), imageBytes: F.imageBytes, attachmentStore: store,
+                                                 operationID: LedgerFixtures.operationID(9_993))
+        let reopened = try XCTUnwrap(try service().reopen(logItemID: saved.logItem.logItemID))
+        XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value,
+                       input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value)
+        // The v1 builder keeps its rule: a salt cell is not correctable there.
+        XCTAssertThrowsError(try LabelPhotoConfirmation(clock: Clock(), encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
+            conversions: GoldenPastedLabelConversions()).correct("鹽@h2", value: .init(decimalText: "236", unit: "mg", comparator: "="),
+                                                                  in: try LabelPhotoConfirmationTests().review()))
+    }
+
+    func testAnUnreadServingsPerPackLineIsAnItemOfItsOwn() throws {
+        let candidate = try F.candidate(servingsPerPackNotRead: true)
+        let (builder, review) = try japanReview(candidate: candidate)
+        XCTAssertTrue(review.findings.items.contains { $0.id == "servings_per_pack" && $0.reasons == [.unevaluatedLocale] })
+        var resolved = review
+        for item in resolved.unresolved where item != "servings_per_pack" { resolved = try builder.check(item, in: resolved) }
+        XCTAssertFalse(resolved.canLog, "Log waits for the unread line")
+        XCTAssertThrowsError(try log(builder, resolved))
+        let entered = try builder.correct("servings_per_pack", value: .init(decimalText: "2", unit: "count", comparator: "="), in: resolved)
+        XCTAssertEqual(entered.resolutions["servings_per_pack"]?.resolution, .entered)
+        XCTAssertTrue(F.verify(try log(builder, entered)))
+        let unknown = try builder.leaveUnknown("servings_per_pack", in: resolved)
+        XCTAssertTrue(F.verify(try log(builder, unknown)))
+        // Without its location record the manifest is refused.
+        XCTAssertThrowsError(try F.manifest(candidate: candidate, locations: F.locations(try F.candidate())))
     }
 
     // MARK: Test 5, serving
 
     func testServingsConvertAndReverifyUnderTheJapanMethod() throws {
-        // A 1袋(45g)当たり column with its printed serving line: the stored basis is per 45 g serving.
+        // A 1袋(45g)当たり column with no serving line: the header's printed weight is the serving size.
         let input = try F.input(try F.manifest(candidate: try F.candidate(perServing: true),
                                                servingBasis: .perServing(try PositiveQuantity(value: 45, unit: .grams))))
         let candidate = input.candidates[0]
@@ -211,6 +258,13 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertEqual(conversion.convertedQuantity, try PositiveQuantity(value: 90, unit: .grams))
         XCTAssertNotNil(try service().reopen(logItemID: saved.logItem.logItemID), "reopen verifies the stored conversion")
         XCTAssertTrue(LabelServingPolicy.isServingsAmount(enteredUnit: .count, conversion: conversion, sourceID: LabelPhotoSource.sourceID))
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
+        // A serving size claimed from the header must be the header's weight.
+        var cells = try F.candidate(perServing: true)
+        cells = PastedLabelManifest.Candidate(route: cells.route, inputSHA256: cells.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1袋(45g)当たり", decimalText: "50", unit: "g", canonicalUnit: "g"),
+            servingsPerPack: nil, headers: cells.headers, cells: cells.cells, warnings: cells.warnings)
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: cells, servingBasis: .perServing(try PositiveQuantity(value: 50, unit: .grams)))))
         // Per 100 g with a Japanese serving line: the frozen pasted serving-size grammar does not
         // read 1袋(45g) as exact, so no servings are offered (called, not copied).
         let per100 = try F.input(try F.manifest())
@@ -239,6 +293,31 @@ final class LabelPhotoJapanContractTests: XCTestCase {
             J.Attention(item: $0.item, reasons: $0.reasons.filter { $0 != .unevaluatedLocale }, resolution: $0.resolution, at: $0.at)
         })
         XCTAssertFalse(F.verify(try F.rebound(input, manifest: wrongReasons)))
+    }
+
+    /// A Japan review through the real builder, from a reading with the fixture's candidate.
+    func japanReview(candidate: PastedLabelManifest.Candidate? = nil) throws -> (LabelPhotoJapanConfirmation, LabelPhotoJapanReview) {
+        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
+                                                  conversions: GoldenPastedLabelConversions())
+        let candidate = try candidate ?? F.candidate()
+        let reading = LabelPhotoReading(imageSHA256: try F.imageSHA(), candidate: candidate, inferredFormat: "japan_nutrition_labelling",
+            gate: LabelReading.Gate(format: "japan_nutrition_labelling", skipped: nil, hardDeclines: [], flags: []), checks: [],
+            conversions: [F.sodium], storedHeaderID: "h1",
+            versions: .init(mapping: J.mappingVersion, gate: J.gateVersion, arithmetic: J.arithmeticVersion, conversion: J.conversionVersion),
+            format: .japan, estimateStatement: J.EstimateStatement.none)
+        let image = try PreparedLabelImageFactory.make(bytes: F.imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8",
+                                                       digester: LedgerFixtures.digester)
+        let response = try F.response()
+        let reply = LabelPhotoWireReply(wireText: response.wireText, model: response.model, provider: response.provider,
+            generationID: response.generationID, finishReason: "stop", attempts: 1, usage: response.usage, requestedAt: response.requestedAt,
+            completedAt: response.completedAt)
+        return (builder, try builder.review(reading: reading, image: image, reply: reply, request: F.request(), locations: F.locations(candidate)))
+    }
+
+    func log(_ builder: LabelPhotoJapanConfirmation, _ review: LabelPhotoJapanReview) throws -> PopulatedFoodConfirmation {
+        try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic rice crackers", brand: "Synthetic Seika", fortification: .no),
+                                 imageEvidenceID: LedgerFixtures.id(9_301, EvidenceTag.self),
+                                 manifestEvidenceID: LedgerFixtures.id(9_300, EvidenceTag.self), attachment: nil, locale: LedgerText("ja_JP"))
     }
 
     final class Clock: LedgerClock, @unchecked Sendable {

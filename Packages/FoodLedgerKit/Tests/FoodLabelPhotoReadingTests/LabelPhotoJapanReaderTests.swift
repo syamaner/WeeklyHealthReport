@@ -147,6 +147,70 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertFalse(LabelPhotoJapanManifest.isToushitsu("糖類"))
     }
 
+    func testDecoratedToushitsuLabelsAreNeverStoredAndToruiStaysSugars() throws {
+        for label in ["糖質（g）", "糖質（ｇ）", "糖質 (g)", "・糖質[g]", "糖質g"] {
+            for tag in ["sugars", "carbohydrate", "unrecognised"] {
+                var rows = mandatory()
+                rows.append(row(label, tag, "30.1g", parent: "carbohydrate"))
+                rows.append(row("糖類（g）", "sugars", "12.0g", parent: "carbohydrate"))
+                let result = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+                let cell = try XCTUnwrap(result.candidate.cells.first { $0.printedLabel == label }, "\(label) \(tag)")
+                XCTAssertEqual(cell.nutrient, "unrecognised", "\(label) \(tag)")
+                XCTAssertEqual(result.candidate.cells.filter { $0.nutrient == "sugars" }.map(\.printedLabel), ["糖類（g）"], "\(label) \(tag)")
+                XCTAssertEqual(result.candidate.cells.filter { $0.nutrient == "carbohydrate" }.map(\.printedLabel), ["炭水化物"])
+            }
+        }
+        XCTAssertFalse(LabelPhotoJapanManifest.isToushitsu("糖類（g）"))
+        XCTAssertFalse(LabelPhotoJapanManifest.isToushitsu("糖質類"))
+    }
+
+    func testAValueWithoutAUnitTakesTheRowLabelsUnitAsABound() throws {
+        let rows = [row("エネルギー（kcal）", "energy_kcal", "５未満"), row("たんぱく質（g）", "protein", "0.1以下"), row("脂質（g）", "fat", "0"),
+                    row("炭水化物（g）", "carbohydrate", "1.2"), row("食塩相当量（g）", "salt", "0.05未満")]
+        let reading = try japan(wire(headers: header("100ml当たり", "per_100ml"), rows: rows.joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "the energy row is read, so no mandatory row is missing: \(reading.hardDeclines)")
+        let energy = try XCTUnwrap(reading.candidate.cells.first { $0.nutrient == "energy_kcal" })
+        XCTAssertEqual([energy.comparator, energy.decimalText, energy.canonicalUnit], ["<", "5", "kcal"])
+        XCTAssertEqual(energy.printedText, "５未満")
+        let protein = try XCTUnwrap(reading.candidate.cells.first { $0.nutrient == "protein" })
+        XCTAssertEqual([protein.comparator, protein.decimalText, protein.canonicalUnit], ["<=", "0.1", "g"])
+        XCTAssertEqual(reading.candidate.cells.first { $0.nutrient == "fat" }?.comparator, "=")
+        XCTAssertEqual(reading.conversions.first?.comparator, "<", "a bound salt converts as a bound")
+        // An energy unit must agree with the row; a label printing two units gives none.
+        XCTAssertNil(LabelPhotoWireMappingJapan.unitFromRowLabel(.init(printedLabel: "エネルギー（kJ）", nutrient: "energy_kcal", parentNutrient: "none",
+                                                                       values: []), nutrient: "energy_kcal", printed: "5"))
+        XCTAssertNil(LabelPhotoWireMappingJapan.unitFromRowLabel(.init(printedLabel: "ナトリウム（mg）（g）", nutrient: "sodium", parentNutrient: "none",
+                                                                       values: []), nutrient: "sodium", printed: "5"))
+    }
+
+    func testAHeaderWeightBecomesTheServingSizeWhenNoServingLineIsPrinted() throws {
+        let result = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        let size = try XCTUnwrap(result.candidate.servingSize)
+        XCTAssertEqual([size.printedText, size.decimalText, size.unit], ["1袋(45g)当たり", "45", "g"])
+        XCTAssertTrue(result.candidate.warnings.contains("serving_size_from_header: h1"))
+        // A printed serving line wins, and a header without a weight gives none.
+        let printed = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1袋(45g)"))
+        XCTAssertEqual(printed.candidate.servingSize?.printedText, "1袋(45g)")
+        XCTAssertFalse(printed.candidate.warnings.contains { $0.hasPrefix("serving_size_from_header") })
+        XCTAssertNil(try mapped(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ","))).candidate.servingSize)
+    }
+
+    func testJapaneseServingsPerPackLinesAreReadOrKeptAsUnread() throws {
+        for (text, number, approximate) in [("1袋に2食分", "2", false), ("本品は約2食分", "2", true), ("3食入り", "3", false), ("２食分", "2", false)] {
+            let pack = try XCTUnwrap(LabelPhotoWireMappingJapan.servingsPerPack(text), text)
+            XCTAssertEqual(pack.decimalText, number, text)
+            XCTAssertEqual(pack.approximate, approximate, text)
+            XCTAssertEqual(pack.printedText, text)
+        }
+        let unread = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), pack: "1袋に2～3食分"))
+        XCTAssertNil(unread.candidate.servingsPerPack, "a range is not read")
+        XCTAssertTrue(unread.candidate.warnings.contains { $0.hasPrefix("servings_per_pack_not_read: ") })
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), pack: "1袋に2～3食分"))
+        XCTAssertTrue(LabelPhotoJapanManifest.hasUnreadServingsPerPack(reading.candidate))
+        XCTAssertFalse(try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ",")))
+            .candidate.warnings.contains { $0.hasPrefix("servings_per_pack_not_read") }, "unknown is not a printed line")
+    }
+
     func testToruiUnderToushitsuGetsNoParentAndAWarning() throws {
         var rows = mandatory()
         rows.append(row("糖質", "carbohydrate", "30.1g", parent: "carbohydrate"))

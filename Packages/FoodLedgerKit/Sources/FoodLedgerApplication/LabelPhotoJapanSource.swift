@@ -77,7 +77,10 @@ public enum LabelPhotoJapanSource {
         let candidate = manifest.candidate
         var expected = candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if candidate.servingSize != nil { expected.append(PastedLabelManifest.Correction.servingSize) }
-        if candidate.servingsPerPack != nil { expected.append(PastedLabelManifest.Correction.servingsPerPack) }
+        // A printed but unread servings-per-pack line is still a printed line: it needs its own resolution.
+        if candidate.servingsPerPack != nil || LabelPhotoJapanManifest.hasUnreadServingsPerPack(candidate) {
+            expected.append(PastedLabelManifest.Correction.servingsPerPack)
+        }
         guard Set(expected).count == expected.count, Set(expected) == Set(byItem.keys) else {
             throw LabelPhotoSourceError.invalidManifest("locations")
         }
@@ -163,6 +166,15 @@ public enum LabelPhotoJapanSource {
         }
         guard manifest.printedZeroCells == LabelPhotoJapanManifest.printedZeroCells(manifest.candidate) else {
             throw LabelPhotoSourceError.invalidManifest("printed zero cells")
+        }
+        // A serving size taken from a per-serving header's printed weight is exactly that header's.
+        for warning in manifest.candidate.warnings where warning.hasPrefix(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix) {
+            let id = String(warning.dropFirst(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix.count))
+            guard let header = manifest.candidate.headers.first(where: { $0.headerID == id }), header.basis == "per_serving",
+                  let size = manifest.candidate.servingSize, size.printedText == header.printedText,
+                  let decimal = size.decimalText, let unit = size.unit, header.servingConversion == decimal + unit else {
+                throw LabelPhotoSourceError.invalidManifest("serving size from header")
+            }
         }
         let rows = Set(manifest.candidate.cells.map(\.rowID))
         guard manifest.estimateStatement.rowIDs.allSatisfy(rows.contains) else {
