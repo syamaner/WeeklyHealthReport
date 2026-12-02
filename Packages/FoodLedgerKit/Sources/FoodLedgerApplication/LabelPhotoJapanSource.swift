@@ -49,7 +49,8 @@ public enum LabelPhotoJapanSource {
         let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
         let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
             declineReasons: candidate.declineReasons, wouldMarkReady: candidate.wouldMarkReady, language: candidate.language,
-            servingSize: leftUnknown.contains(PastedLabelManifest.Correction.servingSize) ? nil : candidate.servingSize,
+            servingSize: headerServingSize(manifest)
+                ?? (leftUnknown.contains(PastedLabelManifest.Correction.servingSize) ? nil : candidate.servingSize),
             servingsPerPack: leftUnknown.contains(PastedLabelManifest.Correction.servingsPerPack) ? nil : candidate.servingsPerPack,
             headers: candidate.headers, cells: cells, warnings: candidate.warnings)
         let conversions = manifest.conversions.filter { kept.contains(LabelPhotoManifest.cellItem(rowID: $0.sourceRowID, headerID: $0.sourceHeaderID)) }
@@ -58,6 +59,16 @@ public enum LabelPhotoJapanSource {
             labelFormat: manifest.labelFormat, launchScope: manifest.launchScope, identityMapping: manifest.identityMapping,
             candidate: projected, storedHeaderID: manifest.storedHeaderID, conversions: conversions, flagsShown: manifest.flagsShown,
             corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
+    }
+
+    /// The stored column's own header weight, when that column is per serving and its header prints an
+    /// exact weight (1袋(45g)当たり): in memory only, the serving size the shared basis rule reads, so the
+    /// stored basis is the column's weight whatever the printed serving line says.
+    static func headerServingSize(_ manifest: LabelPhotoJapanManifest) -> PastedLabelManifest.Candidate.ServingSize? {
+        guard let header = manifest.candidate.headers.first(where: { $0.headerID == manifest.storedHeaderID }), header.basis == "per_serving",
+              let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) else { return nil }
+        return .init(printedText: header.printedText, decimalText: exact.number, unit: exact.unit,
+                     canonicalUnit: LabelPhotoJapanManifest.canonicalUnit(exact.unit))
     }
 
     /// The nutrient and column pairs a left-unknown resolution makes unknown (read and unread rows).
@@ -270,24 +281,21 @@ public enum LabelPhotoJapanSource {
                 throw LabelPhotoSourceError.invalidManifest("cell and header")
             }
         }
-        // A per-serving column's weight is its header's exact weight; a header printing an inexact weight
-        // has none; only a header printing no weight takes the serving line's. A serving size with an
-        // amount agrees with every per-serving header that prints an exact weight.
+        // Mirrors the mapping: each per-serving column's weight is its header's exact weight, none for an
+        // inexact header weight, else the serving line's; the line has an amount beside a per-serving
+        // stored column only when it agrees with that column's header (or the header prints no weight).
+        let lineQuantity = candidate.servingSize.flatMap { size in size.decimalText.flatMap { d in size.unit.map { d + $0 } } }
         for header in candidate.headers where header.basis == "per_serving" {
-            let lineQuantity = candidate.servingSize.flatMap { size in size.decimalText.flatMap { d in size.unit.map { d + $0 } } }
-            let expected: String?
-            if let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
-                expected = exact.number + exact.unit
-                if let lineQuantity, !LabelPhotoJapanManifest.sameMass(lineQuantity, exact.number + exact.unit) {
-                    throw LabelPhotoSourceError.invalidManifest("serving size against its header")
-                }
-            } else if LabelPhotoJapanManifest.printsMass(header.printedText) {
-                expected = nil
-                if lineQuantity != nil { throw LabelPhotoSourceError.invalidManifest("serving size against an inexact header") }
-            } else {
-                expected = lineQuantity
-            }
+            let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText).map { $0.number + $0.unit }
+            let expected = exact ?? (LabelPhotoJapanManifest.printsMass(header.printedText) ? nil : lineQuantity)
             guard header.servingConversion == expected else { throw LabelPhotoSourceError.invalidManifest("serving weight") }
+            if header.headerID == manifest.storedHeaderID, let lineQuantity {
+                let agrees = exact.map { LabelPhotoJapanManifest.sameMass(lineQuantity, $0) } ?? !LabelPhotoJapanManifest.printsMass(header.printedText)
+                guard agrees else { throw LabelPhotoSourceError.invalidManifest("serving size against its column") }
+            }
+        }
+        guard manifest.readDetails.servingSizeFromHeader == nil else {
+            throw LabelPhotoSourceError.invalidManifest("serving size made from a header")
         }
         let amount = Set(candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
         let present = Set(candidate.cells.filter { amount.contains($0.headerID) }.map(\.nutrient)
@@ -379,14 +387,6 @@ public enum LabelPhotoJapanSource {
             guard let exact = LabelPhotoJapanManifest.exactServingMass(size.printedText), size.decimalText == exact.number,
                   size.unit == exact.unit, size.canonicalUnit == (exact.unit == "g" ? "g" : "ml") else {
                 throw LabelPhotoSourceError.invalidManifest("serving size text")
-            }
-        }
-        if let id = manifest.readDetails.servingSizeFromHeader {
-            guard let header = manifest.candidate.headers.first(where: { $0.headerID == id }), header.basis == "per_serving",
-                  LabelPhotoJapanManifest.exactServingMass(header.printedText) != nil,
-                  let size = manifest.candidate.servingSize, size.printedText == header.printedText,
-                  let decimal = size.decimalText, let unit = size.unit, header.servingConversion == decimal + unit else {
-                throw LabelPhotoSourceError.invalidManifest("serving size from header")
             }
         }
         let rows = Set(manifest.candidate.cells.map(\.rowID) + unread.map(\.rowID))

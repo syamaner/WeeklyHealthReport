@@ -120,14 +120,23 @@ extension LabelPhotoJapanContractTests {
     func testEveryEnumeratedActionSequenceThatCanLogVerifiesAndSaves() throws {
         // Fixture A: read fat with an unread second fat row, duplicate read protein rows, read salt
         // converting to sodium, and an unread pack line. Fixture B: an unread salt row with no sodium.
+        // It also has a second, per-serving column (1個当たり, weighted by the 1袋(45g) line) and a
+        // percentage printed in the per 100 g column (an unread fibre cell).
         var cellsA = F.baseCells
         cellsA.append(F.cell("protein_2", "protein", "たんぱく質", "5.3g", "5.3", "g"))
-        let baseA = try F.candidate(cells: cellsA, servingsPerPackNotRead: true)
+        cellsA.append(PastedLabelManifest.Candidate.Cell(rowID: "energy_kcal", parentRowID: nil, nutrient: "energy_kcal", printedLabel: "エネルギー",
+            headerID: "h2", basis: "per_serving", printedText: "113kcal", comparator: "=", decimalText: "113", unit: "kcal", canonicalUnit: "kcal",
+            servingConversion: "45g"))
+        let plainA = try F.candidate(cells: cellsA, servingsPerPackNotRead: true)
+        let baseA = replacing(plainA, headers: plainA.headers + [.init(headerID: "h2", printedText: "1個当たり", basis: "per_serving",
+                                                                       servingConversion: "45g")])
         let detailsA = F.details(servingsPerPackNotRead: true,
-                                 unread: [.init(rowID: "fat_2", headerID: "h1", nutrient: "fat", printedLabel: "脂質", printedValue: "5～15g")])
+                                 unread: [.init(rowID: "fat_2", headerID: "h1", nutrient: "fat", printedLabel: "脂質", printedValue: "5～15g"),
+                                          .init(rowID: "fibre", headerID: "h1", nutrient: "fibre", printedLabel: "食物繊維", printedValue: "10%")])
         let (baseB, detailsB) = withUnread(try F.candidate(), removing: ["salt"], row: "salt", nutrient: "salt", label: "食塩相当量",
                                            printed: "0.5～1g")
-        let fixtures = [(baseA, detailsA, [F.sodium], ["fat@h1", "fat_2@h1", "protein@h1", "salt@h1", "servings_per_pack"]),
+        let fixtures = [(baseA, detailsA, [F.sodium], ["fat@h1", "fat_2@h1", "protein@h1", "salt@h1", "servings_per_pack", "energy_kcal@h2",
+                                                       "fibre@h1"]),
                         (baseB, detailsB, [], ["salt@h1", "energy_kcal@h1", "serving_size", "servings_per_pack"])]
         var sequences = 0, logged = 0
         let other = FileManager.default.temporaryDirectory.appendingPathComponent("photo-japan-enum-\(UUID().uuidString)", isDirectory: true)
@@ -168,7 +177,7 @@ extension LabelPhotoJapanContractTests {
                                  "\(plan.map { "\($0.0) \($0.1)" })")
             }
         }
-        XCTAssertEqual(sequences, 20 + 400 + 16 + 256, "every sequence of one or two steps over both fixtures")
+        XCTAssertEqual(sequences, 28 + 784 + 16 + 256, "every sequence of one or two steps over both fixtures")
         XCTAssertGreaterThan(logged, 100)
         print("Japan builder enumeration: \(sequences) sequences, \(logged) logged and saved")
     }

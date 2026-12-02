@@ -60,7 +60,8 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
         // Every printed value and line is located (the locator is J3's; here each is found).
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
-        items += ["serving_size", "servings_per_pack"]
+        if reading.candidate.servingSize != nil { items.append("serving_size") }
+        items.append("servings_per_pack")
         let region = LabelPhotoManifest.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")
         let locations = LabelPhotoManifest.Locations(locatorVersion: "label-photo-vision-locate-v3", visionRevision: 3, languages: ["ja-JP", "en-US"],
                                                      records: items.map { .init(item: $0, status: .found, region: region) })
@@ -116,12 +117,14 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients, candidate.nutrients)
     }
 
-    /// A serving line without a mass (1袋) beside 1袋(45g)当たり still stores per 45 g, and reopens.
+    /// A serving line without a mass (1袋) beside 1袋(45g)当たり stays its own printed line, and the
+    /// entry is per 45 g from the stored column's header; it reopens.
     func testAServingLineWithoutAMassUsesTheHeadersExactWeight() throws {
         let text = wire(serving: "1袋")
         let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
         let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
-        XCTAssertEqual(reading.candidate.servingSize?.decimalText, "45")
+        XCTAssertEqual(reading.candidate.servingSize?.printedText, "1袋")
+        XCTAssertNil(reading.candidate.servingSize?.decimalText)
         let input = try confirm(reading, image: image, wireText: text)
         XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
         let (service, saved) = try save(input)
@@ -277,7 +280,8 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
         let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
         XCTAssertEqual(reading.candidate.headers.first?.servingConversion, "100g")
-        XCTAssertEqual(reading.candidate.servingSize?.decimalText, "100")
+        XCTAssertEqual(reading.candidate.servingSize?.printedText, "1個(20g)", "the disagreeing line stays its own printed line")
+        XCTAssertNil(reading.candidate.servingSize?.decimalText)
         XCTAssertTrue(reading.candidate.warnings.contains("serving_size_disagrees_with_header: h1"))
         let input = try confirm(reading, image: image, wireText: text)
         XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 100, unit: .grams)))
@@ -292,6 +296,57 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertNil(inexactReading.candidate.servingSize?.decimalText, "the line is unresolved beside an inexact header")
         XCTAssertEqual(try confirm(inexactReading, image: image, wireText: inexact).candidates[0].candidate.identity.servingBasis,
                        .perServing(try PositiveQuantity(value: 1, unit: .count)))
+    }
+
+    /// The disagreeing line is its own item: the person may leave it unknown but not set the column's
+    /// weight through it.
+    func testTheDisagreeingLineIsItsOwnItem() throws {
+        let text = wire(serving: "1個(20g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1包装(100g)当たり")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        let input = try confirm(reading, image: image, wireText: text, leavingUnknown: ["serving_size"])
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 100, unit: .grams)))
+        XCTAssertThrowsError(try confirm(reading, image: image, wireText: text, entering: ["serving_size": "20 g"]),
+                             "the column's weight is its header's, never the person's line value")
+        let (service, saved) = try save(input, amount: 1, unit: .count)
+        XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
+    }
+
+    /// Two per-serving columns: the stored one (the first) alone gives the basis weight; nothing is
+    /// shared across columns. Two exact headers: the stored column's weight.
+    func testTwoPerServingColumnsUseOnlyTheStoredColumnsWeight() throws {
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let second = #"{"header_id":"h2","printed_text":"SECOND","basis":"per_serving"}"#
+        for (first, other, expected) in [("1袋(45g)当たり", "1個当たり", PositiveQuantity?(try PositiveQuantity(value: 45, unit: .grams))),
+                                         ("1個当たり", "1袋(45g)当たり", PositiveQuantity?(try PositiveQuantity(value: 1, unit: .count))),
+                                         ("1袋(45g)当たり", "1個(20g)当たり", PositiveQuantity?(try PositiveQuantity(value: 45, unit: .grams)))] {
+            let text = wire().replacingOccurrences(of: "1袋(45g)当たり", with: first)
+                .replacingOccurrences(of: #""basis":"per_serving"}"#, with: #""basis":"per_serving"},"# + second.replacingOccurrences(of: "SECOND", with: other))
+            let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+            XCTAssertEqual(reading.candidate.headers.count, 2, first)
+            XCTAssertNil(reading.candidate.servingSize, "no serving size is made from a header (\(first))")
+            let input = try confirm(reading, image: image, wireText: text)
+            XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try XCTUnwrap(expected)), first)
+            let (service, saved) = try save(input, amount: 1, unit: .count)
+            XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.identity.servingBasis,
+                           input.candidates[0].candidate.identity.servingBasis, first)
+        }
+    }
+
+    /// A percentage printed in an amount column (食物繊維 10%) is an unread cell: the person enters grams.
+    func testAPercentageInAnAmountColumnIsEnteredInGrams() throws {
+        let fibre = row("食物繊維", "fibre", "10%", parent: "carbohydrate")
+        let text = wire().replacingOccurrences(of: #"],"estimate_statement""#, with: ",\(fibre)],\"estimate_statement\"")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.item), ["fibre@h1"])
+        let input = try confirm(reading, image: image, wireText: text, entering: ["fibre@h1": "2 g"])
+        guard case let .measured(value) = try XCTUnwrap(input.candidates[0].candidate.nutrients.entries.first { $0.key == .fiber }?.value) else {
+            return XCTFail("the entered fibre is stored")
+        }
+        XCTAssertEqual(value.amount, 2)
+        let (service, saved) = try save(input)
+        XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
     }
 
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,

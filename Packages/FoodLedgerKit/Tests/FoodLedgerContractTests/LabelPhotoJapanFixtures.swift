@@ -50,11 +50,9 @@ enum LabelPhotoJapanFixtures {
     static func candidate(cells: [PastedLabelManifest.Candidate.Cell] = baseCells, perServing: Bool = false,
                           servingsPerPackNotRead: Bool = false) throws -> PastedLabelManifest.Candidate {
         var warnings = ["not_stored_row: row_6"]
-        if perServing { warnings.append(J.servingSizeFromHeaderPrefix + "h1") }
         if servingsPerPackNotRead { warnings.append(J.servingsPerPackNotReadPrefix + "'1袋に2～3食分'") }
         return PastedLabelManifest.Candidate(route: "C", inputSHA256: try imageSHA(), declined: false, declineReasons: [], wouldMarkReady: true,
-            language: "ja", servingSize: perServing ? .init(printedText: "1袋(45g)当たり", decimalText: "45", unit: "g", canonicalUnit: "g")
-                                                    : .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", canonicalUnit: "g"),
+            language: "ja", servingSize: perServing ? nil : .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", canonicalUnit: "g"),
             servingsPerPack: nil,
             headers: [perServing ? .init(headerID: "h1", printedText: "1袋(45g)当たり", basis: "per_serving", servingConversion: "45g")
                                  : .init(headerID: "h1", printedText: "100g当たり", basis: "per_100g", servingConversion: nil)],
@@ -65,7 +63,7 @@ enum LabelPhotoJapanFixtures {
     static func details(perServing: Bool = false, servingsPerPackNotRead: Bool = false,
                         unread: [J.UnreadCell] = []) -> J.ReadDetails {
         J.ReadDetails(unreadCells: unread, unreadServingsPerPack: servingsPerPackNotRead ? "1袋に2～3食分" : nil,
-                      servingSizeFromHeader: perServing ? "h1" : nil)
+                      servingSizeFromHeader: nil)
     }
 
     static let sodium = PastedLabelManifest.Conversion(nutrient: "sodium", rule: "salt_to_sodium_v1", ruleVersion: "pasted-label-conversions-v1",

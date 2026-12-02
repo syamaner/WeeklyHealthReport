@@ -24,7 +24,7 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // attention and serving. Additive only. The J1 review folds re-pinned these files
         // file before any release (nothing had shipped under them).
         "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "5891d1c7c0f29a48fe6f2e9d1e9b8c502237ce8e0ce188dfe879d649bc01e57e",
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "a51d064e6a174b219f19e97b04642acbf90185c466886b59f3d5b469de842430",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "28c542e0c09bc3ff3e97b8c1b37971058e63495071b7172f7e9de87a2a31e24c",
         "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "ae2251fd571296ac34c7956946359104f9973bfc07e589806b5a25bebf768f63",
         "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
         "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "bb75558ef689a5d5ef7d1a3b6b38fe32e3eb615f4def662231e70e151a227cdd",

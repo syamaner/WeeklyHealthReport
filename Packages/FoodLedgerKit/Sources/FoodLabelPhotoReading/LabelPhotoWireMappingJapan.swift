@@ -17,10 +17,12 @@ import NutritionLabelParsing
 ///   unread. A per-unit header with a printed mass takes it as the serving quantity (M3).
 /// - A value with no unit (５未満, 5.2) takes the one unit its row label prints in brackets
 ///   (エネルギー（kcal）, たんぱく質（g）), as M2 does for energy; an energy unit must agree with the row.
-/// - A per-serving header's plain exact weight (1袋(45g)当たり) becomes the serving size when no
-///   serving line with a mass is printed, recorded with `serving_size_from_header`, so the stored
-///   basis keeps the weight. A qualified or ranged weight (約45g, 40～45g, 45g前後) is recorded with
-///   `serving_weight_not_exact` and stays unknown (per 1 count, as v1).
+/// - A per-serving column's weight is its own header's plain exact weight (1袋(45g)当たり); a
+///   qualified or ranged weight (約45g, 40～45g) gives none. The printed serving line is the serving
+///   size only when it agrees with the stored column's header (or that header prints no weight);
+///   otherwise it stays a printed line with no amount. No serving size is ever made from a header:
+///   the stored basis takes the stored column's header weight in the verifier's projection.
+/// - A percentage in an amount column is an unread cell.
 /// - A servings-per-pack line is read only in a recognised exact Japanese form (1袋に2食分,
 ///   本品は約2食分, 3食入り, 2食分); any other printed line is recorded with
 ///   `servings_per_pack_not_read` and stays an attention item.
@@ -54,9 +56,8 @@ public enum LabelPhotoWireMappingJapan {
         }
         var warnings: [String] = []
         var unreadCells: [LabelPhotoJapanManifest.UnreadCell] = []
-        var servingSizeFromHeader: String?
         var headerLeftOut = false
-        var servingLineDisagrees = false
+        var accepted: [(LabelPhotoWire.Header, LabelBasis)] = []
         var serving = servingSize(wire.servingSizeText)
         let pack = servingsPerPack(wire.servingsPerPackText)
         let packUnread = pack == nil && !PythonText.strip(wire.servingsPerPackText).isEmpty
@@ -85,46 +86,41 @@ public enum LabelPhotoWireMappingJapan {
                 headerLeftOut = true
                 continue
             }
-            // A per-serving column's weight: the header's own exact weight when it prints one (a serving
-            // line with a different exact weight never overrides it, and is left unresolved); none when
-            // the header prints a weight that is not exact; the serving line's only when the header
-            // prints no weight at all (1食当たり).
+            headerIDs.insert(header.headerID)
+            accepted.append((header, basis))
+        }
+        // The stored column (per 100 when printed, else the first per-serving column) alone decides
+        // whether the printed serving line is the serving size. Beside a per-serving stored column whose
+        // header prints an exact weight, the line counts only when it states the same weight; beside
+        // one printing an inexact weight, never. A line that does not count stays a printed line with
+        // no amount (its own attention item); no serving size is ever made from a header.
+        var lineQuantity = servingQuantity
+        let stored = accepted.first { $0.1 == .per100g || $0.1 == .per100ml } ?? accepted.first { $0.1 == .perServing }
+        if let stored, stored.1 == .perServing, let line = lineQuantity {
+            let exact = LabelPhotoJapanManifest.exactServingMass(stored.0.printedText)
+            let agrees = exact.map { LabelPhotoJapanManifest.sameMass(line, $0.number + $0.unit) }
+                ?? !LabelPhotoJapanManifest.printsMass(stored.0.printedText)
+            if !agrees, let printed = serving {
+                warnings.append(LabelPhotoJapanManifest.servingSizeDisagreesPrefix + stored.0.headerID)
+                serving = Parts.servingSize(printedText: printed.printedText, decimalText: nil, unit: nil, canonicalUnit: nil)
+                lineQuantity = nil
+            }
+        }
+        // Each per-serving column's weight: its header's own exact weight; none when the header prints
+        // an inexact weight; the serving line's (when it counts) only when the header prints none.
+        for (header, basis) in accepted {
             var quantity: String?
             if basis == .perServing {
                 if let printed = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
                     quantity = printed.number + printed.unit
-                    if let line = servingQuantity, !LabelPhotoJapanManifest.sameMass(line, printed.number + printed.unit) {
-                        servingLineDisagrees = true
-                        warnings.append(LabelPhotoJapanManifest.servingSizeDisagreesPrefix + header.headerID)
-                    } else if servingQuantity == nil {
-                        warnings.append("serving_quantity_from_header: \(header.headerID)")
-                    }
                 } else if LabelPhotoJapanManifest.printsMass(header.printedText) {
-                    // An inexact header weight cannot be matched to the line: the line is left unresolved too.
                     warnings.append(LabelPhotoJapanManifest.servingWeightNotExactPrefix + header.headerID)
-                    if servingQuantity != nil { servingLineDisagrees = true }
                 } else {
-                    quantity = servingQuantity
+                    quantity = lineQuantity
                 }
             }
-            headerIDs.insert(header.headerID)
             headers.append(Parts.header(id: header.headerID, printedText: header.printedText, basis: basis,
                                         servingConversion: basis == .perServing ? quantity : nil))
-        }
-        // The one per-serving header's printed weight is the serving size when no serving line with a
-        // mass is printed, but only a plain exact mass: an approximate or ranged weight stays unknown.
-        // A serving line whose exact weight disagrees with the column's header is left unresolved.
-        if servingLineDisagrees, let line = serving {
-            serving = Parts.servingSize(printedText: line.printedText, decimalText: nil, unit: nil, canonicalUnit: nil)
-        }
-        let weighed = headers.filter { $0.basis == .perServing && $0.servingConversion != nil }
-        if serving?.decimalText == nil, weighed.count == 1, let header = weighed.first,
-           let mass = LabelPhotoJapanManifest.exactServingMass(header.printedText), header.servingConversion == mass.number + mass.unit {
-            if let line = serving { warnings.append("serving_line_without_mass: " + PythonText.repr(line.printedText)) }
-            serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
-                                        canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
-            warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
-            servingSizeFromHeader = header.headerID
         }
         let byID = Dictionary(headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
         // J5: 糖質 rows are unrecognised whatever their tag; their original tags are kept for the parent rule.
@@ -162,6 +158,8 @@ public enum LabelPhotoWireMappingJapan {
                     parsed = unitFromRowLabel(row, nutrient: nutrient, printed: printed)
                     if parsed != nil { warnings.append("unit_from_row_label: \(rowID) \(header.headerID)") }
                 }
+                // A percentage in an amount column is no amount: it stays an unread cell.
+                if let value = parsed, value.canonicalUnit == "%", header.basis != .referenceIntake { parsed = nil }
                 // The verifier's whole-string whitelist must read the same amount, or it is not read.
                 if let value = parsed, let exact = LabelPhotoJapanManifest.exactValue(printed, printedLabel: row.printedLabel, nutrient: nutrient),
                    exact.comparator == value.comparator.rawValue, exact.decimalText == value.decimalText, exact.unit == value.unit {
@@ -211,7 +209,7 @@ public enum LabelPhotoWireMappingJapan {
                                               warnings: warnings)
         return Result(candidate: candidate, estimateStatement: statement,
                       details: .init(unreadCells: unreadCells, unreadServingsPerPack: packUnread ? wire.servingsPerPackText : nil,
-                                     servingSizeFromHeader: servingSizeFromHeader))
+                                     servingSizeFromHeader: nil))
     }
 
     // MARK: Values

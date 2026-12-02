@@ -78,6 +78,13 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
 
+    /// Whether the stored column is per serving with its own exact header weight: that weight is the
+    /// basis, so the serving line takes no value from the person (it is checked or left unknown).
+    public var servingSizeFixedByColumn: Bool {
+        guard let header = reading.candidate.headers.first(where: { $0.headerID == storedHeaderID }) else { return false }
+        return header.basis == "per_serving" && LabelPhotoJapanManifest.exactServingMass(header.printedText) != nil
+    }
+
     /// A serving line the label does not print at all (neither read nor unread).
     func isUnprintedLine(_ item: String) -> Bool {
         switch item {
@@ -180,6 +187,9 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     /// "Correct": the person's value for a cell of the stored column or the serving size line.
     public func correct(_ item: String, value: PastedLabelManifest.Correction.Value,
                         in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        if item == PastedLabelManifest.Correction.servingSize, review.servingSizeFixedByColumn {
+            throw LabelPhotoConfirmationError.notCorrectable(item)
+        }
         // A row whose nutrient is left unknown in its column takes no value (left unknown wins).
         if let (nutrient, header) = review.row(item),
            review.rows(nutrient, header).contains(where: { review.resolutions[$0]?.resolution == .leftUnknown }) {

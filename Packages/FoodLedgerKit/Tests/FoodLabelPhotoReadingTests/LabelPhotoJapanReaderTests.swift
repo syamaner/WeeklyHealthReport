@@ -294,22 +294,25 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
                                                                        values: []), nutrient: "sodium", printed: "5"))
     }
 
-    func testAHeaderWeightBecomesTheServingSizeWhenNoServingLineIsPrinted() throws {
-        let result = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
-        let size = try XCTUnwrap(result.candidate.servingSize)
-        XCTAssertEqual([size.printedText, size.decimalText, size.unit], ["1袋(45g)当たり", "45", "g"])
-        XCTAssertTrue(result.candidate.warnings.contains("serving_size_from_header: h1"))
-        // A printed serving line wins, and a header without a weight gives none.
-        let printed = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1袋(45g)"))
-        XCTAssertEqual(printed.candidate.servingSize?.printedText, "1袋(45g)")
-        XCTAssertFalse(printed.candidate.warnings.contains { $0.hasPrefix("serving_size_from_header") })
-        XCTAssertNil(try mapped(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ","))).candidate.servingSize)
-        // A serving line without a mass gives way to the header's plain exact weight.
-        let line = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1袋"))
-        XCTAssertEqual(line.candidate.servingSize?.decimalText, "45")
-        XCTAssertEqual(line.candidate.servingSize?.printedText, "1袋(45g)当たり")
-        XCTAssertTrue(line.candidate.warnings.contains("serving_size_from_header: h1"))
-        XCTAssertTrue(line.candidate.warnings.contains("serving_line_without_mass: '1袋'"))
+    func testTheServingLineCountsOnlyWhenItAgreesWithTheStoredColumn() throws {
+        // No line: the header's weight is the column's; no serving size is made from it.
+        let none = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertNil(none.candidate.servingSize)
+        XCTAssertEqual(none.candidate.headers.first?.servingConversion, "45g")
+        XCTAssertNil(none.details.servingSizeFromHeader)
+        // An agreeing line counts; a line without a mass stays a printed line; a header without a weight takes the line.
+        let agreeing = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1袋(45g)"))
+        XCTAssertEqual(agreeing.candidate.servingSize?.decimalText, "45")
+        let massless = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1袋"))
+        XCTAssertEqual(massless.candidate.servingSize?.printedText, "1袋")
+        XCTAssertNil(massless.candidate.servingSize?.decimalText)
+        let weightless = try mapped(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1個(20g)"))
+        XCTAssertEqual(weightless.candidate.servingSize?.decimalText, "20")
+        XCTAssertEqual(weightless.candidate.headers.first?.servingConversion, "20g")
+        // A percentage in an amount column is an unread cell.
+        let percent = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: (mandatory() + [row("食物繊維", "fibre", "10%")]).joined(separator: ",")))
+        XCTAssertNil(percent.candidate.cells.first { $0.nutrient == "fibre" })
+        XCTAssertEqual(percent.details.unreadCells.map(\.item), ["fibre@h1"])
     }
 
     func testOnlyARecognisedExactWeightIsAServingQuantity() throws {
