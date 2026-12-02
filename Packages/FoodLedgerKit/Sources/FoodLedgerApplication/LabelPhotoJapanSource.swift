@@ -61,6 +61,12 @@ public enum LabelPhotoJapanSource {
             corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
     }
 
+    /// Whether the person's serving size may be recorded: only beside a per 100 g or ml stored column.
+    public static func servingSizeEditable(candidate: PastedLabelManifest.Candidate, storedHeaderID: String) -> Bool {
+        guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }) else { return false }
+        return header.basis == "per_100g" || header.basis == "per_100ml"
+    }
+
     /// The stored column's own header weight, when that column is per serving and its header prints an
     /// exact weight (1袋(45g)当たり): in memory only, the serving size the shared basis rule reads, so the
     /// stored basis is the column's weight whatever the printed serving line says.
@@ -292,6 +298,19 @@ public enum LabelPhotoJapanSource {
             if header.headerID == manifest.storedHeaderID, let lineQuantity {
                 let agrees = exact.map { LabelPhotoJapanManifest.sameMass(lineQuantity, $0) } ?? !LabelPhotoJapanManifest.printsMass(header.printedText)
                 guard agrees else { throw LabelPhotoSourceError.invalidManifest("serving size against its column") }
+            }
+        }
+        // The person's serving size: only beside a per 100 stored column, and a correction names the
+        // printed serving line itself (its text, amount and unit), never a header.
+        for correction in manifest.corrections where correction.nutrient == PastedLabelManifest.Correction.servingSize {
+            guard servingSizeEditable(candidate: candidate, storedHeaderID: manifest.storedHeaderID) else {
+                throw LabelPhotoSourceError.invalidManifest("serving size beside a per-serving column")
+            }
+            if let recognised = correction.recognised {
+                guard let line = candidate.servingSize, recognised.printedText == line.printedText, recognised.decimalText == line.decimalText,
+                      recognised.unit == line.unit else {
+                    throw LabelPhotoSourceError.invalidManifest("serving size recognised")
+                }
             }
         }
         guard manifest.readDetails.servingSizeFromHeader == nil else {

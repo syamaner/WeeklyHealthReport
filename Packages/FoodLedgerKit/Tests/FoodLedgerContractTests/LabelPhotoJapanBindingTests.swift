@@ -135,9 +135,12 @@ extension LabelPhotoJapanContractTests {
                                           .init(rowID: "fibre", headerID: "h1", nutrient: "fibre", printedLabel: "食物繊維", printedValue: "10%")])
         let (baseB, detailsB) = withUnread(try F.candidate(), removing: ["salt"], row: "salt", nutrient: "salt", label: "食塩相当量",
                                            printed: "0.5～1g")
+        // Fixture C: a per-serving stored column (1袋(45g)当たり, no line), where no serving size may be recorded.
+        let baseC = try F.candidate(perServing: true)
         let fixtures = [(baseA, detailsA, [F.sodium], ["fat@h1", "fat_2@h1", "protein@h1", "salt@h1", "servings_per_pack", "energy_kcal@h2",
                                                        "fibre@h1"]),
-                        (baseB, detailsB, [], ["salt@h1", "energy_kcal@h1", "serving_size", "servings_per_pack"])]
+                        (baseB, detailsB, [], ["salt@h1", "energy_kcal@h1", "serving_size", "servings_per_pack"]),
+                        (baseC, J.ReadDetails.empty, [F.sodium], ["serving_size", "servings_per_pack", "fat@h1"])]
         var sequences = 0, logged = 0
         let other = FileManager.default.temporaryDirectory.appendingPathComponent("photo-japan-enum-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
@@ -177,7 +180,7 @@ extension LabelPhotoJapanContractTests {
                                  "\(plan.map { "\($0.0) \($0.1)" })")
             }
         }
-        XCTAssertEqual(sequences, 28 + 784 + 16 + 256, "every sequence of one or two steps over both fixtures")
+        XCTAssertEqual(sequences, 28 + 784 + 16 + 256 + 12 + 144, "every sequence of one or two steps over the three fixtures")
         XCTAssertGreaterThan(logged, 100)
         print("Japan builder enumeration: \(sequences) sequences, \(logged) logged and saved")
     }

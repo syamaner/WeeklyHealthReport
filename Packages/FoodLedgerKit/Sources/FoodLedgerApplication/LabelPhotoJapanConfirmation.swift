@@ -78,11 +78,12 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
 
-    /// Whether the stored column is per serving with its own exact header weight: that weight is the
-    /// basis, so the serving line takes no value from the person (it is checked or left unknown).
-    public var servingSizeFixedByColumn: Bool {
-        guard let header = reading.candidate.headers.first(where: { $0.headerID == storedHeaderID }) else { return false }
-        return header.basis == "per_serving" && LabelPhotoJapanManifest.exactServingMass(header.printedText) != nil
+    /// The one rule for the person's serving size: it may be corrected or entered only when the
+    /// stored column is per 100 g or 100 ml, where the serving size is a conversion option. A
+    /// per-serving stored column's basis is fixed by the mapping alone, so its serving line is only
+    /// checked or left unknown.
+    public var servingSizeEditable: Bool {
+        LabelPhotoJapanSource.servingSizeEditable(candidate: reading.candidate, storedHeaderID: storedHeaderID)
     }
 
     /// A serving line the label does not print at all (neither read nor unread).
@@ -187,7 +188,7 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     /// "Correct": the person's value for a cell of the stored column or the serving size line.
     public func correct(_ item: String, value: PastedLabelManifest.Correction.Value,
                         in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
-        if item == PastedLabelManifest.Correction.servingSize, review.servingSizeFixedByColumn {
+        if item == PastedLabelManifest.Correction.servingSize, !review.servingSizeEditable {
             throw LabelPhotoConfirmationError.notCorrectable(item)
         }
         // A row whose nutrient is left unknown in its column takes no value (left unknown wins).
@@ -235,7 +236,7 @@ public struct LabelPhotoJapanConfirmation: Sendable {
                       in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
         let candidate = review.reading.candidate
         if review.findings.items.contains(where: { $0.id == line }) { return try correct(line, value: value, in: review) }
-        guard review.isUnprintedLine(line) else {
+        guard review.isUnprintedLine(line), line != PastedLabelManifest.Correction.servingSize || review.servingSizeEditable else {
             throw LabelPhotoConfirmationError.notCorrectable(line)
         }
         var updated = review

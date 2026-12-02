@@ -134,6 +134,44 @@ extension LabelPhotoJapanContractTests {
                                                               printedValue: "5～6g")]), "an unread cell that is also a read cell")
     }
 
+    func testRuleTheServingSizeIsThePersonsOnlyBesideAPer100Column() throws {
+        // Per-serving stored column (1袋(45g)当たり, no line): an entered serving size is refused.
+        let perServing = try F.candidate(perServing: true)
+        let entered = PastedLabelManifest.Correction(kind: .entered, nutrient: "serving_size", rowID: nil, headerID: "h1", recognised: nil,
+            corrected: .init(decimalText: "20", unit: "g", comparator: "="), at: Date(timeIntervalSince1970: 1_700_000_800))
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: perServing, corrections: [entered],
+                                                        servingBasis: .perServing(try PositiveQuantity(value: 20, unit: .grams)))))
+        // (1) 1包装(約100g)当たり with an unresolved 1個(20g) line: an entered 20 g is refused.
+        let inexactHeader = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1包装(約100g)当たり", basis: "per_serving",
+                                                                  servingConversion: nil)
+        let inexactCells = perServing.cells.map { Cell(rowID: $0.rowID, parentRowID: $0.parentRowID, nutrient: $0.nutrient,
+            printedLabel: $0.printedLabel, headerID: "h1", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator,
+            decimalText: $0.decimalText, unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: "unknown") }
+        let inexact = PastedLabelManifest.Candidate(route: perServing.route, inputSHA256: perServing.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: false, language: "ja", servingSize: .init(printedText: "1個(20g)", decimalText: nil, unit: nil, canonicalUnit: nil),
+            servingsPerPack: nil, headers: [inexactHeader], cells: inexactCells, warnings: perServing.warnings)
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: inexact, servingBasis: .perServing(try PositiveQuantity(value: 1, unit: .count))))),
+                      "untampered, per 1 count")
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: inexact, corrections: [entered], resolutions: ["serving_size": .entered],
+                                                        servingBasis: .perServing(try PositiveQuantity(value: 20, unit: .grams)))))
+        // (2) A correction naming the header's 100 g as the recognised serving line is refused.
+        let fromHeader = PastedLabelManifest.Correction(kind: .corrected, nutrient: "serving_size", rowID: nil, headerID: "h1",
+            recognised: .init(printedText: "1包装(約100g)当たり", decimalText: "100", unit: "g", comparator: "="),
+            corrected: .init(decimalText: "20", unit: "g", comparator: "="), at: Date(timeIntervalSince1970: 1_700_000_800))
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: inexact, corrections: [fromHeader], resolutions: ["serving_size": .corrected],
+                                                        servingBasis: .perServing(try PositiveQuantity(value: 20, unit: .grams)))))
+        // Beside a per 100 g column the person's serving size is allowed, naming the printed line only.
+        let per100 = try F.candidate()
+        let corrected = PastedLabelManifest.Correction(kind: .corrected, nutrient: "serving_size", rowID: nil, headerID: "h1",
+            recognised: .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", comparator: "="),
+            corrected: .init(decimalText: "40", unit: "g", comparator: "="), at: Date(timeIntervalSince1970: 1_700_000_800))
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: per100, corrections: [corrected], resolutions: ["serving_size": .corrected]))))
+        let wrongText = PastedLabelManifest.Correction(kind: .corrected, nutrient: "serving_size", rowID: nil, headerID: "h1",
+            recognised: .init(printedText: "100g当たり", decimalText: "45", unit: "g", comparator: "="),
+            corrected: .init(decimalText: "40", unit: "g", comparator: "="), at: Date(timeIntervalSince1970: 1_700_000_800))
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: per100, corrections: [wrongText], resolutions: ["serving_size": .corrected])))
+    }
+
     func testRuleCellsAgreeWithTheirHeaders() throws {
         let base = try F.candidate()
         var cells = base.cells

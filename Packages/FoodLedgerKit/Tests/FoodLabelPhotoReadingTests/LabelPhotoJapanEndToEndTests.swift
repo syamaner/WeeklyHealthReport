@@ -349,6 +349,45 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
     }
 
+    /// One rule: beside a per-serving stored column the person's serving size is refused, by both
+    /// correct and enter, whatever the header prints.
+    func testNoServingSizeMayBeEnteredBesideAPerServingStoredColumn() throws {
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions(),
+                                                  saltConverter: LabelPhotoJapanSaltConversion())
+        // (1) 1包装(約100g)当たり with 1個(20g): the line is unresolved, and 20 g may not be entered.
+        let inexact = wire(serving: "1個(20g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1包装(約100g)当たり")
+        // (3) 1袋(45g)当たり with no serving line: no serving size may be entered.
+        let noLine = wire()
+        for text in [inexact, noLine] {
+            let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+            let input = try confirm(reading, image: image, wireText: text)
+            let basis = input.candidates[0].candidate.identity.servingBasis
+            var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+            if reading.candidate.servingSize != nil { items.append("serving_size") }
+            items.append("servings_per_pack")
+            let region = LabelPhotoManifest.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")
+            let locations = LabelPhotoManifest.Locations(locatorVersion: "label-photo-vision-locate-v3", visionRevision: 3,
+                                                         languages: ["ja-JP", "en-US"], records: items.map { .init(item: $0, status: .found, region: region) })
+            let hex = String(repeating: "ef", count: 32)
+            let request = LabelPhotoManifest.Request(model: "google/gemini-4-argon", endpoint: "google-vertex/us", reasoningLimit: 500,
+                maxOutputTokens: 2_400, instructionVersion: LabelPhotoJapanManifest.instructionVersion, instructionSHA256: hex,
+                wireSchemaVersion: LabelPhotoJapanManifest.wireSchemaVersion, wireSchemaSHA256: hex,
+                catalogueCheck: .init(at: 1_700_000_500_000, slug: "google/gemini-4-argon", endpoint: "google-vertex/us",
+                                      inputModalities: ["text", "image"], zeroDataRetention: true, promptPrice: "0.000002", completionPrice: "0.00001"))
+            let reply = LabelPhotoWireReply(wireText: text, model: "google/gemini-4-argon", provider: "Google", generationID: "gen-ja-e2e",
+                finishReason: "stop", attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
+                requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
+            let review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
+            XCTAssertFalse(review.servingSizeEditable)
+            let twenty = PastedLabelManifest.Correction.Value(decimalText: "20", unit: "g", comparator: "=")
+            XCTAssertThrowsError(try builder.correct("serving_size", value: twenty, in: review))
+            XCTAssertThrowsError(try builder.enter("serving_size", value: twenty, in: review))
+            XCTAssertEqual(basis, text == inexact ? .perServing(try PositiveQuantity(value: 1, unit: .count))
+                                                  : .perServing(try PositiveQuantity(value: 45, unit: .grams)))
+        }
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
                  entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
