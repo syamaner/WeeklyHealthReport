@@ -136,8 +136,8 @@ public enum LabelPhotoWireMappingJapan {
                     // J7: a printed value the grammar cannot read (a range, an approximate amount) keeps
                     // its row present and its value unknown; `unknown` means nothing was printed.
                     if header.basis != .referenceIntake, PythonText.strip(printed).lowercased() != "unknown", !PythonText.strip(printed).isEmpty {
-                        warnings.append(LabelPhotoJapanManifest.unreadCellPrefix + rowID + "@" + header.headerID + " " + nutrient + " "
-                                        + row.printedLabel)
+                        warnings.append(LabelPhotoJapanManifest.unreadCellWarning(rowID: rowID, headerID: header.headerID, nutrient: nutrient,
+                                                                                  printedLabel: row.printedLabel, printedText: printed))
                     }
                     if header.basis != .referenceIntake { leftOutAmounts += 1 }
                     continue
@@ -271,7 +271,8 @@ public enum LabelPhotoWireMappingJapan {
         switch wire.scope {
         case "whole_table": return .wholeTable
         case "rows":
-            let read = Set(cells.map(\.rowID))
+            // Rows read, and rows printed but unread (J7), may both be named.
+            let read = Set(cells.map(\.rowID) + LabelPhotoJapanManifest.unreadCells(warnings).map(\.rowID))
             var named: [String] = []
             for position in wire.rows {
                 guard (1...max(rowIDs.count, 1)).contains(position), position <= rowIDs.count else {

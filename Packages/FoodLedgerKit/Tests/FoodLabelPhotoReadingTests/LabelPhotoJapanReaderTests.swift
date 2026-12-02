@@ -162,6 +162,38 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
                        ["japanese_required_row_missing"])
     }
 
+    func testUnreadRowsAreScannedForScriptAndMayBeNamedAsEstimates() throws {
+        // 蛋白质 (Simplified 质) printed with a range: unread, but still scanned like a cell.
+        let simplified = mandatory().map { $0.replacingOccurrences(of: #""たんぱく質","nutrient":"protein","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"5.2g"}]"#,
+                                                                    with: #""蛋白质","nutrient":"protein","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"5～6g"}]"#) }
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: simplified.joined(separator: ",")))
+        XCTAssertEqual(LabelPhotoJapanManifest.unreadCells(reading.candidate.warnings).map(\.printedLabel), ["蛋白质"])
+        XCTAssertEqual(reading.hardDeclines, ["unsupported_script"])
+        // A Simplified-only character in the unread value text is scanned too.
+        let inValue = mandatory().map { $0.replacingOccurrences(of: #""printed_text":"10.1g""#, with: #""printed_text":"约10g""#) }
+        XCTAssertEqual(try japan(wire(headers: header("100g当たり", "per_100g"), rows: inValue.joined(separator: ","))).hardDeclines,
+                       ["unsupported_script"])
+        // An estimate statement naming the unread row keeps it.
+        let ranged = mandatory().map { $0.replacingOccurrences(of: #""printed_text":"10.1g""#, with: #""printed_text":"0.5～1.2g""#) }
+        let named = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: ranged.joined(separator: ","),
+                                    estimate: #"{"scope":"rows","rows":[3]}"#))
+        XCTAssertEqual(named.estimateStatement, LabelPhotoJapanManifest.EstimateStatement.rows(["fat"])!)
+    }
+
+    func testAnUnreadSodiumRowStopsTheSaltConversion() throws {
+        let rows = mandatory() + [row("ナトリウム", "sodium", "100～200mg")]
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertTrue(reading.conversions.isEmpty, "sodium is printed (unread), so salt is not converted")
+        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate), ["sodium@h1"])
+        XCTAssertFalse(LabelPhotoAttentionJapan.itemCells(reading.candidate, storedHeaderID: "h1").contains("salt@h1"))
+        // The frozen rule through the adapter, for salt the person enters.
+        let record = try XCTUnwrap(LabelPhotoJapanSaltConversion().sodium(fromSaltText: "0.6", comparator: "=", sourceHeaderID: "h1", sourceRowID: "salt"))
+        XCTAssertEqual([record.storedText, record.factorText, record.rule], ["240.0", "2.5", "salt_to_sodium_v1"])
+        XCTAssertEqual(LabelPhotoJapanSaltConversion().sodium(fromSaltText: "0.1", comparator: "<", sourceHeaderID: "h1", sourceRowID: "salt")?.comparator, "<")
+        XCTAssertNil(LabelPhotoJapanSaltConversion().sodium(fromSaltText: "0.6", comparator: ">", sourceHeaderID: "h1", sourceRowID: "salt"))
+    }
+
     func testToushitsuIsNeverStoredWhateverItIsTagged() throws {
         for tag in ["sugars", "carbohydrate", "unrecognised"] {
             var rows = mandatory()

@@ -120,6 +120,10 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     public let estimateStatement: EstimateStatement
     /// J6: the cells that printed an exact 0, as `<row_id>@<header_id>`, in cell order.
     public let printedZeroCells: [String]
+    /// J7: salt the person entered for an unread 食塩相当量 cell, converted to sodium under the frozen
+    /// `salt_to_sodium_v1` (2.5). The sodium is stored as their entered value; each record binds it
+    /// to the unread salt row and is recomputed by the conversion checker on save and reopen.
+    public let enteredConversions: [PastedLabelManifest.Conversion]
     public let name: String
     public let brand: String?
 
@@ -131,7 +135,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
                 locations: LabelPhotoManifest.Locations, storedHeaderID: String, conversions: [PastedLabelManifest.Conversion],
                 flagsShown: [PastedLabelManifest.Flag], checksFailed: [LabelPhotoManifest.FailedCheck],
                 corrections: [PastedLabelManifest.Correction], attention: [Attention], estimateStatement: EstimateStatement,
-                name: String, brand: String?) {
+                enteredConversions: [PastedLabelManifest.Conversion] = [], name: String, brand: String?) {
         version = Self.version
         routeVersion = LabelPhotoRoute.route(for: request)?.version ?? ""
         self.image = image; self.request = request; self.response = response
@@ -143,7 +147,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         self.checksFailed = checksFailed; warningsShown = checksFailed.map(\.warningCode); self.corrections = corrections
         self.attention = attention; attentionVersion = LabelPhotoAttentionJapan.version
         consistencyVersion = LabelPhotoManifest.consistencyVersion; self.estimateStatement = estimateStatement
-        printedZeroCells = Self.printedZeroCells(candidate)
+        printedZeroCells = Self.printedZeroCells(candidate); self.enteredConversions = enteredConversions
         self.name = name; self.brand = brand.flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -155,7 +159,8 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         case storedHeaderID = "stored_header_id", conversions, flagsShown = "flags_shown"
         case checksFailed = "checks_failed", warningsShown = "warnings_shown", corrections, attention
         case attentionVersion = "attention_version", consistencyVersion = "consistency_version"
-        case estimateStatement = "estimate_statement", printedZeroCells = "printed_zero_cells", name, brand
+        case estimateStatement = "estimate_statement", printedZeroCells = "printed_zero_cells"
+        case enteredConversions = "entered_conversions", name, brand
     }
 
     public init(from decoder: any Decoder) throws {
@@ -189,6 +194,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         consistencyVersion = try c.decode(String.self, forKey: .consistencyVersion)
         estimateStatement = try c.decode(EstimateStatement.self, forKey: .estimateStatement)
         printedZeroCells = try c.decode([String].self, forKey: .printedZeroCells)
+        enteredConversions = try c.decode([PastedLabelManifest.Conversion].self, forKey: .enteredConversions)
         name = try c.decode(String.self, forKey: .name); brand = try c.decodeIfPresent(String.self, forKey: .brand)
         if brand?.isEmpty == true {
             throw DecodingError.dataCorruptedError(forKey: .brand, in: c, debugDescription: "Empty brand member")
@@ -210,6 +216,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         try c.encode(corrections, forKey: .corrections); try c.encode(attention, forKey: .attention)
         try c.encode(attentionVersion, forKey: .attentionVersion); try c.encode(consistencyVersion, forKey: .consistencyVersion)
         try c.encode(estimateStatement, forKey: .estimateStatement); try c.encode(printedZeroCells, forKey: .printedZeroCells)
+        try c.encode(enteredConversions, forKey: .enteredConversions)
         try c.encode(name, forKey: .name); try c.encodeIfPresent(brand, forKey: .brand)
     }
 
@@ -297,23 +304,30 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     }
 
     /// J7: recorded for each amount cell printed but not read (a range such as 0.5～1.2g), as
-    /// `unread_cell: <row_id>@<header_id> <nutrient> <printed label>`. The cell stays unknown; its
-    /// row is present.
+    /// `unread_cell: <row_id>@<header_id> <nutrient>` then a tab, the printed label, a tab and the
+    /// printed value. The cell stays unknown; its row is present.
     public static let unreadCellPrefix = "unread_cell: "
 
     public struct UnreadCell: Equatable, Sendable {
-        public let item: String, rowID: String, headerID: String, nutrient: String, printedLabel: String
+        public let item: String, rowID: String, headerID: String, nutrient: String, printedLabel: String, printedText: String
+    }
+
+    /// The warning recording one unread cell.
+    public static func unreadCellWarning(rowID: String, headerID: String, nutrient: String, printedLabel: String, printedText: String) -> String {
+        unreadCellPrefix + rowID + "@" + headerID + " " + nutrient + "\t" + printedLabel + "\t" + printedText
     }
 
     /// The printed but unread amount cells a candidate records, in order.
     public static func unreadCells(_ warnings: [String]) -> [UnreadCell] {
         warnings.compactMap { warning in
             guard warning.hasPrefix(unreadCellPrefix) else { return nil }
-            let parts = warning.dropFirst(unreadCellPrefix.count).split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+            let head = warning.dropFirst(unreadCellPrefix.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
                 .map(String.init)
-            let cell = parts.first?.split(separator: "@", maxSplits: 1).map(String.init) ?? []
-            guard parts.count == 3, cell.count == 2 else { return nil }
-            return UnreadCell(item: parts[0], rowID: cell[0], headerID: cell[1], nutrient: parts[1], printedLabel: parts[2])
+            guard head.count == 2 else { return nil }
+            let rest = head[1].split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            let cell = head[0].split(separator: "@", maxSplits: 1).map(String.init)
+            guard rest.count == 3, cell.count == 2 else { return nil }
+            return UnreadCell(item: head[0], rowID: cell[0], headerID: cell[1], nutrient: rest[0], printedLabel: rest[1], printedText: rest[2])
         }
     }
 

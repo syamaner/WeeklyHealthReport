@@ -42,8 +42,11 @@ public enum LabelPhotoAttentionJapan {
     public static func itemCells(_ candidate: PastedLabelManifest.Candidate, storedHeaderID: String) -> [String] {
         let amount = candidate.cells.filter { $0.basis != "reference_intake" && $0.canonicalUnit != "%" }
         let column = amount.filter { $0.headerID == storedHeaderID }
+        // A printed target, read or not (ナトリウム 100～200mg), means no conversion: salt is never a source then.
+        let unreadInColumn = Set(LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter { $0.headerID == storedHeaderID }.map(\.nutrient))
         var sources: Set<String> = []
-        for rule in PastedLabelSource.rules.values where !column.contains(where: { $0.nutrient == rule.nutrient }) {
+        for rule in PastedLabelSource.rules.values where !column.contains(where: { $0.nutrient == rule.nutrient })
+            && !unreadInColumn.contains(rule.nutrient) {
             let found = column.filter { $0.nutrient == rule.sourceNutrient && $0.canonicalUnit == rule.sourceUnit }
             if found.count == 1, let cell = found.first { sources.insert(LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)) }
         }

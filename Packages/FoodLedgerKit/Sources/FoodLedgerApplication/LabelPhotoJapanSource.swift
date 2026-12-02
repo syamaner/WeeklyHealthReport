@@ -123,9 +123,11 @@ public enum LabelPhotoJapanSource {
             let unreadCell = cellsByItem[record.item] == nil ? unread[record.item] : nil
             let matching = manifest.corrections.filter { correction in
                 if line { return correction.nutrient == record.item }
-                // J7: a value entered for an unread cell replaces nothing; it names the cell's nutrient and column.
+                // J7: a value entered for an unread cell replaces nothing; it names the cell's nutrient
+                // (sodium, for salt the person entered) and column.
                 if let unreadCell {
-                    return correction.rowID == nil && correction.nutrient == unreadCell.nutrient && correction.headerID == unreadCell.headerID
+                    return correction.rowID == nil && correction.nutrient == enteredNutrient(unreadCell)
+                        && correction.headerID == unreadCell.headerID
                 }
                 guard let cell = cellsByItem[record.item] else { return false }
                 return correction.rowID == cell.rowID && correction.headerID == cell.headerID
@@ -160,7 +162,11 @@ public enum LabelPhotoJapanSource {
                     throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
                 }
             } else if let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings).first(where: { $0.item == record.item }) {
-                guard !manifest.corrections.contains(where: { $0.nutrient == unread.nutrient && $0.headerID == unread.headerID }) else {
+                // Nothing supplies the nutrient: no correction, no conversion to it and none from it.
+                let target = enteredNutrient(unread)
+                guard !manifest.corrections.contains(where: { ($0.nutrient == unread.nutrient || $0.nutrient == target) && $0.headerID == unread.headerID }),
+                      !manifest.conversions.contains(where: { ($0.nutrient == unread.nutrient || $0.nutrient == target) && $0.sourceHeaderID == unread.headerID }),
+                      !manifest.enteredConversions.contains(where: { $0.sourceRowID == unread.rowID && $0.sourceHeaderID == unread.headerID }) else {
                     throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
                 }
             } else {
@@ -171,9 +177,54 @@ public enum LabelPhotoJapanSource {
         }
     }
 
+    /// The nutrient a value entered for an unread cell is stored as: sodium for an unread 食塩相当量
+    /// (converted from the salt the person entered), else the cell's own nutrient.
+    static func enteredNutrient(_ unread: LabelPhotoJapanManifest.UnreadCell) -> String {
+        unread.nutrient == "salt" ? "sodium" : unread.nutrient
+    }
+
+    /// J7, salt entered for an unread 食塩相当量 cell: each record is `salt_to_sodium_v1` from that
+    /// unread row in the stored column, recomputed by the frozen rule through the checker, with no
+    /// sodium row printed (read or not) in the column; the row is resolved `entered`, and exactly one
+    /// entered sodium correction there carries the record's stored text and comparator. An unread salt
+    /// row resolved `entered` has exactly one record.
+    static func checkEnteredConversions(_ manifest: LabelPhotoJapanManifest, checker: (any PastedLabelConversionChecking)?) throws {
+        let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings)
+        let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
+        var sources: Set<String> = []
+        for record in manifest.enteredConversions {
+            let item = LabelPhotoManifest.cellItem(rowID: record.sourceRowID, headerID: record.sourceHeaderID)
+            let column = record.sourceHeaderID
+            let sodiumPrinted = manifest.candidate.cells.contains { $0.headerID == column && $0.nutrient == "sodium" }
+                || unread.contains { $0.headerID == column && $0.nutrient == "sodium" }
+            let entries = manifest.corrections.filter { $0.nutrient == "sodium" && $0.headerID == column }
+            guard sources.insert(item).inserted, record.rule == "salt_to_sodium_v1", record.nutrient == "sodium",
+                  record.ruleVersion == LabelPhotoJapanManifest.conversionVersion, record.operandUnit == "g_salt", record.factorText == "2.5",
+                  column == manifest.storedHeaderID, unread.contains(where: { $0.item == item && $0.nutrient == "salt" }),
+                  resolutions[item] == .entered, !sodiumPrinted,
+                  !manifest.conversions.contains(where: { $0.nutrient == "sodium" && $0.sourceHeaderID == column }),
+                  let checker, checker.storedTextMatches(record),
+                  entries.count == 1, let entry = entries.first, entry.kind == .entered, entry.rowID == nil, entry.recognised == nil,
+                  entry.corrected.unit == "mg", entry.corrected.decimalText == record.storedText,
+                  entry.corrected.comparator == (record.comparator ?? "=") else {
+                throw LabelPhotoSourceError.invalidManifest("entered conversion")
+            }
+        }
+        for cell in unread where cell.nutrient == "salt" && resolutions[cell.item] == .entered {
+            guard sources.contains(cell.item) else { throw LabelPhotoSourceError.invalidManifest("entered salt without conversion") }
+        }
+    }
+
     /// J5, J6 and J8 on the stored manifest: no 糖質 row carries a nutrient, the printed-zero cells
-    /// are exactly the candidate's, and named estimate rows are rows of the candidate.
+    /// are exactly the candidate's, and named estimate rows are rows of the candidate (read or
+    /// unread). A printed sodium row, even unread, means salt is never converted to sodium there.
     static func checkJapanRecords(_ manifest: LabelPhotoJapanManifest) throws {
+        let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings)
+        guard !manifest.conversions.contains(where: { conversion in
+            unread.contains { $0.headerID == conversion.sourceHeaderID && $0.nutrient == conversion.nutrient }
+        }) else {
+            throw LabelPhotoSourceError.invalidManifest("conversion beside a printed target")
+        }
         guard manifest.candidate.cells.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {
             throw LabelPhotoSourceError.invalidManifest("toushitsu stored")
         }
@@ -197,7 +248,7 @@ public enum LabelPhotoJapanSource {
                 throw LabelPhotoSourceError.invalidManifest("serving size from header")
             }
         }
-        let rows = Set(manifest.candidate.cells.map(\.rowID))
+        let rows = Set(manifest.candidate.cells.map(\.rowID) + unread.map(\.rowID))
         guard manifest.estimateStatement.rowIDs.allSatisfy(rows.contains) else {
             throw LabelPhotoSourceError.invalidManifest("estimate rows")
         }
@@ -300,6 +351,7 @@ public enum LabelPhotoJapanSource {
         try checkJapanRecords(manifest)
         try checkAttention(manifest, evidence: evidence)
         try checkLeftUnknown(manifest)
+        try checkEnteredConversions(manifest, checker: conversions)
         let projected = projection(manifest)
         let basis: ResolutionBasis
         do { basis = try PastedLabelSource.storedBasis(projected) } catch { throw LabelPhotoSourceError.invalidManifest("stored column") }

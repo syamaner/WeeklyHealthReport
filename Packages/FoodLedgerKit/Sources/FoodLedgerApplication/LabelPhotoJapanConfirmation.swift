@@ -1,6 +1,14 @@
 import Foundation
 import FoodLedgerDomain
 
+/// Consumer-owned port (J7): salt the person entered for an unread 食塩相当量 cell, converted to
+/// sodium by the frozen `salt_to_sodium_v1` (2.5). The conformer lives beside the frozen rule in
+/// `FoodLabelPhotoReading`; the application never computes it. Nil when the text is not an amount.
+public protocol LabelSaltToSodiumConverting: Sendable {
+    func sodium(fromSaltText decimalText: String, comparator: String, sourceHeaderID: String,
+                sourceRowID: String) -> PastedLabelManifest.Conversion?
+}
+
 /// What Confirm shows for one Japanese label photo read, and the person's resolutions so far
 /// (docs/label-photo-ai-japan-v1.md J2 and section 6). A value: every action returns a new review.
 /// Nothing here saves.
@@ -17,6 +25,8 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
     public let findings: LabelPhotoAttentionJapan.Findings
     public internal(set) var resolutions: [String: LabelPhotoJapanManifest.Attention]
     public internal(set) var corrections: [PastedLabelManifest.Correction]
+    /// J7: salt entered for an unread 食塩相当量 cell, as its frozen conversion, keyed by item.
+    public internal(set) var enteredConversions: [String: PastedLabelManifest.Conversion] = [:]
 
     init(reading: LabelPhotoReading, image: LabelPhotoManifest.Image, request: LabelPhotoManifest.Request,
          response: LabelPhotoManifest.Response, locations: LabelPhotoManifest.Locations, storedHeaderID: String,
@@ -47,8 +57,11 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
         reading.candidate.cells.first { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) == item }
     }
 
+    /// Nutrient and column pairs left unknown, read cells and unread cells alike.
     var leftUnknownColumns: Set<String> {
-        Set(resolutions.values.filter { $0.resolution == .leftUnknown }.compactMap { cell($0.item).map { $0.nutrient + "@" + $0.headerID } })
+        Set(resolutions.values.filter { $0.resolution == .leftUnknown }.compactMap { record in
+            cell(record.item).map { $0.nutrient + "@" + $0.headerID } ?? unreadCell(record.item).map { $0.nutrient + "@" + $0.headerID }
+        })
     }
 
     func isLeftUnknown(_ conversion: PastedLabelManifest.Conversion) -> Bool {
@@ -70,7 +83,10 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
         let unread = unreadCell(item)
         corrections.removeAll { existing in
             if let cell { return existing.rowID == cell.rowID && existing.headerID == cell.headerID }
-            if let unread { return existing.rowID == nil && existing.nutrient == unread.nutrient && existing.headerID == unread.headerID }
+            if let unread {
+                return existing.rowID == nil && existing.nutrient == LabelPhotoJapanSource.enteredNutrient(unread)
+                    && existing.headerID == unread.headerID
+            }
             return existing.rowID == nil && existing.nutrient == item
         }
         if let correction { corrections.append(correction) }
@@ -85,10 +101,12 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     private let encoder: any CanonicalEncoding
     private let digester: any Digesting
     private let conversions: (any PastedLabelConversionChecking)?
+    private let saltConverter: (any LabelSaltToSodiumConverting)?
 
     public init(clock: any LedgerClock, encoder: any CanonicalEncoding, digester: any Digesting,
-                conversions: (any PastedLabelConversionChecking)?) {
+                conversions: (any PastedLabelConversionChecking)?, saltConverter: (any LabelSaltToSodiumConverting)? = nil) {
         self.clock = clock; self.encoder = encoder; self.digester = digester; self.conversions = conversions
+        self.saltConverter = saltConverter
     }
 
     private var now: Int64 { PastedLabelBasisChoice.milliseconds(clock.now()) }
@@ -135,6 +153,7 @@ public struct LabelPhotoJapanConfirmation: Sendable {
         // in the nutrient's ledger unit; it replaces nothing. No number is ever taken from the range.
         if let unread = review.unreadCell(item) {
             guard review.findings.items.contains(where: { $0.id == item }) else { throw LabelPhotoConfirmationError.notAnItem(item) }
+            if unread.nutrient == "salt" { return try enterSalt(item, unread: unread, value: value, in: review) }
             guard unread.headerID == review.storedHeaderID, let key = PastedLabelSource.ledgerKeys[unread.nutrient] else {
                 throw LabelPhotoConfirmationError.notCorrectable(item)
             }
@@ -171,10 +190,32 @@ public struct LabelPhotoJapanConfirmation: Sendable {
         return updated
     }
 
+    /// J7: salt (g) for an unread 食塩相当量 cell, when no sodium row is printed in the stored column:
+    /// converted by the frozen `salt_to_sodium_v1` into an entered sodium value bound to that row.
+    private func enterSalt(_ item: String, unread: LabelPhotoJapanManifest.UnreadCell, value: PastedLabelManifest.Correction.Value,
+                           in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        let column = review.storedHeaderID
+        let candidate = review.reading.candidate
+        let sodiumPrinted = candidate.cells.contains { $0.headerID == column && $0.nutrient == "sodium" }
+            || LabelPhotoJapanManifest.unreadCells(candidate.warnings).contains { $0.headerID == column && $0.nutrient == "sodium" }
+        guard unread.headerID == column, !sodiumPrinted, let saltConverter else { throw LabelPhotoConfirmationError.notCorrectable(item) }
+        guard value.unit == "g", ["=", "<", "<="].contains(value.comparator), PastedLabelSource.amount(value.decimalText) != nil,
+              let record = saltConverter.sodium(fromSaltText: value.decimalText, comparator: value.comparator, sourceHeaderID: column,
+                                                sourceRowID: unread.rowID) else {
+            throw LabelPhotoConfirmationError.invalidValue(item)
+        }
+        let entry = PastedLabelManifest.Correction(kind: .entered, nutrient: "sodium", rowID: nil, headerID: column, recognised: nil,
+            corrected: .init(decimalText: record.storedText, unit: "mg", comparator: record.comparator ?? "="), at: clock.now())
+        var updated = try resolve(item, .entered, correction: entry, in: review)
+        updated.enteredConversions[item] = record
+        return updated
+    }
+
     private func resolve(_ item: String, _ resolution: LabelPhotoAttention.Resolution, correction: PastedLabelManifest.Correction?,
                          in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
         guard let found = review.findings.items.first(where: { $0.id == item }) else { throw LabelPhotoConfirmationError.notAnItem(item) }
         var updated = review
+        updated.enteredConversions[item] = nil
         updated.replaceCorrection(for: item, with: correction)
         updated.resolutions[item] = LabelPhotoJapanManifest.Attention(item: item, reasons: found.reasons, resolution: resolution, at: now)
         return updated
@@ -202,7 +243,8 @@ public struct LabelPhotoJapanConfirmation: Sendable {
             LabelPhotoJapanManifest(image: review.image, request: review.request, response: review.response, identityMapping: identity,
                 candidate: review.reading.candidate, locations: review.locations, storedHeaderID: review.storedHeaderID,
                 conversions: review.conversionsShown, flagsShown: review.flags, checksFailed: review.checksFailed,
-                corrections: review.corrections, attention: attention, estimateStatement: review.estimateStatement, name: name, brand: brand)
+                corrections: review.corrections, attention: attention, estimateStatement: review.estimateStatement,
+                enteredConversions: review.findings.items.compactMap { review.enteredConversions[$0.id] }, name: name, brand: brand)
         }
         let provisional = build(try .init(fortificationAnswer: details.fortification, servingBasis: .per100Grams))
         let basis = try PastedLabelSource.storedBasis(LabelPhotoJapanSource.projection(provisional))

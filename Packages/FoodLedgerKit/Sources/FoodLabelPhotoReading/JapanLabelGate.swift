@@ -64,7 +64,10 @@ public enum JapanLabelGate {
         if candidate.declined { return Report(skipped: LabelGateSkip.alreadyDeclined.rawValue, declines: [], flags: [], details: []) }
         var declines: [Reason] = []
         var details: [String] = []
+        // An unread row (J7) is scanned exactly like a cell: its printed label and printed value.
+        let unread = LabelPhotoJapanManifest.unreadCells(candidate.warnings)
         var texts = candidate.headers.map(\.printedText) + candidate.cells.flatMap { [$0.printedLabel, $0.printedText] }
+            + unread.flatMap { [$0.printedLabel, $0.printedText] }
         if let serving = candidate.servingSize { texts.append(serving.printedText) }
         if let pack = candidate.servingsPerPack { texts.append(pack.printedText) }
         let refused = Set(texts.flatMap { $0.unicodeScalars }.filter { !isAdmitted($0) }.map(\.value)).sorted()
@@ -72,7 +75,7 @@ public enum JapanLabelGate {
             declines.append(.unsupportedScript)
             details.append("unsupported_characters: " + String(String.UnicodeScalarView(refused.compactMap(Unicode.Scalar.init))))
         }
-        var markerTexts = candidate.headers.map(\.printedText) + candidate.cells.map(\.printedLabel)
+        var markerTexts = candidate.headers.map(\.printedText) + candidate.cells.map(\.printedLabel) + unread.map(\.printedLabel)
         if let serving = candidate.servingSize { markerTexts.append(serving.printedText) }
         let markers = Set(markerTexts.flatMap(LabelDeclineGate.supplementMarkers(in:))).sorted()
         if !markers.isEmpty {

@@ -172,8 +172,52 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients, input.candidates[0].candidate.nutrients)
     }
 
+    /// ナトリウム printed as a range beside 食塩相当量 0.6: no conversion; left unknown, sodium stays
+    /// unknown; entered, the person's sodium is stored. Both reopen.
+    func testAnUnreadSodiumRangeBesideSaltIsResolvedByThePerson() throws {
+        let sodiumRow = row("ナトリウム（mg）", "sodium", "100～200")
+        let text = wire().replacingOccurrences(of: #"],"estimate_statement""#, with: ",\(sodiumRow)],\"estimate_statement\"")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertTrue(reading.conversions.isEmpty)
+        let unknown = try confirm(reading, image: image, wireText: text, leavingUnknown: ["sodium@h1"])
+        XCTAssertEqual(unknown.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value, .unknown(.notDeclared))
+        let (service, saved) = try save(unknown)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       unknown.candidates[0].candidate.nutrients)
+        let entered = try confirm(reading, image: image, wireText: text, entering: ["sodium@h1": "150 mg"])
+        guard case let .measured(sodium) = try XCTUnwrap(entered.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value) else {
+            return XCTFail("the entered sodium is stored")
+        }
+        XCTAssertEqual(sodium.amount, 150)
+        let (enteredService, enteredSaved) = try save(entered)
+        XCTAssertEqual(try XCTUnwrap(try enteredService.reopen(logItemID: enteredSaved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       entered.candidates[0].candidate.nutrients)
+    }
+
+    /// 食塩相当量 printed as a range: the person enters salt, the frozen rule converts it, the sodium is
+    /// stored as theirs and reopens; left unknown, sodium stays unknown.
+    func testSaltEnteredForAnUnreadSaltRangeIsConvertedAndReopens() throws {
+        let text = wire().replacingOccurrences(of: #""printed_text":"0.6"}"#, with: #""printed_text":"0.5～1.0"}"#)
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "a present but unread 食塩相当量 row: \(reading.hardDeclines)")
+        let input = try confirm(reading, image: image, wireText: text, entering: ["salt@h1": "0.6 g"])
+        guard case let .measured(sodium) = try XCTUnwrap(input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value) else {
+            return XCTFail("the converted sodium is stored")
+        }
+        XCTAssertEqual(sodium.amount, 240)
+        XCTAssertEqual(sodium.provenance.first?.sourceKind, .manualDeclaration)
+        let (service, saved) = try save(input)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       input.candidates[0].candidate.nutrients)
+        let unknown = try confirm(reading, image: image, wireText: text, leavingUnknown: ["salt@h1"])
+        XCTAssertEqual(unknown.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value, .unknown(.notDeclared))
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
-                 entering: [String: String] = [:]) throws -> PopulatedFoodConfirmation {
+                 entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if reading.candidate.servingSize != nil { items.append("serving_size") }
         if reading.candidate.servingsPerPack != nil || LabelPhotoJapanManifest.hasUnreadServingsPerPack(reading.candidate) {
@@ -191,9 +235,14 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         let reply = LabelPhotoWireReply(wireText: wireText, model: "google/gemini-4-argon", provider: "Google", generationID: "gen-ja-e2e",
             finishReason: "stop", attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
             requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
-        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions())
+        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions(),
+                                                  saltConverter: LabelPhotoJapanSaltConversion())
         var review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
-        for (item, value) in entering { review = try builder.correct(item, value: .init(decimalText: value, unit: "g", comparator: "="), in: review) }
+        for (item, value) in entering {
+            let parts = value.split(separator: " ").map(String.init)
+            review = try builder.correct(item, value: .init(decimalText: parts[0], unit: parts.count > 1 ? parts[1] : "g", comparator: "="), in: review)
+        }
+        for item in leavingUnknown { review = try builder.leaveUnknown(item, in: review) }
         for item in review.unresolved { review = try builder.check(item, in: review) }
         return try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic konnyaku jelly", brand: nil, fortification: .no),
             imageEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009401"), manifestEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009400"),
