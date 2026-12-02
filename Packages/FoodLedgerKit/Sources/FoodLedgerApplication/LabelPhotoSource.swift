@@ -18,10 +18,16 @@ public enum LabelPhotoRoute {
         public let providerName: String
         /// The request's `max_tokens`. On this endpoint it includes the reasoning tokens (E13, 17.21).
         public let maxOutputTokens: Int
+        /// Whether the owner accepted Google's Safety Retention tier for this route (17.23): the ZDR
+        /// listing's `safety_retention: true` for the endpoint. Only route v3 does; a route that does not
+        /// fails closed when the listing says true, and one that does fails closed when the endpoint is
+        /// not in the ZDR listing at all.
+        public let acceptsGoogleSafetyRetention: Bool
 
-        public init(version: String, model: String, endpoint: String, providerName: String, maxOutputTokens: Int) {
+        public init(version: String, model: String, endpoint: String, providerName: String, maxOutputTokens: Int,
+                    acceptsGoogleSafetyRetention: Bool = false) {
             self.version = version; self.model = model; self.endpoint = endpoint; self.providerName = providerName
-            self.maxOutputTokens = maxOutputTokens
+            self.maxOutputTokens = maxOutputTokens; self.acceptsGoogleSafetyRetention = acceptsGoogleSafetyRetention
         }
     }
 
@@ -43,8 +49,9 @@ public enum LabelPhotoRoute {
     /// `google-vertex/us`, so the same model, `max_tokens` and reasoning limit move to Google Vertex's
     /// global endpoint, zero-data-retention listed with status 0 that day. OpenRouter names its
     /// provider "Google", as it did for `/us`; the endpoint tag in `only` and `order` stays the binding control.
+    /// The owner accepted Google's Safety Retention tier for this route on 2 December 2026 (17.23).
     public static let v3Global = Route(version: "label-photo-ai-route-v3", model: "google/gemini-4-argon", endpoint: "google-vertex/global",
-                                       providerName: "Google", maxOutputTokens: 2_400)
+                                       providerName: "Google", maxOutputTokens: 2_400, acceptsGoogleSafetyRetention: true)
     /// The one route that is sent.
     public static let current = v3Global
     /// Closed and append-only: the routes a stored manifest may name.

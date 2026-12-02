@@ -352,16 +352,65 @@ final class OpenRouterLabelPhotoRouteTests: XCTestCase {
         XCTAssertEqual(LabelPhotoRoute.current.providerName, "Google", "the live listing's provider_name for the global tag")
         // The live ZDR listing was 1,098,446 bytes on 26 October 2026: the old 1 MB cap failed every check.
         XCTAssertEqual(OpenRouterLabelRouteChecker.maximumResponseBytes, 8_000_000)
-        // A ZDR entry naming the model only under `model` is not listed (17.21: `model_id` and `tag`).
+        // A ZDR entry naming the model only under `model` is not listed (17.21: `model_id` and `tag`),
+        // and route v3, which accepts Safety Retention, then fails closed in the checker (17.23).
         let legacy: [String: Any] = ["data": [["model": "google/gemini-4-argon", "tag": "google-vertex/global"]]]
-        let check = try await OpenRouterLabelRouteChecker(egress: PermittingOpenRouterEgress(),
-                                                          transport: FakeTransport([try Self.liveReplies()[0], .success(Self.reply(legacy))]),
-                                                          clock: Clock(), reasoningBilledSeparately: true).check(LabelPhotoRoute.current)
-        XCTAssertFalse(check.zeroDataRetention)
+        do {
+            _ = try await OpenRouterLabelRouteChecker(egress: PermittingOpenRouterEgress(),
+                                                      transport: FakeTransport([try Self.liveReplies()[0], .success(Self.reply(legacy))]),
+                                                      clock: Clock(), reasoningBilledSeparately: true).check(LabelPhotoRoute.current)
+            XCTFail("not ZDR-listed")
+        } catch { XCTAssertEqual(error as? OpenRouterLabelRouteChecker.CheckError, .unavailable) }
         // The priority endpoint's live prices give a W of $0.1476, above the tap's $0.10.
         let priority = LabelPhotoManifest.CatalogueCheck(at: 1, slug: "google/gemini-4-argon", endpoint: "google-vertex/global", inputModalities: ["image"],
                                                          zeroDataRetention: true, promptPrice: "0.0000072", completionPrice: "0.000036")
         XCTAssertNil(LabelPhotoReadSession.prices(priority, route: LabelPhotoRoute.current, reasoningBilledSeparately: true))
+    }
+
+    // MARK: 17.23: the retention tier is explicit and fails closed
+
+    func testSafetyRetentionIsAdmittedOnlyForARouteThatAcceptsIt() throws {
+        let listing = try Self.liveFixture("gemini-4-argon-endpoints.json")
+        let zdr = try Self.liveFixture("zdr-gemini-4-argon.json")
+        // The live listing of 2 December 2026 says `safety_retention: true` for the global tag.
+        let entries = try XCTUnwrap((try JSONSerialization.jsonObject(with: zdr) as? [String: Any])?["data"] as? [[String: Any]])
+        XCTAssertEqual(entries.first { $0["tag"] as? String == "google-vertex/global" }?["safety_retention"] as? Bool, true)
+        XCTAssertTrue(LabelPhotoRoute.v3Global.acceptsGoogleSafetyRetention)
+        XCTAssertEqual(LabelPhotoRoute.admitted.filter(\.acceptsGoogleSafetyRetention), [LabelPhotoRoute.v3Global], "only route v3")
+        // Route v3 is admitted on it.
+        let check = try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: zdr, route: LabelPhotoRoute.v3Global, at: 1,
+                                                          reasoningBilledSeparately: true)
+        XCTAssertTrue(check.zeroDataRetention)
+        XCTAssertNotNil(LabelPhotoReadSession.prices(check, route: LabelPhotoRoute.v3Global, reasoningBilledSeparately: true))
+        // A route that does not accept Safety Retention, on the same endpoint and listing, is refused.
+        XCTAssertThrowsError(try OpenRouterLabelRouteChecker.parseListings(listing: listing, zeroDataRetention: zdr, model: "google/gemini-4-argon",
+                                                                           endpoint: "google-vertex/global", at: 1, reasoningBilledSeparately: true,
+                                                                           acceptsGoogleSafetyRetention: false)) {
+            XCTAssertEqual($0 as? OpenRouterLabelRouteChecker.CheckError, .unavailable)
+        }
+        // The same entry flagged false still admits route v3; a flag that is not a Boolean is malformed.
+        func zdrWith(_ flag: Any?) throws -> Data {
+            let data = entries.map { entry -> [String: Any] in
+                var entry = entry
+                if entry["tag"] as? String == "google-vertex/global" { entry["safety_retention"] = flag }
+                return entry
+            }
+            return try JSONSerialization.data(withJSONObject: ["data": data])
+        }
+        XCTAssertNoThrow(try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: zdrWith(false), route: LabelPhotoRoute.v3Global,
+                                                               at: 1, reasoningBilledSeparately: true))
+        XCTAssertNoThrow(try OpenRouterLabelRouteChecker.parseListings(listing: listing, zeroDataRetention: zdrWith(false), model: "google/gemini-4-argon",
+                                                                       endpoint: "google-vertex/global", at: 1, reasoningBilledSeparately: true))
+        XCTAssertThrowsError(try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: zdrWith("true"), route: LabelPhotoRoute.v3Global,
+                                                                   at: 1, reasoningBilledSeparately: true)) {
+            XCTAssertEqual($0 as? OpenRouterLabelRouteChecker.CheckError, .malformed)
+        }
+        // Without the global entry route v3 is refused in the checker, nothing sent.
+        let withoutGlobal = try JSONSerialization.data(withJSONObject: ["data": entries.filter { $0["tag"] as? String != "google-vertex/global" }])
+        XCTAssertThrowsError(try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: withoutGlobal, route: LabelPhotoRoute.v3Global,
+                                                                   at: 1, reasoningBilledSeparately: true)) {
+            XCTAssertEqual($0 as? OpenRouterLabelRouteChecker.CheckError, .unavailable)
+        }
     }
 
     func testAPriceWDoesNotModelFailsClosed() async throws {
@@ -421,12 +470,16 @@ final class OpenRouterLabelPhotoRouteTests: XCTestCase {
     }
 
     func testACatalogueThatDoesNotMatchFailsOrIsRejected() async throws {
-        // Not on the ZDR list: the check reports it, and the session's comparison rejects it.
-        let notZDR: [String: Any] = ["data": [["model_id": "google/gemini-4-argon", "tag": "google-vertex/us"]]]
+        // Not on the ZDR list, for a route without Safety Retention (v2): the check reports it, and the
+        // session's comparison rejects it. Route v3 fails in the checker itself (17.23).
+        let notZDR: [String: Any] = ["data": [["model_id": "google/gemini-4-argon", "tag": "google-vertex/global"]]]
         let transport = FakeTransport([.success(Self.reply(Self.listing)), .success(Self.reply(notZDR))])
-        let check = try await OpenRouterLabelRouteChecker(egress: PermittingOpenRouterEgress(), transport: transport, clock: Clock(), reasoningBilledSeparately: true).check(LabelPhotoRoute.current)
+        let check = try await OpenRouterLabelRouteChecker(egress: PermittingOpenRouterEgress(), transport: transport, clock: Clock(), reasoningBilledSeparately: true).check(LabelPhotoRoute.v2US)
         XCTAssertFalse(check.zeroDataRetention)
-        XCTAssertNil(LabelPhotoReadSession.prices(check, route: LabelPhotoRoute.current, reasoningBilledSeparately: true))
+        XCTAssertNil(LabelPhotoReadSession.prices(check, route: LabelPhotoRoute.v2US, reasoningBilledSeparately: true))
+        let notZDRForV3: [String: Any] = ["data": [["model_id": "google/gemini-4-argon", "tag": "google-vertex/us"]]]
+        XCTAssertThrowsError(try OpenRouterLabelRouteChecker.parse(listing: JSONSerialization.data(withJSONObject: Self.listing),
+            zeroDataRetention: JSONSerialization.data(withJSONObject: notZDRForV3), route: LabelPhotoRoute.current, at: 1, reasoningBilledSeparately: true))
         // An HTTP error, a transport failure, a missing endpoint or an unpriced one throws.
         let failures: [[Result<LabelPhotoHTTPResponse, LabelPhotoTransportError>]] = [
             [.success(Self.reply(status: 500, ["error": ["code": 500]]))],

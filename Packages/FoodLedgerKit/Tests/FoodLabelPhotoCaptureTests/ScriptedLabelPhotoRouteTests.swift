@@ -47,8 +47,16 @@ final class ScriptedLabelPhotoRouteTests: XCTestCase {
     func testEveryScenarioAnswersWithoutTheNetwork() async throws {
         for scenario in ScriptedLabelPhotoTransport.Scenario.allCases where scenario != .slow {
             let transport = ScriptedLabelPhotoTransport(scenario: scenario)
-            let check = try await OpenRouterLabelRouteChecker(egress: PermittingOpenRouterEgress(), transport: transport, clock: FixedClock()).check(LabelPhotoRoute.current)
-            XCTAssertEqual(check.zeroDataRetention, scenario != .routeUnavailable, "\(scenario)")
+            let checker = OpenRouterLabelRouteChecker(egress: PermittingOpenRouterEgress(), transport: transport, clock: FixedClock())
+            if scenario == .routeUnavailable {
+                // Route v3 accepts Safety Retention, so an endpoint missing from the ZDR listing fails in the checker (17.23).
+                do { _ = try await checker.check(LabelPhotoRoute.current); XCTFail("\(scenario)") } catch {
+                    XCTAssertEqual(error as? OpenRouterLabelRouteChecker.CheckError, .unavailable)
+                }
+            } else {
+                let check = try await checker.check(LabelPhotoRoute.current)
+                XCTAssertTrue(check.zeroDataRetention, "\(scenario)")
+            }
         }
     }
 
