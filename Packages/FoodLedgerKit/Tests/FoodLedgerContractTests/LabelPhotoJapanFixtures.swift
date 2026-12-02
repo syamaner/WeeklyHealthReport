@@ -112,7 +112,8 @@ enum LabelPhotoJapanFixtures {
                          conversions: [PastedLabelManifest.Conversion] = [sodium], checksFailed: [M.FailedCheck] = [],
                          estimate: J.EstimateStatement = .none, request: M.Request? = nil,
                          servingBasis: ResolutionBasis = .per100Grams, details: J.ReadDetails = .empty,
-                         enteredConversions: [PastedLabelManifest.Conversion] = [], correctionItems: [String]? = nil) throws -> J {
+                         enteredConversions: [PastedLabelManifest.Conversion] = [], correctionItems: [String]? = nil,
+                         wire: String? = nil) throws -> J {
         // By default each correction binds the cell it names, the unread cell of its nutrient, or its line.
         let bindings = correctionItems ?? corrections.map { correction in
             if let row = correction.rowID { return M.cellItem(rowID: row, headerID: correction.headerID) }
@@ -125,7 +126,7 @@ enum LabelPhotoJapanFixtures {
         let candidate = try candidate ?? self.candidate()
         let locations = locations ?? self.locations(candidate, details: details)
         func build(_ attention: [J.Attention]) throws -> J {
-            J(image: try image(), request: request ?? self.request(), response: try response(),
+            J(image: try image(), request: request ?? self.request(), response: try response(wire: wire ?? wireText),
               identityMapping: try .init(fortificationAnswer: .no, servingBasis: servingBasis), candidate: candidate, locations: locations,
               storedHeaderID: "h1", conversions: conversions, flagsShown: [], checksFailed: checksFailed, corrections: corrections,
               attention: attention, estimateStatement: estimate, enteredConversions: enteredConversions, readDetails: details,

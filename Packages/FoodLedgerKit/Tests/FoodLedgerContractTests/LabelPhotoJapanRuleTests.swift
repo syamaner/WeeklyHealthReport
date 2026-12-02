@@ -259,6 +259,20 @@ extension LabelPhotoJapanContractTests {
         XCTAssertNil(LabelPhotoJapanManifest.printedBasis("11個当たり"))
     }
 
+    func testRuleEveryPrintedWireRowIsAccountedFor() throws {
+        let rowsWith = { (extra: String) in
+            #"{"declined":false,"decline_reasons":[],"language":"ja","serving_size_text":"1袋(45g)","servings_per_pack_text":"unknown","headers":[{"header_id":"h1","printed_text":"100g当たり","basis":"per_100g"}],"rows":["# + extra + #"],"estimate_statement":{"scope":"none","rows":[]}}"#
+        }
+        let sodium = #"{"printed_label":"ナトリウム","nutrient":"sodium","parent_nutrient":"none","values":[]}"#
+        // The answer printed a sodium row; a record without it (and converting salt) is refused.
+        XCTAssertThrowsError(try F.input(try F.manifest(wire: rowsWith(sodium))), "a printed row not accounted for")
+        let (candidate, details) = withUnread(try F.candidate(), row: "sodium", nutrient: "sodium", label: "ナトリウム", printed: "")
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, conversions: [], details: details, wire: rowsWith(sodium)))))
+        // A value naming a column the answer never declared is refused.
+        let undeclared = #"{"printed_label":"ナトリウム","nutrient":"sodium","parent_nutrient":"none","values":[{"header_id":"h9","printed_text":"200mg"}]}"#
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate, conversions: [], details: details, wire: rowsWith(undeclared))))
+    }
+
     func testRuleCellsAgreeWithTheirHeaders() throws {
         let base = try F.candidate()
         var cells = base.cells

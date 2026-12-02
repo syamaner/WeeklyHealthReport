@@ -68,11 +68,17 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertTrue(grams.candidate.wouldMarkReady)
         let millilitres = try mapped(wire(headers: header("100ml当たり", "per_100ml"), rows: mandatory().joined(separator: ",")))
         XCTAssertEqual(millilitres.candidate.headers.map(\.basis), [.per100ml])
-        // A header whose printed basis disagrees with the model's is left out, with its values.
+        // A header whose printed basis disagrees with the model's is left out, with its values; with no
+        // amount column left, the printed rows have nowhere to go and the read is declined.
         let disagreeing = try mapped(wire(headers: header("100g当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
         XCTAssertTrue(disagreeing.candidate.headers.isEmpty)
-        XCTAssertTrue(disagreeing.candidate.warnings.contains("basis_disagrees_with_header: h1"))
+        XCTAssertEqual(disagreeing.candidate.declineReasons, ["row_without_column"])
         XCTAssertFalse(disagreeing.candidate.wouldMarkReady)
+        // Beside a second, accepted column the left-out header's values are unread and the rows stay.
+        let twoColumns = try mapped(wire(headers: header("100g当たり", "per_serving") + "," + header("100g当たり", "per_100g", id: "h2"),
+                                         rows: mandatory().joined(separator: ",")))
+        XCTAssertTrue(twoColumns.candidate.warnings.contains("basis_disagrees_with_header: h1"))
+        XCTAssertEqual(twoColumns.details.unreadCells.map(\.headerID), Array(repeating: "h2", count: 5))
     }
 
     func testPerServingHeadersWithAndWithoutAWeight() throws {
@@ -209,8 +215,7 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
             XCTAssertNil(LabelPhotoJapanManifest.exactPer100Basis(text), text)
             let result = try mapped(wire(headers: header(text, "per_100g"), rows: mandatory().joined(separator: ",")))
             XCTAssertTrue(result.candidate.headers.isEmpty, "the column's basis stays unresolved: \(text)")
-            XCTAssertTrue(result.candidate.warnings.contains("basis_not_exact: h1") || result.candidate.warnings.contains("basis_disagrees_with_header: h1"),
-                          text)
+            XCTAssertEqual(result.candidate.declineReasons, ["row_without_column"], text)
             XCTAssertFalse(try japan(wire(headers: header(text, "per_100g"), rows: mandatory().joined(separator: ","))).isUsable, text)
         }
     }
@@ -234,6 +239,23 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertTrue(reading.conversions.isEmpty)
         XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.headerID), ["per 100g"])
         XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["sodium@per 100g"])
+    }
+
+    func testAPrintedRowWithoutAValueIsNeverDropped() throws {
+        // A ナトリウム row with no values: an unread cell in the only amount column, so no conversion.
+        let noValues = #"{"printed_label":"ナトリウム","nutrient":"sodium","parent_nutrient":"none","values":[]}"#
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: (mandatory() + [noValues]).joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertTrue(reading.conversions.isEmpty)
+        XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.item), ["sodium@h1"])
+        // Two amount columns: the row goes to the stored (per 100) column.
+        let two = try japan(wire(headers: header("1袋(45g)当たり", "per_serving") + "," + header("100g当たり", "per_100g", id: "h2"),
+                                 rows: (mandatory() + [noValues]).joined(separator: ",")))
+        XCTAssertEqual(two.japanDetails?.unreadCells.first { $0.nutrient == "sodium" }?.headerID, "h2")
+        // A value naming a column the answer never declared declines the read.
+        let undeclared = #"{"printed_label":"ナトリウム","nutrient":"sodium","parent_nutrient":"none","values":[{"header_id":"h9","printed_text":"200mg"}]}"#
+        XCTAssertEqual(try japan(wire(headers: header("100g当たり", "per_100g"), rows: (mandatory() + [undeclared]).joined(separator: ",")))
+            .hardDeclines, ["value_for_undeclared_column"])
     }
 
     func testAnIllegibleSodiumRowStopsTheSaltConversion() throws {
@@ -472,7 +494,9 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
                       row("碳水化合物", "carbohydrate", "60公克"), row("鈉", "sodium", "283毫克")]
         let fromTaiwan = try japan(wire(headers: header("每100公克", "per_100g"), rows: taiwan.joined(separator: ","), language: "zh-Hant"))
         XCTAssertFalse(fromTaiwan.isUsable)
-        XCTAssertEqual(fromTaiwan.hardDeclines, ["japanese_required_row_missing"])
+        XCTAssertEqual(fromTaiwan.hardDeclines, ["row_without_column"], "每100公克 is no Japanese per 100 basis, so its rows have no column")
+        let fromTaiwanJapaneseHeader = try japan(wire(headers: header("100g", "per_100g"), rows: taiwan.joined(separator: ","), language: "zh-Hant"))
+        XCTAssertEqual(fromTaiwanJapaneseHeader.hardDeclines, ["japanese_required_row_missing"])
         let uk = [row("Energy", "energy_kcal", "250kcal"), row("Protein", "protein", "5.2g"), row("Fat", "fat", "10.1g"),
                   row("Carbohydrate", "carbohydrate", "34.6g"), row("Salt", "salt", "0.8g")]
         let fromUK = try japan(wire(headers: header("100g", "per_100g"), rows: uk.joined(separator: ","), language: "en"))

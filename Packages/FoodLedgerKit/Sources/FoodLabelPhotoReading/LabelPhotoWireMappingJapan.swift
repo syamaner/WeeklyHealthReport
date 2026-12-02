@@ -37,6 +37,10 @@ public enum LabelPhotoWireMappingJapan {
     static let readyLanguages: Set<String> = ["ja", "mixed"]
     /// The decline code for a row printing two values in one column.
     public static let duplicateValues = "duplicate_values"
+    /// The decline code for a value naming a column the answer never declared.
+    public static let valueForUndeclaredColumnCode = "value_for_undeclared_column"
+    /// The decline code for printed rows with no amount column to hold them.
+    public static let rowWithoutColumnCode = "row_without_column"
 
     public struct Result: Equatable, Sendable {
         public let candidate: LabelCaptureCandidate
@@ -58,6 +62,8 @@ public enum LabelPhotoWireMappingJapan {
         var unreadCells: [LabelPhotoJapanManifest.UnreadCell] = []
         var headerLeftOut = false
         var accepted: [(LabelPhotoWire.Header, LabelBasis)] = []
+        let wireHeaderIDs = Set(wire.headers.map(\.headerID))
+        var valueForUndeclaredColumn = false
         var serving = servingSize(wire.servingSizeText)
         let pack = servingsPerPack(wire.servingsPerPackText)
         let packUnread = pack == nil && !PythonText.strip(wire.servingsPerPackText).isEmpty
@@ -147,6 +153,8 @@ public enum LabelPhotoWireMappingJapan {
             for value in row.values {
                 let printed = value.printedText
                 guard let header = byID[value.headerID] else {
+                    // A value for a column the answer never declared: the read is declined (below).
+                    if !wireHeaderIDs.contains(value.headerID) { valueForUndeclaredColumn = true }
                     warnings.append("value_without_header: \(rowID) \(value.headerID)")
                     leftOutAmounts += 1
                     continue
@@ -185,6 +193,29 @@ public enum LabelPhotoWireMappingJapan {
                     decimalText: value.decimalText, unit: value.unit, canonicalUnit: value.canonicalUnit,
                     servingConversion: header.basis == .perServing ? (header.servingConversion ?? "unknown") : "not_applicable"))
             }
+        }
+        if valueForUndeclaredColumn {
+            return Result(candidate: .declined(route: "C", inputSHA256: inputSHA256, language: language, reasons: [valueForUndeclaredColumnCode]),
+                          estimateStatement: .none, details: .empty)
+        }
+        // A printed labelled row is never silently dropped: one with no value in any amount column is an
+        // unread cell in the stored column (the only amount column, or the per 100 / first per-serving
+        // one); with no amount column at all the read is declined.
+        let amountHeaders = headers.filter { $0.basis != .referenceIntake }
+        let storedAmount = (amountHeaders.first { $0.basis == .per100g || $0.basis == .per100ml } ?? amountHeaders.first)?.headerID
+        let amountIDs = Set(amountHeaders.map(\.headerID))
+        for (index, row) in wire.rows.enumerated() where !PythonText.strip(row.printedLabel).isEmpty {
+            let rowID = rowIDs[index]
+            let present = cells.contains { $0.rowID == rowID && amountIDs.contains($0.headerID) }
+                || unreadCells.contains { $0.rowID == rowID && amountIDs.contains($0.headerID) }
+            guard !present else { continue }
+            guard let storedAmount else {
+                return Result(candidate: .declined(route: "C", inputSHA256: inputSHA256, language: language, reasons: [rowWithoutColumnCode]),
+                              estimateStatement: .none, details: .empty)
+            }
+            warnings.append("row_without_value: \(rowID) \(storedAmount)")
+            unreadCells.append(.init(rowID: rowID, headerID: storedAmount, nutrient: nutrients[index], printedLabel: row.printedLabel,
+                                     printedValue: ""))
         }
         // A row with two values in one column (read or unread) has no single cell: the read is declined
         // before any review exists, with its own code (no item ID may name two values).

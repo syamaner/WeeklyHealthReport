@@ -272,6 +272,7 @@ public enum LabelPhotoJapanSource {
     /// which this layer cannot read, so they are not re-run on reopen (as the v1 verifier, 17.1).
     static func checkMappingRules(_ manifest: LabelPhotoJapanManifest) throws {
         let candidate = manifest.candidate
+        try checkWireRowsAccountedFor(manifest)
         for cell in candidate.cells {
             guard let exact = LabelPhotoJapanManifest.exactValue(cell.printedText, printedLabel: cell.printedLabel, nutrient: cell.nutrient),
                   exact.comparator == cell.comparator, exact.decimalText == cell.decimalText, exact.unit == cell.unit,
@@ -353,6 +354,34 @@ public enum LabelPhotoJapanSource {
               saltLabels.contains(where: { $0.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
                   .contains(LabelPhotoJapanManifest.saltLabel) }) else {
             throw LabelPhotoSourceError.invalidManifest("mandatory rows")
+        }
+    }
+
+    /// Every printed labelled row of the stored answer is accounted for: no value names a column the
+    /// answer never declared, and each labelled row (by the mapping's row IDs) is a read or unread cell
+    /// in an amount column. Read from the retained wire text, whose hash the release already binds.
+    static func checkWireRowsAccountedFor(_ manifest: LabelPhotoJapanManifest) throws {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(manifest.response.wireText.utf8)) as? [String: Any],
+              let wireHeaders = object["headers"] as? [[String: Any]], let rows = object["rows"] as? [[String: Any]] else {
+            throw LabelPhotoSourceError.invalidManifest("wire rows")
+        }
+        let declared = Set(wireHeaders.compactMap { $0["header_id"] as? String })
+        let amount = Set(manifest.candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
+        let accounted = Set(manifest.candidate.cells.filter { amount.contains($0.headerID) }.map(\.rowID)
+                            + manifest.readDetails.unreadCells.filter { amount.contains($0.headerID) }.map(\.rowID))
+        var seen: [String: Int] = [:]
+        for (index, row) in rows.enumerated() {
+            guard let label = row["printed_label"] as? String, let nutrient = row["nutrient"] as? String,
+                  let values = row["values"] as? [[String: Any]] else { throw LabelPhotoSourceError.invalidManifest("wire rows") }
+            guard values.allSatisfy({ ($0["header_id"] as? String).map(declared.contains) == true }) else {
+                throw LabelPhotoSourceError.invalidManifest("value for an undeclared column")
+            }
+            let effective = LabelPhotoJapanManifest.isToushitsu(label) ? "unrecognised" : nutrient
+            let base = effective != "unrecognised" ? effective : "row_\(index + 1)"
+            seen[base, default: 0] += 1
+            let rowID = seen[base] == 1 ? base : "\(base)_\(seen[base]!)"
+            let printed = !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard !printed || accounted.contains(rowID) else { throw LabelPhotoSourceError.invalidManifest("printed row not accounted for") }
         }
     }
 
