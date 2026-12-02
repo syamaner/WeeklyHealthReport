@@ -221,6 +221,7 @@ public enum LabelEstimateText {
         case "usda-foundation": "USDA Foundation Foods"
         case "cofid": "CoFID"
         case "tfda-taiwan": "TFDA Taiwan"
+        case "mext-japan": "MEXT Japan"
         case "ciqual": "Ciqual"
         default: release.sourceID.value
         }

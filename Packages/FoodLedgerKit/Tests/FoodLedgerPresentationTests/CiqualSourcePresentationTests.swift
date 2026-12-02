@@ -23,6 +23,22 @@ final class CiqualSourcePresentationTests: XCTestCase {
         XCTAssertEqual(FoodSearchResultText.family(.ukReference), "UK reference")
         XCTAssertEqual(FoodSearchResultText.family(.usReference), "US reference")
         XCTAssertEqual(FoodSearchResultText.family(.taiwanReference), "Taiwan reference")
+        // docs/japan-food-catalogue-v1.md: the Japan catalogue's words.
+        XCTAssertEqual(FoodSearchResultText.family(.japanReference), "Japan reference")
+        XCTAssertEqual(FoodSearchResultText.confirmSourceName(family: .japanReference, isGenericEstimate: true), "Japan reference · estimate")
+    }
+
+    func testSearchRowReadsMEXTOnDevice() throws {
+        let ids = RandomLedgerIDGenerator()
+        let composite = CompositeGenericFoodSearch(sources: [try CoFIDGenericFoodSearch(ids: ids)],
+                                                   regionalSources: [try MEXTGenericFoodSearch(ids: ids)], ids: ids)
+        let search = try GenericFoodSearchViewModel(searcher: composite, locale: LedgerText("en_GB"))
+        search.query = "onigiri"; search.search()
+        guard case let .results(route) = search.phase,
+              let match = route.matches.first(where: { $0.candidate.candidate.recordID.value == "mext:01111" }) else { return XCTFail() }
+        XCTAssertEqual(search.sourceLabel(for: match), "MEXT · Japan · on device")
+        let release = try XCTUnwrap(route.confirmation.sourceReleases.first { $0.sourceID.value == "mext-japan" })
+        XCTAssertTrue(LabelEstimateText.release(release).hasPrefix("MEXT Japan "))
     }
 
     func testSearchRowReadsCiqualOnDeviceAndTheSummaryIsFrenchReference() throws {

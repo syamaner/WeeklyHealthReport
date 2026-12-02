@@ -173,6 +173,17 @@ composition estimates. Source varieties and preparation remain visible; frozen a
 dried variants require their descriptors. Values stay per 100 g edible portion,
 without a count weight or milk density. Unreviewed TFDA records are not shipped.
 
+The bundled [Japan food catalogue](japan-food-catalogue-v1.md) adds 156 reviewed
+MEXT records (日本食品標準成分表（八訂）増補2023年) for everyday Japanese foods,
+including 26 prepared dishes. English, romanised and Japanese names retrieve
+labelled Japan composition estimates. Values MEXT prints in brackets are its own
+estimates and say so; trace and undetermined values stay unknown; sugars and
+saturated fat stay unknown. Japan rows share the regional tier with Taiwan rows
+(`regional-source-order-v2`): regional rows interleave with UK and US rows when the
+food market is Taiwan or Japan, or the query names either or uses Chinese characters
+or kana, so the two markets promote each other's rows. Japan rows are not offered
+for confirm enrichment.
+
 **Web nutrition review** opens an explicit OpenRouter search and source-review flow.
 Add or revalidate your key under **API key and privacy**, then submit displayed food
 terms or a public HTTPS source URL. Typing, opening the screen and storing a key do

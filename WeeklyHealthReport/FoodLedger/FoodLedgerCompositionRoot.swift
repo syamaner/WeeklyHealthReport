@@ -174,6 +174,7 @@ final class FoodLedgerCompositionRoot {
         let cofid = try CoFIDGenericFoodSearch(library: PersonalLibraryGenericFoodSearch(reader: store), ids: ids)
         let usda = try USDAGenericFoodSearch(ids: ids)
         let tfda = try TFDAGenericFoodSearch(ids: ids)
+        let mext = try MEXTGenericFoodSearch(ids: ids)
         let recordLookup = GenericRecordLookupSet([.cofid: cofid, .usda: usda, .tfda: tfda])
         genericRecordLookup = recordLookup
         confirmations = FoodConfirmationService(
@@ -189,19 +190,22 @@ final class FoodLedgerCompositionRoot {
         )
         favourites = try FavouritesService(ledger: ledger, reader: store, confirmations: confirmations,
             clock: confirmationClock, ids: ids, digester: SHA256Digester(), calendar: confirmationCalendar)
-        // Taiwan rows follow UK and US rows unless the Settings market is Taiwan or the
-        // query names Taiwan or contains Chinese characters (composite-generic-ranking-v9).
+        // Taiwan and Japan rows follow UK and US rows unless the Settings market is Taiwan or Japan,
+        // or the query names either or contains Chinese characters or kana (regional-source-order-v2).
+        // Japan (MEXT) rows are search-only in v1: no Your food database references or estimate
+        // lookups (docs/japan-food-catalogue-v1.md section 5).
         // Ciqual (French reference) rows follow every other row and are never promoted
         // (composite-generic-ranking-v11); Your food database rows that contradict the request are
         // left out (v12); the label estimate pool searches this composite too.
         let market = foodMarket
         let ciqual = try CiqualGenericFoodSearch(ids: ids)
         referenceRecordDetails = ciqual
-        let promotesTaiwan: (GenericFoodSearchRequest) -> Bool = { request in
-            RegionalSourceOrderPolicy.promotesTaiwan(query: request.text.value, marketIsTaiwan: market.market == .taiwan)
+        let promotesRegional: (GenericFoodSearchRequest) -> Bool = { request in
+            RegionalSourceOrderPolicy.promotesRegional(query: request.text.value,
+                                                       marketIsRegional: market.market == .taiwan || market.market == .japan)
         }
-        genericFoodSearch = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda],
-            referenceSources: [ciqual], promotesRegional: promotesTaiwan, ids: ids)
+        genericFoodSearch = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda, mext],
+            referenceSources: [ciqual], promotesRegional: promotesRegional, ids: ids)
         let resolvers = GenericRecordResolverSet([.cofid: cofid, .usda: usda, .tfda: tfda])
         genericRecordResolvers = resolvers
         let index = PersonalFoodDatabaseIndex(store: databaseStore, resolver: resolvers)
@@ -214,11 +218,11 @@ final class FoodLedgerCompositionRoot {
             keyState: { OpenRouterAccess.keyState(hasSavedKey: discovery.hasSavedKey, keyIsUsable: discovery.keyIsUsable) },
             clock: confirmationClock, timeZone: confirmationCalendar.timeZone,
             diagnostics: ConfirmEnrichmentDiagnosticsForwarder(log: diagnosticsLog))
-        foodSearchWithDatabase = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda],
+        foodSearchWithDatabase = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda, mext],
             referenceSources: [ciqual],
             databaseSource: PersonalFoodDatabaseFoodSearch(index: index, resolver: resolvers, ids: ids,
                 estimates: ApprovedEstimateManifestBuilder(ids: ids, digester: SHA256Digester())),
-            promotesRegional: promotesTaiwan, ids: ids)
+            promotesRegional: promotesRegional, ids: ids)
         // The index loads off the main thread: at launch, after every import or removal, and when
         // protected data returns (phase 1 plan section 5.1 item 7). Search never waits for it.
         personalFoodDatabase = PersonalFoodDatabaseSettingsViewModel(
