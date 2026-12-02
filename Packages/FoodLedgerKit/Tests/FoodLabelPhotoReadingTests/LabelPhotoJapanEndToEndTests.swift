@@ -281,9 +281,14 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         }
         for item in leavingUnknown { review = try builder.leaveUnknown(item, in: review) }
         for item in review.unresolved { review = try builder.check(item, in: review) }
-        return try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic konnyaku jelly", brand: nil, fortification: .no),
+        XCTAssertTrue(review.canLog)
+        let input = try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic konnyaku jelly", brand: nil, fortification: .no),
             imageEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009401"), manifestEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009400"),
             attachment: nil, locale: LedgerText("ja_JP"))
+        // canLog true implies the manifest verifies through admission.
+        XCTAssertTrue(LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: encoder, digester: digester,
+                                                  conversions: Conversions()))
+        return input
     }
 
     func save(_ input: PopulatedFoodConfirmation, amount: Double = 2, unit: QuantityUnit = .count) throws -> (FoodConfirmationService, StoredFoodConfirmation) {

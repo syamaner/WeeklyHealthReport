@@ -143,6 +143,12 @@ public enum LabelPhotoWireMappingJapan {
                     parsed = unitFromRowLabel(row, nutrient: nutrient, printed: printed)
                     if parsed != nil { warnings.append("unit_from_row_label: \(rowID) \(header.headerID)") }
                 }
+                // The verifier's whole-string whitelist must read the same amount, or it is not read.
+                if let value = parsed, let exact = LabelPhotoJapanManifest.exactValue(printed, printedLabel: row.printedLabel, nutrient: nutrient),
+                   exact.comparator == value.comparator.rawValue, exact.decimalText == value.decimalText, exact.unit == value.unit {
+                } else if parsed != nil {
+                    parsed = nil
+                }
                 if let value = parsed, header.basis == .referenceIntake, value.canonicalUnit != "%" {
                     warnings.append("value_not_read: \(rowID) \(header.headerID) \(PythonText.repr(printed)) (absolute reference value)")
                     continue

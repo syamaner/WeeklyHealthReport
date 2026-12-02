@@ -76,6 +76,19 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
 
+    /// The nutrient and column of a cell item, read or unread.
+    func row(_ item: String) -> (nutrient: String, headerID: String)? {
+        if let cell = cell(item) { return (cell.nutrient, cell.headerID) }
+        return unreadCell(item).map { ($0.nutrient, $0.headerID) }
+    }
+
+    /// Every cell item of a nutrient in a column, read and unread.
+    func rows(_ nutrient: String, _ headerID: String) -> [String] {
+        reading.candidate.cells.filter { $0.nutrient == nutrient && $0.headerID == headerID }
+            .map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+            + details.unreadCells.filter { $0.nutrient == nutrient && $0.headerID == headerID }.map(\.item)
+    }
+
     /// The unread cell behind an item (J7), if it is one.
     func unreadCell(_ item: String) -> LabelPhotoJapanManifest.UnreadCell? {
         cell(item) == nil ? details.unreadCells.first { $0.item == item } : nil
@@ -145,17 +158,33 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     }
 
     /// "Leave unknown": the value, and every value of its nutrient in its column, is stored unknown.
+    /// Refused while another row of that nutrient in that column holds the person's correction or
+    /// entry (left unknown wins, so the two cannot both be logged); the person resolves that row first.
     public func leaveUnknown(_ item: String, in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
-        try resolve(item, .leftUnknown, correction: nil, in: review)
+        if let (nutrient, header) = review.row(item),
+           review.rows(nutrient, header).contains(where: { $0 != item && [.corrected, .entered].contains(review.resolutions[$0]?.resolution) }) {
+            throw LabelPhotoConfirmationError.notCorrectable(item)
+        }
+        return try resolve(item, .leftUnknown, correction: nil, in: review)
     }
 
     /// "Correct": the person's value for a cell of the stored column or the serving size line.
     public func correct(_ item: String, value: PastedLabelManifest.Correction.Value,
                         in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        // A row whose nutrient is left unknown in its column takes no value (left unknown wins).
+        if let (nutrient, header) = review.row(item),
+           review.rows(nutrient, header).contains(where: { review.resolutions[$0]?.resolution == .leftUnknown }) {
+            throw LabelPhotoConfirmationError.notCorrectable(item)
+        }
         // J7: a printed but unread value (a range) may be entered by the person, in the stored column,
         // in the nutrient's ledger unit; it replaces nothing. No number is ever taken from the range.
+        // Only when no row of that nutrient in the column was read, and no other row supplies it.
         if let unread = review.unreadCell(item) {
             guard review.findings.items.contains(where: { $0.id == item }) else { throw LabelPhotoConfirmationError.notAnItem(item) }
+            let readSibling = review.reading.candidate.cells.contains { $0.headerID == unread.headerID && $0.nutrient == unread.nutrient }
+            let otherEntry = review.rows(unread.nutrient, unread.headerID)
+                .contains { $0 != item && [.corrected, .entered].contains(review.resolutions[$0]?.resolution) }
+            guard !readSibling, !otherEntry else { throw LabelPhotoConfirmationError.notCorrectable(item) }
             if unread.nutrient == "salt" { return try enterSalt(item, unread: unread, value: value, in: review) }
             guard unread.headerID == review.storedHeaderID, let key = PastedLabelSource.ledgerKeys[unread.nutrient] else {
                 throw LabelPhotoConfirmationError.notCorrectable(item)

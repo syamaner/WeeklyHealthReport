@@ -113,14 +113,15 @@ enum LabelPhotoJapanFixtures {
                          resolutions: [String: LabelPhotoAttention.Resolution] = [:], attention: [J.Attention]? = nil,
                          conversions: [PastedLabelManifest.Conversion] = [sodium], checksFailed: [M.FailedCheck] = [],
                          estimate: J.EstimateStatement = .none, request: M.Request? = nil,
-                         servingBasis: ResolutionBasis = .per100Grams, details: J.ReadDetails = .empty) throws -> J {
+                         servingBasis: ResolutionBasis = .per100Grams, details: J.ReadDetails = .empty,
+                         enteredConversions: [PastedLabelManifest.Conversion] = []) throws -> J {
         let candidate = try candidate ?? self.candidate()
         let locations = locations ?? self.locations(candidate, details: details)
         func build(_ attention: [J.Attention]) throws -> J {
             J(image: try image(), request: request ?? self.request(), response: try response(),
               identityMapping: try .init(fortificationAnswer: .no, servingBasis: servingBasis), candidate: candidate, locations: locations,
               storedHeaderID: "h1", conversions: conversions, flagsShown: [], checksFailed: checksFailed, corrections: corrections,
-              attention: attention, estimateStatement: estimate, readDetails: details, name: "Synthetic rice crackers", brand: "Synthetic Seika")
+              attention: attention, estimateStatement: estimate, enteredConversions: enteredConversions, readDetails: details, name: "Synthetic rice crackers", brand: "Synthetic Seika")
         }
         if let attention { return try build(attention) }
         let findings = try LabelPhotoJapanSource.attention(try build([]))

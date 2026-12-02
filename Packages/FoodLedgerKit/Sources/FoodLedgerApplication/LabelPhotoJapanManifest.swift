@@ -392,6 +392,87 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     // swiftlint:disable:next force_try
     static let exactPer100Pattern = try! NSRegularExpression(pattern: #"^\(?100(g|ml|mL)(?:当たり|あたり)?\)?$"#)
 
+    /// Japan's mandatory rows (section 4) and the 食塩相当量 label a Japanese salt row prints.
+    public static let requiredRows = ["energy_kcal", "protein", "fat", "carbohydrate", "salt"]
+    public static let saltLabel = "食塩相当量"
+
+    /// The recognised exact printed amounts, a whitelist: after NFKC and without white space, an
+    /// optional `<`, `<=` or `≤`, ASCII digits with at most one decimal part, an optional unit (g, mg,
+    /// μg, mcg, kcal, kJ, ml, %), and an optional 未満 or 以下 (not both a prefix and a suffix). With no
+    /// unit, the unit is the one the row label prints in brackets, or for an energy row the one
+    /// energy unit its label prints, which must agree with the row. Anything else (約5g, 0.5～1.2g,
+    /// 5g程度) is not an exact amount.
+    // A constant pattern, checked by the tests, so it cannot fail at run time.
+    // swiftlint:disable:next force_try
+    static let exactValuePattern = try! NSRegularExpression(
+        pattern: #"^(<=|<|≤)?([0-9]+(?:\.[0-9]+)?)(g|mg|μg|mcg|kcal|kJ|kj|KJ|ml|mL|%)?(未満|以下)?$"#)
+    // swiftlint:disable:next force_try
+    static let energyUnitPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z])(kj|kcal)(?![A-Za-z])"#, options: [.caseInsensitive])
+
+    /// The canonical unit of a printed unit token, or nil.
+    public static func canonicalUnit(_ unit: String) -> String? {
+        switch unit.lowercased() {
+        case "g": "g"
+        case "mg": "mg"
+        case "μg", "µg", "mcg": "µg"
+        case "kcal": "kcal"
+        case "kj": "kJ"
+        case "ml": "ml"
+        case "%": "%"
+        default: nil
+        }
+    }
+
+    /// The comparator, decimal text and printed unit of one exact printed amount, or nil.
+    public static func exactValue(_ printedText: String, printedLabel: String,
+                                  nutrient: String) -> (comparator: String, decimalText: String, unit: String)? {
+        let text = printedText.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = exactValuePattern.firstMatch(in: text, range: range),
+              let number = Range(match.range(at: 2), in: text) else { return nil }
+        let prefix = Range(match.range(at: 1), in: text).map { String(text[$0]) }
+        let suffix = Range(match.range(at: 4), in: text).map { String(text[$0]) }
+        guard prefix == nil || suffix == nil else { return nil }
+        let comparator = switch prefix ?? suffix {
+        case "<", "未満": "<"
+        case "<=", "≤", "以下": "<="
+        default: "="
+        }
+        if let unit = Range(match.range(at: 3), in: text).map({ String(text[$0]) }) {
+            return (comparator, String(text[number]), unit)
+        }
+        let label = printedLabel.precomposedStringWithCompatibilityMapping
+        let energy = nutrient == "energy_kj" || nutrient == "energy_kcal"
+        let found: [String]
+        if energy {
+            found = energyUnitPattern.matches(in: label, range: NSRange(label.startIndex..., in: label))
+                .compactMap { Range($0.range(at: 1), in: label).map { String(label[$0]) } }
+        } else {
+            found = bracketedUnits(label)
+        }
+        guard Set(found.compactMap(canonicalUnit)).count == 1, let unit = found.first, let canonical = canonicalUnit(unit), canonical != "%" else {
+            return nil
+        }
+        if energy, canonical != (nutrient == "energy_kj" ? "kJ" : "kcal") { return nil }
+        return (comparator, String(text[number]), unit)
+    }
+
+    /// The unit tokens printed inside brackets in a row label, in order.
+    static func bracketedUnits(_ label: String) -> [String] {
+        var found: [String] = []
+        var inside: String?
+        for character in label {
+            if character == "(" || character == "[" { inside = ""; continue }
+            if character == ")" || character == "]" {
+                if let token = inside?.trimmingCharacters(in: .whitespaces), let canonical = canonicalUnit(token), canonical != "%" { found.append(token) }
+                inside = nil
+                continue
+            }
+            inside?.append(character)
+        }
+        return found
+    }
+
     /// The exact per 100 basis a header prints (`per_100g` or `per_100ml`), or nil.
     public static func exactPer100Basis(_ text: String) -> String? {
         let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }

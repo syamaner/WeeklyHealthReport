@@ -522,11 +522,20 @@ final class LabelPhotoJapanContractTests: XCTestCase {
                                                  locations: F.locations(candidate, details: details)))
     }
 
-    func log(_ builder: LabelPhotoJapanConfirmation, _ review: LabelPhotoJapanReview) throws -> PopulatedFoodConfirmation {
-        try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic rice crackers", brand: "Synthetic Seika", fortification: .no),
-                                 imageEvidenceID: LedgerFixtures.id(9_301, EvidenceTag.self),
-                                 manifestEvidenceID: LedgerFixtures.id(9_300, EvidenceTag.self), attachment: nil, locale: LedgerText("ja_JP"))
+    /// Log through the builder. Every builder test logs through here, so each final state also
+    /// asserts that `canLog` true implies the logged manifest verifies through admission.
+    func log(_ builder: LabelPhotoJapanConfirmation, _ review: LabelPhotoJapanReview,
+             file: StaticString = #filePath, line: UInt = #line) throws -> PopulatedFoodConfirmation {
+        let input = try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic rice crackers", brand: "Synthetic Seika",
+                                                                                 fortification: .no),
+                                             imageEvidenceID: LedgerFixtures.id(9_301, EvidenceTag.self),
+                                             manifestEvidenceID: LedgerFixtures.id(9_300, EvidenceTag.self), attachment: nil,
+                                             locale: LedgerText("ja_JP"))
+        XCTAssertTrue(review.canLog, file: file, line: line)
+        XCTAssertTrue(F.verify(input), "canLog and logged, so it verifies", file: file, line: line)
+        return input
     }
+
 
     final class Clock: LedgerClock, @unchecked Sendable {
         var value = Date(timeIntervalSince1970: 1_700_000_900)

@@ -157,35 +157,90 @@ public enum LabelPhotoJapanSource {
         }
     }
 
-    /// A value left unknown stays unknown: nothing may supply its nutrient in its column.
+    /// A value left unknown stays unknown, and a left-unknown row wins for its whole nutrient in its
+    /// column, read or unread: nothing may supply that nutrient there (no correction, entry or
+    /// conversion), and nothing may be derived from it there (a left-unknown 食塩相当量 row means no
+    /// sodium from salt in that column: no conversion, no entered conversion and no correction bound
+    /// to a salt row). A left-unknown serving line takes no correction.
     static func checkLeftUnknown(_ manifest: LabelPhotoJapanManifest) throws {
         let cells = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
             (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
         })
-        for record in manifest.attention where record.resolution == .leftUnknown {
-            if let cell = cells[record.item] {
-                let fromLeftUnknown = manifest.conversions.contains { conversion in
-                    conversion.sourceHeaderID == cell.headerID
-                        && cells[LabelPhotoManifest.cellItem(rowID: conversion.sourceRowID, headerID: conversion.sourceHeaderID)]?.nutrient == cell.nutrient
+        for pair in leftUnknownPairs(manifest) {
+            let (nutrient, header) = (pair.nutrient, pair.headerID)
+            let derived = Set(PastedLabelSource.rules.values.filter { $0.sourceNutrient == nutrient }.map(\.nutrient))
+            let sourceRows = Set(manifest.candidate.cells.filter { $0.headerID == header && $0.nutrient == nutrient }.map(\.rowID)
+                                 + manifest.readDetails.unreadCells.filter { $0.headerID == header && $0.nutrient == nutrient }.map(\.rowID))
+            let supplied = manifest.corrections.contains { $0.nutrient == nutrient && $0.headerID == header }
+                || manifest.conversions.contains { $0.nutrient == nutrient && $0.sourceHeaderID == header }
+            let derivedFrom = manifest.conversions.contains { $0.sourceHeaderID == header && (derived.contains($0.nutrient) || sourceRows.contains($0.sourceRowID)) }
+                || manifest.enteredConversions.contains { $0.sourceHeaderID == header && (derived.contains($0.nutrient) || sourceRows.contains($0.sourceRowID)) }
+                || manifest.corrections.contains { correction in
+                    correction.headerID == header && derived.contains(correction.nutrient)
+                        && correction.rowID.map { sourceRows.contains($0) } == true
                 }
-                guard !manifest.corrections.contains(where: { $0.nutrient == cell.nutrient && $0.headerID == cell.headerID }),
-                      !manifest.conversions.contains(where: { $0.nutrient == cell.nutrient && $0.sourceHeaderID == cell.headerID }),
-                      !fromLeftUnknown else {
-                    throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
-                }
-            } else if let unread = manifest.readDetails.unreadCells.first(where: { $0.item == record.item }) {
-                // Nothing supplies the nutrient: no correction, no conversion to it and none from it.
-                let target = enteredNutrient(unread)
-                guard !manifest.corrections.contains(where: { ($0.nutrient == unread.nutrient || $0.nutrient == target) && $0.headerID == unread.headerID }),
-                      !manifest.conversions.contains(where: { ($0.nutrient == unread.nutrient || $0.nutrient == target) && $0.sourceHeaderID == unread.headerID }),
-                      !manifest.enteredConversions.contains(where: { $0.sourceRowID == unread.rowID && $0.sourceHeaderID == unread.headerID }) else {
-                    throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
-                }
-            } else {
-                guard !manifest.corrections.contains(where: { $0.nutrient == record.item }) else {
-                    throw LabelPhotoSourceError.invalidManifest("left unknown line supplied")
-                }
+            guard !supplied, !derivedFrom else { throw LabelPhotoSourceError.invalidManifest("left unknown supplied") }
+        }
+        for record in manifest.attention where record.resolution == .leftUnknown && cells[record.item] == nil
+            && !manifest.readDetails.unreadCells.contains(where: { $0.item == record.item }) {
+            guard !manifest.corrections.contains(where: { $0.nutrient == record.item }) else {
+                throw LabelPhotoSourceError.invalidManifest("left unknown line supplied")
             }
+        }
+    }
+
+    /// The nutrient and column pairs left unknown, from read and unread rows.
+    static func leftUnknownPairs(_ manifest: LabelPhotoJapanManifest) -> [(nutrient: String, headerID: String)] {
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        let read = manifest.candidate.cells.filter { leftUnknown.contains(LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID)) }
+            .map { ($0.nutrient, $0.headerID) }
+        let unread = manifest.readDetails.unreadCells.filter { leftUnknown.contains($0.item) }.map { ($0.nutrient, $0.headerID) }
+        return (read + unread).map { (nutrient: $0.0, headerID: $0.1) }
+    }
+
+    /// The mapping's whole-string rules, re-checked on the stored candidate, never from warnings:
+    /// every read value is an exact printed amount (with its unit, or the one its label prints); every
+    /// per 100 header is an exact per 100 expression and no per-serving header is one; a read
+    /// servings-per-pack line is an exact count; Japan's mandatory rows are present (read or unread)
+    /// and a salt row prints 食塩相当量. Script and supplement-marker checks need the frozen gate tables,
+    /// which this layer cannot read, so they are not re-run on reopen (as the v1 verifier, 17.1).
+    static func checkMappingRules(_ manifest: LabelPhotoJapanManifest) throws {
+        let candidate = manifest.candidate
+        for cell in candidate.cells {
+            guard let exact = LabelPhotoJapanManifest.exactValue(cell.printedText, printedLabel: cell.printedLabel, nutrient: cell.nutrient),
+                  exact.comparator == cell.comparator, exact.decimalText == cell.decimalText, exact.unit == cell.unit,
+                  LabelPhotoJapanManifest.canonicalUnit(exact.unit) == cell.canonicalUnit else {
+                throw LabelPhotoSourceError.invalidManifest("value text")
+            }
+        }
+        for header in candidate.headers {
+            switch header.basis {
+            case "per_100g", "per_100ml":
+                guard LabelPhotoJapanManifest.exactPer100Basis(header.printedText) == header.basis else {
+                    throw LabelPhotoSourceError.invalidManifest("per 100 basis")
+                }
+            case "per_serving":
+                guard LabelPhotoJapanManifest.exactPer100Basis(header.printedText) == nil else {
+                    throw LabelPhotoSourceError.invalidManifest("per serving basis")
+                }
+            default: break
+            }
+        }
+        if let pack = candidate.servingsPerPack {
+            guard let exact = LabelPhotoJapanManifest.exactServingsPerPack(pack.printedText), exact.number == pack.decimalText,
+                  exact.approximate == pack.approximate else {
+                throw LabelPhotoSourceError.invalidManifest("servings per pack text")
+            }
+        }
+        let amount = Set(candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
+        let present = Set(candidate.cells.filter { amount.contains($0.headerID) }.map(\.nutrient)
+                          + manifest.readDetails.unreadCells.filter { amount.contains($0.headerID) }.map(\.nutrient))
+        let saltLabels = candidate.cells.filter { $0.nutrient == "salt" }.map(\.printedLabel)
+            + manifest.readDetails.unreadCells.filter { $0.nutrient == "salt" }.map(\.printedLabel)
+        guard LabelPhotoJapanManifest.requiredRows.allSatisfy(present.contains),
+              saltLabels.contains(where: { $0.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+                  .contains(LabelPhotoJapanManifest.saltLabel) }) else {
+            throw LabelPhotoSourceError.invalidManifest("mandatory rows")
         }
     }
 
@@ -250,9 +305,11 @@ public enum LabelPhotoJapanSource {
         }) else {
             throw LabelPhotoSourceError.invalidManifest("conversion beside a printed target")
         }
-        guard manifest.candidate.cells.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {
+        guard manifest.candidate.cells.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }),
+              unread.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {
             throw LabelPhotoSourceError.invalidManifest("toushitsu stored")
         }
+        try checkMappingRules(manifest)
         guard manifest.printedZeroCells == LabelPhotoJapanManifest.printedZeroCells(manifest.candidate) else {
             throw LabelPhotoSourceError.invalidManifest("printed zero cells")
         }
