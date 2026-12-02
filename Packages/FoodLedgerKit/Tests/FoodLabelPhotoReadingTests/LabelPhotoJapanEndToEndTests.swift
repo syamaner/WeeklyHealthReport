@@ -270,6 +270,30 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         }
     }
 
+    /// 1個(20g) as the serving line and 1包装(100g)当たり as the column: the header's exact weight is the
+    /// column's, the disagreeing line is left unresolved, and the entry is per 100 g serving, never per 20 g.
+    func testADisagreeingServingLineNeverOverridesTheHeadersWeight() throws {
+        let text = wire(serving: "1個(20g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1包装(100g)当たり")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertEqual(reading.candidate.headers.first?.servingConversion, "100g")
+        XCTAssertEqual(reading.candidate.servingSize?.decimalText, "100")
+        XCTAssertTrue(reading.candidate.warnings.contains("serving_size_disagrees_with_header: h1"))
+        let input = try confirm(reading, image: image, wireText: text)
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 100, unit: .grams)))
+        let (service, saved) = try save(input, amount: 1, unit: .count)
+        XCTAssertEqual(saved.quantityConversion?.convertedQuantity, try PositiveQuantity(value: 100, unit: .grams))
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.identity.servingBasis,
+                       .perServing(try PositiveQuantity(value: 100, unit: .grams)))
+        // An inexact header weight takes no line weight either: per 1 count, never per 20 g.
+        let inexact = wire(serving: "1個(20g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1包装(約100g)当たり")
+        let inexactReading = try XCTUnwrap(LabelPhotoReader().reading(wireText: inexact, imageSHA256: image.sha256, format: .japan))
+        XCTAssertNil(inexactReading.candidate.headers.first?.servingConversion)
+        XCTAssertNil(inexactReading.candidate.servingSize?.decimalText, "the line is unresolved beside an inexact header")
+        XCTAssertEqual(try confirm(inexactReading, image: image, wireText: inexact).candidates[0].candidate.identity.servingBasis,
+                       .perServing(try PositiveQuantity(value: 1, unit: .count)))
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
                  entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }

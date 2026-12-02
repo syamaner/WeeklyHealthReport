@@ -256,6 +256,39 @@ public enum LabelPhotoJapanSource {
                 throw LabelPhotoSourceError.invalidManifest("servings per pack text")
             }
         }
+        // Cell and header agree (the frozen validation, mirrored): every cell's column is declared once,
+        // with the cell's basis; a percentage only in a reference column; a per-serving cell carries its
+        // column's weight (or `unknown`), every other cell `not_applicable`.
+        let headers = Dictionary(candidate.headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
+        guard Set(candidate.headers.map(\.headerID)).count == candidate.headers.count else {
+            throw LabelPhotoSourceError.invalidManifest("headers")
+        }
+        for cell in candidate.cells {
+            guard let header = headers[cell.headerID], header.basis == cell.basis,
+                  (cell.basis == "reference_intake") == (cell.canonicalUnit == "%"),
+                  cell.servingConversion == (cell.basis == "per_serving" ? (header.servingConversion ?? "unknown") : "not_applicable") else {
+                throw LabelPhotoSourceError.invalidManifest("cell and header")
+            }
+        }
+        // A per-serving column's weight is its header's exact weight; a header printing an inexact weight
+        // has none; only a header printing no weight takes the serving line's. A serving size with an
+        // amount agrees with every per-serving header that prints an exact weight.
+        for header in candidate.headers where header.basis == "per_serving" {
+            let lineQuantity = candidate.servingSize.flatMap { size in size.decimalText.flatMap { d in size.unit.map { d + $0 } } }
+            let expected: String?
+            if let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
+                expected = exact.number + exact.unit
+                if let lineQuantity, !LabelPhotoJapanManifest.sameMass(lineQuantity, exact.number + exact.unit) {
+                    throw LabelPhotoSourceError.invalidManifest("serving size against its header")
+                }
+            } else if LabelPhotoJapanManifest.printsMass(header.printedText) {
+                expected = nil
+                if lineQuantity != nil { throw LabelPhotoSourceError.invalidManifest("serving size against an inexact header") }
+            } else {
+                expected = lineQuantity
+            }
+            guard header.servingConversion == expected else { throw LabelPhotoSourceError.invalidManifest("serving weight") }
+        }
         let amount = Set(candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
         let present = Set(candidate.cells.filter { amount.contains($0.headerID) }.map(\.nutrient)
                           + manifest.readDetails.unreadCells.filter { amount.contains($0.headerID) }.map(\.nutrient))

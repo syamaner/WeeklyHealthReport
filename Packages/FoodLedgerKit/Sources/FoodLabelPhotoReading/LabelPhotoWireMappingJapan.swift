@@ -56,6 +56,7 @@ public enum LabelPhotoWireMappingJapan {
         var unreadCells: [LabelPhotoJapanManifest.UnreadCell] = []
         var servingSizeFromHeader: String?
         var headerLeftOut = false
+        var servingLineDisagrees = false
         var serving = servingSize(wire.servingSizeText)
         let pack = servingsPerPack(wire.servingsPerPackText)
         let packUnread = pack == nil && !PythonText.strip(wire.servingsPerPackText).isEmpty
@@ -84,14 +85,26 @@ public enum LabelPhotoWireMappingJapan {
                 headerLeftOut = true
                 continue
             }
-            var quantity = servingQuantity
-            if basis == .perServing, quantity == nil {
-                // M3, with the exact-weight whitelist: a qualified or ranged header weight is not a quantity.
+            // A per-serving column's weight: the header's own exact weight when it prints one (a serving
+            // line with a different exact weight never overrides it, and is left unresolved); none when
+            // the header prints a weight that is not exact; the serving line's only when the header
+            // prints no weight at all (1食当たり).
+            var quantity: String?
+            if basis == .perServing {
                 if let printed = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
                     quantity = printed.number + printed.unit
-                    warnings.append("serving_quantity_from_header: \(header.headerID)")
-                } else if LabelPhotoWireMapping.printedMass(nfkc(header.printedText)) != nil {
+                    if let line = servingQuantity, !LabelPhotoJapanManifest.sameMass(line, printed.number + printed.unit) {
+                        servingLineDisagrees = true
+                        warnings.append(LabelPhotoJapanManifest.servingSizeDisagreesPrefix + header.headerID)
+                    } else if servingQuantity == nil {
+                        warnings.append("serving_quantity_from_header: \(header.headerID)")
+                    }
+                } else if LabelPhotoJapanManifest.printsMass(header.printedText) {
+                    // An inexact header weight cannot be matched to the line: the line is left unresolved too.
                     warnings.append(LabelPhotoJapanManifest.servingWeightNotExactPrefix + header.headerID)
+                    if servingQuantity != nil { servingLineDisagrees = true }
+                } else {
+                    quantity = servingQuantity
                 }
             }
             headerIDs.insert(header.headerID)
@@ -100,6 +113,10 @@ public enum LabelPhotoWireMappingJapan {
         }
         // The one per-serving header's printed weight is the serving size when no serving line with a
         // mass is printed, but only a plain exact mass: an approximate or ranged weight stays unknown.
+        // A serving line whose exact weight disagrees with the column's header is left unresolved.
+        if servingLineDisagrees, let line = serving {
+            serving = Parts.servingSize(printedText: line.printedText, decimalText: nil, unit: nil, canonicalUnit: nil)
+        }
         let weighed = headers.filter { $0.basis == .perServing && $0.servingConversion != nil }
         if serving?.decimalText == nil, weighed.count == 1, let header = weighed.first,
            let mass = LabelPhotoJapanManifest.exactServingMass(header.printedText), header.servingConversion == mass.number + mass.unit {

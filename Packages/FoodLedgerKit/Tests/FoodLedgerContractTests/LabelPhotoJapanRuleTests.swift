@@ -134,6 +134,37 @@ extension LabelPhotoJapanContractTests {
                                                               printedValue: "5～6g")]), "an unread cell that is also a read cell")
     }
 
+    func testRuleCellsAgreeWithTheirHeaders() throws {
+        let base = try F.candidate()
+        var cells = base.cells
+        cells[1] = Cell(rowID: cells[1].rowID, parentRowID: nil, nutrient: "protein", printedLabel: cells[1].printedLabel, headerID: "h1",
+                        basis: "per_serving", printedText: cells[1].printedText, comparator: "=", decimalText: "5.2", unit: "g",
+                        canonicalUnit: "g", servingConversion: "unknown")
+        assertRefused(replacing(base, cells: cells), "a per-serving cell under a per 100 g header")
+        cells = base.cells
+        cells[1] = Cell(rowID: cells[1].rowID, parentRowID: nil, nutrient: "protein", printedLabel: cells[1].printedLabel, headerID: "h9",
+                        basis: "per_100g", printedText: cells[1].printedText, comparator: "=", decimalText: "5.2", unit: "g",
+                        canonicalUnit: "g", servingConversion: "not_applicable")
+        assertRefused(replacing(base, cells: cells), "a cell in an undeclared column")
+    }
+
+    func testRuleTheServingLineAgreesWithThePerServingHeader() throws {
+        let base = try F.candidate(perServing: true)
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: base, servingBasis: .perServing(try PositiveQuantity(value: 45, unit: .grams))))))
+        // The column prints 45 g; a serving line of 20 g stored beside it (5x nutrition) is refused.
+        let twenty = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1個(20g)", decimalText: "20", unit: "g", canonicalUnit: "g"),
+            servingsPerPack: nil, headers: base.headers, cells: base.cells, warnings: base.warnings)
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: twenty, servingBasis: .perServing(try PositiveQuantity(value: 20, unit: .grams)))))
+        // A header weight that disagrees with its cells' serving weight is refused.
+        let header = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1袋(45g)当たり", basis: "per_serving", servingConversion: "20g")
+        let cells = base.cells.map { cell($0) }.map { Cell(rowID: $0.rowID, parentRowID: $0.parentRowID, nutrient: $0.nutrient,
+            printedLabel: $0.printedLabel, headerID: "h1", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator,
+            decimalText: $0.decimalText, unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: "20g") }
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: replacing(base, cells: cells, headers: [header]),
+                                                        servingBasis: .perServing(try PositiveQuantity(value: 45, unit: .grams)))))
+    }
+
     // MARK: Left unknown wins, and the builder keeps canLog honest
 
     func testALeftUnknownSaltRowStopsEverySodiumFromSalt() throws {

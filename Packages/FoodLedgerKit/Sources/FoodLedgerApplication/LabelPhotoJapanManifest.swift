@@ -284,6 +284,30 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     static let exactServingPattern = try! NSRegularExpression(
         pattern: #"^(?:([0-9]+(?:\.[0-9]+)?)(g|ml|mL)|(?:1袋|1個|1食分|1食|1本|1枚|1包装)?\(([0-9]+(?:\.[0-9]+)?)(g|ml|mL)\)(?:当たり|あたり)?)$"#)
 
+    /// Display-only warning: a serving line whose exact weight disagrees with a per-serving header's.
+    public static let servingSizeDisagreesPrefix = "serving_size_disagrees_with_header: "
+
+    /// Whether two `<number><unit>` quantities are the same mass or volume (45g and 45.0g).
+    public static func sameMass(_ first: String, _ second: String) -> Bool {
+        func split(_ text: String) -> (Double, String)? {
+            guard let index = text.firstIndex(where: { !($0.isASCII && ($0.isNumber || $0 == ".")) }),
+                  let value = Double(text[..<index]) else { return nil }
+            return (value, text[index...].lowercased())
+        }
+        guard let a = split(first), let b = split(second) else { return false }
+        return a.0 == b.0 && a.1 == b.1
+    }
+
+    // A constant pattern, checked by the tests, so it cannot fail at run time.
+    // swiftlint:disable:next force_try
+    static let printedMassPattern = try! NSRegularExpression(pattern: #"[0-9]+(?:\.[0-9]+)?(?:g|ml|mL)(?![A-Za-z])"#)
+
+    /// Whether a printed text holds any mass or volume (after NFKC, without white space), exact or not.
+    public static func printsMass(_ text: String) -> Bool {
+        let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        return printedMassPattern.firstMatch(in: normalised, range: NSRange(normalised.startIndex..., in: normalised)) != nil
+    }
+
     /// The exact serving weight a printed serving line or per-serving header states, or nil.
     public static func exactServingMass(_ text: String) -> (number: String, unit: String)? {
         let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
