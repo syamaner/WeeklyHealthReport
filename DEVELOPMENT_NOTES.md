@@ -5675,3 +5675,20 @@ Method: `phase_usage.py --format claude --since 2026-12-01T19:55:59Z --until 202
 Excluded: this edit, the review of the fold at the PR 589 head, hosted checks, the merges, the TestFlight build 50 release and the owner's device check.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 1 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-593-2026-12-02-J0: Claude Code Japanese label photo contract (#593)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) wrote the J0 contract and architecture gate for Japanese label photos (`docs/label-photo-ai-japan-v1.md`):
+- two research agents (a code map of every Taiwan-only point in the photo route, and the Consumer Affairs Agency labelling rules);
+- the contract, a blind architecture gate (FAIL), a rewrite, a re-check (PASS WITH CHANGES) and the folded changes;
+- the owner's decisions J1 to J8 and the E2 and E13 egress amendments, asked one at a time.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| J0 contract, research, gate and re-check | 17,924,916 (17,355,574) | 569,066 | 111,009 | 18,035,925 | **$8.76** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-02T08:23:15Z --until 2026-12-02T09:05:29Z` (from the start of the work after the owner's request to the owner's "proceed autonomously"; exact USD 8.7648138; 493,371 5-minute and 75,695 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: the internal TestFlight build 50 earlier the same session, this edit, the commit and the pull request, hosted checks and the merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 2 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
