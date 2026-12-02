@@ -25,8 +25,11 @@ import LabelPhotoE13Support
 // must not be the full run's `e13-records.jsonl` (compared ignoring case, and by file identity once
 // resolved), so the full run's records stay intact. `--stop-usd` and `--pause-usd` count the charges
 // in every `*.jsonl` records file of the same format in `--out` (the full run and every earlier
-// partial re-run), so the stop is a true total. `--out` must resolve, symbolic links followed,
-// outside the repository and not to its root.
+// partial re-run) and every reservation in `e13-spend-journal.log`, so the stop is a true total.
+// Each tap reserves the per-tap limit durably before sending and settles it after; an unsettled
+// reservation (a killed run) counts at its reserved amount. One runner holds `--out` at a time.
+// `--out` and the records file must resolve, symbolic links followed, outside this repository and
+// any other git checkout, and the records file directly in `--out`.
 //
 // `--format japan` (docs/label-photo-ai-japan-v1.md J4, section 11 J2) runs the J4 development
 // check instead: the same route, preparer, session and safety, with the Japan request
@@ -247,6 +250,8 @@ struct Record: Codable {
     var format: String?
     /// The J1 Japan reader's outcome on the answer (Japan only).
     var japan: JapanSummary?
+    /// The spend journal reservation this tap settled (absent when nothing was sent).
+    var reservation: String?
 }
 
 /// What the J1 Japan reader made of one answer: nothing here is stored or shown in the app.
@@ -328,8 +333,11 @@ let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().del
 if let refusal = E13Safety.outRefusal(out: arguments.out!, repository: repository) { fail(refusal) }
 let outDirectory = E13Safety.resolved(arguments.out!)
 try FileManager.default.createDirectory(at: outDirectory, withIntermediateDirectories: true)
+// One runner per --out for the whole run, so no two runs admit against a stale total or interleave appends.
+guard let runLock = E13Safety.RunLock(directory: outDirectory) else { fail("another runner holds \(outDirectory.path); refusing to start") }
 let format = arguments.format
 let recordsURL = outDirectory.appendingPathComponent(arguments.recordsName)
+if let refusal = E13Safety.recordsRefusal(records: recordsURL, out: outDirectory) { fail(refusal) }
 let fullRunURL = outDirectory.appendingPathComponent(fullRunRecords(format))
 let separateRecords = !sameFile(recordsURL, fullRunURL)
 if arguments.only != nil, !separateRecords { fail("--records resolves to the full run's \(fullRunRecords(format)); choose another file") }
@@ -397,15 +405,23 @@ let session = LabelPhotoReadSession(egress: egress, checker: checker, attempter:
 let preparer = ImageIOLabelImagePreparer()
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-let handle: FileHandle
-if !FileManager.default.fileExists(atPath: recordsURL.path) { FileManager.default.createFile(atPath: recordsURL.path, contents: nil) }
-handle = try FileHandle(forWritingTo: recordsURL)
-try handle.seekToEnd()
+/// Appends one record with O_APPEND and syncs it, or stops the run.
+func append(_ record: Record) {
+    do { try E13Safety.appendDurably(encoder.encode(record), to: recordsURL) } catch { fail("\(error)") }
+}
+
+/// The spend so far, re-read from --out (records and journal) before every tap.
+func currentSpend() -> Decimal {
+    do { return try E13Safety.cumulativeSpend(in: outDirectory, formatTag: formatTag, unknownCharge: LabelPhotoSpendPolicy.perTapLimit) } catch {
+        fail("\(error)")
+    }
+}
 
 var ran = 0
 var stopReason = "complete"
 for item in cases where !done.contains(item.id) {
     if ran >= arguments.limit { stopReason = "limit"; break }
+    spent = currentSpend()
     if spent + LabelPhotoSpendPolicy.perTapLimit > arguments.stopUSD { stopReason = "total stop"; break }
     if spent >= arguments.pauseUSD { stopReason = "pause point"; break }
     let source = try Data(contentsOf: URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath))
@@ -417,13 +433,20 @@ for item in cases where !done.contains(item.id) {
         prepared = try preparer.prepare(source, crop: .whole)
     } catch {
         record.prepareError = "\(error)"
-        try handle.write(contentsOf: encoder.encode(record) + Data("\n".utf8))
+        append(record)
         ran += 1
         continue
     }
     record.preparedWidth = prepared.pixelWidth; record.preparedHeight = prepared.pixelHeight
     record.preparedBytes = prepared.bytes.count; record.preparedSHA256 = prepared.sha256
     ledger.reset()
+    // Reserve the per-tap limit durably before anything billable is sent: a run killed mid-tap
+    // still counts it (J2 review of #593).
+    let reservation = UUID().uuidString
+    do {
+        try E13Safety.journal(.reserve(reservation, formatTag: formatTag, amount: LabelPhotoSpendPolicy.perTapLimit), in: outDirectory)
+    } catch { fail("\(error)") }
+    record.reservation = reservation
     let started = Date()
     let outcome = await session.read(prepared)
     record.tapSeconds = Date().timeIntervalSince(started)
@@ -443,8 +466,9 @@ for item in cases where !done.contains(item.id) {
     // Charged: each attempt's reported cost, or W when it reported none (never zero for unknown).
     let charged = record.attempts.reduce(Decimal(0)) { $0 + (decimal($1.costUSD) ?? worstCase) }
     record.chargedUSD = "\(charged)"
-    spent += charged
-    try handle.write(contentsOf: encoder.encode(record) + Data("\n".utf8))
+    do { try E13Safety.journal(.settle(reservation, formatTag: formatTag, charged: charged), in: outDirectory) } catch { fail("\(error)") }
+    append(record)
+    spent = currentSpend()
     ran += 1
     FileHandle.standardError.write(Data("\(done.count + ran)/\(cases.count) \(record.outcome) \(record.failure ?? "") \(record.japan?.reading ?? "") \(String(format: "%.1f", record.tapSeconds ?? 0)) s, spent \(spent) USD\n".utf8))
     if record.failure == "routeUnavailable" || record.failure == "keyMissing" || record.failure == "keyRejected" {
@@ -452,5 +476,5 @@ for item in cases where !done.contains(item.id) {
         break
     }
 }
-try handle.close()
+withExtendedLifetime(runLock) {}
 FileHandle.standardError.write(Data("stopped: \(stopReason); ran \(ran); total charged \(spent) USD; catalogue GETs \(transport.catalogueGets)\n".utf8))

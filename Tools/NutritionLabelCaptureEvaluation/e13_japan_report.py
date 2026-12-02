@@ -16,6 +16,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -41,14 +42,19 @@ def load(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+PLAIN_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
+
 def decimal(text: Any) -> Decimal | None:
-    if text is None:
+    """A charge or cost, or None (unknown): the runner's rule, a whole plain non-negative decimal
+    (ASCII digits, at most one decimal part, no sign, exponent or other text)."""
+    if text is None or isinstance(text, bool) or not PLAIN_DECIMAL.fullmatch(str(text)):
         return None
     try:
         value = Decimal(str(text))
     except InvalidOperation:
         return None
-    return value if value.is_finite() else None
+    return value if value.is_finite() and value >= 0 else None
 
 
 def median(values: list[Decimal]) -> Decimal | None:
@@ -179,11 +185,27 @@ def same_file(first: Path, second: Path) -> bool:
     return False
 
 
+def looks_like_records(path: Path) -> bool:
+    """Whether an existing file's first line is a records line (a JSON object with an `id` and a
+    charge or outcome). Fails closed: a file that cannot be read counts as records."""
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            first = handle.readline()
+    except (OSError, UnicodeDecodeError):
+        return True
+    try:
+        value = json.loads(first)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(value, dict) and "id" in value and ("chargedUSD" in value or "outcome" in value)
+
+
 def refuse_destination(out: Path, inputs: list[Path], force: bool) -> str | None:
     """Why the report may not be written to `out`, or None. Every check fails closed: never an
     input (by resolved path ignoring case, or by file identity, so a hard link or a case-only alias
-    is refused), never inside a git checkout (or when git cannot tell), never a directory, and never
-    over an existing file unless `force`."""
+    is refused), never inside a git checkout (or when git cannot tell), never a directory, never a
+    `.jsonl` file or an existing file whose first line is a records line (whatever `--force` says),
+    and never over an existing file unless `force` and it is a `.md` report."""
     target = out.expanduser().resolve()
     for path in inputs:
         if same_file(target, path):
@@ -193,8 +215,15 @@ def refuse_destination(out: Path, inputs: list[Path], force: bool) -> str | None
         return f"refusing --out inside a git checkout or where git cannot tell: {checkout}"
     if target.is_dir():
         return f"refusing --out {out}: it is a directory"
-    if target.exists() and not force:
-        return f"refusing to overwrite {out}; pass --force to replace it"
+    if out.suffix.casefold() == ".jsonl" or target.suffix.casefold() == ".jsonl":
+        return f"refusing --out {out}: a .jsonl file may be a records file"
+    if target.exists() or os.path.lexists(target):
+        if looks_like_records(target):
+            return f"refusing --out {out}: it holds records"
+        if target.suffix.casefold() != ".md":
+            return f"refusing to overwrite {out}: --force replaces only an existing .md report"
+        if not force:
+            return f"refusing to overwrite {out}; pass --force to replace it"
     return None
 
 

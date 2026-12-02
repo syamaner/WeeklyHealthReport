@@ -370,6 +370,35 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(tracked), "--force"]), 2)
             self.assertEqual(tracked.read_text(encoding="utf-8"), "tracked")
 
+    def test_force_never_replaces_records_or_other_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            records = self.write_records(folder)
+            other = folder / "rerun-1.jsonl"
+            other.write_text(json.dumps(record("off-japan:9")) + "\n", encoding="utf-8")
+            disguised = folder / "notes.md"
+            disguised.write_text(json.dumps(record("off-japan:8")) + "\n", encoding="utf-8")
+            text_file = folder / "notes.txt"
+            text_file.write_text("keep", encoding="utf-8")
+            new_jsonl = folder / "new.JSONL"
+            for out in [other, disguised, text_file, new_jsonl]:
+                before = out.read_bytes() if out.exists() else None
+                self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(out), "--force"]), 2, out)
+                self.assertEqual(out.read_bytes() if out.exists() else None, before, out)
+            report = folder / "j4-report.md"
+            report.write_text("# old report\n", encoding="utf-8")
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(report), "--force"]), 0)
+            self.assertIn("off-japan:1", report.read_text(encoding="utf-8"))
+
+    def test_only_a_whole_plain_non_negative_decimal_is_a_charge(self):
+        for text in ["0", "0.010", "12"]:
+            self.assertIsNotNone(e13_japan_report.decimal(text), text)
+        for text in ["-0.01", "-1", "+1", "1e3", "0garbage", " 1", "NaN", "Infinity", "", True, "0x1"]:
+            self.assertIsNone(e13_japan_report.decimal(text), text)
+        records = [record("off-japan:1", charged="0.010"), record("off-japan:2", charged="-0.5")]
+        text = e13_japan_report.report(records)
+        self.assertIn("- Total charged: incomplete (1 record(s) with an unknown charge; known charges sum to 0.010 USD)", text)
+
 
 if __name__ == "__main__":
     unittest.main()

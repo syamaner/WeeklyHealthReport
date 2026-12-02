@@ -107,4 +107,108 @@ final class E13SafetyTests: XCTestCase {
             XCTAssertEqual(error as? E13Safety.SpendError, .unreadableLine(file: "partial.jsonl", line: 2))
         }
     }
+
+    // MARK: Journal, lock and checkout rules (whole-J2 review)
+
+    func testAnUnsettledReservationCountsAtItsReservedAmount() throws {
+        try E13Safety.journal(.reserve("r1", formatTag: "japan", amount: Decimal(string: "0.05")!), in: folder)
+        try write("e13-japan-records.jsonl", [line("a", "0.02")])
+        XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1), Decimal(string: "0.07"))
+        // Another format's reservation is not this format's spend.
+        try E13Safety.journal(.reserve("t1", formatTag: nil, amount: Decimal(string: "0.05")!), in: folder)
+        XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1), Decimal(string: "0.07"))
+    }
+
+    func testASettledReservationCountsAtItsActualChargeOnce() throws {
+        try E13Safety.journal(.reserve("r1", formatTag: "japan", amount: Decimal(string: "0.05")!), in: folder)
+        try E13Safety.journal(.settle("r1", formatTag: "japan", charged: Decimal(string: "0.013")!), in: folder)
+        // The record names the reservation: counted through the journal, not twice.
+        var object: [String: Any] = ["id": "a", "chargedUSD": "0.013", "format": "japan", "reservation": "r1"]
+        let settledLine = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        // A record whose reservation the journal lacks is counted from the record.
+        object = ["id": "b", "chargedUSD": "0.02", "format": "japan", "reservation": "gone"]
+        let orphanLine = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        try write("e13-japan-records.jsonl", [settledLine, orphanLine])
+        XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1), Decimal(string: "0.033"))
+    }
+
+    func testABadJournalLineStopsTheRun() throws {
+        try "{\"kind\":\"refund\",\"reservation\":\"r\",\"amountUSD\":\"1\"}\n".write(
+            to: folder.appendingPathComponent(E13Safety.journalName), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1)) {
+            XCTAssertEqual($0 as? E13Safety.SpendError, .unreadableJournalLine(line: 1))
+        }
+    }
+
+    func testAppendsAreDurableAppends() throws {
+        let file = folder.appendingPathComponent("x.jsonl")
+        try E13Safety.appendDurably(Data("one".utf8), to: file)
+        try E13Safety.appendDurably(Data("two\n".utf8), to: file)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "one\ntwo\n")
+    }
+
+    func testASecondRunnerIsRefusedTheLock() throws {
+        let first = E13Safety.RunLock(directory: folder)
+        XCTAssertNotNil(first)
+        XCTAssertNil(E13Safety.RunLock(directory: folder), "held by the first runner")
+        withExtendedLifetime(first) {}
+        _ = first
+        XCTAssertNil(E13Safety.RunLock(directory: folder.appendingPathComponent("missing")), "fails closed when the lock cannot be opened")
+    }
+
+    func testTheLockIsFreedWhenTheRunnerEnds() throws {
+        do { let held = E13Safety.RunLock(directory: folder); XCTAssertNotNil(held) }
+        XCTAssertNotNil(E13Safety.RunLock(directory: folder))
+    }
+
+    func testAnyCheckoutIsRefused() throws {
+        let notRepository = E13Safety.GitProbe { _, _ in (128, "", "fatal: not a git repository (or any of the parent directories): .git") }
+        let outside = folder.appendingPathComponent("runs")
+        XCTAssertNil(E13Safety.checkoutRefusal(outside, git: notRepository))
+        XCTAssertNil(E13Safety.outRefusal(out: outside, repository: folder.appendingPathComponent("repo"), git: notRepository))
+        // A .git entry (folder or file) anywhere above.
+        let checkout = folder.appendingPathComponent("other-checkout")
+        try FileManager.default.createDirectory(at: checkout.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        XCTAssertNotNil(E13Safety.outRefusal(out: checkout.appendingPathComponent("runs/new"), repository: folder.appendingPathComponent("repo"),
+                                             git: notRepository))
+        // git finds a checkout with the caller's environment (an exported GIT_DIR) only.
+        let callerOnly = E13Safety.GitProbe { _, environment in
+            environment["GIT_DIR"] != nil ? (0, "/tmp/external-tree\n", "") : (128, "", "fatal: not a git repository")
+        }
+        setenv("GIT_DIR", "/tmp/metadata.git", 1)
+        defer { unsetenv("GIT_DIR") }
+        XCTAssertEqual(E13Safety.checkoutRefusal(outside, git: callerOnly), "/tmp/external-tree")
+        // git finds one only without GIT_* (a bogus GIT_DIR hiding it).
+        let strippedOnly = E13Safety.GitProbe { _, environment in
+            environment["GIT_DIR"] == nil ? (0, "/repo\n", "") : (128, "", "fatal: not a git repository: '/nonexistent'")
+        }
+        XCTAssertEqual(E13Safety.checkoutRefusal(outside, git: strippedOnly), "/repo")
+        // Any other failure, or git missing, refuses.
+        XCTAssertNotNil(E13Safety.checkoutRefusal(outside, git: E13Safety.GitProbe { _, _ in (1, "", "fatal: unsafe repository") }))
+        XCTAssertNotNil(E13Safety.checkoutRefusal(outside, git: E13Safety.GitProbe { _, _ in nil }))
+        // Both probes run in the C locale.
+        let locale = E13Safety.GitProbe { _, environment in
+            environment["LC_ALL"] == "C" ? (128, "", "fatal: not a git repository") : (0, "/wrong-locale", "")
+        }
+        XCTAssertNil(E13Safety.checkoutRefusal(outside, git: locale))
+    }
+
+    func testTheRecordsFileMustResolveDirectlyInOut() throws {
+        let notRepository = E13Safety.GitProbe { _, _ in (128, "", "fatal: not a git repository") }
+        let out = folder.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        XCTAssertNil(E13Safety.recordsRefusal(records: out.appendingPathComponent("e13-japan-records.jsonl"), out: out, git: notRepository))
+        // A link that leads outside --out.
+        let elsewhere = folder.appendingPathComponent("elsewhere.jsonl")
+        try Data().write(to: elsewhere)
+        try FileManager.default.createSymbolicLink(at: out.appendingPathComponent("linked.jsonl"), withDestinationURL: elsewhere)
+        XCTAssertNotNil(E13Safety.recordsRefusal(records: out.appendingPathComponent("linked.jsonl"), out: out, git: notRepository))
+        // A link that leads into a checkout.
+        let checkout = folder.appendingPathComponent("checkout")
+        try FileManager.default.createDirectory(at: checkout.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try Data().write(to: checkout.appendingPathComponent("tracked.jsonl"))
+        try FileManager.default.createSymbolicLink(at: out.appendingPathComponent("into-checkout.jsonl"),
+                                                   withDestinationURL: checkout.appendingPathComponent("tracked.jsonl"))
+        XCTAssertNotNil(E13Safety.recordsRefusal(records: out.appendingPathComponent("into-checkout.jsonl"), out: out, git: notRepository))
+    }
 }
