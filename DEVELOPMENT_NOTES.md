@@ -5692,3 +5692,21 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-02T0
 Excluded: the internal TestFlight build 50 earlier the same session, this edit, the commit and the pull request, hosted checks and the merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 2 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-593-2026-12-02-J1: Claude Code Japanese label photo core, records and contract 15 (#593)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) built J1 of `docs/label-photo-ai-japan-v1.md` through one implementation agent, resumed for each review fold:
+- the Japan wire, mapping, gate, attention, serving policy, manifest codec, verifier, source admission, a salt conversion port and adapter, and food contract and store schema 15, with contract, tamper, end-to-end and an enumerated Confirm property test;
+- folds of the J0 contract after four Codex (`gpt-6-astra`) reviews, then two Codex reviews of J1 and eleven whole-phase Codex re-reviews, each finding folded until a PASS at `667226d7`.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| J1 build, reviews and folds | 303,773,465 (293,123,357) | 10,648,800 | 567,148 | 304,340,613 | **$123.70** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-02T09:05:29Z --until 2026-12-02T16:47:21Z` (exact USD 123.7003704; 10,487,631 5-minute and 161,169 1-hour cache writes). The main session alone over the same window is USD 11.211559; the implementation agent's share, about USD 112.49, is derived by subtraction and is dominated by cache reads of its growing context across thirteen resumed folds. The cache-write tokens are part of the input figure.
+
+Excluded: the Codex reviews (a separate OpenAI subscription, not measured), this edit, the pushes, hosted checks and the merge.
+
+Rework note: most of the cost is review-driven rework. The first build passed every local gate; the Codex rounds then found successive gaps between the reader, the Confirm builder and the reopen verifier, closed in the end by whole-string whitelists, explicit correction binding, per-rule reopen checks and a v1 simplification of serving bases (contract 12.1).
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 2 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
