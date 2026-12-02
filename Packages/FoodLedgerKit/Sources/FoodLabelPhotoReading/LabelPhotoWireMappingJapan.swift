@@ -19,7 +19,7 @@ import NutritionLabelParsing
 ///   (エネルギー（kcal）, たんぱく質（g）), as M2 does for energy; an energy unit must agree with the row.
 /// - A per-serving column's weight is its own header's plain exact weight (1袋(45g)当たり); a
 ///   qualified or ranged weight (約45g, 40～45g) gives none. The printed serving line is the serving
-///   size only when it agrees with the stored column's header (or that header prints no weight);
+///   size beside a per-serving stored column only when it states that column header's own exact weight;
 ///   otherwise it stays a printed line with no amount. No serving size is ever made from a header:
 ///   the stored basis takes the stored column's header weight in the verifier's projection.
 /// - A percentage in an amount column is an unread cell.
@@ -98,16 +98,16 @@ public enum LabelPhotoWireMappingJapan {
         let stored = accepted.first { $0.1 == .per100g || $0.1 == .per100ml } ?? accepted.first { $0.1 == .perServing }
         if let stored, stored.1 == .perServing, let line = lineQuantity {
             let exact = LabelPhotoJapanManifest.exactServingMass(stored.0.printedText)
-            let agrees = exact.map { LabelPhotoJapanManifest.sameMass(line, $0.number + $0.unit) }
-                ?? !LabelPhotoJapanManifest.printsMass(stored.0.printedText)
+            // v1: a per-serving column's weight is only ever its own header's; a line counts only when it
+            // states that same exact weight.
+            let agrees = exact.map { LabelPhotoJapanManifest.sameMass(line, $0.number + $0.unit) } ?? false
             if !agrees, let printed = serving {
                 warnings.append(LabelPhotoJapanManifest.servingSizeDisagreesPrefix + stored.0.headerID)
                 serving = Parts.servingSize(printedText: printed.printedText, decimalText: nil, unit: nil, canonicalUnit: nil)
                 lineQuantity = nil
             }
         }
-        // Each per-serving column's weight: its header's own exact weight; none when the header prints
-        // an inexact weight; the serving line's (when it counts) only when the header prints none.
+        // Each per-serving column's weight: its header's own exact weight, else none (never a line's).
         for (header, basis) in accepted {
             var quantity: String?
             if basis == .perServing {
@@ -115,8 +115,6 @@ public enum LabelPhotoWireMappingJapan {
                     quantity = printed.number + printed.unit
                 } else if LabelPhotoJapanManifest.printsMass(header.printedText) {
                     warnings.append(LabelPhotoJapanManifest.servingWeightNotExactPrefix + header.headerID)
-                } else {
-                    quantity = lineQuantity
                 }
             }
             headers.append(Parts.header(id: header.headerID, printedText: header.printedText, basis: basis,

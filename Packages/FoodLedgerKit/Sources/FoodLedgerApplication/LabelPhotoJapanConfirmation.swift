@@ -82,8 +82,7 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
     /// per 100 column): the same rule as projection and verification, with the serving line's current
     /// resolution.
     public var storedServingWeight: PastedLabelManifest.Candidate.ServingSize? {
-        LabelPhotoJapanSource.storedServingWeight(candidate: reading.candidate, storedHeaderID: storedHeaderID,
-            lineLeftUnknown: resolutions[PastedLabelManifest.Correction.servingSize]?.resolution == .leftUnknown)
+        LabelPhotoJapanSource.storedServingWeight(candidate: reading.candidate, storedHeaderID: storedHeaderID)
     }
 
     /// The one rule for the person's serving size: it may be corrected or entered only when the

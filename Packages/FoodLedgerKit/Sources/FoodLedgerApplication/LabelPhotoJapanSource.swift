@@ -45,26 +45,8 @@ public enum LabelPhotoJapanSource {
         let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
         let candidate = manifest.candidate
         let unknownInColumn = leftUnknownColumns(manifest)
-        // A column weight that came only from a serving line the person left unknown is not used.
-        let lineLeftUnknown = leftUnknown.contains(PastedLabelManifest.Correction.servingSize)
-        let lineWeighted = Set(candidate.headers.filter { header in
-            lineLeftUnknown && header.basis == "per_serving" && header.servingConversion != nil
-                && LabelPhotoJapanManifest.exactServingMass(header.printedText) == nil
-        }.map(\.headerID))
-        let headers = candidate.headers.map { header in
-            lineWeighted.contains(header.headerID)
-                ? PastedLabelManifest.Candidate.Header(headerID: header.headerID, printedText: header.printedText, basis: header.basis,
-                                                       servingConversion: nil)
-                : header
-        }
-        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }.map { cell in
-            lineWeighted.contains(cell.headerID)
-                ? PastedLabelManifest.Candidate.Cell(rowID: cell.rowID, parentRowID: cell.parentRowID, nutrient: cell.nutrient,
-                    printedLabel: cell.printedLabel, headerID: cell.headerID, basis: cell.basis, printedText: cell.printedText,
-                    comparator: cell.comparator, decimalText: cell.decimalText, unit: cell.unit, canonicalUnit: cell.canonicalUnit,
-                    servingConversion: "unknown")
-                : cell
-        }
+        let headers = candidate.headers
+        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }
         let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
         let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
             declineReasons: candidate.declineReasons, wouldMarkReady: candidate.wouldMarkReady, language: candidate.language,
@@ -92,19 +74,15 @@ public enum LabelPhotoJapanSource {
         return printed(rule.nutrient) == 0 && printed(rule.sourceNutrient) == 1
     }
 
-    /// The per-serving stored column's weight as the basis: its header's exact weight; else the serving
-    /// line's when the header prints no weight, the line states an exact weight and the person did not
-    /// leave it unknown; else none (per 1 count). Projection, verification and the builder all use it.
-    public static func storedServingWeight(candidate: PastedLabelManifest.Candidate, storedHeaderID: String,
-                                           lineLeftUnknown: Bool) -> PastedLabelManifest.Candidate.ServingSize? {
-        guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }), header.basis == "per_serving" else { return nil }
-        if let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
-            return .init(printedText: header.printedText, decimalText: exact.number, unit: exact.unit,
-                         canonicalUnit: LabelPhotoJapanManifest.canonicalUnit(exact.unit))
-        }
-        guard !LabelPhotoJapanManifest.printsMass(header.printedText), !lineLeftUnknown, let line = candidate.servingSize,
-              line.decimalText != nil else { return nil }
-        return line
+    /// The per-serving stored column's weight as the basis (v1, rule A): its header's own exact weight,
+    /// else none (per 1 count). A serving line's weight is never borrowed. Projection, verification and
+    /// the builder all use it.
+    public static func storedServingWeight(candidate: PastedLabelManifest.Candidate,
+                                           storedHeaderID: String) -> PastedLabelManifest.Candidate.ServingSize? {
+        guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }), header.basis == "per_serving",
+              let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) else { return nil }
+        return .init(printedText: header.printedText, decimalText: exact.number, unit: exact.unit,
+                     canonicalUnit: LabelPhotoJapanManifest.canonicalUnit(exact.unit))
     }
 
     /// Whether the person's serving size may be recorded: only beside a per 100 g or ml stored column.
@@ -119,7 +97,7 @@ public enum LabelPhotoJapanSource {
     static func projectedServingSize(_ manifest: LabelPhotoJapanManifest, lineLeftUnknown: Bool) -> PastedLabelManifest.Candidate.ServingSize? {
         let stored = manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }
         if stored?.basis == "per_serving" {
-            return storedServingWeight(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID, lineLeftUnknown: lineLeftUnknown)
+            return storedServingWeight(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID)
         }
         return lineLeftUnknown ? nil : manifest.candidate.servingSize
     }
@@ -334,16 +312,15 @@ public enum LabelPhotoJapanSource {
                 throw LabelPhotoSourceError.invalidManifest("cell and header")
             }
         }
-        // Mirrors the mapping: each per-serving column's weight is its header's exact weight, none for an
-        // inexact header weight, else the serving line's; the line has an amount beside a per-serving
-        // stored column only when it agrees with that column's header (or the header prints no weight).
+        // Mirrors the mapping (rule A): each per-serving column's weight is its header's own exact weight,
+        // else none, never a line's; the line has an amount beside a per-serving stored column only when
+        // it states that column header's exact weight.
         let lineQuantity = candidate.servingSize.flatMap { size in size.decimalText.flatMap { d in size.unit.map { d + $0 } } }
         for header in candidate.headers where header.basis == "per_serving" {
             let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText).map { $0.number + $0.unit }
-            let expected = exact ?? (LabelPhotoJapanManifest.printsMass(header.printedText) ? nil : lineQuantity)
-            guard header.servingConversion == expected else { throw LabelPhotoSourceError.invalidManifest("serving weight") }
+            guard header.servingConversion == exact else { throw LabelPhotoSourceError.invalidManifest("serving weight") }
             if header.headerID == manifest.storedHeaderID, let lineQuantity {
-                let agrees = exact.map { LabelPhotoJapanManifest.sameMass(lineQuantity, $0) } ?? !LabelPhotoJapanManifest.printsMass(header.printedText)
+                let agrees = exact.map { LabelPhotoJapanManifest.sameMass(lineQuantity, $0) } ?? false
                 guard agrees else { throw LabelPhotoSourceError.invalidManifest("serving size against its column") }
             }
         }

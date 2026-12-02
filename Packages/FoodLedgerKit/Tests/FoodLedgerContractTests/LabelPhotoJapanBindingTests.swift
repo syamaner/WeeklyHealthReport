@@ -120,16 +120,16 @@ extension LabelPhotoJapanContractTests {
     func testEveryEnumeratedActionSequenceThatCanLogVerifiesAndSaves() throws {
         // Fixture A: read fat with an unread second fat row, duplicate read protein rows, read salt
         // converting to sodium, and an unread pack line. Fixture B: an unread salt row with no sodium.
-        // It also has a second, per-serving column (1個当たり, weighted by the 1袋(45g) line) and a
+        // It also has a second, per-serving column (1個当たり, with no weight of its own) and a
         // percentage printed in the per 100 g column (an unread fibre cell).
         var cellsA = F.baseCells
         cellsA.append(F.cell("protein_2", "protein", "たんぱく質", "5.3g", "5.3", "g"))
         cellsA.append(PastedLabelManifest.Candidate.Cell(rowID: "energy_kcal", parentRowID: nil, nutrient: "energy_kcal", printedLabel: "エネルギー",
             headerID: "h2", basis: "per_serving", printedText: "113kcal", comparator: "=", decimalText: "113", unit: "kcal", canonicalUnit: "kcal",
-            servingConversion: "45g"))
+            servingConversion: "unknown"))
         let plainA = try F.candidate(cells: cellsA, servingsPerPackNotRead: true)
         let baseA = replacing(plainA, headers: plainA.headers + [.init(headerID: "h2", printedText: "1個当たり", basis: "per_serving",
-                                                                       servingConversion: "45g")])
+                                                                       servingConversion: nil)])
         let detailsA = F.details(servingsPerPackNotRead: true,
                                  unread: [.init(rowID: "fat_2", headerID: "h1", nutrient: "fat", printedLabel: "脂質", printedValue: "5～15g"),
                                           .init(rowID: "fibre", headerID: "h1", nutrient: "fibre", printedLabel: "食物繊維", printedValue: "10%")])

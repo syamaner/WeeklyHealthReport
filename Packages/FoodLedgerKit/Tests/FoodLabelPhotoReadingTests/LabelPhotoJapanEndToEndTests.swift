@@ -405,23 +405,40 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
                        input.candidates[0].candidate.nutrients)
     }
 
-    /// 1袋当たり (no weight) with the serving line 1袋(45g): checked, the column is per 45 g; left
-    /// unknown, it is per 1 count everywhere (the builder's shown weight, the stored basis and reopen).
-    func testALineOnlyWeightLeftUnknownIsPerOneCount() throws {
-        let text = wire(serving: "1袋(45g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1袋当たり")
+    /// Rule A: a per-serving column never borrows the serving line's weight. 1袋当たり with 1袋(45g) and
+    /// 1包装当たり with 1個(20g) are both per 1 count (never 500 kcal per 20 g); each saves and reopens.
+    func testAPerServingColumnWithoutItsOwnWeightIsPerOneCount() throws {
         let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
-        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
-        XCTAssertEqual(reading.candidate.headers.first?.servingConversion, "45g")
-        let checked = try confirm(reading, image: image, wireText: text)
-        XCTAssertEqual(checked.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
-        let (checkedService, checkedSaved) = try save(checked, amount: 1, unit: .count)
-        XCTAssertEqual(try XCTUnwrap(try checkedService.reopen(logItemID: checkedSaved.logItem.logItemID)).input.candidates[0].candidate
-            .identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
-        let unknown = try confirm(reading, image: image, wireText: text, leavingUnknown: ["serving_size"])
-        XCTAssertEqual(unknown.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
-        let (unknownService, unknownSaved) = try save(unknown, amount: 1, unit: .count)
-        XCTAssertEqual(try XCTUnwrap(try unknownService.reopen(logItemID: unknownSaved.logItem.logItemID)).input.candidates[0].candidate
-            .identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+        for (headerText, line) in [("1袋当たり", "1袋(45g)"), ("1包装当たり", "1個(20g)")] {
+            let text = wire(serving: line).replacingOccurrences(of: "1袋(45g)当たり", with: headerText)
+            let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+            XCTAssertNil(reading.candidate.headers.first?.servingConversion, headerText)
+            XCTAssertNil(reading.candidate.servingSize?.decimalText, headerText)
+            let input = try confirm(reading, image: image, wireText: text)
+            XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)), headerText)
+            let (service, saved) = try save(input, amount: 1, unit: .count)
+            XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.identity.servingBasis,
+                           .perServing(try PositiveQuantity(value: 1, unit: .count)), headerText)
+        }
+    }
+
+    /// Rule B: 1包装(100g)当たり with 1食(20g) and 1袋に5食分 offers no whole pack (never 500 g); a 100g当たり
+    /// table with 1袋(45g) and 1袋に5食分 offers 5 servings. Both save and reopen.
+    func testWholePackOnlyBesideAPer100Column() throws {
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let perServing = wire(serving: "1食(20g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1包装(100g)当たり")
+            .replacingOccurrences(of: #""servings_per_pack_text":"1袋に2～3食分""#, with: #""servings_per_pack_text":"1袋に5食分""#)
+        let per100 = wire(serving: "1袋(45g)").replacingOccurrences(of: "1袋(45g)当たり", with: "100g当たり")
+            .replacingOccurrences(of: #""basis":"per_serving""#, with: #""basis":"per_100g""#)
+            .replacingOccurrences(of: #""servings_per_pack_text":"1袋に2～3食分""#, with: #""servings_per_pack_text":"1袋に5食分""#)
+        for (text, expected) in [(perServing, Double?.none), (per100, Double?(5))] {
+            let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+            XCTAssertEqual(reading.candidate.servingsPerPack?.decimalText, "5")
+            let input = try confirm(reading, image: image, wireText: text)
+            XCTAssertEqual(LabelServingPolicy.wholePack(input, candidate: input.candidates[0])?.servings, expected)
+            let (service, saved) = try save(input, amount: 1, unit: .count)
+            XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
+        }
     }
 
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,

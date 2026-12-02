@@ -240,6 +240,12 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
                        "salt beside printed sodium is a row not stored")
     }
 
+    func testAnUnreadPackLineIsScannedForScript() throws {
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), pack: "2食分 한국"))
+        XCTAssertEqual(reading.japanDetails?.unreadServingsPerPack, "2食分 한국")
+        XCTAssertEqual(reading.hardDeclines, ["unsupported_script"])
+    }
+
     func testToushitsuIsNeverStoredWhateverItIsTagged() throws {
         for tag in ["sugars", "carbohydrate", "unrecognised"] {
             var rows = mandatory()
@@ -307,8 +313,8 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertEqual(massless.candidate.servingSize?.printedText, "1袋")
         XCTAssertNil(massless.candidate.servingSize?.decimalText)
         let weightless = try mapped(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1個(20g)"))
-        XCTAssertEqual(weightless.candidate.servingSize?.decimalText, "20")
-        XCTAssertEqual(weightless.candidate.headers.first?.servingConversion, "20g")
+        XCTAssertNil(weightless.candidate.servingSize?.decimalText, "rule A: a per-serving column never borrows the line's weight")
+        XCTAssertNil(weightless.candidate.headers.first?.servingConversion)
         // A percentage in an amount column is an unread cell.
         let percent = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: (mandatory() + [row("食物繊維", "fibre", "10%")]).joined(separator: ",")))
         XCTAssertNil(percent.candidate.cells.first { $0.nutrient == "fibre" })

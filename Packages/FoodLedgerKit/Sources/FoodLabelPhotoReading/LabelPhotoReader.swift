@@ -47,7 +47,8 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
         var conversions: [PastedLabelManifest.Conversion] = []
         let storedHeaderID = candidate.declined ? nil : PastedLabelStoredColumn.headerID(for: candidate)
         if !candidate.declined {
-            let report = JapanLabelGate.evaluate(candidate, unreadCells: mapped.details.unreadCells)
+            let report = JapanLabelGate.evaluate(candidate, unreadCells: mapped.details.unreadCells,
+                                                unreadLines: [mapped.details.unreadServingsPerPack].compactMap { $0 })
             gate = LabelReading.Gate(format: LabelPhotoFormat.japan.rawValue, skipped: report.skipped, hardDeclines: report.hardDeclineCodes,
                                      flags: report.skipped == nil ? report.flags : [])
             // `label-arithmetic-checks-v2` under the Taiwan jurisdiction (section 4), called not copied.

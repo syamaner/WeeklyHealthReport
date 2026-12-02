@@ -181,24 +181,62 @@ extension LabelPhotoJapanContractTests {
         XCTAssertFalse(LabelPhotoAttentionJapan.itemCells(candidate, storedHeaderID: "h1").contains("salt@h1"))
     }
 
-    func testRuleALineOnlyWeightLeftUnknownIsPerOneCount() throws {
-        // 1袋当たり, weighted only by the 1袋(45g) line.
+    func testRuleAPerServingColumnNeverBorrowsTheLinesWeight() throws {
+        // 1袋当たり (no weight) with the line 1袋(45g): rule A, the column is per 1 count, and the line
+        // has no amount beside it.
         let base = try F.candidate(perServing: true)
-        let header = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1袋当たり", basis: "per_serving", servingConversion: "45g")
-        let candidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
-            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", canonicalUnit: "g"),
-            servingsPerPack: nil, headers: [header], cells: base.cells, warnings: base.warnings)
+        let header = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1袋当たり", basis: "per_serving", servingConversion: nil)
+        let cells = base.cells.map { Cell(rowID: $0.rowID, parentRowID: $0.parentRowID, nutrient: $0.nutrient, printedLabel: $0.printedLabel,
+            headerID: "h1", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator, decimalText: $0.decimalText,
+            unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: "unknown") }
+        func candidate(lineAmount: Bool) -> PastedLabelManifest.Candidate {
+            PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+                wouldMarkReady: true, language: "ja",
+                servingSize: .init(printedText: "1袋(45g)", decimalText: lineAmount ? "45" : nil, unit: lineAmount ? "g" : nil,
+                                   canonicalUnit: lineAmount ? "g" : nil),
+                servingsPerPack: nil, headers: [header], cells: cells, warnings: base.warnings)
+        }
         let gram45 = ResolutionBasis.perServing(try PositiveQuantity(value: 45, unit: .grams))
         let one = ResolutionBasis.perServing(try PositiveQuantity(value: 1, unit: .count))
-        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, servingBasis: gram45))), "checked: per 45 g")
-        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, resolutions: ["serving_size": .leftUnknown], servingBasis: one))),
-                      "left unknown: per 1 count")
-        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate, resolutions: ["serving_size": .leftUnknown], servingBasis: gram45)),
-                             "a record claiming 45 g with the line left unknown")
-        // The builder shows the same weight: 45 g while the line stands, none once it is left unknown.
-        let (builder, review) = try japanReview(candidate: candidate)
-        XCTAssertEqual(review.storedServingWeight?.decimalText, "45")
-        XCTAssertNil(try builder.leaveUnknown("serving_size", in: review).storedServingWeight)
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate(lineAmount: false), servingBasis: one))), "per 1 count")
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate(lineAmount: false), servingBasis: gram45)), "a record claiming 45 g")
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate(lineAmount: true), servingBasis: gram45)),
+                             "a line amount beside a per-serving column without its own weight")
+        let lineWeighted = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1袋当たり", basis: "per_serving",
+                                                                 servingConversion: "45g")
+        let borrowed = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: candidate(lineAmount: false).servingSize, servingsPerPack: nil,
+            headers: [lineWeighted], cells: base.cells, warnings: base.warnings)
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: borrowed, servingBasis: one)), "a column weight borrowed from the line")
+        let (_, review) = try japanReview(candidate: candidate(lineAmount: false))
+        XCTAssertNil(review.storedServingWeight, "the builder shows per 1 count")
+    }
+
+    func testRuleBWholePackOnlyBesideAPer100ColumnWithExactLineAndCount() throws {
+        // Per 100 g, exact 1袋(45g) and exact 1袋に5食分: whole pack is 5 servings.
+        let per100 = replacing(try F.candidate(), servingsPerPack: .init(printedText: "1袋に5食分", decimalText: "5", approximate: false))
+        let input = try F.input(try F.manifest(candidate: per100))
+        XCTAssertEqual(LabelServingPolicy.wholePack(input, candidate: input.candidates[0])?.servings, 5)
+        // An approximate count: none.
+        let about = replacing(try F.candidate(), servingsPerPack: .init(printedText: "本品は約5食分", decimalText: "5", approximate: true))
+        let aboutInput = try F.input(try F.manifest(candidate: about))
+        XCTAssertNil(LabelServingPolicy.wholePack(aboutInput, candidate: aboutInput.candidates[0]))
+        // A per-serving stored column (1包装(100g)当たり) with 1食(20g) and 1袋に5食分: never (no 500 g).
+        let base = try F.candidate(perServing: true)
+        let header = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1包装(100g)当たり", basis: "per_serving",
+                                                           servingConversion: "100g")
+        let cells = base.cells.map { Cell(rowID: $0.rowID, parentRowID: $0.parentRowID, nutrient: $0.nutrient, printedLabel: $0.printedLabel,
+            headerID: "h1", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator, decimalText: $0.decimalText,
+            unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: "100g") }
+        let perServing = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1食(20g)", decimalText: nil, unit: nil, canonicalUnit: nil),
+            servingsPerPack: .init(printedText: "1袋に5食分", decimalText: "5", approximate: false), headers: [header], cells: cells,
+            warnings: base.warnings)
+        let perServingInput = try F.input(try F.manifest(candidate: perServing,
+                                                         servingBasis: .perServing(try PositiveQuantity(value: 100, unit: .grams))))
+        XCTAssertEqual(LabelServingPolicy.serving(perServingInput, candidate: perServingInput.candidates[0]),
+                       try PositiveQuantity(value: 100, unit: .grams))
+        XCTAssertNil(LabelServingPolicy.wholePack(perServingInput, candidate: perServingInput.candidates[0]))
     }
 
     func testRuleCellsAgreeWithTheirHeaders() throws {

@@ -71,11 +71,27 @@ public enum LabelPhotoServingPolicyJapan {
         serving(input, candidate: candidate)?.unit == .count
     }
 
-    /// The servings in one pack, printed exactly or entered, when servings convert through a mass or volume.
+    /// The servings in one pack (v1, rule B): only beside a per 100 g or ml stored column, with an exact
+    /// printed serving line and an exact printed pack count (the count is of that serving line). Never
+    /// for a per-serving stored column, whose header weight need not be the serving the count counts.
     public static func wholePack(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> PastedLabelWholePack? {
         guard let serving = serving(input, candidate: candidate), serving.unit != .count,
               let manifest = LabelPhotoJapanSource.manifest(input, candidate: candidate) else { return nil }
-        return LabelPhotoServingPolicy.wholePack(LabelPhotoJapanSource.projection(manifest))
+        return wholePack(manifest)
+    }
+
+    static func wholePack(_ manifest: LabelPhotoJapanManifest) -> PastedLabelWholePack? {
+        let candidate = manifest.candidate
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        guard LabelPhotoJapanSource.servingSizeEditable(candidate: candidate, storedHeaderID: manifest.storedHeaderID),
+              !leftUnknown.contains(PastedLabelManifest.Correction.servingSize), !leftUnknown.contains(PastedLabelManifest.Correction.servingsPerPack),
+              let line = candidate.servingSize, let exactLine = LabelPhotoJapanManifest.exactServingMass(line.printedText),
+              line.decimalText == exactLine.number,
+              !manifest.corrections.contains(where: { $0.nutrient == PastedLabelManifest.Correction.servingSize }),
+              let pack = candidate.servingsPerPack, !pack.approximate,
+              let exactPack = LabelPhotoJapanManifest.exactServingsPerPack(pack.printedText), !exactPack.approximate,
+              exactPack.number == pack.decimalText, let count = PastedLabelSource.amount(pack.decimalText), count > 0 else { return nil }
+        return PastedLabelWholePack(servings: count, origin: .printed)
     }
 
     /// The conversion recorded for n servings, under this method.
