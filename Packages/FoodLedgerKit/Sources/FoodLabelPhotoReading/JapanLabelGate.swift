@@ -53,7 +53,7 @@ public enum JapanLabelGate {
         return !LabelDeclineGate.isSimplifiedOnly(scalar) || JapanLabelScriptTable.japaneseKanjiInSimplifiedOnly.contains(scalar.value)
     }
 
-    public static func evaluate(_ candidate: LabelCaptureCandidate) -> Report {
+    public static func evaluate(_ candidate: LabelCaptureCandidate, unreadCells: [LabelPhotoJapanManifest.UnreadCell] = []) -> Report {
         // Gate v2's tables back the Simplified-only test; without them nothing may be shown as read.
         guard LabelDeclineGate.isSimplifiedOnly("盐") else {
             return Report(skipped: LabelGateSkip.tablesUnavailable.rawValue, declines: [], flags: [], details: [])
@@ -65,9 +65,9 @@ public enum JapanLabelGate {
         var declines: [Reason] = []
         var details: [String] = []
         // An unread row (J7) is scanned exactly like a cell: its printed label and printed value.
-        let unread = LabelPhotoJapanManifest.unreadCells(candidate.warnings)
+        let unread = unreadCells
         var texts = candidate.headers.map(\.printedText) + candidate.cells.flatMap { [$0.printedLabel, $0.printedText] }
-            + unread.flatMap { [$0.printedLabel, $0.printedText] }
+            + unread.flatMap { [$0.printedLabel, $0.printedValue] }
         if let serving = candidate.servingSize { texts.append(serving.printedText) }
         if let pack = candidate.servingsPerPack { texts.append(pack.printedText) }
         let refused = Set(texts.flatMap { $0.unicodeScalars }.filter { !isAdmitted($0) }.map(\.value)).sorted()
@@ -85,14 +85,14 @@ public enum JapanLabelGate {
         var byNutrient: [String: Set<String>] = [:]
         for cell in candidate.cells where cell.basis != .referenceIntake { byNutrient[cell.nutrient, default: []].insert(cell.headerID) }
         // J7: a mandatory row printed with an unread value (a range) is present, not missing.
-        for unread in LabelPhotoJapanManifest.unreadCells(candidate.warnings) { byNutrient[unread.nutrient, default: []].insert(unread.headerID) }
+        for unread in unreadCells { byNutrient[unread.nutrient, default: []].insert(unread.headerID) }
         let missing = requiredRows.filter { byNutrient[$0] == nil }
         if !missing.isEmpty {
             declines.append(.requiredRowMissing)
             details.append("required_rows_without_amount: " + missing.joined(separator: ", "))
         }
         let saltLabels = (candidate.cells.filter { $0.nutrient == "salt" }.map(\.printedLabel)
-            + LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter { $0.nutrient == "salt" }.map(\.printedLabel))
+            + unreadCells.filter { $0.nutrient == "salt" }.map(\.printedLabel))
             .map { $0.precomposedStringWithCompatibilityMapping }
         if !saltLabels.isEmpty, !saltLabels.contains(where: { $0.filter { !$0.isWhitespace }.contains(saltLabel) }) {
             declines.append(.scriptMissing)

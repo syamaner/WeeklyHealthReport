@@ -40,6 +40,9 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
     public var unresolved: [String] { LabelPhotoAttentionJapan.unresolved(findings, resolutions: resolutions.mapValues(\.resolution)) }
     public var canLog: Bool { unresolved.isEmpty }
 
+    /// What the Japan mapping read beyond the candidate's shape (unread cells and lines).
+    public var details: LabelPhotoJapanManifest.ReadDetails { reading.japanDetails ?? .empty }
+
     /// J8: what the label says about estimates.
     public var estimateStatement: LabelPhotoJapanManifest.EstimateStatement { reading.estimateStatement ?? .none }
     /// J6: the cells that printed an exact 0 (Confirm shows the zero note when any exist).
@@ -75,7 +78,7 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     /// The unread cell behind an item (J7), if it is one.
     func unreadCell(_ item: String) -> LabelPhotoJapanManifest.UnreadCell? {
-        cell(item) == nil ? LabelPhotoJapanManifest.unreadCells(reading.candidate.warnings).first { $0.item == item } : nil
+        cell(item) == nil ? details.unreadCells.first { $0.item == item } : nil
     }
 
     mutating func replaceCorrection(for item: String, with correction: PastedLabelManifest.Correction?) {
@@ -197,7 +200,7 @@ public struct LabelPhotoJapanConfirmation: Sendable {
         let column = review.storedHeaderID
         let candidate = review.reading.candidate
         let sodiumPrinted = candidate.cells.contains { $0.headerID == column && $0.nutrient == "sodium" }
-            || LabelPhotoJapanManifest.unreadCells(candidate.warnings).contains { $0.headerID == column && $0.nutrient == "sodium" }
+            || review.details.unreadCells.contains { $0.headerID == column && $0.nutrient == "sodium" }
         guard unread.headerID == column, !sodiumPrinted, let saltConverter else { throw LabelPhotoConfirmationError.notCorrectable(item) }
         guard value.unit == "g", ["=", "<", "<="].contains(value.comparator), PastedLabelSource.amount(value.decimalText) != nil,
               let record = saltConverter.sodium(fromSaltText: value.decimalText, comparator: value.comparator, sourceHeaderID: column,
@@ -244,7 +247,8 @@ public struct LabelPhotoJapanConfirmation: Sendable {
                 candidate: review.reading.candidate, locations: review.locations, storedHeaderID: review.storedHeaderID,
                 conversions: review.conversionsShown, flagsShown: review.flags, checksFailed: review.checksFailed,
                 corrections: review.corrections, attention: attention, estimateStatement: review.estimateStatement,
-                enteredConversions: review.findings.items.compactMap { review.enteredConversions[$0.id] }, name: name, brand: brand)
+                enteredConversions: review.findings.items.compactMap { review.enteredConversions[$0.id] }, readDetails: review.details,
+                name: name, brand: brand)
         }
         let provisional = build(try .init(fortificationAnswer: details.fortification, servingBasis: .per100Grams))
         let basis = try PastedLabelSource.storedBasis(LabelPhotoJapanSource.projection(provisional))

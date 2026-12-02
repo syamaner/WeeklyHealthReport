@@ -38,12 +38,13 @@ public enum LabelPhotoJapanSource {
     // MARK: Projection onto the pasted shape
 
     /// As `LabelPhotoSource.projection`: a value left unknown takes every cell of its nutrient in
-    /// its column out, with any conversion from those cells.
+    /// its column out, with any conversion from those cells. A left-unknown row of a nutrient wins,
+    /// read or unread: if any row of it in a column is left unknown, the nutrient is unknown there
+    /// (two read rows of one nutrient are ambiguous, and so unknown, as in v1).
     static func projection(_ manifest: LabelPhotoJapanManifest) -> PastedLabelEvidenceManifest {
         let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
         let candidate = manifest.candidate
-        let unknownInColumn = Set(candidate.cells.filter { leftUnknown.contains(LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID)) }
-            .map { $0.nutrient + "@" + $0.headerID })
+        let unknownInColumn = leftUnknownColumns(manifest)
         let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }
         let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
         let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
@@ -57,6 +58,15 @@ public enum LabelPhotoJapanSource {
             labelFormat: manifest.labelFormat, launchScope: manifest.launchScope, identityMapping: manifest.identityMapping,
             candidate: projected, storedHeaderID: manifest.storedHeaderID, conversions: conversions, flagsShown: manifest.flagsShown,
             corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
+    }
+
+    /// The nutrient and column pairs a left-unknown resolution makes unknown (read and unread rows).
+    static func leftUnknownColumns(_ manifest: LabelPhotoJapanManifest) -> Set<String> {
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        let read = manifest.candidate.cells.filter { leftUnknown.contains(LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID)) }
+            .map { $0.nutrient + "@" + $0.headerID }
+        let unread = manifest.readDetails.unreadCells.filter { leftUnknown.contains($0.item) }.map { $0.nutrient + "@" + $0.headerID }
+        return Set(read + unread)
     }
 
     // MARK: Attention
@@ -78,7 +88,7 @@ public enum LabelPhotoJapanSource {
         var expected = candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if candidate.servingSize != nil { expected.append(PastedLabelManifest.Correction.servingSize) }
         // A printed but unread servings-per-pack line is still a printed line: it needs its own resolution.
-        if candidate.servingsPerPack != nil || LabelPhotoJapanManifest.hasUnreadServingsPerPack(candidate) {
+        if candidate.servingsPerPack != nil || manifest.readDetails.unreadServingsPerPack != nil {
             expected.append(PastedLabelManifest.Correction.servingsPerPack)
         }
         guard Set(expected).count == expected.count, Set(expected) == Set(byItem.keys) else {
@@ -93,8 +103,10 @@ public enum LabelPhotoJapanSource {
         }
         let flagged = Set(manifest.flagsShown.compactMap { LabelReading.Flag(code: $0.code, concerns: $0.concerns).nutrient })
         let failed = manifest.checksFailed.map { LabelPhotoAttention.FailedCheck(name: $0.name, basis: $0.basis, nutrient: $0.nutrient, child: $0.child) }
-        return LabelPhotoAttentionJapan.items(cells: cells, itemCells: LabelPhotoAttentionJapan.itemCells(candidate, storedHeaderID: manifest.storedHeaderID),
-                                              unreadItems: LabelPhotoAttentionJapan.unreadItems(candidate), servingLines: lines, gateFlaggedNutrients: flagged, failedChecks: failed)
+        return LabelPhotoAttentionJapan.items(cells: cells,
+                                              itemCells: LabelPhotoAttentionJapan.itemCells(candidate, details: manifest.readDetails,
+                                                                                           storedHeaderID: manifest.storedHeaderID),
+                                              unreadItems: LabelPhotoAttentionJapan.unreadItems(candidate, details: manifest.readDetails), servingLines: lines, gateFlaggedNutrients: flagged, failedChecks: failed)
     }
 
     /// The stored attention records equal the recomputed set exactly, each resolved, and every
@@ -113,7 +125,7 @@ public enum LabelPhotoJapanSource {
         let cellsByItem = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
             (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
         })
-        let unread = Dictionary(LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings).map { ($0.item, $0) },
+        let unread = Dictionary(manifest.readDetails.unreadCells.map { ($0.item, $0) },
                                 uniquingKeysWith: { first, _ in first })
         for record in manifest.attention {
             guard manifest.response.completedAt <= record.at, record.at <= captured else {
@@ -161,7 +173,7 @@ public enum LabelPhotoJapanSource {
                       !fromLeftUnknown else {
                     throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
                 }
-            } else if let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings).first(where: { $0.item == record.item }) {
+            } else if let unread = manifest.readDetails.unreadCells.first(where: { $0.item == record.item }) {
                 // Nothing supplies the nutrient: no correction, no conversion to it and none from it.
                 let target = enteredNutrient(unread)
                 guard !manifest.corrections.contains(where: { ($0.nutrient == unread.nutrient || $0.nutrient == target) && $0.headerID == unread.headerID }),
@@ -189,7 +201,7 @@ public enum LabelPhotoJapanSource {
     /// entered sodium correction there carries the record's stored text and comparator. An unread salt
     /// row resolved `entered` has exactly one record.
     static func checkEnteredConversions(_ manifest: LabelPhotoJapanManifest, checker: (any PastedLabelConversionChecking)?) throws {
-        let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings)
+        let unread = manifest.readDetails.unreadCells
         let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
         var sources: Set<String> = []
         for record in manifest.enteredConversions {
@@ -219,7 +231,20 @@ public enum LabelPhotoJapanSource {
     /// are exactly the candidate's, and named estimate rows are rows of the candidate (read or
     /// unread). A printed sodium row, even unread, means salt is never converted to sodium there.
     static func checkJapanRecords(_ manifest: LabelPhotoJapanManifest) throws {
-        let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings)
+        let unread = manifest.readDetails.unreadCells
+        // Structured read details: every ID admitted, each unread cell in a declared amount column,
+        // once, not also a read cell, with a wire nutrient; an unread pack line only when none was read.
+        let headers = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
+        let readItems = Set(manifest.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
+        guard manifest.candidate.headers.allSatisfy({ LabelPhotoJapanManifest.isAdmittedWireID($0.headerID) }),
+              Set(unread.map(\.item)).count == unread.count,
+              unread.allSatisfy({ cell in
+                  LabelPhotoJapanManifest.isAdmittedWireID(cell.rowID) && headers[cell.headerID].map({ $0.basis != "reference_intake" }) == true
+                      && !readItems.contains(cell.item) && LabelPhotoJapanManifest.wireNutrients.contains(cell.nutrient)
+              }),
+              manifest.readDetails.unreadServingsPerPack == nil || manifest.candidate.servingsPerPack == nil else {
+            throw LabelPhotoSourceError.invalidManifest("read details")
+        }
         guard !manifest.conversions.contains(where: { conversion in
             unread.contains { $0.headerID == conversion.sourceHeaderID && $0.nutrient == conversion.nutrient }
         }) else {
@@ -239,8 +264,7 @@ public enum LabelPhotoJapanSource {
                 throw LabelPhotoSourceError.invalidManifest("serving size text")
             }
         }
-        for warning in manifest.candidate.warnings where warning.hasPrefix(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix) {
-            let id = String(warning.dropFirst(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix.count))
+        if let id = manifest.readDetails.servingSizeFromHeader {
             guard let header = manifest.candidate.headers.first(where: { $0.headerID == id }), header.basis == "per_serving",
                   LabelPhotoJapanManifest.exactServingMass(header.printedText) != nil,
                   let size = manifest.candidate.servingSize, size.printedText == header.printedText,

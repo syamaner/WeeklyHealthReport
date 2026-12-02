@@ -47,7 +47,7 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
         var conversions: [PastedLabelManifest.Conversion] = []
         let storedHeaderID = candidate.declined ? nil : PastedLabelStoredColumn.headerID(for: candidate)
         if !candidate.declined {
-            let report = JapanLabelGate.evaluate(candidate)
+            let report = JapanLabelGate.evaluate(candidate, unreadCells: mapped.details.unreadCells)
             gate = LabelReading.Gate(format: LabelPhotoFormat.japan.rawValue, skipped: report.skipped, hardDeclines: report.hardDeclineCodes,
                                      flags: report.skipped == nil ? report.flags : [])
             // `label-arithmetic-checks-v2` under the Taiwan jurisdiction (section 4), called not copied.
@@ -60,7 +60,7 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
             if let storedHeaderID {
                 // A printed target, even unread (ナトリウム 100～200mg), means no conversion to it
                 // (section 4: sodium printed is stored as printed and salt is not converted).
-                let unreadTargets = Set(LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter { $0.headerID == storedHeaderID }.map(\.nutrient))
+                let unreadTargets = Set(mapped.details.unreadCells.filter { $0.headerID == storedHeaderID }.map(\.nutrient))
                 conversions = PastedLabelConversions.conversions(for: candidate, storedHeaderID: storedHeaderID)
                     .filter { !unreadTargets.contains($0.record.nutrient) }.map { Self.conversion($0.record) }
             }
@@ -72,7 +72,8 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
             warnings: projected.warnings)
         return LabelPhotoReading(imageSHA256: candidate.inputSHA256, candidate: projected, inferredFormat: LabelPhotoFormat.japan.rawValue,
                                  gate: gate, checks: checks, conversions: conversions, storedHeaderID: storedHeaderID,
-                                 versions: Self.japanVersions, format: .japan, estimateStatement: mapped.estimateStatement)
+                                 versions: Self.japanVersions, format: .japan, estimateStatement: mapped.estimateStatement,
+                                 japanDetails: mapped.details)
     }
 
     /// Whether a candidate's printed text holds a Japanese row word (after NFKC).

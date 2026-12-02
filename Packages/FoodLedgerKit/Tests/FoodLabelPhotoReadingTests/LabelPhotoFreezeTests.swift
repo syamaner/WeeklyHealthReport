@@ -23,12 +23,12 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // schema and mapping, the Japan gate and its script table, the label-photo-ai-japan-v1 codec,
         // attention and serving. Additive only. The J1 review folds re-pinned these files
         // file before any release (nothing had shipped under them).
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "d4bb9e56130cc79089128bf8ed118d4d3f7298d4503fdefc15c9fea8fd14f3df",
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "f36b2e7265c469fa80b6ba27ed4c1c18c7eccbb14401296bd1608a8c63a4526d",
-        "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "a59766eaf48220fbb274558dc3bad93f90960e05b62e1bb7035a7b1c2488e56f",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "5891d1c7c0f29a48fe6f2e9d1e9b8c502237ce8e0ce188dfe879d649bc01e57e",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "44470dda8ccd87e2f4c80c24d0d2568fc47c4915a03f3b9e6b8a3a9deaf2ee37",
+        "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "ae2251fd571296ac34c7956946359104f9973bfc07e589806b5a25bebf768f63",
         "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
-        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "2a5cdd0af14206e817c8dda3fbeb37720b52c1dff19710396dec545d79fbd96f",
-        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "743c29960e09f47dc881ce6b61229931b95a7f00db61f948054f6d0a2621180e",
+        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "44a8510781e1d45b9827c1d633292f379d32be206858e55a31499d849d210e7b",
+        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "565d1eab343134d0fd5a94f6d2391de30b803245cb361d088bac71defd34859d",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "6dde4dbac602b15049e7ab1bb5fccb2ad482a86ddce616c093494f18e144b664",
     ]
 

@@ -152,10 +152,10 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         let text = wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ","))
         let result = try mapped(text)
         XCTAssertNil(result.candidate.cells.first { $0.nutrient == "fat" }, "no number is taken from a range")
-        XCTAssertEqual(LabelPhotoJapanManifest.unreadCells(result.candidate.warnings).map(\.item), ["fat@h1"])
+        XCTAssertEqual(result.details.unreadCells.map(\.item), ["fat@h1"])
         let reading = try japan(text)
         XCTAssertTrue(reading.isUsable, "a present but unread mandatory row is not missing: \(reading.hardDeclines)")
-        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate), ["fat@h1"])
+        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["fat@h1"])
         // An empty or `unknown` value is not printed, so the row is still missing.
         let absent = mandatory().map { $0.replacingOccurrences(of: "\"10.1g\"", with: "\"unknown\"") }
         XCTAssertEqual(try japan(wire(headers: header("100g当たり", "per_100g"), rows: absent.joined(separator: ","))).hardDeclines,
@@ -167,7 +167,7 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         let simplified = mandatory().map { $0.replacingOccurrences(of: #""たんぱく質","nutrient":"protein","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"5.2g"}]"#,
                                                                     with: #""蛋白质","nutrient":"protein","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"5～6g"}]"#) }
         let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: simplified.joined(separator: ",")))
-        XCTAssertEqual(LabelPhotoJapanManifest.unreadCells(reading.candidate.warnings).map(\.printedLabel), ["蛋白质"])
+        XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.printedLabel), ["蛋白质"])
         XCTAssertEqual(reading.hardDeclines, ["unsupported_script"])
         // A Simplified-only character in the unread value text is scanned too.
         let inValue = mandatory().map { $0.replacingOccurrences(of: #""printed_text":"10.1g""#, with: #""printed_text":"约10g""#) }
@@ -185,13 +185,59 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
         XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
         XCTAssertTrue(reading.conversions.isEmpty, "sodium is printed (unread), so salt is not converted")
-        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate), ["sodium@h1"])
-        XCTAssertFalse(LabelPhotoAttentionJapan.itemCells(reading.candidate, storedHeaderID: "h1").contains("salt@h1"))
+        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["sodium@h1"])
+        XCTAssertFalse(LabelPhotoAttentionJapan.itemCells(reading.candidate, details: try XCTUnwrap(reading.japanDetails), storedHeaderID: "h1").contains("salt@h1"))
         // The frozen rule through the adapter, for salt the person enters.
         let record = try XCTUnwrap(LabelPhotoJapanSaltConversion().sodium(fromSaltText: "0.6", comparator: "=", sourceHeaderID: "h1", sourceRowID: "salt"))
         XCTAssertEqual([record.storedText, record.factorText, record.rule], ["240.0", "2.5", "salt_to_sodium_v1"])
         XCTAssertEqual(LabelPhotoJapanSaltConversion().sodium(fromSaltText: "0.1", comparator: "<", sourceHeaderID: "h1", sourceRowID: "salt")?.comparator, "<")
         XCTAssertNil(LabelPhotoJapanSaltConversion().sodium(fromSaltText: "0.6", comparator: ">", sourceHeaderID: "h1", sourceRowID: "salt"))
+    }
+
+    func testOnlyAnExactPer100ExpressionIsAPer100Basis() throws {
+        for (text, basis) in [("100g当たり", "per_100g"), ("100 g あたり", "per_100g"), ("（１００ｍｌ当たり）", "per_100ml"), ("100g", "per_100g"),
+                              ("100mlあたり", "per_100ml"), ("100mL当たり", "per_100ml")] {
+            XCTAssertEqual(LabelPhotoJapanManifest.exactPer100Basis(text), basis, text)
+        }
+        for text in ["約100g当たり", "100g～200g当たり", "100–200g当たり", "100g前後当たり", "Per 100g", "1袋(100g)当たり", "(100g当たり", "100g中"] {
+            XCTAssertNil(LabelPhotoJapanManifest.exactPer100Basis(text), text)
+            let result = try mapped(wire(headers: header(text, "per_100g"), rows: mandatory().joined(separator: ",")))
+            XCTAssertTrue(result.candidate.headers.isEmpty, "the column's basis stays unresolved: \(text)")
+            XCTAssertTrue(result.candidate.warnings.contains("basis_not_exact: h1") || result.candidate.warnings.contains("basis_disagrees_with_header: h1"),
+                          text)
+            XCTAssertFalse(try japan(wire(headers: header(text, "per_100g"), rows: mandatory().joined(separator: ","))).isUsable, text)
+        }
+    }
+
+    func testWireIDsAreAdmittedOnlyWithoutControlCharactersOrAt() throws {
+        let rows = mandatory().joined(separator: ",")
+        XCTAssertNotNil(LabelPhotoWireJapan.decode(wire(headers: header("100g当たり", "per_100g", id: "per 100g"),
+                                                        rows: rows.replacingOccurrences(of: #""header_id":"h1""#, with: #""header_id":"per 100g""#))))
+        for id in ["", "h\\u0001", "h@1", "h\\n1"] {
+            let text = wire(headers: header("100g当たり", "per_100g", id: id), rows: rows.replacingOccurrences(of: #""header_id":"h1""#,
+                                                                                                            with: "\"header_id\":\"\(id)\""))
+            XCTAssertNil(LabelPhotoWireJapan.decode(text), id)
+        }
+    }
+
+    func testAnUnreadSodiumUnderASpacedHeaderIDStillStopsTheConversion() throws {
+        let rows = (mandatory() + [row("ナトリウム", "sodium", "100～200mg")]).joined(separator: ",")
+            .replacingOccurrences(of: #""header_id":"h1""#, with: #""header_id":"per 100g""#)
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g", id: "per 100g"), rows: rows))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertTrue(reading.conversions.isEmpty)
+        XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.headerID), ["per 100g"])
+        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["sodium@per 100g"])
+    }
+
+    func testAnUnreadSaltBesidePrintedSodiumIsNoItem() throws {
+        let rows = mandatory().map { $0.replacingOccurrences(of: #""printed_text":"0.8g""#, with: #""printed_text":"0.5～1g""#) }
+            + [row("ナトリウム", "sodium", "100mg")]
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.nutrient), ["salt"])
+        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), [],
+                       "salt beside printed sodium is a row not stored")
     }
 
     func testToushitsuIsNeverStoredWhateverItIsTagged() throws {
@@ -320,7 +366,7 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertNil(unread.candidate.servingsPerPack, "a range is not read")
         XCTAssertTrue(unread.candidate.warnings.contains { $0.hasPrefix("servings_per_pack_not_read: ") })
         let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), pack: "1袋に2～3食分"))
-        XCTAssertTrue(LabelPhotoJapanManifest.hasUnreadServingsPerPack(reading.candidate))
+        XCTAssertEqual(reading.japanDetails?.unreadServingsPerPack, "1袋に2～3食分")
         XCTAssertFalse(try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ",")))
             .candidate.warnings.contains { $0.hasPrefix("servings_per_pack_not_read") }, "unknown is not a printed line")
     }
@@ -406,8 +452,10 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertEqual(fromTaiwan.hardDeclines, ["japanese_required_row_missing"])
         let uk = [row("Energy", "energy_kcal", "250kcal"), row("Protein", "protein", "5.2g"), row("Fat", "fat", "10.1g"),
                   row("Carbohydrate", "carbohydrate", "34.6g"), row("Salt", "salt", "0.8g")]
-        let fromUK = try japan(wire(headers: header("Per 100g", "per_100g"), rows: uk.joined(separator: ","), language: "en"))
+        let fromUK = try japan(wire(headers: header("100g", "per_100g"), rows: uk.joined(separator: ","), language: "en"))
         XCTAssertEqual(fromUK.hardDeclines, ["japanese_script_missing"])
+        // "Per 100g" is not a recognised exact Japanese basis: the column is left out, so it declines too.
+        XCTAssertFalse(try japan(wire(headers: header("Per 100g", "per_100g"), rows: uk.joined(separator: ","), language: "en")).isUsable)
         // A Japan answer never reads under the Taiwan format, and a v1 answer never reads as Japan.
         let japanText = wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","))
         XCTAssertNil(LabelPhotoReader().reading(wireText: japanText, imageSHA256: sha, format: .taiwan))

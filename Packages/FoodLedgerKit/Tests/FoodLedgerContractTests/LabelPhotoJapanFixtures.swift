@@ -61,6 +61,13 @@ enum LabelPhotoJapanFixtures {
             cells: perServing ? perServingCells : cells, warnings: warnings)
     }
 
+    /// The mapping's structured read details for the same fixture options.
+    static func details(perServing: Bool = false, servingsPerPackNotRead: Bool = false,
+                        unread: [J.UnreadCell] = []) -> J.ReadDetails {
+        J.ReadDetails(unreadCells: unread, unreadServingsPerPack: servingsPerPackNotRead ? "1袋に2～3食分" : nil,
+                      servingSizeFromHeader: perServing ? "h1" : nil)
+    }
+
     static let sodium = PastedLabelManifest.Conversion(nutrient: "sodium", rule: "salt_to_sodium_v1", ruleVersion: "pasted-label-conversions-v1",
         sourceHeaderID: "h1", sourceRowID: "salt", operandText: "0.6", operandUnit: "g_salt", factorText: "2.5",
         intermediateText: "240.000000", storedText: "240.0")
@@ -68,11 +75,11 @@ enum LabelPhotoJapanFixtures {
     static let region = M.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")
 
     /// Every cell and the serving line found, except protein (not found).
-    static func locations(_ candidate: PastedLabelManifest.Candidate,
+    static func locations(_ candidate: PastedLabelManifest.Candidate, details: J.ReadDetails = .empty,
                           overriding: [String: LabelPhotoAttention.Location] = [:]) -> M.Locations {
         var items = candidate.cells.map { M.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if candidate.servingSize != nil { items.append("serving_size") }
-        if candidate.servingsPerPack != nil || J.hasUnreadServingsPerPack(candidate) { items.append("servings_per_pack") }
+        if candidate.servingsPerPack != nil || details.unreadServingsPerPack != nil { items.append("servings_per_pack") }
         let defaults: [String: LabelPhotoAttention.Location] = ["protein@h1": .notFound]
         let records = items.map { item -> M.Location in
             let status = overriding[item] ?? defaults[item] ?? .found
@@ -106,14 +113,14 @@ enum LabelPhotoJapanFixtures {
                          resolutions: [String: LabelPhotoAttention.Resolution] = [:], attention: [J.Attention]? = nil,
                          conversions: [PastedLabelManifest.Conversion] = [sodium], checksFailed: [M.FailedCheck] = [],
                          estimate: J.EstimateStatement = .none, request: M.Request? = nil,
-                         servingBasis: ResolutionBasis = .per100Grams) throws -> J {
+                         servingBasis: ResolutionBasis = .per100Grams, details: J.ReadDetails = .empty) throws -> J {
         let candidate = try candidate ?? self.candidate()
-        let locations = locations ?? self.locations(candidate)
+        let locations = locations ?? self.locations(candidate, details: details)
         func build(_ attention: [J.Attention]) throws -> J {
             J(image: try image(), request: request ?? self.request(), response: try response(),
               identityMapping: try .init(fortificationAnswer: .no, servingBasis: servingBasis), candidate: candidate, locations: locations,
               storedHeaderID: "h1", conversions: conversions, flagsShown: [], checksFailed: checksFailed, corrections: corrections,
-              attention: attention, estimateStatement: estimate, name: "Synthetic rice crackers", brand: "Synthetic Seika")
+              attention: attention, estimateStatement: estimate, readDetails: details, name: "Synthetic rice crackers", brand: "Synthetic Seika")
         }
         if let attention { return try build(attention) }
         let findings = try LabelPhotoJapanSource.attention(try build([]))

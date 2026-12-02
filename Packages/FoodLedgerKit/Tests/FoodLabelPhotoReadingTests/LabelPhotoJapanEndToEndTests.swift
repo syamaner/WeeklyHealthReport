@@ -216,11 +216,48 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertEqual(unknown.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value, .unknown(.notDeclared))
     }
 
+    /// A header ID with a space (`per 100g`) and ナトリウム printed as a range: no conversion from salt;
+    /// left unknown, sodium stays unknown through save and reopen.
+    func testASpacedHeaderIDKeepsTheUnreadSodiumSafeguard() throws {
+        let sodiumRow = row("ナトリウム（mg）", "sodium", "100～200")
+        let text = wire().replacingOccurrences(of: #"],"estimate_statement""#, with: ",\(sodiumRow)],\"estimate_statement\"")
+            .replacingOccurrences(of: #""header_id":"h1""#, with: #""header_id":"per 100g""#)
+            .replacingOccurrences(of: "1袋(45g)当たり", with: "100g当たり").replacingOccurrences(of: #""basis":"per_serving""#, with: #""basis":"per_100g""#)
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertTrue(reading.conversions.isEmpty)
+        let input = try confirm(reading, image: image, wireText: text, leavingUnknown: ["sodium@per 100g"])
+        XCTAssertEqual(input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value, .unknown(.notDeclared))
+        let (service, saved) = try save(input, amount: 100, unit: .grams)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       input.candidates[0].candidate.nutrients)
+    }
+
+    /// Printed ナトリウム 100mg with 食塩相当量 printed as a range: the unread salt is no item and never
+    /// vetoes the sodium; correcting sodium to 120mg is stored and reopens.
+    func testAnUnreadSaltBesidePrintedSodiumNeverVetoesASodiumCorrection() throws {
+        let sodiumRow = row("ナトリウム（mg）", "sodium", "100")
+        let text = wire().replacingOccurrences(of: #""printed_text":"0.6"}"#, with: #""printed_text":"0.5～1"}"#)
+            .replacingOccurrences(of: #"],"estimate_statement""#, with: ",\(sodiumRow)],\"estimate_statement\"")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        let input = try confirm(reading, image: image, wireText: text, entering: ["sodium@h1": "120 mg"])
+        guard case let .measured(sodium) = try XCTUnwrap(input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value) else {
+            return XCTFail("the corrected sodium is stored")
+        }
+        XCTAssertEqual(sodium.amount, 120)
+        let (service, saved) = try save(input)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       input.candidates[0].candidate.nutrients)
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
                  entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if reading.candidate.servingSize != nil { items.append("serving_size") }
-        if reading.candidate.servingsPerPack != nil || LabelPhotoJapanManifest.hasUnreadServingsPerPack(reading.candidate) {
+        if reading.candidate.servingsPerPack != nil || reading.japanDetails?.unreadServingsPerPack != nil {
             items.append("servings_per_pack")
         }
         let region = LabelPhotoManifest.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")

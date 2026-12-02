@@ -37,6 +37,8 @@ public enum LabelPhotoWireMappingJapan {
     public struct Result: Equatable, Sendable {
         public let candidate: LabelCaptureCandidate
         public let estimateStatement: LabelPhotoJapanManifest.EstimateStatement
+        /// Unread cells, an unread pack line and the header serving weight, as structured data.
+        public let details: LabelPhotoJapanManifest.ReadDetails
     }
 
     static func nfkc(_ text: String) -> String { text.precomposedStringWithCompatibilityMapping }
@@ -46,25 +48,38 @@ public enum LabelPhotoWireMappingJapan {
         if wire.declined {
             return Result(candidate: .declined(route: "C", inputSHA256: inputSHA256, language: language,
                                                reasons: wire.declineReasons.isEmpty ? ["declined_without_reason"] : wire.declineReasons),
-                          estimateStatement: .none)
+                          estimateStatement: .none, details: .empty)
         }
         var warnings: [String] = []
+        var unreadCells: [LabelPhotoJapanManifest.UnreadCell] = []
+        var servingSizeFromHeader: String?
+        var headerLeftOut = false
         var serving = servingSize(wire.servingSizeText)
         let pack = servingsPerPack(wire.servingsPerPackText)
-        if pack == nil, !wire.servingsPerPackText.isEmpty, PythonText.strip(wire.servingsPerPackText).lowercased() != "unknown" {
-            warnings.append(LabelPhotoJapanManifest.servingsPerPackNotReadPrefix + PythonText.repr(wire.servingsPerPackText))
-        }
+        let packUnread = pack == nil && !PythonText.strip(wire.servingsPerPackText).isEmpty
+            && PythonText.strip(wire.servingsPerPackText).lowercased() != "unknown"
+        if packUnread { warnings.append(LabelPhotoJapanManifest.servingsPerPackNotReadPrefix + PythonText.repr(wire.servingsPerPackText)) }
         let servingQuantity: String? = serving.flatMap { size in size.decimalText.flatMap { decimal in size.unit.map { decimal + $0 } } }
         var headers: [LabelHeader] = []
         var headerIDs: Set<String> = []
         for header in wire.headers {
             if headerIDs.contains(header.headerID) {
                 warnings.append("duplicate_header_id: \(header.headerID)")
+                headerLeftOut = true
                 continue
             }
             guard let basis = LabelBasis(rawValue: header.basis) else { continue }
             if let printed = printedBasis(header.printedText), printed != basis {
                 warnings.append("basis_disagrees_with_header: \(header.headerID)")
+                headerLeftOut = true
+                continue
+            }
+            // A per 100 basis only for a recognised exact expression (100g当たり, 100mlあたり): 約100g当たり or
+            // 100g～200g当たり leaves the column's basis unresolved, so the column is left out like a
+            // disagreeing one (its values are unread) and never becomes an exact per 100 basis.
+            if basis == .per100g || basis == .per100ml, LabelPhotoJapanManifest.exactPer100Basis(header.printedText) != basis.rawValue {
+                warnings.append("basis_not_exact: \(header.headerID)")
+                headerLeftOut = true
                 continue
             }
             var quantity = servingQuantity
@@ -90,6 +105,7 @@ public enum LabelPhotoWireMappingJapan {
             serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
                                         canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
             warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
+            servingSizeFromHeader = header.headerID
         }
         let byID = Dictionary(headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
         // J5: 糖質 rows are unrecognised whatever their tag; their original tags are kept for the parent rule.
@@ -136,8 +152,8 @@ public enum LabelPhotoWireMappingJapan {
                     // J7: a printed value the grammar cannot read (a range, an approximate amount) keeps
                     // its row present and its value unknown; `unknown` means nothing was printed.
                     if header.basis != .referenceIntake, PythonText.strip(printed).lowercased() != "unknown", !PythonText.strip(printed).isEmpty {
-                        warnings.append(LabelPhotoJapanManifest.unreadCellWarning(rowID: rowID, headerID: header.headerID, nutrient: nutrient,
-                                                                                  printedLabel: row.printedLabel, printedText: printed))
+                        unreadCells.append(.init(rowID: rowID, headerID: header.headerID, nutrient: nutrient, printedLabel: row.printedLabel,
+                                                 printedValue: printed))
                     }
                     if header.basis != .referenceIntake { leftOutAmounts += 1 }
                     continue
@@ -154,12 +170,16 @@ public enum LabelPhotoWireMappingJapan {
         let servingMissing = headers.contains { $0.basis == .perServing && ($0.servingConversion ?? "").isEmpty }
         if servingMissing { warnings.append("per_serving_without_printed_serving_quantity") }
         let ready = readyLanguages.contains(wire.language) && cells.contains { $0.basis != .referenceIntake } && leftOutAmounts == 0
-            && !duplicates && !servingMissing && !warnings.contains { $0.hasPrefix("duplicate_header_id") || $0.hasPrefix("basis_disagrees") }
-        let statement = estimateStatement(wire.estimateStatement, rowIDs: rowIDs, cells: cells, warnings: &warnings)
+            && !duplicates && !servingMissing
+            && !headerLeftOut
+        let statement = estimateStatement(wire.estimateStatement, rowIDs: rowIDs, read: Set(cells.map(\.rowID) + unreadCells.map(\.rowID)),
+                                          warnings: &warnings)
         let candidate = LabelCaptureCandidate(route: "C", inputSHA256: inputSHA256, declined: false, declineReasons: [], wouldMarkReady: ready,
                                               language: language, servingSize: serving, servingsPerPack: pack, headers: headers, cells: cells,
                                               warnings: warnings)
-        return Result(candidate: candidate, estimateStatement: statement)
+        return Result(candidate: candidate, estimateStatement: statement,
+                      details: .init(unreadCells: unreadCells, unreadServingsPerPack: packUnread ? wire.servingsPerPackText : nil,
+                                     servingSizeFromHeader: servingSizeFromHeader))
     }
 
     // MARK: Values
@@ -266,13 +286,12 @@ public enum LabelPhotoWireMappingJapan {
 
     // MARK: Estimate statement (J8)
 
-    static func estimateStatement(_ wire: LabelPhotoWireJapan.EstimateStatement, rowIDs: [String], cells: [LabelCell],
+    static func estimateStatement(_ wire: LabelPhotoWireJapan.EstimateStatement, rowIDs: [String], read: Set<String>,
                                   warnings: inout [String]) -> LabelPhotoJapanManifest.EstimateStatement {
         switch wire.scope {
         case "whole_table": return .wholeTable
         case "rows":
             // Rows read, and rows printed but unread (J7), may both be named.
-            let read = Set(cells.map(\.rowID) + LabelPhotoJapanManifest.unreadCells(warnings).map(\.rowID))
             var named: [String] = []
             for position in wire.rows {
                 guard (1...max(rowIDs.count, 1)).contains(position), position <= rowIDs.count else {

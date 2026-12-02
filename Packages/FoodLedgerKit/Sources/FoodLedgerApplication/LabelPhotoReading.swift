@@ -32,6 +32,8 @@ public struct LabelPhotoReading: Equatable, Sendable {
     public let format: LabelPhotoFormat
     /// What the label says about estimated values (Japan only, J8); nil on a Taiwan read.
     public let estimateStatement: LabelPhotoJapanManifest.EstimateStatement?
+    /// What the Japan mapping read beyond the candidate's shape; nil on a Taiwan read.
+    public let japanDetails: LabelPhotoJapanManifest.ReadDetails?
     /// The wire language as the model reported it. The frozen candidate type has no `ja`, so a
     /// Japan read records the wire string here and in the candidate projection.
     public var language: String { candidate.language }
@@ -51,8 +53,9 @@ public struct LabelPhotoReading: Equatable, Sendable {
     public init(imageSHA256: String, candidate: PastedLabelManifest.Candidate, inferredFormat: String, gate: LabelReading.Gate?,
                 checks: [LabelReading.Check], conversions: [PastedLabelManifest.Conversion], storedHeaderID: String?,
                 versions: Versions, format: LabelPhotoFormat = .taiwan,
-                estimateStatement: LabelPhotoJapanManifest.EstimateStatement? = nil) {
-        self.format = format; self.estimateStatement = estimateStatement
+                estimateStatement: LabelPhotoJapanManifest.EstimateStatement? = nil,
+                japanDetails: LabelPhotoJapanManifest.ReadDetails? = nil) {
+        self.format = format; self.estimateStatement = estimateStatement; self.japanDetails = japanDetails
         self.imageSHA256 = imageSHA256; self.candidate = candidate; self.inferredFormat = inferredFormat; self.gate = gate
         self.checks = checks; self.conversions = conversions; self.storedHeaderID = storedHeaderID; self.versions = versions
     }

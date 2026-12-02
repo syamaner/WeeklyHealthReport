@@ -124,6 +124,9 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     /// `salt_to_sodium_v1` (2.5). The sodium is stored as their entered value; each record binds it
     /// to the unread salt row and is recomputed by the conversion checker on save and reopen.
     public let enteredConversions: [PastedLabelManifest.Conversion]
+    /// What the mapping read beyond the candidate's shape (J7 unread cells and lines, the header
+    /// serving weight), structured.
+    public let readDetails: ReadDetails
     public let name: String
     public let brand: String?
 
@@ -135,7 +138,8 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
                 locations: LabelPhotoManifest.Locations, storedHeaderID: String, conversions: [PastedLabelManifest.Conversion],
                 flagsShown: [PastedLabelManifest.Flag], checksFailed: [LabelPhotoManifest.FailedCheck],
                 corrections: [PastedLabelManifest.Correction], attention: [Attention], estimateStatement: EstimateStatement,
-                enteredConversions: [PastedLabelManifest.Conversion] = [], name: String, brand: String?) {
+                enteredConversions: [PastedLabelManifest.Conversion] = [], readDetails: ReadDetails = .empty,
+                name: String, brand: String?) {
         version = Self.version
         routeVersion = LabelPhotoRoute.route(for: request)?.version ?? ""
         self.image = image; self.request = request; self.response = response
@@ -148,6 +152,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         self.attention = attention; attentionVersion = LabelPhotoAttentionJapan.version
         consistencyVersion = LabelPhotoManifest.consistencyVersion; self.estimateStatement = estimateStatement
         printedZeroCells = Self.printedZeroCells(candidate); self.enteredConversions = enteredConversions
+        self.readDetails = readDetails
         self.name = name; self.brand = brand.flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -160,7 +165,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         case checksFailed = "checks_failed", warningsShown = "warnings_shown", corrections, attention
         case attentionVersion = "attention_version", consistencyVersion = "consistency_version"
         case estimateStatement = "estimate_statement", printedZeroCells = "printed_zero_cells"
-        case enteredConversions = "entered_conversions", name, brand
+        case enteredConversions = "entered_conversions", readDetails = "read_details", name, brand
     }
 
     public init(from decoder: any Decoder) throws {
@@ -195,6 +200,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         estimateStatement = try c.decode(EstimateStatement.self, forKey: .estimateStatement)
         printedZeroCells = try c.decode([String].self, forKey: .printedZeroCells)
         enteredConversions = try c.decode([PastedLabelManifest.Conversion].self, forKey: .enteredConversions)
+        readDetails = try c.decode(ReadDetails.self, forKey: .readDetails)
         name = try c.decode(String.self, forKey: .name); brand = try c.decodeIfPresent(String.self, forKey: .brand)
         if brand?.isEmpty == true {
             throw DecodingError.dataCorruptedError(forKey: .brand, in: c, debugDescription: "Empty brand member")
@@ -216,7 +222,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         try c.encode(corrections, forKey: .corrections); try c.encode(attention, forKey: .attention)
         try c.encode(attentionVersion, forKey: .attentionVersion); try c.encode(consistencyVersion, forKey: .consistencyVersion)
         try c.encode(estimateStatement, forKey: .estimateStatement); try c.encode(printedZeroCells, forKey: .printedZeroCells)
-        try c.encode(enteredConversions, forKey: .enteredConversions)
+        try c.encode(enteredConversions, forKey: .enteredConversions); try c.encode(readDetails, forKey: .readDetails)
         try c.encode(name, forKey: .name); try c.encodeIfPresent(brand, forKey: .brand)
     }
 
@@ -252,11 +258,9 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         return text == "糖質"
     }
 
-    /// Recorded in the candidate's warnings when a servings-per-pack line is printed but not read
-    /// (for example a range). The line stays an attention item with an unknown value.
+    /// Display-only warnings (never parsed): a servings-per-pack line printed but not read, and a
+    /// serving size taken from a header's weight. The records are `ReadDetails`.
     public static let servingsPerPackNotReadPrefix = "servings_per_pack_not_read: "
-    /// Recorded when the serving size comes from a per-serving header's printed weight
-    /// (1袋(45g)当たり with no separate serving line), followed by that header's ID.
     public static let servingSizeFromHeaderPrefix = "serving_size_from_header: "
 
     /// Recorded when a per-serving header prints a weight that is not one plain exact mass
@@ -303,36 +307,99 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         return (String(normalised[number]), match.range(at: 1).location != NSNotFound)
     }
 
-    /// J7: recorded for each amount cell printed but not read (a range such as 0.5～1.2g), as
-    /// `unread_cell: <row_id>@<header_id> <nutrient>` then a tab, the printed label, a tab and the
-    /// printed value. The cell stays unknown; its row is present.
-    public static let unreadCellPrefix = "unread_cell: "
+    /// J7: one amount cell printed but not read (a range such as 0.5～1.2g). The cell stays unknown;
+    /// its row is present. Stored as structured data, never parsed from text.
+    public struct UnreadCell: Codable, Equatable, Sendable {
+        public let rowID: String, headerID: String, nutrient: String, printedLabel: String, printedValue: String
+        public var item: String { LabelPhotoManifest.cellItem(rowID: rowID, headerID: headerID) }
 
-    public struct UnreadCell: Equatable, Sendable {
-        public let item: String, rowID: String, headerID: String, nutrient: String, printedLabel: String, printedText: String
-    }
+        public init(rowID: String, headerID: String, nutrient: String, printedLabel: String, printedValue: String) {
+            self.rowID = rowID; self.headerID = headerID; self.nutrient = nutrient; self.printedLabel = printedLabel
+            self.printedValue = printedValue
+        }
 
-    /// The warning recording one unread cell.
-    public static func unreadCellWarning(rowID: String, headerID: String, nutrient: String, printedLabel: String, printedText: String) -> String {
-        unreadCellPrefix + rowID + "@" + headerID + " " + nutrient + "\t" + printedLabel + "\t" + printedText
-    }
+        enum CodingKeys: String, CodingKey, CaseIterable {
+            case rowID = "row_id", headerID = "header_id", nutrient, printedLabel = "printed_label", printedValue = "printed_value"
+        }
 
-    /// The printed but unread amount cells a candidate records, in order.
-    public static func unreadCells(_ warnings: [String]) -> [UnreadCell] {
-        warnings.compactMap { warning in
-            guard warning.hasPrefix(unreadCellPrefix) else { return nil }
-            let head = warning.dropFirst(unreadCellPrefix.count).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
-                .map(String.init)
-            guard head.count == 2 else { return nil }
-            let rest = head[1].split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-            let cell = head[0].split(separator: "@", maxSplits: 1).map(String.init)
-            guard rest.count == 3, cell.count == 2 else { return nil }
-            return UnreadCell(item: head[0], rowID: cell[0], headerID: cell[1], nutrient: rest[0], printedLabel: rest[1], printedText: rest[2])
+        public init(from decoder: any Decoder) throws {
+            try StrictManifestKeys.require(CodingKeys.self, in: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            rowID = try c.decode(String.self, forKey: .rowID); headerID = try c.decode(String.self, forKey: .headerID)
+            nutrient = try c.decode(String.self, forKey: .nutrient); printedLabel = try c.decode(String.self, forKey: .printedLabel)
+            printedValue = try c.decode(String.self, forKey: .printedValue)
         }
     }
 
-    /// Whether the candidate prints a servings-per-pack line the mapping could not read.
-    public static func hasUnreadServingsPerPack(_ candidate: PastedLabelManifest.Candidate) -> Bool {
-        candidate.servingsPerPack == nil && candidate.warnings.contains { $0.hasPrefix(servingsPerPackNotReadPrefix) }
+    /// What the Japan mapping read beyond the frozen candidate's shape, as structured data: the
+    /// printed but unread amount cells (J7), a printed but unread servings-per-pack line, and the
+    /// header whose exact printed weight became the serving size. Nothing is parsed from warnings.
+    public struct ReadDetails: Codable, Equatable, Sendable {
+        public let unreadCells: [UnreadCell]
+        /// The printed text of a servings-per-pack line that was not read, or nil.
+        public let unreadServingsPerPack: String?
+        /// The per-serving header whose exact weight is the serving size, or nil.
+        public let servingSizeFromHeader: String?
+
+        public static let empty = ReadDetails(unreadCells: [], unreadServingsPerPack: nil, servingSizeFromHeader: nil)
+
+        public init(unreadCells: [UnreadCell], unreadServingsPerPack: String?, servingSizeFromHeader: String?) {
+            self.unreadCells = unreadCells; self.unreadServingsPerPack = unreadServingsPerPack
+            self.servingSizeFromHeader = servingSizeFromHeader
+        }
+
+        enum CodingKeys: String, CodingKey, CaseIterable {
+            case unreadCells = "unread_cells", unreadServingsPerPack = "unread_servings_per_pack"
+            case servingSizeFromHeader = "serving_size_from_header"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            try StrictManifestKeys.require(CodingKeys.self, in: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            unreadCells = try c.decode([UnreadCell].self, forKey: .unreadCells)
+            unreadServingsPerPack = try c.decodeIfPresent(String.self, forKey: .unreadServingsPerPack)
+            servingSizeFromHeader = try c.decodeIfPresent(String.self, forKey: .servingSizeFromHeader)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(unreadCells, forKey: .unreadCells)
+            try c.encode(unreadServingsPerPack, forKey: .unreadServingsPerPack)
+            try c.encode(servingSizeFromHeader, forKey: .servingSizeFromHeader)
+        }
+    }
+
+    /// The nutrient keys a wire row may carry (the v1 wire schema's closed set).
+    public static let wireNutrients: Set<String> = ["energy_kj", "energy_kcal", "fat", "saturates", "trans_fat", "carbohydrate", "sugars",
+                                                    "added_sugars", "fibre", "protein", "salt", "sodium", "unrecognised"]
+
+    /// A wire identifier the Japan route admits: not empty, no control, format or line-separating
+    /// character, and no `@` (which joins a row and a header into an item ID). A space is admitted
+    /// (`per 100g`): identifiers are stored as structured data and never parsed out of text.
+    public static func isAdmittedWireID(_ id: String) -> Bool {
+        !id.isEmpty && id.unicodeScalars.allSatisfy { scalar in
+            let category = scalar.properties.generalCategory
+            return scalar != "@" && category != .control && category != .format && category != .lineSeparator
+                && category != .paragraphSeparator
+        }
+    }
+
+    /// The per 100 g or ml basis headers recognised as exact, a whitelist: after NFKC and without white
+    /// space, an optional bracket, 100 then g, ml or mL, an optional 当たり or あたり, and the closing
+    /// bracket (100g当たり, 100 g あたり, （１００ｍｌ当たり）, 100g). Anything else (約100g, 100g～200g)
+    /// is not an exact per 100 basis.
+    // A constant pattern, checked by the tests, so it cannot fail at run time.
+    // swiftlint:disable:next force_try
+    static let exactPer100Pattern = try! NSRegularExpression(pattern: #"^\(?100(g|ml|mL)(?:当たり|あたり)?\)?$"#)
+
+    /// The exact per 100 basis a header prints (`per_100g` or `per_100ml`), or nil.
+    public static func exactPer100Basis(_ text: String) -> String? {
+        let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        let range = NSRange(normalised.startIndex..., in: normalised)
+        guard let match = exactPer100Pattern.firstMatch(in: normalised, range: range),
+              let unit = Range(match.range(at: 1), in: normalised) else { return nil }
+        let opens = normalised.hasPrefix("("), closes = normalised.hasSuffix(")")
+        guard opens == closes else { return nil }
+        return normalised[unit] == "g" ? "per_100g" : "per_100ml"
     }
 }

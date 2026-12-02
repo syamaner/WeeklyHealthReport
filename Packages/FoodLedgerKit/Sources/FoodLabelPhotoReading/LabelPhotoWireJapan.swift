@@ -68,6 +68,12 @@ public struct LabelPhotoWireJapan: Decodable, Equatable, Sendable {
         guard Self.languages.contains(language) else {
             throw DecodingError.dataCorruptedError(forKey: .language, in: container, debugDescription: "Unknown language")
         }
+        // Header IDs join a row into an item ID: none may be empty, hold a control, format or line
+        // separator character, or `@` (the v1 decoder admits any string; the Japan route does not).
+        guard headers.allSatisfy({ LabelPhotoJapanManifest.isAdmittedWireID($0.headerID) }),
+              rows.allSatisfy({ $0.values.allSatisfy { LabelPhotoJapanManifest.isAdmittedWireID($0.headerID) } }) else {
+            throw DecodingError.dataCorruptedError(forKey: .headers, in: container, debugDescription: "Inadmissible wire ID")
+        }
     }
 
     /// The wire text decoded strictly, or nil when it is not a schema-valid Japan answer.

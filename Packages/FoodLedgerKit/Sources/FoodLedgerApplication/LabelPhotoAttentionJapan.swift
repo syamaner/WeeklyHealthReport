@@ -39,11 +39,12 @@ public enum LabelPhotoAttentionJapan {
     }
 
     /// The cell items in the set, in cell order (see the type's rule).
-    public static func itemCells(_ candidate: PastedLabelManifest.Candidate, storedHeaderID: String) -> [String] {
+    public static func itemCells(_ candidate: PastedLabelManifest.Candidate, details: LabelPhotoJapanManifest.ReadDetails = .empty,
+                                 storedHeaderID: String) -> [String] {
         let amount = candidate.cells.filter { $0.basis != "reference_intake" && $0.canonicalUnit != "%" }
         let column = amount.filter { $0.headerID == storedHeaderID }
         // A printed target, read or not (ナトリウム 100～200mg), means no conversion: salt is never a source then.
-        let unreadInColumn = Set(LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter { $0.headerID == storedHeaderID }.map(\.nutrient))
+        let unreadInColumn = Set(details.unreadCells.filter { $0.headerID == storedHeaderID }.map(\.nutrient))
         var sources: Set<String> = []
         for rule in PastedLabelSource.rules.values where !column.contains(where: { $0.nutrient == rule.nutrient })
             && !unreadInColumn.contains(rule.nutrient) {
@@ -56,19 +57,25 @@ public enum LabelPhotoAttentionJapan {
         }
     }
 
-    /// The attention set. `cells` are every candidate cell with its location (as v1); only those in
-    /// `itemCells` become items. Serving lines are the printed ones.
-    /// The unread cells that are items (J7): printed but not read, with a ledger-key or conversion
-    /// source nutrient, in an amount column. Each needs its own resolution: entered, checked (still
-    /// unknown) or left unknown.
-    public static func unreadItems(_ candidate: PastedLabelManifest.Candidate) -> [String] {
+    /// The unread cells that are items (J7): printed but not read, in an amount column, with a
+    /// ledger-key nutrient, or with a conversion source nutrient (食塩相当量, kJ) only when its target is
+    /// printed nowhere in that column, read or not. Salt beside a printed sodium row is a row not
+    /// stored (section 4), so it is no item and never vetoes sodium. Each item needs its own
+    /// resolution: entered, checked (still unknown) or left unknown.
+    public static func unreadItems(_ candidate: PastedLabelManifest.Candidate, details: LabelPhotoJapanManifest.ReadDetails) -> [String] {
         let amount = Set(candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
-        let sources = Set(PastedLabelSource.rules.values.map(\.sourceNutrient))
-        return LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter {
-            amount.contains($0.headerID) && (PastedLabelSource.ledgerKeys[$0.nutrient] != nil || sources.contains($0.nutrient))
+        return details.unreadCells.filter { unread in
+            guard amount.contains(unread.headerID) else { return false }
+            if PastedLabelSource.ledgerKeys[unread.nutrient] != nil { return true }
+            guard let rule = PastedLabelSource.rules.values.first(where: { $0.sourceNutrient == unread.nutrient }) else { return false }
+            let targetPrinted = candidate.cells.contains { $0.headerID == unread.headerID && $0.nutrient == rule.nutrient }
+                || details.unreadCells.contains { $0.headerID == unread.headerID && $0.nutrient == rule.nutrient }
+            return !targetPrinted
         }.map(\.item)
     }
 
+    /// The attention set. `cells` are every candidate cell with its location (as v1); only those in
+    /// `itemCells` and `unreadItems` become items. Serving lines are the printed ones.
     public static func items(cells: [LabelPhotoAttention.Cell], itemCells: [String], unreadItems: [String] = [],
                              servingLines: [LabelPhotoAttention.ServingLine],
                              gateFlaggedNutrients: Set<String>, failedChecks: [LabelPhotoAttention.FailedCheck]) -> Findings {

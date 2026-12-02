@@ -54,7 +54,8 @@ final class LabelPhotoJapanContractTests: XCTestCase {
                        #""serving_version":"label-photo-serving-japan-v1""#, #""attention_version":"label-photo-attention-japan-v1""#,
                        #""gate_version":"label-capture-decline-gate-japan-v1""#, #""mapping_version":"label-photo-wire-mapping-japan-v1""#,
                        #""label_format":"japan_nutrition_labelling""#, #""printed_zero_cells":["saturates@h1"]"#,
-                       #""estimate_statement":{"row_ids":[],"scope":"none"}"#, #""entered_conversions":[]"#, #""unevaluated_locale""#] {
+                       #""estimate_statement":{"row_ids":[],"scope":"none"}"#, #""entered_conversions":[]"#,
+                       #""read_details":{"serving_size_from_header":null,"unread_cells":[],"unread_servings_per_pack":null}"#, #""unevaluated_locale""#] {
             XCTAssertTrue(text.contains(member), member)
         }
         // Neither codec reads the other's manifest.
@@ -62,7 +63,7 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertNil(J.decode(try LedgerFixtures.encoder.encode(try LabelPhotoFixtures.manifest())))
     }
 
-    static let manifestGoldenSHA256 = "ecf2c53685cfa74dc8dc2db36cb240cb34d70707e3433508c9a3b6caa31df6ea"
+    static let manifestGoldenSHA256 = "8f5bcbb4a4ba476e374c321ba6eae8d2ad72cd956e7528edfd4fd1e28620e438"
 
     func testUnknownOrMissingMembersAndIncoherentStatementsThrow() throws {
         let data = try LedgerFixtures.encoder.encode(try F.manifest())
@@ -226,7 +227,8 @@ final class LabelPhotoJapanContractTests: XCTestCase {
 
     func testAnUnreadServingsPerPackLineIsAnItemOfItsOwn() throws {
         let candidate = try F.candidate(servingsPerPackNotRead: true)
-        let (builder, review) = try japanReview(candidate: candidate)
+        let details = F.details(servingsPerPackNotRead: true)
+        let (builder, review) = try japanReview(candidate: candidate, details: details)
         XCTAssertTrue(review.findings.items.contains { $0.id == "servings_per_pack" && $0.reasons == [.unevaluatedLocale] })
         var resolved = review
         for item in resolved.unresolved where item != "servings_per_pack" { resolved = try builder.check(item, in: resolved) }
@@ -238,7 +240,7 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         let unknown = try builder.leaveUnknown("servings_per_pack", in: resolved)
         XCTAssertTrue(F.verify(try log(builder, unknown)))
         // Without its location record the manifest is refused.
-        XCTAssertThrowsError(try F.manifest(candidate: candidate, locations: F.locations(try F.candidate())))
+        XCTAssertThrowsError(try F.manifest(candidate: candidate, locations: F.locations(try F.candidate()), details: details))
     }
 
     // MARK: Test 5, serving
@@ -311,18 +313,18 @@ final class LabelPhotoJapanContractTests: XCTestCase {
 
     /// The candidate with one extra unread row (the mapping's output for a range).
     func withUnread(_ base: PastedLabelManifest.Candidate, removing: Set<String> = [], row: String, nutrient: String, label: String,
-                    printed: String) -> PastedLabelManifest.Candidate {
-        PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [], wouldMarkReady: false,
+                    printed: String, header: String = "h1") -> (PastedLabelManifest.Candidate, J.ReadDetails) {
+        (PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [], wouldMarkReady: false,
             language: "ja", servingSize: base.servingSize, servingsPerPack: nil, headers: base.headers,
             cells: base.cells.filter { !removing.contains($0.nutrient) },
-            warnings: base.warnings + ["value_not_read: \(row) h1 '\(printed)'",
-                                       J.unreadCellWarning(rowID: row, headerID: "h1", nutrient: nutrient, printedLabel: label, printedText: printed)])
+            warnings: base.warnings + ["value_not_read: \(row) \(header) '\(printed)'"]),
+         F.details(unread: [.init(rowID: row, headerID: header, nutrient: nutrient, printedLabel: label, printedValue: printed)]))
     }
 
     func testAnUnreadSodiumRowStopsTheSaltConversionAndItsResolutionHolds() throws {
-        let candidate = withUnread(try F.candidate(), row: "sodium", nutrient: "sodium", label: "ナトリウム", printed: "100～200mg")
+        let (candidate, details) = withUnread(try F.candidate(), row: "sodium", nutrient: "sodium", label: "ナトリウム", printed: "100～200mg")
         // No conversion is shown beside a printed (unread) sodium row; salt is then no item either.
-        let (builder, review) = try japanReview(candidate: candidate, conversions: [])
+        let (builder, review) = try japanReview(candidate: candidate, details: details, conversions: [])
         XCTAssertTrue(review.findings.items.contains { $0.id == "sodium@h1" })
         XCTAssertFalse(review.findings.items.contains { $0.id == "salt@h1" })
         // Left unknown: sodium stays unknown, verified on save and reopen.
@@ -353,12 +355,13 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertEqual(reopenedEntered.input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value,
                        F.value(enteredInput, .sodium))
         // A manifest that converts salt beside the unread sodium row is refused.
-        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate, conversions: [F.sodium])))
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate, conversions: [F.sodium], details: details)))
     }
 
     func testSaltEnteredForAnUnreadSaltRowIsStoredAsConvertedSodiumAndReopens() throws {
-        let candidate = withUnread(try F.candidate(), removing: ["salt"], row: "salt", nutrient: "salt", label: "食塩相当量", printed: "0.5～1.0g")
-        let (builder, review) = try japanReview(candidate: candidate, conversions: [])
+        let (candidate, details) = withUnread(try F.candidate(), removing: ["salt"], row: "salt", nutrient: "salt", label: "食塩相当量",
+                                              printed: "0.5～1.0g")
+        let (builder, review) = try japanReview(candidate: candidate, details: details, conversions: [])
         XCTAssertTrue(review.findings.items.contains { $0.id == "salt@h1" })
         XCTAssertThrowsError(try builder.correct("salt@h1", value: .init(decimalText: "240", unit: "mg", comparator: "="), in: review),
                              "salt is entered in g")
@@ -389,21 +392,56 @@ final class LabelPhotoJapanContractTests: XCTestCase {
     }
 
     func testAnEstimateStatementMayNameAnUnreadRow() throws {
-        let candidate = withUnread(try F.candidate(), removing: ["fat", "saturates"], row: "fat", nutrient: "fat", label: "脂質", printed: "0.5～1.2g")
-        let manifest = try F.manifest(candidate: candidate, estimate: try XCTUnwrap(J.EstimateStatement.rows(["fat"])))
+        let (candidate, details) = withUnread(try F.candidate(), removing: ["fat", "saturates"], row: "fat", nutrient: "fat", label: "脂質",
+                                              printed: "0.5～1.2g")
+        let manifest = try F.manifest(candidate: candidate, estimate: try XCTUnwrap(J.EstimateStatement.rows(["fat"])), details: details)
         XCTAssertTrue(F.verify(try F.input(manifest)))
+    }
+
+    func testALeftUnknownRowOfANutrientWinsReadOrUnread() throws {
+        // Read 脂質 10.1g and an unread second 脂質 row 5～15g: check the first, leave the second unknown.
+        let (candidate, details) = withUnread(try F.candidate(), row: "fat_2", nutrient: "fat", label: "脂質", printed: "5～15g")
+        let (builder, review) = try japanReview(candidate: candidate, details: details)
+        var resolved = try builder.check("fat@h1", in: review)
+        resolved = try builder.leaveUnknown("fat_2@h1", in: resolved)
+        for item in resolved.unresolved { resolved = try builder.check(item, in: resolved) }
+        let input = try log(builder, resolved)
+        XCTAssertEqual(F.value(input, .fatTotal), .unknown(.notDeclared), "a left-unknown row of fat makes fat unknown in the column")
+        let saved = try service().saveLabelPhoto(state(input, amount: 100, unit: .grams), imageBytes: F.imageBytes, attachmentStore: store,
+                                                 operationID: LedgerFixtures.operationID(9_999))
+        XCTAssertEqual(try XCTUnwrap(try service().reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients
+            .entries.first { $0.key == .fatTotal }?.value, .unknown(.notDeclared))
+        // The verifier enforces it: a candidate still carrying 10.1 g of fat is refused against that manifest.
+        var checkedBoth = try builder.check("fat@h1", in: review)
+        for item in checkedBoth.unresolved { checkedBoth = try builder.check(item, in: checkedBoth) }
+        let withFat = try log(builder, checkedBoth)
+        guard case .measured = try XCTUnwrap(F.value(withFat, .fatTotal)) else { return XCTFail("checked, the read fat is stored") }
+        XCTAssertFalse(F.verify(try F.rebound(withFat, manifest: try JapanLogged.manifest(input))))
+    }
+
+    func testTwoReadRowsOfANutrientStayAmbiguousAndALeftUnknownOnEitherWins() throws {
+        var cells = F.baseCells
+        cells.append(F.cell("fat_2", "fat", "脂質", "11.0g", "11.0", "g"))
+        let candidate = try F.candidate(cells: cells)
+        let (builder, review) = try japanReview(candidate: candidate)
+        var both = review
+        for item in both.unresolved { both = try builder.check(item, in: both) }
+        XCTAssertEqual(F.value(try log(builder, both), .fatTotal), .unknown(.noCompatibleSource), "two printed values: ambiguous, as v1")
+        for leaving in ["fat@h1", "fat_2@h1"] {
+            var one = try builder.leaveUnknown(leaving, in: review)
+            for item in one.unresolved { one = try builder.check(item, in: one) }
+            let input = try log(builder, one)
+            XCTAssertEqual(F.value(input, .fatTotal), .unknown(.notDeclared), leaving)
+            XCTAssertTrue(F.verify(input))
+        }
     }
 
     func testARangedValueCanBeEnteredOrLeftUnknownAndReopens() throws {
         // The mapping's output for 脂質 printed as 0.5～1.2g: no fat cell, one unread cell.
         var cells = F.baseCells
         cells.removeAll { $0.nutrient == "fat" || $0.nutrient == "saturates" }
-        let base = try F.candidate(cells: cells)
-        let candidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
-            wouldMarkReady: false, language: "ja", servingSize: base.servingSize, servingsPerPack: nil, headers: base.headers, cells: cells,
-            warnings: base.warnings + ["value_not_read: fat h1 '0.5～1.2g'", J.unreadCellWarning(rowID: "fat", headerID: "h1", nutrient: "fat",
-                                                                                         printedLabel: "脂質", printedText: "0.5～1.2g")])
-        let (builder, review) = try japanReview(candidate: candidate)
+        let (candidate, details) = withUnread(try F.candidate(cells: cells), row: "fat", nutrient: "fat", label: "脂質", printed: "0.5～1.2g")
+        let (builder, review) = try japanReview(candidate: candidate, details: details)
         XCTAssertEqual(review.findings.items.first { $0.id == "fat@h1" }?.reasons, [.unevaluatedLocale])
         var entered = try builder.correct("fat@h1", value: .init(decimalText: "1.0", unit: "g", comparator: "="), in: review)
         XCTAssertEqual(entered.resolutions["fat@h1"]?.resolution, .entered)
@@ -464,7 +502,7 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         }
     }
 
-    func japanReview(candidate: PastedLabelManifest.Candidate? = nil,
+    func japanReview(candidate: PastedLabelManifest.Candidate? = nil, details: J.ReadDetails = .empty,
                      conversions readConversions: [PastedLabelManifest.Conversion] = [F.sodium]) throws -> (LabelPhotoJapanConfirmation, LabelPhotoJapanReview) {
         let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
                                                   conversions: GoldenPastedLabelConversions(), saltConverter: GoldenSaltConversion())
@@ -473,14 +511,15 @@ final class LabelPhotoJapanContractTests: XCTestCase {
             gate: LabelReading.Gate(format: "japan_nutrition_labelling", skipped: nil, hardDeclines: [], flags: []), checks: [],
             conversions: readConversions, storedHeaderID: "h1",
             versions: .init(mapping: J.mappingVersion, gate: J.gateVersion, arithmetic: J.arithmeticVersion, conversion: J.conversionVersion),
-            format: .japan, estimateStatement: J.EstimateStatement.none)
+            format: .japan, estimateStatement: J.EstimateStatement.none, japanDetails: details)
         let image = try PreparedLabelImageFactory.make(bytes: F.imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8",
                                                        digester: LedgerFixtures.digester)
         let response = try F.response()
         let reply = LabelPhotoWireReply(wireText: response.wireText, model: response.model, provider: response.provider,
             generationID: response.generationID, finishReason: "stop", attempts: 1, usage: response.usage, requestedAt: response.requestedAt,
             completedAt: response.completedAt)
-        return (builder, try builder.review(reading: reading, image: image, reply: reply, request: F.request(), locations: F.locations(candidate)))
+        return (builder, try builder.review(reading: reading, image: image, reply: reply, request: F.request(),
+                                                 locations: F.locations(candidate, details: details)))
     }
 
     func log(_ builder: LabelPhotoJapanConfirmation, _ review: LabelPhotoJapanReview) throws -> PopulatedFoodConfirmation {
