@@ -9,8 +9,9 @@ import Foundation
 /// A reply is an answer only when it is at most 200,000 bytes, HTTP 200, holds exactly one choice
 /// whose `finish_reason` is `stop`, carries no tool call or refusal, names the requested model
 /// (exactly, or its dated snapshot) and the pinned endpoint's provider, has a generation ID, and
-/// its message content decodes under the strict wire schema. Anything else is a failed read with
-/// nothing shown.
+/// its message content decodes under the strict wire schema of the request's format (Taiwan under
+/// `label-photo-wire-schema-v1`, Japan under `label-photo-wire-schema-japan-v1`; neither decodes
+/// the other's answer). Anything else is a failed read with nothing shown.
 public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
     public static let maximumResponseBytes = 200_000
 
@@ -45,7 +46,7 @@ public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
             let failure: LabelImageReadingFailure = Task.isCancelled ? .cancelled : .providerUnavailable
             return .failed(.transportError, failure: failure, reportedCost: nil, promptTokens: nil)
         }
-        return Self.classify(response, route: request.route)
+        return Self.classify(response, route: request.route, format: request.format)
     }
 
     public func manifestRequest(catalogue: LabelPhotoManifest.CatalogueCheck) -> LabelPhotoManifest.Request {
@@ -54,7 +55,17 @@ public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
 
     // MARK: Response checks (pure)
 
-    public static func classify(_ response: LabelPhotoHTTPResponse, route: LabelPhotoRoute.Route) -> LabelPhotoAttemptResult {
+    /// Whether the message content is one schema-valid answer for the format (docs/label-photo-ai-japan-v1.md
+    /// section 11, J2): the frozen v1 decoder for Taiwan, unchanged, and the Japan decoder for Japan.
+    static func decodes(_ content: String, format: LabelPhotoFormat) -> Bool {
+        switch format {
+        case .taiwan: LabelPhotoWire.decode(content) != nil
+        case .japan: LabelPhotoWireJapan.decode(content) != nil
+        }
+    }
+
+    public static func classify(_ response: LabelPhotoHTTPResponse, route: LabelPhotoRoute.Route,
+                                format: LabelPhotoFormat = .taiwan) -> LabelPhotoAttemptResult {
         let retryAfter = response.header("Retry-After")
         guard !response.exceededLimit, response.body.count <= maximumResponseBytes else {
             return .failed(.contentFailure, failure: .oversize, reportedCost: nil, promptTokens: nil)
@@ -104,7 +115,7 @@ public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
         default: return failed(.contentFailure, .failed)
         }
         guard let content = message["content"] as? String, content.utf8.count <= LabelPhotoManifest.maximumWireBytes,
-              LabelPhotoWire.decode(content) != nil,
+              decodes(content, format: format),
               let generationID = object["id"] as? String, !generationID.isEmpty,
               let model = object["model"] as? String, let provider = object["provider"] as? String,
               let usage else {

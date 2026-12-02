@@ -1,0 +1,236 @@
+"""Japanese label photo J2 (#593): the OFF Japan photo selection and the J4 report. Offline only."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from helpers import HERE  # noqa: F401  (puts the harness folder on sys.path)
+
+import acquire_off_japan  # noqa: E402
+import e13_japan_report  # noqa: E402
+
+
+def hit(code: str, rev: str = "3", key: str = "nutrition_ja") -> dict[str, Any]:
+    return {"code": code, "images": {key: {"rev": rev, "imgid": "1"}, "1": {"uploader": "u"}}}
+
+
+class SelectionTests(unittest.TestCase):
+    def test_keeps_only_nutrition_ja_in_hash_order_and_takes_twenty_development(self):
+        hits = [hit(str(1000 + i)) for i in range(30)]
+        hits.append(hit("abc"))  # non-numeric
+        hits.append(hit("5", key="nutrition_zh"))  # another language's panel
+        hits.append(hit("6", key="nutrition_en"))
+        hits.append({"code": "7", "images": {"nutrition_ja": "not a record"}})
+        hits.append(hit("1000"))  # a duplicate barcode counts once
+        chosen = acquire_off_japan.select(hits)
+        self.assertEqual(len(chosen), 20)
+        self.assertEqual([c["order_key_sha256"] for c in chosen], sorted(c["order_key_sha256"] for c in chosen))
+        self.assertEqual([c["order"] for c in chosen], list(range(1, 21)))
+        self.assertTrue(all(c["split"] == "development" for c in chosen))
+        self.assertTrue(all(c["image_key"] == "nutrition_ja" for c in chosen))
+        self.assertEqual(len({c["barcode13"] for c in chosen}), 20)
+        first = chosen[0]
+        self.assertEqual(first["order_key_sha256"], hashlib.sha256(first["barcode13"].encode()).hexdigest())
+        self.assertTrue(first["url"].startswith("https://images.openfoodfacts.org/images/products/000/000/000/10"))
+        self.assertTrue(first["url"].endswith("/nutrition_ja.3.full.jpg"))
+        self.assertEqual(acquire_off_japan.rank(hits)[-1]["order"], 30, "every eligible product is ranked")
+
+    def test_the_hash_order_is_independent_of_the_search_order(self):
+        hits = [hit(str(4_900_000_000_000 + i)) for i in range(25)]
+        forward = [c["barcode13"] for c in acquire_off_japan.select(hits)]
+        backward = [c["barcode13"] for c in acquire_off_japan.select(list(reversed(hits)))]
+        self.assertEqual(forward, backward)
+
+    def test_query_key_and_bound(self):
+        self.assertEqual(acquire_off_japan.QUERY, 'countries_tags:"en:japan"')
+        self.assertEqual(acquire_off_japan.IMAGE_KEY, "nutrition_ja")
+        self.assertEqual(acquire_off_japan.SELECTED, 20)
+        self.assertEqual(acquire_off_japan.APPROVED_MAX_BYTES, 15_000_000)
+        self.assertEqual(acquire_off_japan.LICENCE, "CC BY-SA 3.0")
+        self.assertIn("WeeklyHealthReport-public-evaluation", acquire_off_japan.USER_AGENT)
+
+
+class AcquireTests(unittest.TestCase):
+    def pages(self, hits: list[dict[str, Any]]):
+        def fetch(url: str) -> dict[str, Any]:
+            self.assertIn("en%3Ajapan", url)
+            return {"hits": hits, "page_count": 1, "count": len(hits)}
+
+        return fetch
+
+    def test_size_refusal_writes_nothing(self):
+        hits = [hit(str(2000 + i)) for i in range(20)]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "off-japan"
+            code = acquire_off_japan.acquire(out, fetch=self.pages(hits), download=lambda url: b"x" * 1_000, max_bytes=19_999, pause=0)
+            self.assertEqual(code, 5)
+            self.assertFalse(out.exists(), "nothing is written past the bound")
+
+    def test_the_bound_is_checked_before_anything_is_written(self):
+        chosen = acquire_off_japan.select([hit(str(3000 + i)) for i in range(20)])
+        with self.assertRaises(acquire_off_japan.SizeRefused):
+            acquire_off_japan.fetch_batch(chosen, lambda url: b"x" * 800_000, pause=0)
+        self.assertEqual(len(acquire_off_japan.fetch_batch(chosen, lambda url: b"x" * 750_000, pause=0)), 20)
+
+    def test_too_few_eligible_products_downloads_nothing(self):
+        downloads: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "off-japan"
+            code = acquire_off_japan.acquire(
+                out, fetch=self.pages([hit(str(5000 + i)) for i in range(19)]), download=lambda url: downloads.append(url) or b"", pause=0
+            )
+            self.assertEqual(code, 3)
+            self.assertEqual(downloads, [])
+
+    def test_refuses_a_non_empty_folder_or_a_git_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "busy"
+            out.mkdir()
+            (out / "x").write_text("x")
+            self.assertEqual(acquire_off_japan.acquire(out, fetch=self.pages([]), download=lambda url: b"", pause=0), 2)
+        inside = HERE / "not-created-japan-photos"
+        self.assertEqual(acquire_off_japan.acquire(inside, fetch=self.pages([]), download=lambda url: b"", pause=0), 2)
+        self.assertFalse(inside.exists())
+
+    def test_writes_photos_manifest_and_e13_cases(self):
+        hits = [hit(str(6000 + i)) for i in range(22)]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "off-japan"
+            code = acquire_off_japan.acquire(
+                out, fetch=self.pages(hits), download=lambda url: url.encode(), pause=0, now=lambda: "2026-12-02T00:00:00+00:00"
+            )
+            self.assertEqual(code, 0)
+            manifest = json.loads((out / "off-japan-manifest-v1.json").read_text(encoding="utf-8"))
+            cases = json.loads((out / "e13-japan-cases.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["schema_version"], "off-japan-photo-manifest-v1")
+            self.assertEqual(manifest["licence"], "CC BY-SA 3.0")
+            self.assertEqual(manifest["selection_rule"]["eligible_products_on_day"], 22)
+            self.assertEqual(len(manifest["photos"]), 20)
+            self.assertEqual(len(cases), 20)
+            self.assertEqual(manifest["total_bytes"], sum(len(p["url"].encode()) for p in manifest["photos"]))
+            for photo, case in zip(manifest["photos"], cases, strict=True):
+                data = Path(case["path"]).read_bytes()
+                self.assertEqual(data, photo["url"].encode())
+                self.assertEqual(case["sha256"], hashlib.sha256(data).hexdigest())
+                self.assertEqual(photo["sha256"], case["sha256"])
+                self.assertEqual(case["split"], "development")
+                self.assertEqual(case["id"], f"off-japan:{photo['barcode13']}:nutrition_ja.{photo['revision']}")
+                self.assertIn("CC BY-SA 3.0", photo["attribution"])
+                self.assertIn(photo["url"], photo["attribution"])
+                # Exactly the members the Swift runner decodes (Tools/LabelPhotoE13 `Case`).
+                self.assertEqual(set(case), {"id", "split", "path", "sha256"})
+
+
+def record(
+    case: str,
+    reading: str | None = "usable",
+    cost: str | None = "0.01",
+    tap: float | None = 5.0,
+    charged: str = "0.01",
+    codes: list[str] | None = None,
+    outcome: str = "answered",
+    failure: str | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "id": case,
+        "split": "development",
+        "sourceSHA256": "0" * 64,
+        "outcome": outcome,
+        "chargedUSD": charged,
+        "attempts": [],
+        "format": "japan",
+        "model": "google/gemini-4-argon",
+        "provider": "Google",
+    }
+    if cost is not None:
+        result["costUSD"] = cost
+    if tap is not None:
+        result["tapSeconds"] = tap
+    if failure:
+        result["failure"] = failure
+    if reading is not None:
+        result["japan"] = {
+            "reading": reading,
+            "declineCodes": codes or [],
+            "storedCells": 6 if reading == "usable" else 0,
+            "unreadCells": ["row_5@h1"] if reading == "usable" else [],
+            "attentionItems": ["a", "b", "c"] if reading == "usable" else [],
+            "conversions": ["sodium <- salt_to_sodium_v1: 320"] if reading == "usable" else [],
+            "estimateScope": "rows" if reading == "usable" else "none",
+            "estimateRows": ["protein"] if reading == "usable" else [],
+            "notStoredRows": [],
+            "failedChecks": [],
+            "warnings": [],
+        }
+    return result
+
+
+class ReportTests(unittest.TestCase):
+    def records(self) -> list[dict[str, Any]]:
+        return [
+            record("off-japan:1", cost="0.010", tap=4.0, charged="0.010"),
+            record("off-japan:2", cost="0.030", tap=6.0, charged="0.030"),
+            record("off-japan:3", reading="declined", codes=["not_japanese"], cost="0.020", tap=5.0, charged="0.020"),
+            record(
+                "off-japan:4",
+                reading="declined",
+                codes=["japan_mandatory_rows_missing", "not_japanese"],
+                cost="unknown",
+                tap=9.0,
+                charged="0.05",
+            ),
+            record("off-japan:5", reading=None, outcome="failed", failure="timedOut", cost=None, tap=30.0, charged="0.05"),
+            record("off-japan:6", reading="unreadable", cost="0.040", tap=7.0, charged="0.040"),
+        ]
+
+    def test_case_table_and_totals(self):
+        text = e13_japan_report.report(self.records())
+        self.assertIn(
+            "| off-japan:1 | usable | - | 6 | 1 | 3 | sodium <- salt_to_sodium_v1: 320 | rows protein | 0.010 | 4.0 "
+            "| google/gemini-4-argon | Google |",
+            text,
+        )
+        self.assertIn("| off-japan:5 | failed: timedOut | - | - | - | - | - | - | - | 30.0 |", text)
+        self.assertIn("- Cases: 6", text)
+        self.assertIn("- Usable: 2", text)
+        self.assertIn("- Declined: 2 (japan_mandatory_rows_missing 1, not_japanese 2)", text)
+        self.assertIn("- Unreadable answers: 1", text)
+        self.assertIn("- failed: timedOut: 1", text)
+        # Median of the reported costs 0.010, 0.020, 0.030, 0.040 (unknown left out).
+        self.assertIn("- Median reported cost: 0.025 USD (answers without a reported cost left out)", text)
+        # Nearest-rank p90 of 4, 5, 6, 7, 9, 30.
+        self.assertIn("- 90th percentile latency: 30.0 s", text)
+        self.assertIn(
+            f"- Total charged: {Decimal('0.010') + Decimal('0.030') + Decimal('0.020') + Decimal('0.05') * 2 + Decimal('0.040')} USD", text
+        )
+        self.assertNotIn("—", text)
+
+    def test_percentile_and_median(self):
+        self.assertEqual(e13_japan_report.percentile([float(v) for v in range(1, 11)], 0.9), 9.0)
+        self.assertEqual(e13_japan_report.percentile([3.0], 0.9), 3.0)
+        self.assertIsNone(e13_japan_report.percentile([], 0.9))
+        self.assertEqual(e13_japan_report.median([Decimal("3"), Decimal("1"), Decimal("2")]), Decimal("2"))
+        self.assertIsNone(e13_japan_report.median([]))
+
+    def test_reads_a_records_file_and_refuses_taiwan_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "e13-japan-records.jsonl"
+            path.write_text("\n".join(json.dumps(r) for r in self.records()) + "\n", encoding="utf-8")
+            out = Path(tmp) / "report.md"
+            self.assertEqual(e13_japan_report.main(["--records", str(path), "--out", str(out)]), 0)
+            self.assertIn("off-japan:6 | unreadable", out.read_text(encoding="utf-8"))
+            taiwan = dict(self.records()[0])
+            del taiwan["format"]
+            path.write_text(json.dumps(taiwan) + "\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                e13_japan_report.load(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

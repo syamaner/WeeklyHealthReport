@@ -1,0 +1,60 @@
+{
+  "$comment": "label-photo-wire-schema-japan-v1 (docs/label-photo-ai-japan-v1.md sections 7 and J8). The structural projection of LabelPhotoWireJapan, which is the single source of truth: the v1 members, ja added to language, and estimate_statement. No union-bearing parameters: absent values use the explicit string unknown instead of null. The decoder also requires rows to be non-empty exactly when scope is rows, and admits no header_id that is empty or holds a control, format or line or paragraph separator character, or @.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["declined", "decline_reasons", "language", "serving_size_text", "servings_per_pack_text", "headers", "rows", "estimate_statement"],
+  "properties": {
+    "declined": {"type": "boolean"},
+    "decline_reasons": {"type": "array", "items": {"type": "string"}},
+    "language": {"type": "string", "enum": ["en", "zh-Hant", "mixed", "unknown", "ja"]},
+    "serving_size_text": {"type": "string", "description": "Printed serving line exactly, or unknown"},
+    "servings_per_pack_text": {"type": "string", "description": "Printed servings per pack line exactly, or unknown"},
+    "headers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["header_id", "printed_text", "basis"],
+        "properties": {
+          "header_id": {"type": "string"},
+          "printed_text": {"type": "string"},
+          "basis": {"type": "string", "enum": ["per_100g", "per_100ml", "per_serving", "reference_intake"]}
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["printed_label", "nutrient", "parent_nutrient", "values"],
+        "properties": {
+          "printed_label": {"type": "string"},
+          "nutrient": {"type": "string", "enum": ["energy_kj", "energy_kcal", "fat", "saturates", "trans_fat", "carbohydrate", "sugars", "added_sugars", "fibre", "protein", "salt", "sodium", "unrecognised"]},
+          "parent_nutrient": {"type": "string", "description": "Nutrient of the row this row is printed under, or none"},
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["header_id", "printed_text"],
+              "properties": {
+                "header_id": {"type": "string"},
+                "printed_text": {"type": "string", "description": "Exactly as printed, including comparator, qualifier and unit, or unknown when not legible"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "estimate_statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "rows"],
+      "properties": {
+        "scope": {"type": "string", "enum": ["none", "whole_table", "rows"]},
+        "rows": {"type": "array", "items": {"type": "integer"}, "description": "1-based positions in rows of the rows the statement names; empty unless scope is rows"}
+      }
+    }
+  }
+}

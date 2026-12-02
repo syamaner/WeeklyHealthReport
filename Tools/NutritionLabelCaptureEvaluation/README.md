@@ -78,6 +78,7 @@ Where Inspect does not enforce a plan rule natively, a small wrapper does:
 | `cases.py` | Development and untouched loaders, sealed-set guard |
 | `frozen-contract-v1.json`, `validate_contract.py` | Bars, adequacy minima, tolerances, stops, selection and artefact hashes |
 | `acquire_off_taiwan.py` | Open Food Facts Taiwan selection, revision pinning and download (outside the repository) |
+| `acquire_off_japan.py`, `e13_japan_report.py` | The Japanese label photo J4 development check ([Japan contract 12.2](../../docs/label-photo-ai-japan-v1.md)): Open Food Facts Japan `nutrition_ja` selection and download (20 development photos, at most 15,000,000 bytes, outside the repository) with the case list for `Tools/LabelPhotoE13 --format japan`, and the case-by-case report of its records |
 | `ingest.py` | Muesli photo: private copy, metadata strip, hash, consent stub |
 | `build_cases.py`, `synthetic/` | Deterministic pasted-text development cases |
 | `run_route_a.py` | Route A through Inspect; writes `results/` summaries |

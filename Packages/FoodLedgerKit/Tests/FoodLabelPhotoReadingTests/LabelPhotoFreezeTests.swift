@@ -30,6 +30,10 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "edd44e0f8e673e914837cded2acc13fb302e6e0b046741394d08490e7f712aa6",
         "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "0021101a1a65182987c0a3be5a1334319c89f99bb739dd488a40350a33695edf",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "aaeb00207d357242a38ce373c1197daedc333a7b7888b7efdaeb0b4895d1c6cc",
+        // Japanese label photo J2 (#593, section 11 J2): label-photo-instruction-japan-v1 and
+        // label-photo-wire-schema-japan-v1, the bytes the Japan request pins and sends. Additive only.
+        "Sources/FoodLabelPhotoCapture/Resources/label-photo-instruction-japan-v1.txt": "b45e7c69b205e347562e2fa6cd503abe93b8a41a2adf9d17ef9551f7d2e7f9cb",
+        "Sources/FoodLabelPhotoCapture/Resources/label-photo-wire-schema-japan-v1.json": "c1370e85018df18a5face2b1d50c5389cc71bacfe8d4cfe960e33e562b50ef8a",
     ]
 
     var packageRoot: URL {
