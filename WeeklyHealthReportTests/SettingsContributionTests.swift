@@ -210,6 +210,10 @@ final class SettingsContributionTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: FoodMarketPreference.key), "Taiwan")
         XCTAssertEqual(try root.proposalReviewModel(initialQuery: "synthetic").market, .taiwan)
 
+        root.foodMarket.market = .japan
+        XCTAssertEqual(defaults.string(forKey: FoodMarketPreference.key), "Japan")
+        XCTAssertEqual(try root.proposalReviewModel(initialQuery: "synthetic").market, .japan)
+
         root.foodMarket.market = .unspecified
         XCTAssertNil(defaults.object(forKey: FoodMarketPreference.key))
         XCTAssertEqual(try root.proposalReviewModel(initialQuery: "synthetic").market, .unspecified)

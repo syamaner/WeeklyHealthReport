@@ -192,6 +192,7 @@ public enum FoodSearchResultText {
         case .ukReference: "UK reference"
         case .usReference: "US reference"
         case .taiwanReference: "Taiwan reference"
+        case .japanReference: "Japan reference"
         case .frenchReference: "French reference"
         case .packagedProduct: "Packaged product"
         case .webSource: "Web source"

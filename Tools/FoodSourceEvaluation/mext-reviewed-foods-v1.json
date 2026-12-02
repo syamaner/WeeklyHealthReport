@@ -1,0 +1,1852 @@
+{
+  "schema": "mext-reviewed-foods-v1",
+  "aliasPolicy": "mext-reviewed-names-v1",
+  "reviewScope": "Translations, romanisations and lexical aliases written and reviewed for the named public MEXT records; not private query labels or independent acceptance data.",
+  "records": [
+    {
+      "id": "01088",
+      "sourceName": "こめ ［水稲めし］ 精白米 うるち米",
+      "name": "Cooked white rice, Japanese short grain",
+      "preparation": "cooked",
+      "aliases": [
+        "white rice",
+        "cooked rice",
+        "steamed rice",
+        "japanese rice",
+        "gohan",
+        "ごはん",
+        "ご飯",
+        "めし",
+        "白米"
+      ]
+    },
+    {
+      "id": "01085",
+      "sourceName": "こめ ［水稲めし］ 玄米",
+      "name": "Cooked brown rice",
+      "preparation": "cooked",
+      "aliases": [
+        "brown rice",
+        "genmai",
+        "玄米",
+        "玄米ごはん"
+      ]
+    },
+    {
+      "id": "01154",
+      "sourceName": "こめ ［水稲めし］ 精白米 もち米",
+      "name": "Cooked glutinous rice",
+      "preparation": "cooked",
+      "aliases": [
+        "sticky rice",
+        "glutinous rice",
+        "mochigome",
+        "もち米",
+        "おこわ"
+      ]
+    },
+    {
+      "id": "01111",
+      "sourceName": "こめ ［うるち米製品］ おにぎり",
+      "name": "Onigiri, plain rice ball",
+      "preparation": "cooked",
+      "aliases": [
+        "onigiri",
+        "rice ball",
+        "omusubi",
+        "おにぎり",
+        "おむすび"
+      ]
+    },
+    {
+      "id": "01112",
+      "sourceName": "こめ ［うるち米製品］ 焼きおにぎり",
+      "name": "Yaki onigiri, grilled rice ball",
+      "preparation": "cooked",
+      "aliases": [
+        "yaki onigiri",
+        "grilled rice ball",
+        "焼きおにぎり"
+      ]
+    },
+    {
+      "id": "01039",
+      "sourceName": "こむぎ ［うどん・そうめん類］ うどん ゆで",
+      "name": "Udon noodles, fresh, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "udon",
+        "udon noodles",
+        "うどん"
+      ]
+    },
+    {
+      "id": "01044",
+      "sourceName": "こむぎ ［うどん・そうめん類］ そうめん・ひやむぎ ゆで",
+      "name": "Somen and hiyamugi noodles, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "somen",
+        "hiyamugi",
+        "somen noodles",
+        "そうめん",
+        "ひやむぎ"
+      ]
+    },
+    {
+      "id": "01128",
+      "sourceName": "そば そば ゆで",
+      "name": "Soba noodles, fresh, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "soba",
+        "soba noodles",
+        "buckwheat noodles",
+        "そば",
+        "蕎麦"
+      ]
+    },
+    {
+      "id": "01048",
+      "sourceName": "こむぎ ［中華めん類］ 中華めん ゆで",
+      "name": "Chinese-style wheat noodles (ramen noodles), fresh, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "ramen noodles",
+        "chuka men",
+        "chukamen",
+        "中華めん"
+      ]
+    },
+    {
+      "id": "01049",
+      "sourceName": "こむぎ ［中華めん類］ 蒸し中華めん 蒸し中華めん",
+      "name": "Steamed Chinese-style noodles (yakisoba noodles)",
+      "preparation": "cooked",
+      "aliases": [
+        "yakisoba noodles",
+        "mushi chukamen",
+        "蒸し中華めん",
+        "焼きそば麺"
+      ]
+    },
+    {
+      "id": "01200",
+      "sourceName": "こむぎ ［即席めん類］ 中華スタイル即席カップめん 油揚げ しょうゆ味 調理後全体 （添付調味料等を含むもの）",
+      "name": "Cup noodles, fried, soy sauce flavour, prepared with soup",
+      "preparation": "cooked",
+      "aliases": [
+        "cup noodles",
+        "cup ramen",
+        "instant noodles",
+        "shoyu cup noodles",
+        "カップめん",
+        "カップラーメン"
+      ]
+    },
+    {
+      "id": "01201",
+      "sourceName": "こむぎ ［即席めん類］ 中華スタイル即席カップめん 油揚げ 塩味 調理後全体 （添付調味料等を含むもの）",
+      "name": "Cup noodles, fried, salt flavour, prepared with soup",
+      "preparation": "cooked",
+      "aliases": [
+        "shio cup noodles",
+        "salt cup noodles",
+        "塩ラーメン カップ"
+      ]
+    },
+    {
+      "id": "01204",
+      "sourceName": "こむぎ ［即席めん類］ 和風スタイル即席カップめん 油揚げ 調理後全体 （添付調味料等を含むもの）",
+      "name": "Japanese-style cup noodles (udon or soba type), fried, prepared with soup",
+      "preparation": "cooked",
+      "aliases": [
+        "cup udon",
+        "cup soba",
+        "instant udon",
+        "和風カップめん"
+      ]
+    },
+    {
+      "id": "01202",
+      "sourceName": "こむぎ ［即席めん類］ 中華スタイル即席カップめん 油揚げ 焼きそば 調理後全体 （添付調味料等を含むもの）",
+      "name": "Cup yakisoba, fried, prepared",
+      "preparation": "cooked",
+      "aliases": [
+        "cup yakisoba",
+        "instant yakisoba",
+        "カップ焼きそば"
+      ]
+    },
+    {
+      "id": "01026",
+      "sourceName": "こむぎ ［パン類］ 角形食パン 食パン",
+      "name": "Shokupan, Japanese white sandwich bread",
+      "preparation": "unknown",
+      "aliases": [
+        "shokupan",
+        "white bread",
+        "sandwich bread",
+        "食パン"
+      ]
+    },
+    {
+      "id": "01209",
+      "sourceName": "こむぎ ［パン類］ クロワッサン レギュラータイプ",
+      "name": "Croissant, regular",
+      "preparation": "unknown",
+      "aliases": [
+        "croissant",
+        "クロワッサン"
+      ]
+    },
+    {
+      "id": "01074",
+      "sourceName": "こむぎ ［その他］ ぎょうざの皮 生",
+      "name": "Gyoza wrapper, raw",
+      "preparation": "raw",
+      "aliases": [
+        "gyoza wrapper",
+        "gyoza skin",
+        "dumpling wrapper",
+        "ぎょうざの皮",
+        "餃子の皮"
+      ]
+    },
+    {
+      "id": "02006",
+      "sourceName": "＜いも類＞ （さつまいも類） さつまいも 塊根 皮なし 生",
+      "name": "Sweet potato, peeled, raw",
+      "preparation": "raw",
+      "aliases": [
+        "sweet potato",
+        "satsumaimo",
+        "さつまいも"
+      ]
+    },
+    {
+      "id": "02008",
+      "sourceName": "＜いも類＞ （さつまいも類） さつまいも 塊根 皮なし 焼き",
+      "name": "Roasted sweet potato, peeled",
+      "preparation": "cooked",
+      "aliases": [
+        "roasted sweet potato",
+        "yaki imo",
+        "yakiimo",
+        "焼きいも",
+        "焼き芋"
+      ]
+    },
+    {
+      "id": "02017",
+      "sourceName": "＜いも類＞ じゃがいも 塊茎 皮なし 生",
+      "name": "Potato, peeled, raw",
+      "preparation": "raw",
+      "aliases": [
+        "potato",
+        "jagaimo",
+        "じゃがいも"
+      ]
+    },
+    {
+      "id": "02010",
+      "sourceName": "＜いも類＞ （さといも類） さといも 球茎 生",
+      "name": "Taro (satoimo), raw",
+      "preparation": "raw",
+      "aliases": [
+        "taro",
+        "satoimo",
+        "さといも",
+        "里芋"
+      ]
+    },
+    {
+      "id": "02023",
+      "sourceName": "＜いも類＞ （やまのいも類） ながいも ながいも 塊根 生",
+      "name": "Nagaimo yam, raw",
+      "preparation": "raw",
+      "aliases": [
+        "nagaimo",
+        "chinese yam",
+        "ながいも",
+        "長芋",
+        "とろろ"
+      ]
+    },
+    {
+      "id": "02003",
+      "sourceName": "＜いも類＞ こんにゃく 板こんにゃく 精粉こんにゃく",
+      "name": "Konnyaku block",
+      "preparation": "unknown",
+      "aliases": [
+        "konnyaku",
+        "konjac",
+        "こんにゃく"
+      ]
+    },
+    {
+      "id": "02005",
+      "sourceName": "＜いも類＞ こんにゃく しらたき",
+      "name": "Shirataki konjac noodles",
+      "preparation": "unknown",
+      "aliases": [
+        "shirataki",
+        "konjac noodles",
+        "しらたき"
+      ]
+    },
+    {
+      "id": "04032",
+      "sourceName": "だいず ［豆腐・油揚げ類］ 木綿豆腐",
+      "name": "Firm tofu (momen)",
+      "preparation": "unknown",
+      "aliases": [
+        "tofu",
+        "firm tofu",
+        "momen tofu",
+        "momendofu",
+        "木綿豆腐",
+        "豆腐"
+      ]
+    },
+    {
+      "id": "04033",
+      "sourceName": "だいず ［豆腐・油揚げ類］ 絹ごし豆腐",
+      "name": "Silken tofu (kinugoshi)",
+      "preparation": "unknown",
+      "aliases": [
+        "silken tofu",
+        "soft tofu",
+        "kinugoshi",
+        "絹ごし豆腐"
+      ]
+    },
+    {
+      "id": "04038",
+      "sourceName": "だいず ［豆腐・油揚げ類］ 焼き豆腐",
+      "name": "Grilled tofu (yaki dofu)",
+      "preparation": "cooked",
+      "aliases": [
+        "yaki dofu",
+        "grilled tofu",
+        "焼き豆腐"
+      ]
+    },
+    {
+      "id": "04039",
+      "sourceName": "だいず ［豆腐・油揚げ類］ 生揚げ",
+      "name": "Atsuage, thick deep-fried tofu",
+      "preparation": "cooked",
+      "aliases": [
+        "atsuage",
+        "nama age",
+        "fried tofu",
+        "厚揚げ",
+        "生揚げ"
+      ]
+    },
+    {
+      "id": "04040",
+      "sourceName": "だいず ［豆腐・油揚げ類］ 油揚げ 生",
+      "name": "Aburaage, thin deep-fried tofu",
+      "preparation": "unknown",
+      "aliases": [
+        "aburaage",
+        "abura age",
+        "油揚げ"
+      ]
+    },
+    {
+      "id": "04041",
+      "sourceName": "だいず ［豆腐・油揚げ類］ がんもどき",
+      "name": "Ganmodoki, fried tofu fritter",
+      "preparation": "cooked",
+      "aliases": [
+        "ganmodoki",
+        "tofu fritter",
+        "がんもどき"
+      ]
+    },
+    {
+      "id": "04046",
+      "sourceName": "だいず ［納豆類］ 糸引き納豆",
+      "name": "Natto, fermented soybeans",
+      "preparation": "unknown",
+      "aliases": [
+        "natto",
+        "fermented soybeans",
+        "納豆",
+        "糸引き納豆"
+      ]
+    },
+    {
+      "id": "04052",
+      "sourceName": "だいず ［その他］ 豆乳 豆乳",
+      "name": "Soy milk, plain",
+      "preparation": "unknown",
+      "aliases": [
+        "soy milk",
+        "soya milk",
+        "tonyu",
+        "豆乳"
+      ]
+    },
+    {
+      "id": "04051",
+      "sourceName": "だいず ［その他］ おから 生",
+      "name": "Okara, soy pulp",
+      "preparation": "unknown",
+      "aliases": [
+        "okara",
+        "soy pulp",
+        "おから"
+      ]
+    },
+    {
+      "id": "06016",
+      "sourceName": "えだまめ ゆで",
+      "name": "Edamame, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "edamame",
+        "boiled edamame",
+        "えだまめ",
+        "枝豆"
+      ]
+    },
+    {
+      "id": "06061",
+      "sourceName": "（キャベツ類） キャベツ 結球葉 生",
+      "name": "Cabbage, raw",
+      "preparation": "raw",
+      "aliases": [
+        "cabbage",
+        "kyabetsu",
+        "キャベツ"
+      ]
+    },
+    {
+      "id": "06065",
+      "sourceName": "きゅうり 果実 生",
+      "name": "Cucumber, raw",
+      "preparation": "raw",
+      "aliases": [
+        "cucumber",
+        "kyuri",
+        "きゅうり"
+      ]
+    },
+    {
+      "id": "06084",
+      "sourceName": "（ごぼう類） ごぼう 根 生",
+      "name": "Burdock root (gobo), raw",
+      "preparation": "raw",
+      "aliases": [
+        "burdock",
+        "gobo",
+        "burdock root",
+        "ごぼう"
+      ]
+    },
+    {
+      "id": "06134",
+      "sourceName": "（だいこん類） だいこん 根 皮なし 生",
+      "name": "Daikon radish, peeled, raw",
+      "preparation": "raw",
+      "aliases": [
+        "daikon",
+        "daikon radish",
+        "white radish",
+        "だいこん",
+        "大根"
+      ]
+    },
+    {
+      "id": "06367",
+      "sourceName": "（だいこん類） だいこん 根 皮なし 生 おろし",
+      "name": "Grated daikon (daikon oroshi), drained solids",
+      "preparation": "raw",
+      "aliases": [
+        "daikon oroshi",
+        "grated daikon",
+        "大根おろし"
+      ]
+    },
+    {
+      "id": "06153",
+      "sourceName": "（たまねぎ類） たまねぎ りん茎 生",
+      "name": "Onion, raw",
+      "preparation": "raw",
+      "aliases": [
+        "onion",
+        "tamanegi",
+        "たまねぎ",
+        "玉ねぎ"
+      ]
+    },
+    {
+      "id": "06182",
+      "sourceName": "（トマト類） 赤色トマト 果実 生",
+      "name": "Tomato, raw",
+      "preparation": "raw",
+      "aliases": [
+        "tomato",
+        "トマト"
+      ]
+    },
+    {
+      "id": "06191",
+      "sourceName": "（なす類） なす 果実 生",
+      "name": "Aubergine (nasu), raw",
+      "preparation": "raw",
+      "aliases": [
+        "aubergine",
+        "eggplant",
+        "nasu",
+        "なす"
+      ]
+    },
+    {
+      "id": "06226",
+      "sourceName": "（ねぎ類） 根深ねぎ 葉 軟白 生",
+      "name": "Japanese long onion (negi), white part, raw",
+      "preparation": "raw",
+      "aliases": [
+        "negi",
+        "long onion",
+        "naganegi",
+        "ねぎ",
+        "長ねぎ"
+      ]
+    },
+    {
+      "id": "06227",
+      "sourceName": "（ねぎ類） 葉ねぎ 葉 生",
+      "name": "Green onion (ha negi), raw",
+      "preparation": "raw",
+      "aliases": [
+        "green onion",
+        "spring onion",
+        "scallion",
+        "ha negi",
+        "葉ねぎ",
+        "青ねぎ"
+      ]
+    },
+    {
+      "id": "06267",
+      "sourceName": "ほうれんそう 葉 通年平均 生",
+      "name": "Spinach, raw",
+      "preparation": "raw",
+      "aliases": [
+        "spinach",
+        "horenso",
+        "ほうれんそう"
+      ]
+    },
+    {
+      "id": "06291",
+      "sourceName": "（もやし類） りょくとうもやし 生",
+      "name": "Mung bean sprouts, raw",
+      "preparation": "raw",
+      "aliases": [
+        "bean sprouts",
+        "moyashi",
+        "もやし"
+      ]
+    },
+    {
+      "id": "06317",
+      "sourceName": "れんこん 根茎 生",
+      "name": "Lotus root (renkon), raw",
+      "preparation": "raw",
+      "aliases": [
+        "lotus root",
+        "renkon",
+        "れんこん"
+      ]
+    },
+    {
+      "id": "06138",
+      "sourceName": "（だいこん類） 漬物 たくあん漬 塩押しだいこん漬",
+      "name": "Takuan, pickled daikon",
+      "preparation": "unknown",
+      "aliases": [
+        "takuan",
+        "pickled daikon",
+        "yellow pickled radish",
+        "たくあん"
+      ]
+    },
+    {
+      "id": "07022",
+      "sourceName": "うめ 梅干し 塩漬",
+      "name": "Umeboshi, salt pickled plum",
+      "preparation": "unknown",
+      "aliases": [
+        "umeboshi",
+        "pickled plum",
+        "梅干し"
+      ]
+    },
+    {
+      "id": "08001",
+      "sourceName": "えのきたけ 生",
+      "name": "Enoki mushroom, raw",
+      "preparation": "raw",
+      "aliases": [
+        "enoki",
+        "enoki mushroom",
+        "enokitake",
+        "えのきたけ",
+        "えのき"
+      ]
+    },
+    {
+      "id": "08039",
+      "sourceName": "しいたけ 生しいたけ 菌床栽培 生",
+      "name": "Shiitake mushroom, fresh, raw",
+      "preparation": "raw",
+      "aliases": [
+        "shiitake",
+        "shiitake mushroom",
+        "しいたけ"
+      ]
+    },
+    {
+      "id": "08016",
+      "sourceName": "（しめじ類） ぶなしめじ 生",
+      "name": "Bunashimeji mushroom, raw",
+      "preparation": "raw",
+      "aliases": [
+        "shimeji",
+        "bunashimeji",
+        "shimeji mushroom",
+        "ぶなしめじ",
+        "しめじ"
+      ]
+    },
+    {
+      "id": "08028",
+      "sourceName": "まいたけ 生",
+      "name": "Maitake mushroom, raw",
+      "preparation": "raw",
+      "aliases": [
+        "maitake",
+        "hen of the woods",
+        "まいたけ"
+      ]
+    },
+    {
+      "id": "09004",
+      "sourceName": "あまのり 焼きのり",
+      "name": "Yakinori, roasted seaweed sheet",
+      "preparation": "cooked",
+      "aliases": [
+        "nori",
+        "yakinori",
+        "roasted seaweed",
+        "seaweed sheet",
+        "焼きのり",
+        "海苔"
+      ]
+    },
+    {
+      "id": "09005",
+      "sourceName": "あまのり 味付けのり",
+      "name": "Ajitsuke nori, seasoned seaweed",
+      "preparation": "cooked",
+      "aliases": [
+        "seasoned seaweed",
+        "ajitsuke nori",
+        "味付けのり"
+      ]
+    },
+    {
+      "id": "09045",
+      "sourceName": "わかめ 湯通し塩蔵わかめ 塩抜き 生",
+      "name": "Wakame, salted, rinsed",
+      "preparation": "unknown",
+      "aliases": [
+        "wakame",
+        "わかめ"
+      ]
+    },
+    {
+      "id": "09051",
+      "sourceName": "ひじき ほしひじき ステンレス釜 ゆで",
+      "name": "Hijiki seaweed, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "hijiki",
+        "ひじき"
+      ]
+    },
+    {
+      "id": "09038",
+      "sourceName": "（もずく類） もずく 塩蔵 塩抜き",
+      "name": "Mozuku seaweed, desalted",
+      "preparation": "unknown",
+      "aliases": [
+        "mozuku",
+        "もずく"
+      ]
+    },
+    {
+      "id": "07027",
+      "sourceName": "（かんきつ類） うんしゅうみかん じょうのう 普通 生",
+      "name": "Satsuma mandarin (mikan), flesh, raw",
+      "preparation": "raw",
+      "aliases": [
+        "mikan",
+        "satsuma",
+        "mandarin",
+        "mandarin orange",
+        "みかん",
+        "うんしゅうみかん"
+      ]
+    },
+    {
+      "id": "07049",
+      "sourceName": "かき 甘がき 生",
+      "name": "Persimmon, sweet, raw",
+      "preparation": "raw",
+      "aliases": [
+        "persimmon",
+        "甘柿"
+      ]
+    },
+    {
+      "id": "07088",
+      "sourceName": "（なし類） 日本なし 生",
+      "name": "Japanese pear, raw",
+      "preparation": "raw",
+      "aliases": [
+        "nashi",
+        "japanese pear",
+        "asian pear",
+        "なし",
+        "日本梨"
+      ]
+    },
+    {
+      "id": "07012",
+      "sourceName": "いちご 生",
+      "name": "Strawberry, raw",
+      "preparation": "raw",
+      "aliases": [
+        "strawberry",
+        "ichigo",
+        "いちご"
+      ]
+    },
+    {
+      "id": "07107",
+      "sourceName": "バナナ 生",
+      "name": "Banana, raw",
+      "preparation": "raw",
+      "aliases": [
+        "banana",
+        "バナナ"
+      ]
+    },
+    {
+      "id": "07077",
+      "sourceName": "すいか 赤肉種 生",
+      "name": "Watermelon, red flesh, raw",
+      "preparation": "raw",
+      "aliases": [
+        "watermelon",
+        "suika",
+        "すいか"
+      ]
+    },
+    {
+      "id": "07134",
+      "sourceName": "メロン 温室メロン 生",
+      "name": "Melon, greenhouse (muskmelon), raw",
+      "preparation": "raw",
+      "aliases": [
+        "melon",
+        "muskmelon",
+        "メロン"
+      ]
+    },
+    {
+      "id": "07136",
+      "sourceName": "（もも類） もも 白肉種 生",
+      "name": "Peach, white flesh, raw",
+      "preparation": "raw",
+      "aliases": [
+        "peach",
+        "white peach",
+        "白桃"
+      ]
+    },
+    {
+      "id": "10144",
+      "sourceName": "＜魚類＞ （さけ・ます類） たいせいようさけ 養殖 皮つき 生",
+      "name": "Atlantic salmon, farmed, skin on, raw (sashimi salmon)",
+      "preparation": "raw",
+      "aliases": [
+        "salmon",
+        "salmon sashimi",
+        "raw salmon",
+        "atlantic salmon",
+        "farmed salmon",
+        "sashimi salmon",
+        "サーモン",
+        "たいせいようさけ"
+      ]
+    },
+    {
+      "id": "10134",
+      "sourceName": "＜魚類＞ （さけ・ます類） しろさけ 生",
+      "name": "Chum salmon (shirozake), raw",
+      "preparation": "raw",
+      "aliases": [
+        "さけ",
+        "しろさけ",
+        "chum salmon"
+      ]
+    },
+    {
+      "id": "10136",
+      "sourceName": "＜魚類＞ （さけ・ます類） しろさけ 焼き",
+      "name": "Chum salmon, grilled",
+      "preparation": "cooked",
+      "aliases": [
+        "grilled salmon",
+        "焼き鮭",
+        "焼きさけ"
+      ]
+    },
+    {
+      "id": "10139",
+      "sourceName": "＜魚類＞ （さけ・ます類） しろさけ 塩ざけ",
+      "name": "Salted salmon (shiozake)",
+      "preparation": "unknown",
+      "aliases": [
+        "salted salmon",
+        "shiozake",
+        "塩ざけ",
+        "塩鮭"
+      ]
+    },
+    {
+      "id": "10140",
+      "sourceName": "＜魚類＞ （さけ・ます類） しろさけ イクラ",
+      "name": "Ikura, salmon roe",
+      "preparation": "unknown",
+      "aliases": [
+        "ikura",
+        "salmon roe",
+        "イクラ"
+      ]
+    },
+    {
+      "id": "10253",
+      "sourceName": "＜魚類＞ （まぐろ類） くろまぐろ 天然 赤身 生",
+      "name": "Bluefin tuna, wild, lean (akami), raw",
+      "preparation": "raw",
+      "aliases": [
+        "tuna",
+        "tuna sashimi",
+        "akami",
+        "maguro",
+        "bluefin tuna",
+        "まぐろ",
+        "赤身"
+      ]
+    },
+    {
+      "id": "10254",
+      "sourceName": "＜魚類＞ （まぐろ類） くろまぐろ 天然 脂身 生",
+      "name": "Bluefin tuna, wild, fatty (toro), raw",
+      "preparation": "raw",
+      "aliases": [
+        "toro",
+        "fatty tuna",
+        "otoro",
+        "トロ",
+        "まぐろ 脂身"
+      ]
+    },
+    {
+      "id": "10263",
+      "sourceName": "＜魚類＞ （まぐろ類） 缶詰 油漬 フレーク ライト",
+      "name": "Canned tuna in oil, light flake",
+      "preparation": "unknown",
+      "aliases": [
+        "canned tuna",
+        "tuna can",
+        "tuna flakes",
+        "ツナ",
+        "ツナ缶"
+      ]
+    },
+    {
+      "id": "10086",
+      "sourceName": "＜魚類＞ （かつお類） かつお 春獲り 生",
+      "name": "Skipjack tuna (katsuo), spring catch, raw",
+      "preparation": "raw",
+      "aliases": [
+        "katsuo",
+        "bonito",
+        "skipjack",
+        "katsuo tataki",
+        "かつお"
+      ]
+    },
+    {
+      "id": "10154",
+      "sourceName": "＜魚類＞ （さば類） まさば 生",
+      "name": "Mackerel (masaba), raw",
+      "preparation": "raw",
+      "aliases": [
+        "mackerel",
+        "saba",
+        "さば"
+      ]
+    },
+    {
+      "id": "10241",
+      "sourceName": "＜魚類＞ ぶり 成魚 生",
+      "name": "Yellowtail (buri), raw",
+      "preparation": "raw",
+      "aliases": [
+        "yellowtail",
+        "buri",
+        "ぶり"
+      ]
+    },
+    {
+      "id": "10243",
+      "sourceName": "＜魚類＞ ぶり はまち 養殖 皮つき 生",
+      "name": "Young yellowtail (hamachi), farmed, raw",
+      "preparation": "raw",
+      "aliases": [
+        "hamachi",
+        "young yellowtail",
+        "はまち"
+      ]
+    },
+    {
+      "id": "10193",
+      "sourceName": "＜魚類＞ （たい類） まだい 養殖 皮つき 生",
+      "name": "Red sea bream (madai), farmed, raw",
+      "preparation": "raw",
+      "aliases": [
+        "sea bream",
+        "tai",
+        "madai",
+        "たい",
+        "まだい"
+      ]
+    },
+    {
+      "id": "10003",
+      "sourceName": "＜魚類＞ （あじ類） まあじ 皮つき 生",
+      "name": "Horse mackerel (aji), raw",
+      "preparation": "raw",
+      "aliases": [
+        "aji",
+        "horse mackerel",
+        "jack mackerel",
+        "あじ"
+      ]
+    },
+    {
+      "id": "10173",
+      "sourceName": "＜魚類＞ さんま 皮つき 生",
+      "name": "Pacific saury (sanma), raw",
+      "preparation": "raw",
+      "aliases": [
+        "sanma",
+        "pacific saury",
+        "saury",
+        "さんま",
+        "秋刀魚"
+      ]
+    },
+    {
+      "id": "10047",
+      "sourceName": "＜魚類＞ （いわし類） まいわし 生",
+      "name": "Sardine (maiwashi), raw",
+      "preparation": "raw",
+      "aliases": [
+        "sardine",
+        "iwashi",
+        "いわし"
+      ]
+    },
+    {
+      "id": "10055",
+      "sourceName": "＜魚類＞ （いわし類） しらす干し 微乾燥品",
+      "name": "Shirasu boshi, dried whitebait",
+      "preparation": "unknown",
+      "aliases": [
+        "shirasu",
+        "しらす",
+        "しらす干し"
+      ]
+    },
+    {
+      "id": "10181",
+      "sourceName": "＜魚類＞ （ししゃも類） ししゃも 生干し 焼き",
+      "name": "Shishamo, semi-dried, grilled",
+      "preparation": "cooked",
+      "aliases": [
+        "shishamo",
+        "ししゃも"
+      ]
+    },
+    {
+      "id": "10202",
+      "sourceName": "＜魚類＞ （たら類） すけとうだら たらこ 生",
+      "name": "Tarako, pollock roe",
+      "preparation": "unknown",
+      "aliases": [
+        "tarako",
+        "pollock roe",
+        "たらこ"
+      ]
+    },
+    {
+      "id": "10204",
+      "sourceName": "＜魚類＞ （たら類） すけとうだら からしめんたいこ",
+      "name": "Mentaiko, spicy pollock roe",
+      "preparation": "unknown",
+      "aliases": [
+        "mentaiko",
+        "spicy cod roe",
+        "karashi mentaiko",
+        "明太子",
+        "めんたいこ"
+      ]
+    },
+    {
+      "id": "10070",
+      "sourceName": "＜魚類＞ うなぎ かば焼",
+      "name": "Unagi kabayaki, grilled eel",
+      "preparation": "cooked",
+      "aliases": [
+        "unagi",
+        "eel",
+        "kabayaki",
+        "grilled eel",
+        "うなぎ"
+      ]
+    },
+    {
+      "id": "10321",
+      "sourceName": "＜えび・かに類＞ （えび類） くるまえび 養殖 生",
+      "name": "Kuruma prawn, farmed, raw",
+      "preparation": "raw",
+      "aliases": [
+        "prawn",
+        "shrimp",
+        "kuruma ebi",
+        "ebi",
+        "えび",
+        "海老"
+      ]
+    },
+    {
+      "id": "10319",
+      "sourceName": "＜えび・かに類＞ （えび類） あまえび 生",
+      "name": "Sweet shrimp (amaebi), raw",
+      "preparation": "raw",
+      "aliases": [
+        "amaebi",
+        "sweet shrimp",
+        "あまえび",
+        "甘えび"
+      ]
+    },
+    {
+      "id": "10345",
+      "sourceName": "＜いか・たこ類＞ （いか類） するめいか 生",
+      "name": "Squid (surume ika), raw",
+      "preparation": "raw",
+      "aliases": [
+        "squid",
+        "ika",
+        "いか"
+      ]
+    },
+    {
+      "id": "10313",
+      "sourceName": "＜貝類＞ ほたてがい 貝柱 生",
+      "name": "Scallop adductor (hotate), raw",
+      "preparation": "raw",
+      "aliases": [
+        "scallop",
+        "hotate",
+        "ほたて",
+        "帆立"
+      ]
+    },
+    {
+      "id": "10281",
+      "sourceName": "＜貝類＞ あさり 生",
+      "name": "Asari clam, raw",
+      "preparation": "raw",
+      "aliases": [
+        "clam",
+        "asari",
+        "あさり"
+      ]
+    },
+    {
+      "id": "10336",
+      "sourceName": "＜えび・かに類＞ （かに類） ずわいがに ゆで",
+      "name": "Snow crab (zuwaigani), boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "snow crab",
+        "crab",
+        "zuwaigani",
+        "kani",
+        "かに",
+        "ずわいがに"
+      ]
+    },
+    {
+      "id": "10379",
+      "sourceName": "＜水産練り製品＞ 蒸しかまぼこ",
+      "name": "Kamaboko, steamed fish cake",
+      "preparation": "cooked",
+      "aliases": [
+        "kamaboko",
+        "かまぼこ"
+      ]
+    },
+    {
+      "id": "10381",
+      "sourceName": "＜水産練り製品＞ 焼き竹輪",
+      "name": "Chikuwa, grilled fish cake",
+      "preparation": "cooked",
+      "aliases": [
+        "chikuwa",
+        "ちくわ",
+        "竹輪"
+      ]
+    },
+    {
+      "id": "10385",
+      "sourceName": "＜水産練り製品＞ はんぺん",
+      "name": "Hanpen, fish cake",
+      "preparation": "cooked",
+      "aliases": [
+        "hanpen",
+        "はんぺん"
+      ]
+    },
+    {
+      "id": "10386",
+      "sourceName": "＜水産練り製品＞ さつま揚げ",
+      "name": "Satsuma age, fried fish cake",
+      "preparation": "cooked",
+      "aliases": [
+        "satsuma age",
+        "fried fish cake",
+        "さつま揚げ"
+      ]
+    },
+    {
+      "id": "11123",
+      "sourceName": "＜畜肉類＞ ぶた ［大型種肉］ ロース 脂身つき 生",
+      "name": "Pork loin, fat on, raw",
+      "preparation": "raw",
+      "aliases": [
+        "pork loin",
+        "buta",
+        "ぶた ロース",
+        "豚ロース"
+      ]
+    },
+    {
+      "id": "11129",
+      "sourceName": "＜畜肉類＞ ぶた ［大型種肉］ ばら 脂身つき 生",
+      "name": "Pork belly, raw",
+      "preparation": "raw",
+      "aliases": [
+        "pork belly",
+        "butabara",
+        "buta bara",
+        "豚バラ",
+        "ばら"
+      ]
+    },
+    {
+      "id": "11221",
+      "sourceName": "＜鳥肉類＞ にわとり ［若どり・主品目］ もも 皮つき 生",
+      "name": "Chicken thigh, skin on, raw",
+      "preparation": "raw",
+      "aliases": [
+        "chicken thigh",
+        "とりもも",
+        "鶏もも"
+      ]
+    },
+    {
+      "id": "11222",
+      "sourceName": "＜鳥肉類＞ にわとり ［若どり・主品目］ もも 皮つき 焼き",
+      "name": "Chicken thigh, skin on, grilled",
+      "preparation": "cooked",
+      "aliases": [
+        "grilled chicken thigh",
+        "chicken thigh grilled",
+        "鶏もも 焼き"
+      ]
+    },
+    {
+      "id": "11220",
+      "sourceName": "＜鳥肉類＞ にわとり ［若どり・主品目］ むね 皮なし 生",
+      "name": "Chicken breast, skinless, raw",
+      "preparation": "raw",
+      "aliases": [
+        "chicken breast",
+        "mune",
+        "skinless chicken breast",
+        "鶏むね",
+        "むね肉"
+      ]
+    },
+    {
+      "id": "11227",
+      "sourceName": "＜鳥肉類＞ にわとり ［若どり・副品目］ ささみ 生",
+      "name": "Chicken tenderloin (sasami), raw",
+      "preparation": "raw",
+      "aliases": [
+        "sasami",
+        "chicken tenderloin",
+        "ささみ"
+      ]
+    },
+    {
+      "id": "11176",
+      "sourceName": "＜畜肉類＞ ぶた ［ハム類］ ロースハム ロースハム",
+      "name": "Loin ham",
+      "preparation": "unknown",
+      "aliases": [
+        "ham",
+        "loin ham",
+        "ハム",
+        "ロースハム"
+      ]
+    },
+    {
+      "id": "11186",
+      "sourceName": "＜畜肉類＞ ぶた ［ソーセージ類］ ウインナーソーセージ ウインナーソーセージ",
+      "name": "Wiener sausage",
+      "preparation": "unknown",
+      "aliases": [
+        "sausage",
+        "wiener",
+        "frankfurter",
+        "ウインナー",
+        "ソーセージ"
+      ]
+    },
+    {
+      "id": "12004",
+      "sourceName": "鶏卵 全卵 生",
+      "name": "Egg, whole, raw",
+      "preparation": "raw",
+      "aliases": [
+        "egg",
+        "raw egg",
+        "tamago",
+        "たまご",
+        "生卵"
+      ]
+    },
+    {
+      "id": "12005",
+      "sourceName": "鶏卵 全卵 ゆで",
+      "name": "Egg, whole, boiled",
+      "preparation": "cooked",
+      "aliases": [
+        "boiled egg",
+        "hard boiled egg",
+        "yude tamago",
+        "ゆで卵",
+        "ゆでたまご"
+      ]
+    },
+    {
+      "id": "12018",
+      "sourceName": "鶏卵 たまご焼 厚焼きたまご",
+      "name": "Atsuyaki tamago, thick sweet omelette",
+      "preparation": "cooked",
+      "aliases": [
+        "tamagoyaki",
+        "atsuyaki tamago",
+        "japanese omelette",
+        "厚焼き卵",
+        "卵焼き"
+      ]
+    },
+    {
+      "id": "12019",
+      "sourceName": "鶏卵 たまご焼 だし巻きたまご",
+      "name": "Dashimaki tamago, dashi rolled omelette",
+      "preparation": "cooked",
+      "aliases": [
+        "dashimaki",
+        "dashimaki tamago",
+        "だし巻き卵"
+      ]
+    },
+    {
+      "id": "13003",
+      "sourceName": "＜牛乳及び乳製品＞ （液状乳類） 普通牛乳",
+      "name": "Milk, whole",
+      "preparation": "unknown",
+      "aliases": [
+        "milk",
+        "whole milk",
+        "gyunyu",
+        "牛乳"
+      ],
+      "unknownOverrides": {
+        "FE": "The source note says iron is trace and printed to two decimals for convenience."
+      }
+    },
+    {
+      "id": "13025",
+      "sourceName": "＜牛乳及び乳製品＞ （発酵乳・乳酸菌飲料） ヨーグルト 全脂無糖",
+      "name": "Yoghurt, plain, whole milk, unsweetened",
+      "preparation": "unknown",
+      "aliases": [
+        "yoghurt",
+        "yogurt",
+        "plain yoghurt",
+        "ヨーグルト"
+      ]
+    },
+    {
+      "id": "13040",
+      "sourceName": "＜牛乳及び乳製品＞ （チーズ類） プロセスチーズ",
+      "name": "Processed cheese",
+      "preparation": "unknown",
+      "aliases": [
+        "processed cheese",
+        "プロセスチーズ",
+        "チーズ"
+      ]
+    },
+    {
+      "id": "15009",
+      "sourceName": "＜和生菓子・和半生菓子類＞ カステラ",
+      "name": "Castella sponge cake",
+      "preparation": "cooked",
+      "aliases": [
+        "castella",
+        "kasutera",
+        "カステラ"
+      ]
+    },
+    {
+      "id": "15023",
+      "sourceName": "＜和生菓子・和半生菓子類＞ 大福もち こしあん入り",
+      "name": "Daifuku with smooth red bean paste",
+      "preparation": "unknown",
+      "aliases": [
+        "daifuku",
+        "daifuku mochi",
+        "大福",
+        "大福もち"
+      ]
+    },
+    {
+      "id": "15027",
+      "sourceName": "＜和生菓子・和半生菓子類＞ どら焼 つぶしあん入り",
+      "name": "Dorayaki with chunky red bean paste",
+      "preparation": "cooked",
+      "aliases": [
+        "dorayaki",
+        "どら焼き",
+        "どら焼"
+      ]
+    },
+    {
+      "id": "15035",
+      "sourceName": "＜和生菓子・和半生菓子類＞ まんじゅう 中華まんじゅう 肉まん",
+      "name": "Nikuman, steamed pork bun",
+      "preparation": "cooked",
+      "aliases": [
+        "nikuman",
+        "pork bun",
+        "meat bun",
+        "肉まん"
+      ]
+    },
+    {
+      "id": "15034",
+      "sourceName": "＜和生菓子・和半生菓子類＞ まんじゅう 中華まんじゅう あんまん こしあん入り",
+      "name": "Anman, steamed red bean bun",
+      "preparation": "cooked",
+      "aliases": [
+        "anman",
+        "red bean bun",
+        "あんまん"
+      ]
+    },
+    {
+      "id": "15038",
+      "sourceName": "＜和生菓子・和半生菓子類＞ ようかん 練りようかん",
+      "name": "Yokan, red bean jelly",
+      "preparation": "unknown",
+      "aliases": [
+        "yokan",
+        "red bean jelly",
+        "ようかん",
+        "羊羹"
+      ]
+    },
+    {
+      "id": "15057",
+      "sourceName": "＜和干菓子類＞ 米菓 揚げせんべい",
+      "name": "Age senbei, fried",
+      "preparation": "cooked",
+      "aliases": [
+        "age senbei",
+        "揚げせんべい"
+      ]
+    },
+    {
+      "id": "16037",
+      "sourceName": "＜茶類＞ （緑茶類） せん茶 浸出液",
+      "name": "Sencha green tea, brewed",
+      "preparation": "unknown",
+      "aliases": [
+        "green tea",
+        "sencha",
+        "ocha",
+        "お茶",
+        "緑茶",
+        "せん茶"
+      ]
+    },
+    {
+      "id": "16040",
+      "sourceName": "＜茶類＞ （緑茶類） ほうじ茶 浸出液",
+      "name": "Hojicha roasted green tea, brewed",
+      "preparation": "unknown",
+      "aliases": [
+        "hojicha",
+        "ほうじ茶"
+      ]
+    },
+    {
+      "id": "16055",
+      "sourceName": "＜その他＞ 麦茶 浸出液",
+      "name": "Mugicha barley tea, brewed",
+      "preparation": "unknown",
+      "aliases": [
+        "barley tea",
+        "mugicha",
+        "麦茶"
+      ]
+    },
+    {
+      "id": "16042",
+      "sourceName": "＜茶類＞ （発酵茶類） ウーロン茶 浸出液",
+      "name": "Oolong tea, brewed",
+      "preparation": "unknown",
+      "aliases": [
+        "oolong tea",
+        "oolong",
+        "ウーロン茶"
+      ]
+    },
+    {
+      "id": "16045",
+      "sourceName": "＜コーヒー・ココア類＞ コーヒー 浸出液",
+      "name": "Coffee, brewed",
+      "preparation": "unknown",
+      "aliases": [
+        "coffee",
+        "black coffee",
+        "コーヒー"
+      ]
+    },
+    {
+      "id": "16006",
+      "sourceName": "＜アルコール飲料類＞ （醸造酒類） ビール 淡色",
+      "name": "Beer, pale lager",
+      "preparation": "unknown",
+      "aliases": [
+        "beer",
+        "lager",
+        "biru",
+        "ビール"
+      ],
+      "energyCheckExempt": "Alcohol supplies energy the protein, fat and carbohydrate estimate leaves out."
+    },
+    {
+      "id": "16001",
+      "sourceName": "＜アルコール飲料類＞ （醸造酒類） 清酒 普通酒",
+      "name": "Sake, regular",
+      "preparation": "unknown",
+      "aliases": [
+        "sake",
+        "nihonshu",
+        "rice wine",
+        "日本酒",
+        "清酒"
+      ],
+      "energyCheckExempt": "Alcohol supplies energy the protein, fat and carbohydrate estimate leaves out."
+    },
+    {
+      "id": "16022",
+      "sourceName": "＜アルコール飲料類＞ （混成酒類） 梅酒",
+      "name": "Umeshu, plum liqueur",
+      "preparation": "unknown",
+      "aliases": [
+        "umeshu",
+        "plum wine",
+        "plum liqueur",
+        "梅酒"
+      ],
+      "energyCheckExempt": "Alcohol supplies energy the protein, fat and carbohydrate estimate leaves out."
+    },
+    {
+      "id": "17007",
+      "sourceName": "＜調味料類＞ （しょうゆ類） こいくちしょうゆ",
+      "name": "Soy sauce, dark (koikuchi)",
+      "preparation": "unknown",
+      "aliases": [
+        "soy sauce",
+        "shoyu",
+        "しょうゆ",
+        "醤油"
+      ]
+    },
+    {
+      "id": "17045",
+      "sourceName": "＜調味料類＞ （みそ類） 米みそ 淡色辛みそ",
+      "name": "Miso, light coloured rice miso",
+      "preparation": "unknown",
+      "aliases": [
+        "miso",
+        "みそ",
+        "味噌"
+      ]
+    },
+    {
+      "id": "17050",
+      "sourceName": "＜調味料類＞ （みそ類） 即席みそ ペーストタイプ",
+      "name": "Instant miso paste, undiluted",
+      "preparation": "unknown",
+      "aliases": [
+        "即席みそ",
+        "instant miso paste",
+        "即席みそ ペースト"
+      ]
+    },
+    {
+      "id": "18002",
+      "sourceName": "中国料理 点心類 ぎょうざ",
+      "name": "Gyoza dumplings",
+      "preparation": "cooked",
+      "aliases": [
+        "gyoza",
+        "potstickers",
+        "ぎょうざ",
+        "餃子"
+      ]
+    },
+    {
+      "id": "18012",
+      "sourceName": "中国料理 点心類 しゅうまい",
+      "name": "Shumai dumplings",
+      "preparation": "cooked",
+      "aliases": [
+        "shumai",
+        "siu mai",
+        "しゅうまい",
+        "焼売"
+      ]
+    },
+    {
+      "id": "18057",
+      "sourceName": "中国料理 菜類 チャーハン",
+      "name": "Chahan, fried rice",
+      "preparation": "cooked",
+      "aliases": [
+        "fried rice",
+        "chahan",
+        "chaahan",
+        "チャーハン",
+        "炒飯"
+      ]
+    },
+    {
+      "id": "18049",
+      "sourceName": "中国料理 菜類 麻婆豆腐",
+      "name": "Mapo tofu",
+      "preparation": "cooked",
+      "aliases": [
+        "mapo tofu",
+        "mabo dofu",
+        "麻婆豆腐"
+      ]
+    },
+    {
+      "id": "18047",
+      "sourceName": "中国料理 菜類 酢豚",
+      "name": "Subuta, sweet and sour pork",
+      "preparation": "cooked",
+      "aliases": [
+        "sweet and sour pork",
+        "subuta",
+        "酢豚"
+      ]
+    },
+    {
+      "id": "18048",
+      "sourceName": "中国料理 菜類 八宝菜",
+      "name": "Happosai, stir-fried mixed vegetables",
+      "preparation": "cooked",
+      "aliases": [
+        "happosai",
+        "chop suey",
+        "八宝菜"
+      ]
+    },
+    {
+      "id": "18054",
+      "sourceName": "和風料理 その他 とりから揚げ",
+      "name": "Karaage, Japanese fried chicken",
+      "preparation": "cooked",
+      "aliases": [
+        "karaage",
+        "fried chicken",
+        "japanese fried chicken",
+        "から揚げ",
+        "唐揚げ"
+      ]
+    },
+    {
+      "id": "18053",
+      "sourceName": "和風料理 その他 お好み焼き",
+      "name": "Okonomiyaki",
+      "preparation": "cooked",
+      "aliases": [
+        "okonomiyaki",
+        "お好み焼き"
+      ]
+    },
+    {
+      "id": "18036",
+      "sourceName": "和風料理 煮物類 肉じゃが",
+      "name": "Nikujaga, meat and potato stew",
+      "preparation": "cooked",
+      "aliases": [
+        "nikujaga",
+        "meat and potatoes",
+        "肉じゃが"
+      ]
+    },
+    {
+      "id": "18035",
+      "sourceName": "和風料理 煮物類 筑前煮",
+      "name": "Chikuzenni, simmered chicken and vegetables",
+      "preparation": "cooked",
+      "aliases": [
+        "chikuzenni",
+        "nishime",
+        "筑前煮"
+      ]
+    },
+    {
+      "id": "18033",
+      "sourceName": "和風料理 煮物類 きんぴらごぼう",
+      "name": "Kinpira gobo",
+      "preparation": "cooked",
+      "aliases": [
+        "kinpira",
+        "kinpira gobo",
+        "きんぴらごぼう"
+      ]
+    },
+    {
+      "id": "18037",
+      "sourceName": "和風料理 煮物類 ひじきのいため煮",
+      "name": "Hijiki no itameni, simmered hijiki",
+      "preparation": "cooked",
+      "aliases": [
+        "hijiki nimono",
+        "simmered hijiki",
+        "ひじきの煮物",
+        "ひじきのいため煮"
+      ]
+    },
+    {
+      "id": "18028",
+      "sourceName": "和風料理 汁物類 とん汁",
+      "name": "Tonjiru, pork miso soup",
+      "preparation": "cooked",
+      "aliases": [
+        "tonjiru",
+        "butajiru",
+        "pork miso soup",
+        "miso soup with pork",
+        "とん汁",
+        "豚汁"
+      ]
+    },
+    {
+      "id": "18030",
+      "sourceName": "和風料理 煮物類 親子丼の具",
+      "name": "Oyakodon topping (chicken and egg)",
+      "preparation": "cooked",
+      "aliases": [
+        "oyako don topping",
+        "親子丼の具",
+        "oyakodon topping"
+      ]
+    },
+    {
+      "id": "18031",
+      "sourceName": "和風料理 煮物類 牛飯の具",
+      "name": "Gyudon topping (beef and onion)",
+      "preparation": "cooked",
+      "aliases": [
+        "beef bowl topping",
+        "gyumeshi",
+        "牛飯の具",
+        "gyudon topping"
+      ]
+    },
+    {
+      "id": "18001",
+      "sourceName": "洋風料理 カレー類 ビーフカレー",
+      "name": "Japanese beef curry (sauce)",
+      "preparation": "cooked",
+      "aliases": [
+        "beef curry",
+        "japanese curry",
+        "curry",
+        "kare",
+        "カレー",
+        "ビーフカレー"
+      ]
+    },
+    {
+      "id": "18041",
+      "sourceName": "洋風料理 カレー類 ポークカレー",
+      "name": "Japanese pork curry (sauce)",
+      "preparation": "cooked",
+      "aliases": [
+        "pork curry",
+        "ポークカレー"
+      ]
+    },
+    {
+      "id": "18040",
+      "sourceName": "洋風料理 カレー類 チキンカレー",
+      "name": "Japanese chicken curry (sauce)",
+      "preparation": "cooked",
+      "aliases": [
+        "chicken curry",
+        "チキンカレー"
+      ]
+    },
+    {
+      "id": "18018",
+      "sourceName": "洋風料理 コロッケ類 ポテトコロッケ",
+      "name": "Potato korokke croquette",
+      "preparation": "cooked",
+      "aliases": [
+        "korokke",
+        "croquette",
+        "potato croquette",
+        "コロッケ"
+      ]
+    },
+    {
+      "id": "18043",
+      "sourceName": "洋風料理 コロッケ類 カニクリームコロッケ",
+      "name": "Crab cream korokke croquette",
+      "preparation": "cooked",
+      "aliases": [
+        "cream croquette",
+        "kani cream korokke",
+        "カニクリームコロッケ"
+      ]
+    },
+    {
+      "id": "18050",
+      "sourceName": "洋風料理 ハンバーグステーキ類 合いびきハンバーグ",
+      "name": "Hamburg steak (beef and pork)",
+      "preparation": "cooked",
+      "aliases": [
+        "hamburg steak",
+        "hambagu",
+        "hamburger steak",
+        "ハンバーグ"
+      ]
+    },
+    {
+      "id": "18020",
+      "sourceName": "洋風料理 フライ類 えびフライ",
+      "name": "Ebi fry, breaded fried prawns",
+      "preparation": "cooked",
+      "aliases": [
+        "ebi fry",
+        "fried shrimp",
+        "breaded prawn",
+        "えびフライ"
+      ]
+    },
+    {
+      "id": "18022",
+      "sourceName": "洋風料理 フライ類 メンチカツ",
+      "name": "Menchi katsu, breaded minced meat cutlet",
+      "preparation": "cooked",
+      "aliases": [
+        "menchi katsu",
+        "minced meat cutlet",
+        "メンチカツ"
+      ]
+    },
+    {
+      "id": "18003",
+      "sourceName": "洋風料理 その他 えびグラタン",
+      "name": "Ebi gratin, prawn gratin",
+      "preparation": "cooked",
+      "aliases": [
+        "prawn gratin",
+        "ebi gratin",
+        "えびグラタン"
+      ]
+    },
+    {
+      "id": "18039",
+      "sourceName": "韓国料理 和え物類 もやしのナムル",
+      "name": "Bean sprout namul",
+      "preparation": "cooked",
+      "aliases": [
+        "namul",
+        "moyashi namul",
+        "もやしのナムル"
+      ]
+    },
+    {
+      "id": "18024",
+      "sourceName": "和風料理 和え物類 青菜の白和え",
+      "name": "Shiraae, greens dressed with tofu",
+      "preparation": "unknown",
+      "aliases": [
+        "shiraae",
+        "shira ae",
+        "白和え"
+      ]
+    }
+  ]
+}
