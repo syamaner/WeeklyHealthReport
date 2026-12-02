@@ -265,6 +265,15 @@ final class LabelPhotoJapanContractTests: XCTestCase {
             wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1袋(45g)当たり", decimalText: "50", unit: "g", canonicalUnit: "g"),
             servingsPerPack: nil, headers: cells.headers, cells: cells.cells, warnings: cells.warnings)
         XCTAssertThrowsError(try F.input(try F.manifest(candidate: cells, servingBasis: .perServing(try PositiveQuantity(value: 50, unit: .grams)))))
+        // A size promoted from a header whose weight is qualified (約45g) is refused, even if its digits match.
+        let base = try F.candidate(perServing: true)
+        let qualifiedHeader = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1袋(約45g)当たり", basis: "per_serving",
+                                                                    servingConversion: "45g")
+        let qualified = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1袋(約45g)当たり", decimalText: "45", unit: "g", canonicalUnit: "g"),
+            servingsPerPack: nil, headers: [qualifiedHeader], cells: base.cells, warnings: base.warnings)
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: qualified,
+                                                        servingBasis: .perServing(try PositiveQuantity(value: 45, unit: .grams)))))
         // Per 100 g with a Japanese serving line: the frozen pasted serving-size grammar does not
         // read 1袋(45g) as exact, so no servings are offered (called, not copied).
         let per100 = try F.input(try F.manifest())

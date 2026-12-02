@@ -252,6 +252,20 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     /// (1袋(45g)当たり with no separate serving line), followed by that header's ID.
     public static let servingSizeFromHeaderPrefix = "serving_size_from_header: "
 
+    /// Recorded when a per-serving header prints a weight that is not one plain exact mass
+    /// (1袋(約45g)当たり, 1袋(40～45g)当たり), followed by that header's ID: the weight stays unknown.
+    public static let servingWeightNotExactPrefix = "serving_weight_not_exact: "
+
+    /// Words and marks that make a printed amount approximate, a range or a bound.
+    static let qualifiers = ["約", "前後", "程度", "以上", "以下", "未満", "くらい", "ぐらい", "位", "~", "〜", "～", "-", "－", "‐", "−", "/", "±"]
+
+    /// Whether a printed header or serving text carries no qualifier (after NFKC), so a single mass
+    /// in it may be read as exact.
+    public static func isUnqualified(_ text: String) -> Bool {
+        let normalised = text.precomposedStringWithCompatibilityMapping
+        return !qualifiers.contains { normalised.contains($0) }
+    }
+
     /// Whether the candidate prints a servings-per-pack line the mapping could not read.
     public static func hasUnreadServingsPerPack(_ candidate: PastedLabelManifest.Candidate) -> Bool {
         candidate.servingsPerPack == nil && candidate.warnings.contains { $0.hasPrefix(servingsPerPackNotReadPrefix) }

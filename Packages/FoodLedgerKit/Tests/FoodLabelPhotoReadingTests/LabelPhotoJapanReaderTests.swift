@@ -193,6 +193,24 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertEqual(printed.candidate.servingSize?.printedText, "1袋(45g)")
         XCTAssertFalse(printed.candidate.warnings.contains { $0.hasPrefix("serving_size_from_header") })
         XCTAssertNil(try mapped(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ","))).candidate.servingSize)
+        // A serving line without a mass gives way to the header's plain exact weight.
+        let line = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ","), serving: "1袋"))
+        XCTAssertEqual(line.candidate.servingSize?.decimalText, "45")
+        XCTAssertEqual(line.candidate.servingSize?.printedText, "1袋(45g)当たり")
+        XCTAssertTrue(line.candidate.warnings.contains("serving_size_from_header: h1"))
+        XCTAssertTrue(line.candidate.warnings.contains("serving_line_without_mass: '1袋'"))
+    }
+
+    func testAQualifiedOrRangedHeaderWeightIsNeverAnExactServingSize() throws {
+        for text in ["1袋(約45g)当たり", "1袋(40～45g)当たり", "1袋(45g前後)当たり", "1袋(45g程度)当たり", "1袋(45g以上)当たり",
+                     "1袋(45g以下)当たり", "1袋(45g未満)当たり", "1袋（４０〜４５ｇ）当たり"] {
+            let result = try mapped(wire(headers: header(text, "per_serving"), rows: mandatory().joined(separator: ",")))
+            XCTAssertNil(result.candidate.servingSize?.decimalText, text)
+            XCTAssertFalse(result.candidate.warnings.contains { $0.hasPrefix("serving_size_from_header") }, text)
+            XCTAssertTrue(result.candidate.warnings.contains("serving_weight_not_exact: h1"), text)
+            let reading = try japan(wire(headers: header(text, "per_serving"), rows: mandatory().joined(separator: ",")))
+            XCTAssertTrue(reading.isUsable, "the weight stays unknown; the read is still usable: \(text)")
+        }
     }
 
     func testJapaneseServingsPerPackLinesAreReadOrKeptAsUnread() throws {
@@ -201,6 +219,11 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
             XCTAssertEqual(pack.decimalText, number, text)
             XCTAssertEqual(pack.approximate, approximate, text)
             XCTAssertEqual(pack.printedText, text)
+        }
+        for text in ["1袋に2食分以下", "2食分程度", "2食分前後", "2食分以上", "２食分 程度"] {
+            XCTAssertNil(LabelPhotoWireMappingJapan.servingsPerPack(text), text)
+            let qualified = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), pack: text))
+            XCTAssertTrue(qualified.candidate.warnings.contains { $0.hasPrefix("servings_per_pack_not_read: ") }, text)
         }
         let unread = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), pack: "1袋に2～3食分"))
         XCTAssertNil(unread.candidate.servingsPerPack, "a range is not read")

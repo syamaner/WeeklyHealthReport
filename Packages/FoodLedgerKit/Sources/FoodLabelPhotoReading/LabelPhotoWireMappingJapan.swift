@@ -17,8 +17,10 @@ import NutritionLabelParsing
 ///   unread. A per-unit header with a printed mass takes it as the serving quantity (M3).
 /// - A value with no unit (５未満, 5.2) takes the one unit its row label prints in brackets
 ///   (エネルギー（kcal）, たんぱく質（g）), as M2 does for energy; an energy unit must agree with the row.
-/// - A per-serving header's printed weight (1袋(45g)当たり) becomes the serving size when no serving
-///   line is printed, recorded with `serving_size_from_header`, so the stored basis keeps the weight.
+/// - A per-serving header's plain exact weight (1袋(45g)当たり) becomes the serving size when no
+///   serving line with a mass is printed, recorded with `serving_size_from_header`, so the stored
+///   basis keeps the weight. A qualified or ranged weight (約45g, 40～45g, 45g前後) is recorded with
+///   `serving_weight_not_exact` and stays unknown (per 1 count, as v1).
 /// - A servings-per-pack line in Japanese (1袋に2食分, 本品は2食分, 3食入り) is read; one printed but
 ///   not read is recorded with `servings_per_pack_not_read` and stays an attention item.
 /// - J5: a row whose printed label is 糖質 (bracketed units included) is stored as `unrecognised`,
@@ -72,14 +74,20 @@ public enum LabelPhotoWireMappingJapan {
             headers.append(Parts.header(id: header.headerID, printedText: header.printedText, basis: basis,
                                         servingConversion: basis == .perServing ? quantity : nil))
         }
-        // The one per-serving header's printed weight is the serving size when no serving line is printed.
+        // The one per-serving header's printed weight is the serving size when no serving line with a
+        // mass is printed, but only a plain exact mass: an approximate or ranged weight stays unknown.
         let weighed = headers.filter { $0.basis == .perServing && $0.servingConversion != nil }
-        if serving == nil, weighed.count == 1, let header = weighed.first,
+        if serving?.decimalText == nil, weighed.count == 1, let header = weighed.first,
            let mass = LabelPhotoWireMapping.printedMass(nfkc(header.printedText)), isASCIIDecimal(mass.number),
            header.servingConversion == mass.number + mass.unit {
-            serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
-                                        canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
-            warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
+            if LabelPhotoJapanManifest.isUnqualified(header.printedText) {
+                if let line = serving { warnings.append("serving_line_without_mass: " + PythonText.repr(line.printedText)) }
+                serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
+                                            canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
+                warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
+            } else {
+                warnings.append(LabelPhotoJapanManifest.servingWeightNotExactPrefix + header.headerID)
+            }
         }
         let byID = Dictionary(headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
         // J5: 糖質 rows are unrecognised whatever their tag; their original tags are kept for the parent rule.
@@ -246,13 +254,19 @@ public enum LabelPhotoWireMappingJapan {
     }
 
     /// `(約)?\s*(\d+(\.\d+)?)\s*(食分|食入り|食入)`, leftmost, on the NFKC text: 1袋に2食分 is 2,
-    /// 本品は約2食分 is about 2, 3食入り is 3. A range (2～3食分) is not read.
+    /// 本品は約2食分 is about 2, 3食入り is 3. A range (2～3食分) or a trailing qualifier (2食分以下,
+    /// 2食分程度, 2食分前後, 2食分以上) is not read.
     static func servingsJa(_ text: String) -> (number: String, approximate: Bool)? {
         let c = Array(text)
         for start in c.indices where PythonText.isDigit(c[start]) && (start == 0 || !PythonText.isDigit(c[start - 1])) {
             guard let end = PythonText.decimalEnds(c, from: start, separators: ["."]).first else { continue }
             let mark = PythonText.skipSpace(c, from: end)
-            guard ["食分", "食入り", "食入"].contains(where: { PythonText.starts(c, at: mark, with: $0) }) else { continue }
+            guard let word = ["食分", "食入り", "食入"].first(where: { PythonText.starts(c, at: mark, with: $0) }) else { continue }
+            // A trailing qualifier (2食分以下, 2食分程度, 2食分前後, 2食分以上) is not an exact count: unread.
+            let after = PythonText.skipSpace(c, from: mark + word.count)
+            if ["以下", "以上", "未満", "程度", "前後", "くらい", "ぐらい", "位"].contains(where: { PythonText.starts(c, at: after, with: $0) }) {
+                return nil
+            }
             var before = start - 1
             while before >= 0, PythonText.isSpace(c[before]) { before -= 1 }
             if before >= 0, ["~", "～", "〜", "-", "－"].contains(c[before]) { return nil }

@@ -45,11 +45,13 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
 
     /// 1袋(45g)当たり, no serving line, energy printed as ５未満 under エネルギー（kcal）, 糖質（g） tagged
     /// sugars, salt only, and an unread servings-per-pack range.
-    var wireText: String {
+    var wireText: String { wire() }
+
+    func wire(serving: String = "unknown") -> String {
         let rows = [row("エネルギー（kcal）", "energy_kcal", "５未満"), row("たんぱく質（g）", "protein", "0.2"), row("脂質（g）", "fat", "0.1"),
                     row("炭水化物（g）", "carbohydrate", "1.0"), row("糖質（g）", "sugars", "0.8", parent: "carbohydrate"),
                     row("食塩相当量（g）", "salt", "0.6")]
-        return #"{"declined":false,"decline_reasons":[],"language":"ja","serving_size_text":"unknown","servings_per_pack_text":"1袋に2～3食分","headers":[{"header_id":"h1","printed_text":"1袋(45g)当たり","basis":"per_serving"}],"rows":[\#(rows.joined(separator: ","))],"estimate_statement":{"scope":"whole_table","rows":[]}}"#
+        return #"{"declined":false,"decline_reasons":[],"language":"ja","serving_size_text":"\#(serving)","servings_per_pack_text":"1袋に2～3食分","headers":[{"header_id":"h1","printed_text":"1袋(45g)当たり","basis":"per_serving"}],"rows":[\#(rows.joined(separator: ","))],"estimate_statement":{"scope":"whole_table","rows":[]}}"#
     }
 
     func testAJapaneseLabelReadsConfirmsSavesAndReopens() throws {
@@ -112,5 +114,70 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         let reopened = try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID))
         XCTAssertEqual(reopened.input.candidates[0].candidate.identity.servingBasis, candidate.identity.servingBasis)
         XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients, candidate.nutrients)
+    }
+
+    /// A serving line without a mass (1袋) beside 1袋(45g)当たり still stores per 45 g, and reopens.
+    func testAServingLineWithoutAMassUsesTheHeadersExactWeight() throws {
+        let text = wire(serving: "1袋")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertEqual(reading.candidate.servingSize?.decimalText, "45")
+        let input = try confirm(reading, image: image, wireText: text)
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
+        let (service, saved) = try save(input)
+        let reopened = try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID))
+        XCTAssertEqual(reopened.input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
+    }
+
+    /// An approximate header weight stays unknown: the entry is per 1 count and reopens as such.
+    func testAnApproximateHeaderWeightStoresPerOneCount() throws {
+        let text = wire().replacingOccurrences(of: "1袋(45g)当たり", with: "1袋(約45g)当たり")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertNil(reading.candidate.servingSize)
+        let input = try confirm(reading, image: image, wireText: text)
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+        let (service, saved) = try save(input, amount: 1, unit: .count)
+        XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
+    }
+
+    func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String) throws -> PopulatedFoodConfirmation {
+        var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+        if reading.candidate.servingSize != nil { items.append("serving_size") }
+        if reading.candidate.servingsPerPack != nil || LabelPhotoJapanManifest.hasUnreadServingsPerPack(reading.candidate) {
+            items.append("servings_per_pack")
+        }
+        let region = LabelPhotoManifest.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")
+        let locations = LabelPhotoManifest.Locations(locatorVersion: "label-photo-vision-locate-v3", visionRevision: 3, languages: ["ja-JP", "en-US"],
+                                                     records: items.map { .init(item: $0, status: .found, region: region) })
+        let hex = String(repeating: "ef", count: 32)
+        let request = LabelPhotoManifest.Request(model: "google/gemini-4-argon", endpoint: "google-vertex/us", reasoningLimit: 500,
+            maxOutputTokens: 2_400, instructionVersion: LabelPhotoJapanManifest.instructionVersion, instructionSHA256: hex,
+            wireSchemaVersion: LabelPhotoJapanManifest.wireSchemaVersion, wireSchemaSHA256: hex,
+            catalogueCheck: .init(at: 1_700_000_500_000, slug: "google/gemini-4-argon", endpoint: "google-vertex/us",
+                                  inputModalities: ["text", "image"], zeroDataRetention: true, promptPrice: "0.000002", completionPrice: "0.00001"))
+        let reply = LabelPhotoWireReply(wireText: wireText, model: "google/gemini-4-argon", provider: "Google", generationID: "gen-ja-e2e",
+            finishReason: "stop", attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
+            requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
+        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions())
+        var review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
+        for item in review.unresolved { review = try builder.check(item, in: review) }
+        return try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic konnyaku jelly", brand: nil, fortification: .no),
+            imageEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009401"), manifestEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009400"),
+            attachment: nil, locale: LedgerText("ja_JP"))
+    }
+
+    func save(_ input: PopulatedFoodConfirmation, amount: Double = 2, unit: QuantityUnit = .count) throws -> (FoodConfirmationService, StoredFoodConfirmation) {
+        let store = InMemoryFoodLedgerStore(encoder: encoder, digester: digester)
+        let ledger = FoodLedgerService(actorID: try LedgerID("00000000-0000-0000-0000-000000000900"), committer: store, clock: Clock(),
+                                       encoder: encoder, digester: digester)
+        let service = try FoodConfirmationService(ledger: ledger, reader: store, clock: Clock(), ids: RandomLedgerIDGenerator(),
+                                                  digester: digester, pastedLabelConversions: Conversions())
+        var state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(amount, unit))
+        state.answerPendingDifferences()
+        FoodConfirmationReducer.reduce(state: &state, action: .accept)
+        return (service, try service.saveLabelPhoto(state, imageBytes: imageBytes, attachmentStore: Attachments(),
+                                                    operationID: try LedgerID("00000000-0000-0000-0000-000000009411")))
     }
 }

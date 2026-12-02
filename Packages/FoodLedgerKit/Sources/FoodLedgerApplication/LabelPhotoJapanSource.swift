@@ -171,6 +171,7 @@ public enum LabelPhotoJapanSource {
         for warning in manifest.candidate.warnings where warning.hasPrefix(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix) {
             let id = String(warning.dropFirst(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix.count))
             guard let header = manifest.candidate.headers.first(where: { $0.headerID == id }), header.basis == "per_serving",
+                  LabelPhotoJapanManifest.isUnqualified(header.printedText),
                   let size = manifest.candidate.servingSize, size.printedText == header.printedText,
                   let decimal = size.decimalText, let unit = size.unit, header.servingConversion == decimal + unit else {
                 throw LabelPhotoSourceError.invalidManifest("serving size from header")
