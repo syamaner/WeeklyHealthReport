@@ -1,6 +1,7 @@
 import FoodLabelPhotoCapture
 import FoodLedgerApplication
 import Foundation
+import LabelPhotoE13Support
 
 // E13 qualification runner (docs/label-photo-ai-prefill-v1.md E13 and 17.21).
 //
@@ -22,8 +23,10 @@ import Foundation
 //
 // `--only ID,ID,...` re-runs just those case ids, and then `--records NAME.jsonl` is required and
 // must not be the full run's `e13-records.jsonl` (compared ignoring case, and by file identity once
-// resolved), so the full run's records stay intact. `--stop-usd` and `--pause-usd` count the full
-// run's charges as well as this file's, so the stop is a true total.
+// resolved), so the full run's records stay intact. `--stop-usd` and `--pause-usd` count the charges
+// in every `*.jsonl` records file of the same format in `--out` (the full run and every earlier
+// partial re-run), so the stop is a true total. `--out` must resolve, symbolic links followed,
+// outside the repository and not to its root.
 //
 // `--format japan` (docs/label-photo-ai-japan-v1.md J4, section 11 J2) runs the J4 development
 // check instead: the same route, preparer, session and safety, with the Japan request
@@ -321,9 +324,9 @@ guard let arguments = Arguments.parse(Array(CommandLine.arguments.dropFirst())) 
         + "[--only ID,ID,... --records NAME.jsonl (not the format's full-run records)]")
 }
 let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
-let outDirectory = arguments.out!.standardizedFileURL
-guard !outDirectory.path.hasPrefix(repository + "/") else { fail("--out must be outside the repository") }
+    .deletingLastPathComponent().deletingLastPathComponent()
+if let refusal = E13Safety.outRefusal(out: arguments.out!, repository: repository) { fail(refusal) }
+let outDirectory = E13Safety.resolved(arguments.out!)
 try FileManager.default.createDirectory(at: outDirectory, withIntermediateDirectories: true)
 let format = arguments.format
 let recordsURL = outDirectory.appendingPathComponent(arguments.recordsName)
@@ -348,16 +351,20 @@ if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
         guard record.format == formatTag else { fail("existing records are another format's; refusing to mix formats") }
         done.insert(record.id)
-        spent += decimal(record.chargedUSD) ?? LabelPhotoSpendPolicy.perTapLimit
     }
 }
-// A partial re-run's stops count the full run's charges too (invariant review of #329).
 if separateRecords, let full = try? String(contentsOf: fullRunURL, encoding: .utf8) {
     for line in full.split(whereSeparator: \.isNewline) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable full-run record; refusing to continue") }
         guard record.format == formatTag else { fail("full-run records are another format's; refusing to mix formats") }
-        spent += decimal(record.chargedUSD) ?? LabelPhotoSpendPolicy.perTapLimit
     }
+}
+// The stops count every records file of this format in --out: the full run's, this file's and
+// every earlier partial re-run's (invariant review of #329, J2 review of #593).
+do {
+    spent = try E13Safety.cumulativeSpend(in: outDirectory, formatTag: formatTag, unknownCharge: LabelPhotoSpendPolicy.perTapLimit)
+} catch {
+    fail("\(error)")
 }
 
 let clock = SystemLedgerClock()

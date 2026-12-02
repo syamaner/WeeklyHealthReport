@@ -21,6 +21,12 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import acquire_off_japan  # noqa: E402
+
 
 def load(path: Path) -> list[dict[str, Any]]:
     records = []
@@ -126,7 +132,10 @@ def report(records: list[dict[str, Any]]) -> str:
     )
     costs = [value for record in records if record.get("outcome") == "answered" if (value := decimal(record.get("costUSD"))) is not None]
     latencies = [float(record["tapSeconds"]) for record in records if isinstance(record.get("tapSeconds"), int | float)]
-    charged = sum((decimal(record.get("chargedUSD")) or Decimal(0) for record in records), Decimal(0))
+    # A missing, malformed or non-finite charge is unknown, never zero; a reported 0 is a charge.
+    charges = [decimal(record.get("chargedUSD")) for record in records]
+    unknown_charges = sum(charge is None for charge in charges)
+    charged = sum((charge for charge in charges if charge is not None), Decimal(0))
     cost_median = median(costs)
     latency_p90 = percentile(latencies, 0.9)
     lines += [
@@ -145,19 +154,47 @@ def report(records: list[dict[str, Any]]) -> str:
         f"- Median reported cost: {cost_median if cost_median is not None else 'unknown'} USD"
         + ("" if len(costs) == sum(r.get("outcome") == "answered" for r in records) else " (answers without a reported cost left out)"),
         f"- 90th percentile latency: {f'{latency_p90:.1f} s' if latency_p90 is not None else 'unknown'}",
-        f"- Total charged: {charged} USD (an attempt without a reported cost is charged at the worst case)",
+        (
+            f"- Total charged: {charged} USD (an attempt without a reported cost is charged at the worst case)"
+            if unknown_charges == 0
+            else f"- Total charged: incomplete ({unknown_charges} record(s) with an unknown charge; known charges sum to {charged} USD)"
+        ),
     ]
     return "\n".join(lines) + "\n"
+
+
+def refuse_destination(out: Path, inputs: list[Path], force: bool) -> str | None:
+    """Why the report may not be written to `out`, or None. Paths are compared resolved (symbolic
+    links followed): never an input, never inside a git checkout, never over an existing file
+    unless `force`, and never a directory."""
+    target = out.expanduser().resolve()
+    for path in inputs:
+        if target == path.expanduser().resolve():
+            return f"refusing --out {out}: it is an input ({path})"
+    checkout = acquire_off_japan.git_checkout_containing(target)
+    if checkout is not None:
+        return f"refusing --out inside a git checkout: {checkout}"
+    if target.is_dir():
+        return f"refusing --out {out}: it is a directory"
+    if target.exists() and not force:
+        return f"refusing to overwrite {out}; pass --force to replace it"
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--records", type=Path, required=True)
-    parser.add_argument("--out", type=Path, help="write the markdown here instead of standard output")
+    parser.add_argument("--out", type=Path, help="write the markdown here (outside any git checkout) instead of standard output")
+    parser.add_argument("--force", action="store_true", help="replace an existing --out file")
     args = parser.parse_args(argv)
+    if args.out:
+        refusal = refuse_destination(args.out, [args.records], args.force)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 2
     text = report(load(args.records))
     if args.out:
-        args.out.write_text(text, encoding="utf-8")
+        args.out.expanduser().resolve().write_text(text, encoding="utf-8")
     else:
         sys.stdout.write(text)
     return 0

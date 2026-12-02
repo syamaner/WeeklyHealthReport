@@ -177,7 +177,8 @@ J2 adds the Japan request and response path and the J4 tooling. Nothing is sent 
 - **J4 tooling** (outside the app; the download and the run each still need the owner's yes):
   - Acquisition, at most 15,000,000 bytes for 20 development photos (nothing is written past the bound): `python3 Tools/NutritionLabelCaptureEvaluation/acquire_off_japan.py --out <new empty folder outside any checkout>`. It writes the photos, `off-japan-manifest-v1.json` (identities, hashes, source URLs, CC BY-SA 3.0 attribution) and `e13-japan-cases.json`.
   - Run, with a $3 total stop by default: `swift run --package-path Tools/LabelPhotoE13 label-photo-e13 --format japan --cases <folder>/e13-japan-cases.json --out <run folder outside the repository> --env-file <file with OPENROUTER_API_KEY> --stop-usd 3`. Records go to `e13-japan-records.jsonl`.
-  - Report: `python3 Tools/NutritionLabelCaptureEvaluation/e13_japan_report.py --records <run folder>/e13-japan-records.jsonl --out <run folder>/j4-report.md`.
+  - Report: `python3 Tools/NutritionLabelCaptureEvaluation/e13_japan_report.py --records <run folder>/e13-japan-records.jsonl --out <run folder>/j4-report.md`. `--out` must resolve (symbolic links followed) outside any git checkout, never to an input, and replaces an existing file only with `--force`; a record whose charge is unknown makes the total "incomplete" rather than a number.
+  - Runner safety (review of J2): `--out` must resolve outside the repository and not to its root, and the spend stops count every `*.jsonl` records file of the same format in `--out`, so earlier partial re-runs are never forgotten (unit tested in `Tools/LabelPhotoE13/Tests`).
 
 ## 13. Sources
 

@@ -232,6 +232,51 @@ class ReportTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 e13_japan_report.load(path)
 
+    def test_unknown_charges_make_the_total_incomplete_and_a_reported_zero_counts(self):
+        records = [record("off-japan:1", charged="0.010"), record("off-japan:2", charged="0")]
+        self.assertIn("- Total charged: 0.010 USD", e13_japan_report.report(records))
+        for bad in [None, "", "free", "NaN", "Infinity"]:
+            broken = record("off-japan:3")
+            if bad is None:
+                del broken["chargedUSD"]
+            else:
+                broken["chargedUSD"] = bad
+            text = e13_japan_report.report([*records, broken])
+            self.assertIn("- Total charged: incomplete (1 record(s) with an unknown charge; known charges sum to 0.010 USD)", text, bad)
+
+    def write_records(self, folder: Path) -> Path:
+        path = folder / "e13-japan-records.jsonl"
+        path.write_text(json.dumps(record("off-japan:1")) + "\n", encoding="utf-8")
+        return path
+
+    def test_the_report_destination_is_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            records = self.write_records(folder)
+            original = records.read_bytes()
+            # The input itself, directly or through a symbolic link, is never overwritten.
+            link = folder / "link.md"
+            link.symlink_to(records)
+            for out in [records, link, folder / "." / records.name]:
+                self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(out), "--force"]), 2, out)
+            self.assertEqual(records.read_bytes(), original)
+            # An existing file needs --force; a directory is refused.
+            existing = folder / "report.md"
+            existing.write_text("keep", encoding="utf-8")
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(existing)]), 2)
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(existing), "--force"]), 0)
+            self.assertIn("off-japan:1", existing.read_text(encoding="utf-8"))
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(folder)]), 2)
+            # Never inside a git checkout, even through a symbolic link to one.
+            inside = HERE / "not-created-j4-report.md"
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(inside)]), 2)
+            self.assertFalse(inside.exists())
+            checkout_link = folder / "checkout"
+            checkout_link.symlink_to(HERE)
+            self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(checkout_link / "not-created.md")]), 2)
+            self.assertFalse((HERE / "not-created.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -239,9 +284,10 @@ if __name__ == "__main__":
 
 class NestedImagesShapeTests(unittest.TestCase):
     def test_nested_selected_nutrition_ja_is_read(self):
-        hit = {"code": "4901777333802", "images": {
-            "selected": {"nutrition": {"ja": {"rev": 9, "imgid": 3}}},
-            "uploaded": {"3": {"uploader": "someone"}}}}
+        hit = {
+            "code": "4901777333802",
+            "images": {"selected": {"nutrition": {"ja": {"rev": 9, "imgid": 3}}}, "uploaded": {"3": {"uploader": "someone"}}},
+        }
         item = acquire_off_japan.candidate_from_hit(hit)
         self.assertIsNotNone(item)
         assert item is not None
@@ -251,4 +297,3 @@ class NestedImagesShapeTests(unittest.TestCase):
     def test_nested_without_ja_is_skipped(self):
         hit = {"code": "4901777333802", "images": {"selected": {"nutrition": {"en": {"rev": 2, "imgid": 1}}}, "uploaded": {}}}
         self.assertIsNone(acquire_off_japan.candidate_from_hit(hit))
-

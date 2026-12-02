@@ -15,8 +15,13 @@ let package = Package(
             dependencies: [
                 .product(name: "FoodLedgerApplication", package: "FoodLedgerKit"),
                 .product(name: "FoodLabelPhotoCapture", package: "FoodLedgerKit"),
+                "LabelPhotoE13Support",
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
-        )
+        ),
+        // The runner's file safety rules (the --out guard and the cumulative spend stop), Foundation
+        // only, so they are unit tested (J2 review of #593).
+        .target(name: "LabelPhotoE13Support", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "LabelPhotoE13SupportTests", dependencies: ["LabelPhotoE13Support"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )
