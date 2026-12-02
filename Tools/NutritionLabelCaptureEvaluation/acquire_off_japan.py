@@ -195,15 +195,16 @@ def manifest(chosen: list[dict[str, Any]], eligible: int, search_count: Any, acq
 
 
 def git_checkout_containing(path: Path) -> str | None:
-    """Why `path` may be inside a git checkout, or None only when both checks say it is not.
+    """Why `path` may be inside a git checkout, or None only when all three checks say it is not.
 
     Starts at the nearest existing directory (the path itself when it is one, else its parent,
-    walking up past parts that do not exist yet). Two independent checks, either of which refuses:
-    a walk up from there looking for a `.git` entry (file or folder), and `git rev-parse` run with
-    every `GIT_*` variable removed from its environment (so GIT_DIR or GIT_WORK_TREE cannot make a
-    checkout look like none) and the C locale. Fails closed: the checkout's top when there is one,
-    and a description of the error when git cannot be run or fails for any reason other than "not a
-    git repository"."""
+    walking up past parts that do not exist yet). Three independent checks, any of which refuses:
+    a walk up from there looking for a `.git` entry (file or folder); `git rev-parse` with the
+    caller's environment unchanged (so an exported GIT_DIR with `core.worktree` is honoured); and
+    `git rev-parse` with every `GIT_*` variable removed (so a bogus GIT_DIR cannot hide the
+    checkout). Both probes run in the C locale. Fails closed: the checkout's top when one is found,
+    and a description of the error when git cannot be run or fails for any reason other than "not
+    a git repository"."""
     probe_at = path
     while not probe_at.exists() and probe_at != probe_at.parent:
         probe_at = probe_at.parent
@@ -212,19 +213,20 @@ def git_checkout_containing(path: Path) -> str | None:
     for folder in [probe_at, *probe_at.parents]:
         if os.path.lexists(folder / ".git"):
             return str(folder)
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    environment["LC_ALL"] = "C"
-    try:
-        probe = subprocess.run(
-            ["git", "-C", str(probe_at), "rev-parse", "--show-toplevel"], capture_output=True, text=True, env=environment
-        )
-    except OSError as error:
-        return f"git could not be run to check {probe_at}: {error}"
-    if probe.returncode == 0:
-        return probe.stdout.strip() or f"git reported a checkout at {probe_at}"
-    if "not a git repository" in probe.stderr:
-        return None
-    return f"git could not check {probe_at}: {probe.stderr.strip() or f'exit {probe.returncode}'}"
+    unchanged = {**os.environ, "LC_ALL": "C"}
+    stripped = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")} | {"LC_ALL": "C"}
+    for name, environment in [("the caller's environment", unchanged), ("an environment without GIT_* variables", stripped)]:
+        try:
+            probe = subprocess.run(
+                ["git", "-C", str(probe_at), "rev-parse", "--show-toplevel"], capture_output=True, text=True, env=environment
+            )
+        except OSError as error:
+            return f"git could not be run to check {probe_at}: {error}"
+        if probe.returncode == 0:
+            return probe.stdout.strip() or f"git reported a checkout at {probe_at} with {name}"
+        if "not a git repository" not in probe.stderr:
+            return f"git could not check {probe_at} with {name}: {probe.stderr.strip() or f'exit {probe.returncode}'}"
+    return None
 
 
 def fetch_all_hits(

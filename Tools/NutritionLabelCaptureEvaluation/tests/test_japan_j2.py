@@ -347,6 +347,29 @@ class ReportTests(unittest.TestCase):
             target = root / "deeper" / "report.md"
             self.assertEqual(acquire_off_japan.git_checkout_containing(target), str(root))
 
+    def test_an_exported_git_dir_with_an_external_worktree_is_a_checkout(self):
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata, tree = root / "metadata.git", root / "external-tree"
+            tree.mkdir()
+            tracked = tree / "AGENTS.md"
+            tracked.write_text("tracked", encoding="utf-8")
+            for command in [
+                ["git", "init", "--quiet", "--bare", str(metadata)],
+                ["git", "--git-dir", str(metadata), "config", "core.bare", "false"],
+                ["git", "--git-dir", str(metadata), "config", "core.worktree", str(tree)],
+                ["git", "--git-dir", str(metadata), "add", "AGENTS.md"],
+            ]:
+                subprocess.run(command, check=True, capture_output=True, env=clean, cwd=tree)
+            self.assertFalse((tree / ".git").exists(), "no .git ancestor")
+            records = self.write_records(root)
+            with mock.patch.dict(os.environ, {"GIT_DIR": str(metadata)}):
+                self.assertIsNotNone(acquire_off_japan.git_checkout_containing(tracked))
+                self.assertIsNotNone(e13_japan_report.refuse_destination(tracked, [records], force=True))
+                self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(tracked), "--force"]), 2)
+            self.assertEqual(tracked.read_text(encoding="utf-8"), "tracked")
+
 
 if __name__ == "__main__":
     unittest.main()
