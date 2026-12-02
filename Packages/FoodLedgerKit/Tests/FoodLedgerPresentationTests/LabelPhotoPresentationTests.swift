@@ -602,7 +602,11 @@ final class LabelPhotoPresentationTests: XCTestCase {
         let egress = try String(contentsOf: docs.appendingPathComponent("privacy-and-egress.md"), encoding: .utf8)
         let policy = try String(contentsOf: docs.appendingPathComponent("privacy-policy.txt"), encoding: .utf8)
         let plist = try String(contentsOf: repo.appendingPathComponent("WeeklyHealthReport/Info.plist"), encoding: .utf8)
-        XCTAssertTrue(egress.contains("| OpenRouter and its one allow-listed model endpoint (ZDR, data collection denied, no fallbacks) | One cropped, downscaled label photo re-encoded with all metadata removed"))
+        // Amended by label-photo-ai-prefill-v1.md 17.23 (route v3, Google Safety Retention and caps, owner 2 December 2026).
+        XCTAssertTrue(egress.contains("| OpenRouter and its one allow-listed model endpoint (ZDR, or Google Safety Retention for the current Gemini 4 Argon endpoint as approved by the owner on 2 December 2026; data collection denied, no fallbacks) | One cropped, downscaled label photo re-encoded with all metadata removed"))
+        XCTAssertTrue(egress.contains("$0.10 in total per tap; at most 30 reads and $1.00 per day"))
+        XCTAssertTrue(policy.contains("Google may keep that request for up to 90 days to monitor for abuse."))
+        XCTAssertTrue(policy.contains("30 photos and $1.00 of reported cost a day"))
         XCTAssertTrue(egress.contains("(label photo reading: 3 attempts in 90 s)."))
         XCTAssertTrue(egress.contains("- **Label photos** leave only as the single prepared image sent when the user taps Read label with AI."))
         XCTAssertFalse(egress.contains("## Approved, not yet in force"))
