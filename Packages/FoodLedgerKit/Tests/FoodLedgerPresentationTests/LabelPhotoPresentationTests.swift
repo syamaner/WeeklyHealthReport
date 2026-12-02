@@ -607,6 +607,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
         XCTAssertTrue(egress.contains("$0.10 in total per tap; at most 30 reads and $1.00 per day"))
         XCTAssertTrue(policy.contains("Google may keep that request for up to 90 days to monitor for abuse."))
         XCTAssertTrue(policy.contains("30 photos and $1.00 of reported cost a day"))
+        XCTAssertTrue(policy.contains("with no provider fallback; the one exception is label photo reading, whose Google endpoint is on Google Safety Retention as described above."))
         XCTAssertTrue(egress.contains("(label photo reading: 3 attempts in 90 s)."))
         XCTAssertTrue(egress.contains("- **Label photos** leave only as the single prepared image sent when the user taps Read label with AI."))
         XCTAssertFalse(egress.contains("## Approved, not yet in force"))
