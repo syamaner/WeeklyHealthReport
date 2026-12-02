@@ -172,6 +172,35 @@ extension LabelPhotoJapanContractTests {
         XCTAssertThrowsError(try F.input(try F.manifest(candidate: per100, corrections: [wrongText], resolutions: ["serving_size": .corrected])))
     }
 
+    func testRuleTwoSaltRowsAdmitNoConversion() throws {
+        var cells = F.baseCells
+        cells.append(F.cell("salt_2", "salt", "食塩相当量（mg）", "600", "600", "mg"))
+        let candidate = try F.candidate(cells: cells)
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, conversions: []))), "no conversion verifies")
+        assertRefused(candidate, conversions: [F.sodium], "a conversion beside a second salt row")
+        XCTAssertFalse(LabelPhotoAttentionJapan.itemCells(candidate, storedHeaderID: "h1").contains("salt@h1"))
+    }
+
+    func testRuleALineOnlyWeightLeftUnknownIsPerOneCount() throws {
+        // 1袋当たり, weighted only by the 1袋(45g) line.
+        let base = try F.candidate(perServing: true)
+        let header = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "1袋当たり", basis: "per_serving", servingConversion: "45g")
+        let candidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1袋(45g)", decimalText: "45", unit: "g", canonicalUnit: "g"),
+            servingsPerPack: nil, headers: [header], cells: base.cells, warnings: base.warnings)
+        let gram45 = ResolutionBasis.perServing(try PositiveQuantity(value: 45, unit: .grams))
+        let one = ResolutionBasis.perServing(try PositiveQuantity(value: 1, unit: .count))
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, servingBasis: gram45))), "checked: per 45 g")
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, resolutions: ["serving_size": .leftUnknown], servingBasis: one))),
+                      "left unknown: per 1 count")
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate, resolutions: ["serving_size": .leftUnknown], servingBasis: gram45)),
+                             "a record claiming 45 g with the line left unknown")
+        // The builder shows the same weight: 45 g while the line stands, none once it is left unknown.
+        let (builder, review) = try japanReview(candidate: candidate)
+        XCTAssertEqual(review.storedServingWeight?.decimalText, "45")
+        XCTAssertNil(try builder.leaveUnknown("serving_size", in: review).storedServingWeight)
+    }
+
     func testRuleCellsAgreeWithTheirHeaders() throws {
         let base = try F.candidate()
         var cells = base.cells
@@ -217,10 +246,12 @@ extension LabelPhotoJapanContractTests {
         // And with salt_2 left unknown, the read salt's conversion is refused too.
         assertRefused(candidate, details: details, resolutions: ["salt_2@h1": .leftUnknown], conversions: [F.sodium],
                       "a conversion from salt while a salt row is left unknown")
-        // The builder: salt_2 cannot be entered beside a read salt row, and leaving salt_2 unknown drops sodium.
-        let (builder, review) = try japanReview(candidate: candidate, details: details)
+        // The builder (the reader admits no conversion beside two salt rows): neither salt row is an item,
+        // salt_2 cannot be entered, and sodium stays unknown.
+        let (builder, review) = try japanReview(candidate: candidate, details: details, conversions: [])
+        XCTAssertFalse(review.findings.items.contains { $0.id == "salt@h1" || $0.id == "salt_2@h1" })
         XCTAssertThrowsError(try builder.correct("salt_2@h1", value: .init(decimalText: "0.6", unit: "g", comparator: "="), in: review))
-        var unknown = try builder.leaveUnknown("salt_2@h1", in: review)
+        var unknown = review
         for item in unknown.unresolved { unknown = try builder.check(item, in: unknown) }
         assertCanLogImpliesVerified(builder, unknown)
         let input = try log(builder, unknown)

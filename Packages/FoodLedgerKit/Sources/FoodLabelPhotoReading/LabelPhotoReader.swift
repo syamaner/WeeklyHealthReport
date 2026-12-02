@@ -60,9 +60,12 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
             if let storedHeaderID {
                 // A printed target, even unread (ナトリウム 100～200mg), means no conversion to it
                 // (section 4: sodium printed is stored as printed and salt is not converted).
-                let unreadTargets = Set(mapped.details.unreadCells.filter { $0.headerID == storedHeaderID }.map(\.nutrient))
+                // Japan's conversion rule: no printed target (read or unread) and exactly one source row.
+                let projectedCandidate = Self.candidate(candidate)
                 conversions = PastedLabelConversions.conversions(for: candidate, storedHeaderID: storedHeaderID)
-                    .filter { !unreadTargets.contains($0.record.nutrient) }.map { Self.conversion($0.record) }
+                    .filter { LabelPhotoJapanSource.conversionAdmitted(target: $0.record.nutrient, headerID: storedHeaderID,
+                                                                       candidate: projectedCandidate, details: mapped.details) }
+                    .map { Self.conversion($0.record) }
             }
         }
         var projected = Self.candidate(candidate)

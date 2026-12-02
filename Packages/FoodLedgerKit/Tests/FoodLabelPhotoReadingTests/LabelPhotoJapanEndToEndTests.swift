@@ -388,6 +388,42 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         }
     }
 
+    /// Two 食塩相当量 rows in the stored column (0.6g and 600mg), no sodium: no conversion at all, no salt
+    /// item, sodium unknown; it saves and reopens.
+    func testTwoSaltRowsMeanNoSodiumFromSalt() throws {
+        let secondSalt = row("食塩相当量（mg）", "salt", "600")
+        let text = wire().replacingOccurrences(of: #"],"estimate_statement""#, with: ",\(secondSalt)],\"estimate_statement\"")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.candidate.cells.filter { $0.nutrient == "salt" }.count, 2)
+        XCTAssertTrue(reading.conversions.isEmpty, "two salt rows: no salt to sodium")
+        let input = try confirm(reading, image: image, wireText: text)
+        XCTAssertEqual(input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value, .unknown(.notDeclared))
+        let (service, saved) = try save(input)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       input.candidates[0].candidate.nutrients)
+    }
+
+    /// 1袋当たり (no weight) with the serving line 1袋(45g): checked, the column is per 45 g; left
+    /// unknown, it is per 1 count everywhere (the builder's shown weight, the stored basis and reopen).
+    func testALineOnlyWeightLeftUnknownIsPerOneCount() throws {
+        let text = wire(serving: "1袋(45g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1袋当たり")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertEqual(reading.candidate.headers.first?.servingConversion, "45g")
+        let checked = try confirm(reading, image: image, wireText: text)
+        XCTAssertEqual(checked.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
+        let (checkedService, checkedSaved) = try save(checked, amount: 1, unit: .count)
+        XCTAssertEqual(try XCTUnwrap(try checkedService.reopen(logItemID: checkedSaved.logItem.logItemID)).input.candidates[0].candidate
+            .identity.servingBasis, .perServing(try PositiveQuantity(value: 45, unit: .grams)))
+        let unknown = try confirm(reading, image: image, wireText: text, leavingUnknown: ["serving_size"])
+        XCTAssertEqual(unknown.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+        let (unknownService, unknownSaved) = try save(unknown, amount: 1, unit: .count)
+        XCTAssertEqual(try XCTUnwrap(try unknownService.reopen(logItemID: unknownSaved.logItem.logItemID)).input.candidates[0].candidate
+            .identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
                  entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }

@@ -78,6 +78,14 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
 
+    /// The weight a per-serving stored column is stored per, as Confirm shows it (nil: per 1 count, or a
+    /// per 100 column): the same rule as projection and verification, with the serving line's current
+    /// resolution.
+    public var storedServingWeight: PastedLabelManifest.Candidate.ServingSize? {
+        LabelPhotoJapanSource.storedServingWeight(candidate: reading.candidate, storedHeaderID: storedHeaderID,
+            lineLeftUnknown: resolutions[PastedLabelManifest.Correction.servingSize]?.resolution == .leftUnknown)
+    }
+
     /// The one rule for the person's serving size: it may be corrected or entered only when the
     /// stored column is per 100 g or 100 ml, where the serving size is a conversion option. A
     /// per-serving stored column's basis is fixed by the mapping alone, so its serving line is only

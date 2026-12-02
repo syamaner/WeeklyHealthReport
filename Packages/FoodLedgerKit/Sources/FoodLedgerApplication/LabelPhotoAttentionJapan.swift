@@ -43,11 +43,10 @@ public enum LabelPhotoAttentionJapan {
                                  storedHeaderID: String) -> [String] {
         let amount = candidate.cells.filter { $0.basis != "reference_intake" && $0.canonicalUnit != "%" }
         let column = amount.filter { $0.headerID == storedHeaderID }
-        // A printed target, read or not (ナトリウム 100～200mg), means no conversion: salt is never a source then.
-        let unreadInColumn = Set(details.unreadCells.filter { $0.headerID == storedHeaderID }.map(\.nutrient))
+        // Only an admitted conversion (no printed target, read or not, and exactly one source row) has a source item.
         var sources: Set<String> = []
-        for rule in PastedLabelSource.rules.values where !column.contains(where: { $0.nutrient == rule.nutrient })
-            && !unreadInColumn.contains(rule.nutrient) {
+        for rule in PastedLabelSource.rules.values
+            where LabelPhotoJapanSource.conversionAdmitted(target: rule.nutrient, headerID: storedHeaderID, candidate: candidate, details: details) {
             let found = column.filter { $0.nutrient == rule.sourceNutrient && $0.canonicalUnit == rule.sourceUnit }
             if found.count == 1, let cell = found.first { sources.insert(LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)) }
         }
@@ -68,9 +67,7 @@ public enum LabelPhotoAttentionJapan {
             guard amount.contains(unread.headerID) else { return false }
             if PastedLabelSource.ledgerKeys[unread.nutrient] != nil { return true }
             guard let rule = PastedLabelSource.rules.values.first(where: { $0.sourceNutrient == unread.nutrient }) else { return false }
-            let targetPrinted = candidate.cells.contains { $0.headerID == unread.headerID && $0.nutrient == rule.nutrient }
-                || details.unreadCells.contains { $0.headerID == unread.headerID && $0.nutrient == rule.nutrient }
-            return !targetPrinted
+            return LabelPhotoJapanSource.conversionAdmitted(target: rule.nutrient, headerID: unread.headerID, candidate: candidate, details: details)
         }.map(\.item)
     }
 

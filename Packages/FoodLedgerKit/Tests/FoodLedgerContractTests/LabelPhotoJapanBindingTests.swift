@@ -137,10 +137,15 @@ extension LabelPhotoJapanContractTests {
                                            printed: "0.5～1g")
         // Fixture C: a per-serving stored column (1袋(45g)当たり, no line), where no serving size may be recorded.
         let baseC = try F.candidate(perServing: true)
+        // Fixture D: two salt rows in the stored column, so no salt to sodium.
+        var cellsD = F.baseCells
+        cellsD.append(F.cell("salt_2", "salt", "食塩相当量（mg）", "600", "600", "mg"))
+        let baseD = try F.candidate(cells: cellsD)
         let fixtures = [(baseA, detailsA, [F.sodium], ["fat@h1", "fat_2@h1", "protein@h1", "salt@h1", "servings_per_pack", "energy_kcal@h2",
                                                        "fibre@h1"]),
                         (baseB, detailsB, [], ["salt@h1", "energy_kcal@h1", "serving_size", "servings_per_pack"]),
-                        (baseC, J.ReadDetails.empty, [F.sodium], ["serving_size", "servings_per_pack", "fat@h1"])]
+                        (baseC, J.ReadDetails.empty, [F.sodium], ["serving_size", "servings_per_pack", "fat@h1"]),
+                        (baseD, J.ReadDetails.empty, [], ["salt@h1", "salt_2@h1", "energy_kcal@h1"])]
         var sequences = 0, logged = 0
         let other = FileManager.default.temporaryDirectory.appendingPathComponent("photo-japan-enum-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
@@ -180,7 +185,7 @@ extension LabelPhotoJapanContractTests {
                                  "\(plan.map { "\($0.0) \($0.1)" })")
             }
         }
-        XCTAssertEqual(sequences, 28 + 784 + 16 + 256 + 12 + 144, "every sequence of one or two steps over the three fixtures")
+        XCTAssertEqual(sequences, 28 + 784 + 16 + 256 + 12 + 144 + 12 + 144, "every sequence of one or two steps over the four fixtures")
         XCTAssertGreaterThan(logged, 100)
         print("Japan builder enumeration: \(sequences) sequences, \(logged) logged and saved")
     }

@@ -45,14 +45,32 @@ public enum LabelPhotoJapanSource {
         let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
         let candidate = manifest.candidate
         let unknownInColumn = leftUnknownColumns(manifest)
-        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }
+        // A column weight that came only from a serving line the person left unknown is not used.
+        let lineLeftUnknown = leftUnknown.contains(PastedLabelManifest.Correction.servingSize)
+        let lineWeighted = Set(candidate.headers.filter { header in
+            lineLeftUnknown && header.basis == "per_serving" && header.servingConversion != nil
+                && LabelPhotoJapanManifest.exactServingMass(header.printedText) == nil
+        }.map(\.headerID))
+        let headers = candidate.headers.map { header in
+            lineWeighted.contains(header.headerID)
+                ? PastedLabelManifest.Candidate.Header(headerID: header.headerID, printedText: header.printedText, basis: header.basis,
+                                                       servingConversion: nil)
+                : header
+        }
+        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }.map { cell in
+            lineWeighted.contains(cell.headerID)
+                ? PastedLabelManifest.Candidate.Cell(rowID: cell.rowID, parentRowID: cell.parentRowID, nutrient: cell.nutrient,
+                    printedLabel: cell.printedLabel, headerID: cell.headerID, basis: cell.basis, printedText: cell.printedText,
+                    comparator: cell.comparator, decimalText: cell.decimalText, unit: cell.unit, canonicalUnit: cell.canonicalUnit,
+                    servingConversion: "unknown")
+                : cell
+        }
         let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
         let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
             declineReasons: candidate.declineReasons, wouldMarkReady: candidate.wouldMarkReady, language: candidate.language,
-            servingSize: headerServingSize(manifest)
-                ?? (leftUnknown.contains(PastedLabelManifest.Correction.servingSize) ? nil : candidate.servingSize),
+            servingSize: projectedServingSize(manifest, lineLeftUnknown: leftUnknown.contains(PastedLabelManifest.Correction.servingSize)),
             servingsPerPack: leftUnknown.contains(PastedLabelManifest.Correction.servingsPerPack) ? nil : candidate.servingsPerPack,
-            headers: candidate.headers, cells: cells, warnings: candidate.warnings)
+            headers: headers, cells: cells, warnings: candidate.warnings)
         let conversions = manifest.conversions.filter { kept.contains(LabelPhotoManifest.cellItem(rowID: $0.sourceRowID, headerID: $0.sourceHeaderID)) }
         return .v1(PastedLabelManifest(pastedText: "", pastedTextSHA256: manifest.image.sha256, parserVersion: PastedLabelSource.parserVersionV3,
             gateVersion: manifest.gateVersion, arithmeticVersion: manifest.arithmeticVersion, conversionVersion: manifest.conversionVersion,
@@ -61,20 +79,49 @@ public enum LabelPhotoJapanSource {
             corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
     }
 
+    /// One rule for every conversion in a column (salt to sodium, kJ to kcal): admitted only when its
+    /// target is printed nowhere in that column (read or unread) and exactly one row of its source
+    /// nutrient is printed there (read or unread, any unit). Two 食塩相当量 rows mean no sodium from salt.
+    public static func conversionAdmitted(target: String, headerID: String, candidate: PastedLabelManifest.Candidate,
+                                          details: LabelPhotoJapanManifest.ReadDetails) -> Bool {
+        guard let rule = PastedLabelSource.rules.values.first(where: { $0.nutrient == target }) else { return false }
+        let printed = { (nutrient: String) in
+            candidate.cells.filter { $0.headerID == headerID && $0.nutrient == nutrient && $0.basis != "reference_intake" }.count
+                + details.unreadCells.filter { $0.headerID == headerID && $0.nutrient == nutrient }.count
+        }
+        return printed(rule.nutrient) == 0 && printed(rule.sourceNutrient) == 1
+    }
+
+    /// The per-serving stored column's weight as the basis: its header's exact weight; else the serving
+    /// line's when the header prints no weight, the line states an exact weight and the person did not
+    /// leave it unknown; else none (per 1 count). Projection, verification and the builder all use it.
+    public static func storedServingWeight(candidate: PastedLabelManifest.Candidate, storedHeaderID: String,
+                                           lineLeftUnknown: Bool) -> PastedLabelManifest.Candidate.ServingSize? {
+        guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }), header.basis == "per_serving" else { return nil }
+        if let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
+            return .init(printedText: header.printedText, decimalText: exact.number, unit: exact.unit,
+                         canonicalUnit: LabelPhotoJapanManifest.canonicalUnit(exact.unit))
+        }
+        guard !LabelPhotoJapanManifest.printsMass(header.printedText), !lineLeftUnknown, let line = candidate.servingSize,
+              line.decimalText != nil else { return nil }
+        return line
+    }
+
     /// Whether the person's serving size may be recorded: only beside a per 100 g or ml stored column.
     public static func servingSizeEditable(candidate: PastedLabelManifest.Candidate, storedHeaderID: String) -> Bool {
         guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }) else { return false }
         return header.basis == "per_100g" || header.basis == "per_100ml"
     }
 
-    /// The stored column's own header weight, when that column is per serving and its header prints an
-    /// exact weight (1袋(45g)当たり): in memory only, the serving size the shared basis rule reads, so the
-    /// stored basis is the column's weight whatever the printed serving line says.
-    static func headerServingSize(_ manifest: LabelPhotoJapanManifest) -> PastedLabelManifest.Candidate.ServingSize? {
-        guard let header = manifest.candidate.headers.first(where: { $0.headerID == manifest.storedHeaderID }), header.basis == "per_serving",
-              let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) else { return nil }
-        return .init(printedText: header.printedText, decimalText: exact.number, unit: exact.unit,
-                     canonicalUnit: LabelPhotoJapanManifest.canonicalUnit(exact.unit))
+    /// In memory only, the serving size the shared basis rule reads: for a per-serving stored column,
+    /// `storedServingWeight` (so the basis is the column's weight, or per 1 count); for a per 100 column,
+    /// the printed line unless the person left it unknown.
+    static func projectedServingSize(_ manifest: LabelPhotoJapanManifest, lineLeftUnknown: Bool) -> PastedLabelManifest.Candidate.ServingSize? {
+        let stored = manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }
+        if stored?.basis == "per_serving" {
+            return storedServingWeight(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID, lineLeftUnknown: lineLeftUnknown)
+        }
+        return lineLeftUnknown ? nil : manifest.candidate.servingSize
     }
 
     /// The nutrient and column pairs a left-unknown resolution makes unknown (read and unread rows).
@@ -387,10 +434,11 @@ public enum LabelPhotoJapanSource {
               manifest.readDetails.unreadServingsPerPack == nil || manifest.candidate.servingsPerPack == nil else {
             throw LabelPhotoSourceError.invalidManifest("read details")
         }
-        guard !manifest.conversions.contains(where: { conversion in
-            unread.contains { $0.headerID == conversion.sourceHeaderID && $0.nutrient == conversion.nutrient }
+        guard (manifest.conversions + manifest.enteredConversions).allSatisfy({ conversion in
+            conversionAdmitted(target: conversion.nutrient, headerID: conversion.sourceHeaderID, candidate: manifest.candidate,
+                               details: manifest.readDetails)
         }) else {
-            throw LabelPhotoSourceError.invalidManifest("conversion beside a printed target")
+            throw LabelPhotoSourceError.invalidManifest("conversion not admitted")
         }
         guard manifest.candidate.cells.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }),
               unread.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {

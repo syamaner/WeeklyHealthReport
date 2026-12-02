@@ -28,7 +28,7 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "ae2251fd571296ac34c7956946359104f9973bfc07e589806b5a25bebf768f63",
         "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
         "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "bb75558ef689a5d5ef7d1a3b6b38fe32e3eb615f4def662231e70e151a227cdd",
-        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "565d1eab343134d0fd5a94f6d2391de30b803245cb361d088bac71defd34859d",
+        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "0021101a1a65182987c0a3be5a1334319c89f99bb739dd488a40350a33695edf",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "80600a0a1ddd8560676b4e8d2741b6d801d1c6d70788857ea24c09593b31b5f5",
     ]
 
