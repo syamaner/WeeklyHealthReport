@@ -140,7 +140,8 @@ enum OpenRouterSettingsContribution {
                 },
                 .link(keyRow, route: .webLookupKey, detail: { [weak webLookup] in
                     guard let webLookup else { return nil }
-                    return FoodSearchSettingsContribution.webLookupDetail(hasSavedKey: webLookup.hasSavedKey, keyIsUsable: webLookup.keyIsUsable,
+                    // A retained key that is not usable this session (K1.5) reads as missing, as in the journeys.
+                    return FoodSearchSettingsContribution.webLookupDetail(hasSavedKey: webLookup.keyState != .missing, keyIsUsable: webLookup.keyIsUsable,
                                                                           keyLoadFailed: webLookup.keyLoadFailed)
                 }, changes: FoodSearchSettingsContribution.webLookupChanges(webLookup)),
                 .value("labelPhotoReadsToday", readsRow, detail: { readsVisible() ? labelReads() : nil },

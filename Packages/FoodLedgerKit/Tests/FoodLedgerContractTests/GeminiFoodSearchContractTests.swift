@@ -174,6 +174,7 @@ final class GeminiFoodSearchContractTests: XCTestCase {
 @MainActor
 private final class RuntimeCredentials: FoodWebCredentialAuthorizing {
     var generation = 0; var available = true; var rejections = 0
+    func ensureValidatedKey() async -> OpenRouterKeyReadiness { .ready }
     func credentialForRequest() throws -> FoodWebRequestCredential {
         guard available else { throw FoodSearchEnrichmentError.unavailable }
         return .init(key: "synthetic-runtime-contract-test-key", generation: generation)

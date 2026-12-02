@@ -4,6 +4,8 @@ Status: **design spec, egress amendment and architecture gate, 25 October 2026. 
 
 It adds a new entry route. It does **not** amend [reader v3](pasted-nutrition-label-reader-v3.md) or any file pinned by `ReaderV3FreezeTests` (section 12.6). It reuses the pasted route's Confirm rules from [pasted label Confirm v1](pasted-label-confirm-v1.md) and [food confirmation v5](food-confirmation-contract-v5.md), and extends them only where a photo differs (section 4).
 
+**Amendment, 1 December 2026 (#586): the saved key is validated on first use in a session ([K1](openrouter-key-first-use-v1-amendment.md)).** A saved key not yet validated in this session no longer disables Read label with AI: the tap sends the key-only check first, then the read only if it passed. P21, E8, the 7.2 key-not-validated row and the section 9 table are amended in place below.
+
 **Amendment, 20 November 2026 (#551, implemented in #554): one OpenRouter consent ([O1](openrouter-single-consent-v1-amendment.md)).** Settings › OpenRouter is the route's only consent and its only switch: E4, E7, E8, P6, 4.1, 7.1, 7.2, 9, 12, 14 and 17.22 are amended in place below, and the first-use sheet, the egress statement, the under-button line and `labelPhoto.liveRoute.enabled.v1` are retired. E1 to E3, E5, E6 and E9 to E16 are unchanged.
 
 **Amendment, 19 November 2026 (#491, owner: one spelling, "mL").** The app's copy spells millilitres "mL" everywhere: the source line reads "per 100 mL" for a volume basis. Stored codes and the wire schema are unchanged.
@@ -67,7 +69,7 @@ Each row is a design decision. Rows marked **Owner** need an answer before the p
 | P18 | **Value provenance kind.** Unchanged values carry the existing `user_verified_panel` kind (the numbers are printed, the user checked them and logged), with the release's source ID `label-photo-ai` saying they were read by AI from a photo; corrected or entered values carry `manual_declaration`, as on the pasted route | Reuse the two existing kinds; a new kind such as `model_read_panel` would change a closed domain enum and every store decoder | **Decided: reuse (Q2; export per 17.4)** |
 | P19 | **Admission without touching the freeze.** `PanelSourceAdmission.admitted` lives in the pinned `PastedLabelSource.swift`, so the photo verifier cannot be appended there without a re-pin. A new `LabelSourceAdmission` (new file) routes a candidate whose release or any value names `label-photo-ai` to the photo verifier, and every other candidate to the unchanged `PanelSourceAdmission`; the two Confirm call sites (`FoodConfirmation.swift`, near lines 498 and 841) and the fortification scope predicate call the composite | Composite. Alternative: re-pin the freeze (pin 4) to append one verifier, which needs an owner freeze decision | **Decided: composite (Q3)** |
 | P20 | **Reading type.** `LabelReading.Origin` (pinned `LabelReading.swift`) has only `pasted_text`. The photo route returns its own application type `LabelPhotoReading` holding the same candidate, gate split, flags, warnings and versions plus the per-value locations, rather than adding a case to a pinned enum | As stated; the shared Confirm sections take a small protocol both readings satisfy (12.1) | No |
-| P21 | **Offline and no key.** Read label is disabled with an explicit state when offline, when no key is stored, when the key has not been validated this session, or when the daily limit is reached | As stated (section 9) | No |
+| P21 | **Offline and no key.** Read label is disabled with an explicit state when offline, when no key is stored, or when the daily limit is reached; a saved key not yet validated this session is validated on the tap, before the read ([K1](openrouter-key-first-use-v1-amendment.md)) | As stated (section 9) | No |
 
 ### 3.1 Questions for the owner (decided 25 October 2026)
 
@@ -175,7 +177,7 @@ British spelling, plain language, no emoji. Strings live in a new `LabelPhotoTex
 |---|---|
 | Camera permission denied | `Camera access is off for this app. You can choose a photo from your library instead, or turn on the camera in Settings.` with `Choose from library` and `Open Settings` |
 | No key | The O1.4 blocked row: `Add your OpenRouter key in Settings.` with `OpenRouter settings` ([O1](openrouter-single-consent-v1-amendment.md)) |
-| Key not validated this session | The O1.4 blocked row: `Validate your OpenRouter key in Settings.` with `OpenRouter settings` ([O1](openrouter-single-consent-v1-amendment.md)) |
+| Key not validated this session | Not blocked: the tap validates the key first ([K1](openrouter-key-first-use-v1-amendment.md)). Only when that check does not complete, the read is not sent and the screen shows `Validate your OpenRouter key in Settings.`; a key rejected by the check shows the failed key rejected copy |
 | OpenRouter turned off | The O1.4 blocked row: `Turn on OpenRouter in Settings to use this.` with `OpenRouter settings` ([O1](openrouter-single-consent-v1-amendment.md)) |
 | Offline | `You're offline. Reading a label photo needs a connection. You can paste the label text instead.` with `Paste nutrition label` |
 | Daily limit reached | `You've reached today's limit of 30 label photo reads (or $0.50 of reported cost). It resets at midnight.` |
@@ -282,7 +284,8 @@ At save (`invalidLabelPhotoSource`, before policy) and at reopen (`integrityFail
 | Camera denied | Camera permission off | 7.2 copy, library still offered | n/a |
 | Cropping | Photo chosen | Crop screen | n/a |
 | Ready | Crop set, Name entered, OpenRouter turned on, key validated, online, under limits | Photo, fields, button enabled (no egress statement, [O1](openrouter-single-consent-v1-amendment.md)) | Read enabled |
-| No key / not validated / offline / daily limit / route unavailable | As named | 7.2 copy, one-tap way out | Read disabled |
+| No key / offline / daily limit / route unavailable | As named | 7.2 copy, one-tap way out | Read disabled |
+| Key not validated this session | A saved key, not yet validated ([K1](openrouter-key-first-use-v1-amendment.md)) | As Ready; the tap validates the key, then reads | Read enabled |
 | Reading | After the tap | Progress, Cancel | n/a |
 | Retrying | Retryable failure within the deadline | 7.2 retrying copy, Cancel | n/a |
 | Declined | Model decline, G1, G2, launch scope, basis state | Reason (7.2), photo kept, other routes | n/a |
@@ -307,7 +310,7 @@ Try again after a failure is a new user tap, never automatic, and it counts agai
 - [x] **E5 Routing.** Provider block `only` and `order` set to the one endpoint, `allow_fallbacks: false`, `require_parameters: true`, `data_collection: "deny"`, `zdr: true`; the response's model and provider must match the request or the read fails and nothing is shown. *Recommend: approve.*
 - [x] **E6 Model allow-list.** Exactly one route: Gemini 4 Argon (`google/gemini-4-argon`) on the ZDR endpoint OpenRouter lists on the day (expected Google Vertex); GPT-6.1 Sol on Azure named as the alternative, switched only by a route version bump; no fallbacks; Luna excluded. *Recommend: approve, subject to E7 and E13.*
 - [x] **E7 Identity check on the day.** Before each release that enables the route, and at runtime once per app session before the first read, a free catalogue request (no user data) confirms slug, endpoint, image input, ZDR and prices; any mismatch disables reading and nothing is sent. *Recommend: approve.* The catalogue requests are sent only while OpenRouter is turned on (O1).
-- [x] **E8 Key.** The user's existing OpenRouter key from this-device-only Keychain, validated in the current session; never in a body, log, manifest or export. *Recommend: approve.* A key is validated only while OpenRouter is turned on (O1-D2).
+- [x] **E8 Key.** The user's existing OpenRouter key from this-device-only Keychain, validated in the current session; never in a body, log, manifest or export. *Recommend: approve.* A key is validated only while OpenRouter is turned on (O1-D2). A saved key not yet validated in this session is validated on the first tap of the session, immediately before the read ([K1](openrouter-key-first-use-v1-amendment.md)).
 - [x] **E9 Per-call cap.** Output limited to 4,000 tokens so the worst case at the day's catalogue prices stays under **$0.05**; a reported cost above $0.05 pauses the route for the rest of the day. *Recommend: approve.*
 - [x] **E10 Daily cap.** At most **30 reads and $0.50** of reported cost per local calendar day, counted on device; a read with no reported cost counts as $0.05. The owner also sets a limit on the OpenRouter key. *Recommend: approve.*
   - *Amended by #416 D14 (owner, 7 November 2026):* the 30 reads and $0.50 are one shared day record across the label photo route and the pasted label text route ([pasted-label-ai-text-v1.md](pasted-label-ai-text-v1.md) 4.2). The photo route's own per-read cap and its over-ceiling pause are unchanged and pause only the photo route (D17). The record is versioned (`label-ai-spend-day-v1`). An unversioned record reads as photo-only, and a corrupt or unknown one fails closed. Until the text route is enabled, only photo reads are counted, so photo behaviour is as approved.
@@ -462,7 +465,7 @@ Section 17.8 adds eleven contract tests from the architecture gate (tests 15 to 
 - [ ] Choose from library opens the system picker with no library permission prompt.
 - [ ] Crop screen: corners drag, pinch and pan work, Rotate turns 90°, a tiny crop is refused with the 7.2 copy.
 - [ ] Label photo screen shows the crop, Name, Brand, the egress statement and Read label with AI; the button is disabled with no name.
-- [ ] No key, key not validated, offline and daily limit each show their copy and disable the button.
+- [ ] No key, offline and daily limit each show their copy and disable the button; a saved key not yet validated is validated on the tap, then read ([K1](openrouter-key-first-use-v1-amendment.md)).
 - [ ] First read shows the one-time sheet; Not now sends nothing; later reads do not show it.
 - [ ] Reading shows progress and Cancel; a fake busy reply shows Retrying with the attempt count.
 - [ ] Each declined and failed state shows its copy, keeps the photo, and offers Paste nutrition label and Search foods.
@@ -1499,7 +1502,7 @@ The footer changes because "only the food terms you search for" would stop being
 - **Debug launch arguments keep working**, and they win over the switch, so UI tests and the scripted scenarios behave exactly as before whatever the switch says.
 - **The mode is resolved once per call.** `labelPhotoFlow(mode:)`, the consent key and the spend ledger take the mode that `labelPhotoScreenModel()` resolved, so the flow, consent key and ledger can never come from two different resolutions. The accessors that read the key state are `@MainActor`, because `FoodWebDiscoveryViewModel` is.
 - **Launch arguments and the switch key.** `UserDefaults` also reads launch arguments, so `-labelPhoto.liveRoute.enabled.v1 YES` would turn the switch on in a development launch. Nobody can pass launch arguments to a TestFlight or App Store build, so "nothing turns it on except the user" holds for every build that reaches a user.
-- **"Key saved" means a key in the Keychain**, read from the shared `FoodWebDiscoveryViewModel.hasSavedKey`, never from a fresh Keychain read per access. With no saved key the entry stays hidden, as the caption says. A saved key that has not been validated this session still opens the route, and the screen shows its existing "Validate your OpenRouter key before reading a photo." blocker (7.2). Nothing is sent without a key validated in the current session (E8, unchanged).
+- **"Key saved" means a key in the Keychain**, read from the shared `FoodWebDiscoveryViewModel.hasSavedKey`, never from a fresh Keychain read per access. With no saved key the entry stays hidden, as the caption says. A saved key that has not been validated this session still opens the route, and the screen shows its existing "Validate your OpenRouter key before reading a photo." blocker (7.2). Nothing is sent without a key validated in the current session (E8, unchanged). (Since [K1](openrouter-key-first-use-v1-amendment.md), 1 December 2026, that key is validated on the tap instead of blocking; nothing is still sent without a key validated in the current session.)
 
 **When on.** Everything in 17.21's live route applies unchanged:
 - the live consent key `labelPhoto.egressConsent.live.v1`, with the first-use sheet on the first tap as today;

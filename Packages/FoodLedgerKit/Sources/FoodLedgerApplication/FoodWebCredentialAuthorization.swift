@@ -8,7 +8,7 @@ public struct FoodWebRequestCredential: Sendable, CustomStringConvertible, Custo
 }
 
 @MainActor
-public protocol FoodWebCredentialAuthorizing: AnyObject, Sendable {
+public protocol FoodWebCredentialAuthorizing: OpenRouterKeyReadying {
     func credentialForRequest() throws -> FoodWebRequestCredential
     func isCurrent(_ credential: FoodWebRequestCredential) -> Bool
     func reject(_ credential: FoodWebRequestCredential)

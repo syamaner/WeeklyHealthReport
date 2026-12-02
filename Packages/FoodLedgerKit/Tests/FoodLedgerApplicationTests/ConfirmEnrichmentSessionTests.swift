@@ -39,7 +39,8 @@ final class ConfirmEnrichmentSessionTests: XCTestCase {
                  ledger: ConfirmEnrichmentTestLedger = ConfirmEnrichmentTestLedger(),
                  availability: ConfirmEnrichmentAvailability = ConfirmEnrichmentAvailability(details: true, nutrients: true),
                  adapterEgress: (any OpenRouterEgressPermitting)? = nil,
-                 diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)? = nil) -> Harness {
+                 diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)? = nil,
+                 keyReadiness: (any OpenRouterKeyReadying)? = nil) -> Harness {
         let timing = ConfirmEnrichmentTestTiming()
         let adapter = ConfirmEnrichmentTestAdapter(results, use: .confirmEnrichmentNutrients, egress: adapterEgress ?? PermittingOpenRouterEgress(),
                                                    timing: timing)
@@ -52,7 +53,7 @@ final class ConfirmEnrichmentSessionTests: XCTestCase {
             availability: availability, routes: .init(details: Self.detailsRoute, nutrients: Self.route), details: detailsAdapter,
             nutrients: adapter, checker: checker, cache: cache, ledger: ledger, egress: egress, delaying: delaying, timing: timing,
             jitter: ConfirmEnrichmentTestJitter(0.5), clock: clock, timeZone: TimeZone(identifier: "Europe/London")!,
-            ids: ConfirmEnrichmentTestIDs(), digester: SHA256Digester(), diagnostics: diagnostics)
+            ids: ConfirmEnrichmentTestIDs(), digester: SHA256Digester(), diagnostics: diagnostics, keyReadiness: keyReadiness)
         return Harness(session: session, adapter: adapter, detailsAdapter: detailsAdapter, checker: checker, cache: cache, ledger: ledger,
                        egress: egress, delaying: delaying, clock: clock)
     }
@@ -185,13 +186,12 @@ final class ConfirmEnrichmentSessionTests: XCTestCase {
 
     // MARK: G17 Preconditions
 
-    func testNothingHappensWithoutBothSwitchesAndAValidKeyEvenForACachedSubject() async throws {
+    func testNothingHappensWithoutBothSwitchesAndASavedKeyEvenForACachedSubject() async throws {
         let h = harness([try Self.ok()])
         let req = try request()
         _ = await h.session.nutrients(req, mode: .automatic, preconditions: Self.on, locale: Self.locale)
         for blocked in [ConfirmEnrichmentSession.Preconditions(openRouterOn: false, enrichmentOn: true, keyState: .valid),
                         .init(openRouterOn: true, enrichmentOn: false, keyState: .valid),
-                        .init(openRouterOn: true, enrichmentOn: true, keyState: .notValidated),
                         .init(openRouterOn: true, enrichmentOn: true, keyState: .missing)] {
             let outcome = await h.session.nutrients(req, mode: .automatic, preconditions: blocked, locale: Self.locale)
             XCTAssertEqual(outcome, .failed(.silent))
@@ -549,5 +549,117 @@ final class ConfirmEnrichmentSessionTests: XCTestCase {
         tracker.recordAsked(.details, subject: "x")
         XCTAssertFalse(tracker.mayAskAutomatically(.details, subject: "x"))
         XCTAssertTrue(tracker.mayAskAutomatically(.details, subject: "y"), "A: once per subject, so a new match is asked")
+    }
+
+    // MARK: First use of a saved key (docs/openrouter-key-first-use-v1-amendment.md K1.7)
+
+    static let notValidated = ConfirmEnrichmentSession.Preconditions(openRouterOn: true, enrichmentOn: true, keyState: .notValidated)
+
+    @MainActor
+    func testANotValidatedKeyIsValidatedOnceImmediatelyBeforeTheFirstSend() async throws {
+        let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+        let h = harness([try Self.ok(), try Self.ok()], keyReadiness: readiness)
+        XCTAssertEqual(readiness.checks, 0, "making the session sends nothing")
+        let first = await h.session.nutrients(try request(), mode: .automatic, preconditions: Self.notValidated, locale: Self.locale)
+        XCTAssertNotNil(answered(first))
+        XCTAssertEqual(readiness.checks, 1)
+        XCTAssertEqual(h.adapter.bodies.count, 1)
+        _ = await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale)
+        XCTAssertEqual(readiness.checks, 1, "validated once per session")
+        XCTAssertEqual(h.adapter.bodies.count, 2)
+    }
+
+    @MainActor
+    func testACacheHitOrCacheOnlyConfirmNeverValidates() async throws {
+        let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+        let h = harness([try Self.ok()])
+        let req = try request()
+        _ = await h.session.nutrients(req, mode: .automatic, preconditions: Self.on, locale: Self.locale)
+        let cached = ConfirmEnrichmentSession(
+            availability: ConfirmEnrichmentAvailability(details: true, nutrients: true), routes: .init(details: Self.detailsRoute, nutrients: Self.route),
+            details: h.detailsAdapter, nutrients: h.adapter, checker: h.checker, cache: h.cache, ledger: h.ledger, egress: h.egress,
+            delaying: h.delaying, timing: ConfirmEnrichmentTestTiming(), jitter: ConfirmEnrichmentTestJitter(0.5), clock: h.clock,
+            timeZone: TimeZone(identifier: "Europe/London")!, ids: ConfirmEnrichmentTestIDs(), digester: SHA256Digester(),
+            keyReadiness: readiness)
+        let hit = answered(await cached.nutrients(req, mode: .automatic, preconditions: Self.notValidated, locale: Self.locale))
+        XCTAssertEqual(hit?.fromCache, true)
+        let other = try request(eligible: [.fiber])
+        eq(await cached.nutrients(other, mode: .cacheOnly, preconditions: Self.notValidated, locale: Self.locale), .failed(.silent))
+        XCTAssertEqual(readiness.checks, 0, "nothing would be sent, so the key is not checked")
+        XCTAssertEqual(h.adapter.bodies.count, 1)
+    }
+
+    @MainActor
+    func testARejectedOrFailedCheckSendsNothingElse() async throws {
+        for (outcome, failure) in [(OpenRouterKeyReadiness.rejected, ConfirmEnrichmentSession.Failure.keyRejected),
+                                   (.notValidated, .keyNotValidated), (.noKey, .keyMissing), (.notPermitted, .notPermitted)] {
+            let readiness = ScriptedOpenRouterKeyReadiness(outcome)
+            let h = harness([try Self.ok()], keyReadiness: readiness)
+            eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale), .failed(failure))
+            XCTAssertEqual(readiness.checks, 1)
+            XCTAssertTrue(h.adapter.bodies.isEmpty, "\(outcome)")
+            XCTAssertEqual(h.checker.checks, 0, "no route check after a failed key check")
+        }
+    }
+
+    func testWithTheSwitchOffTheKeyIsNeverChecked() async throws {
+        let readiness = await ScriptedOpenRouterKeyReadiness(.ready)
+        let h = harness([try Self.ok()], egress: RecordingOpenRouterEgress(permits: false), keyReadiness: readiness)
+        eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale), .failed(.notPermitted))
+        let checks = await readiness.checks
+        XCTAssertEqual(checks, 0)
+        XCTAssertTrue(h.adapter.bodies.isEmpty)
+        let off = ConfirmEnrichmentSession.Preconditions(openRouterOn: false, enrichmentOn: true, keyState: .notValidated)
+        eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: off, locale: Self.locale), .failed(.silent))
+    }
+
+    @MainActor
+    func testAPartUnavailableTodayNeverChecksTheKey() async throws {
+        let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+        let h = harness([try Self.ok()], checks: [.unavailable], keyReadiness: readiness)
+        eq(await h.session.nutrients(try request(), mode: .automatic, preconditions: Self.on, locale: Self.locale), .failed(.notAvailable))
+        eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale),
+           .failed(.notAvailable))
+        XCTAssertEqual(readiness.checks, 0, "nothing would be sent today, so the key is not checked")
+        XCTAssertTrue(h.adapter.bodies.isEmpty)
+    }
+
+    @MainActor
+    func testADayAtItsLimitOrPausedNeverChecksTheKey() async throws {
+        for stored in [ConfirmEnrichmentSpendPolicy.Day(localDay: "2026-11-18", requests: 100),
+                       ConfirmEnrichmentSpendPolicy.Day(localDay: "2026-11-18", paused: [.nutrients])] {
+            let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+            let h = harness([try Self.ok()], ledger: ConfirmEnrichmentTestLedger(.day(stored)), keyReadiness: readiness)
+            h.clock.set(Date(timeIntervalSince1970: 1_795_000_000))  // 2026-11-18 in London
+            eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale),
+               .failed(.limitReached))
+            XCTAssertEqual(readiness.checks, 0)
+            XCTAssertTrue(h.adapter.bodies.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testAClosedPartNeverChecksTheKey() async throws {
+        let readiness = ScriptedOpenRouterKeyReadiness(.ready)
+        let ledger = ConfirmEnrichmentTestLedger()
+        let timing = ConfirmEnrichmentTestTiming()
+        let session = ConfirmEnrichmentSession(
+            availability: .init(details: true, nutrients: true), routes: .init(details: Self.detailsRoute, nutrients: Self.route),
+            details: ConfirmEnrichmentTestAdapter([], use: .confirmEnrichmentDetails),
+            nutrients: FailingSettleAdapter(ledger: ledger, reply: try Self.ok()), checker: ConfirmEnrichmentTestRouteChecker(),
+            cache: ConfirmEnrichmentTestCache(), ledger: ledger, egress: PermittingOpenRouterEgress(),
+            delaying: ConfirmEnrichmentTestDelaying(timing: timing), timing: timing, jitter: ConfirmEnrichmentTestJitter(),
+            clock: ConfirmEnrichmentTestClock(), timeZone: TimeZone(identifier: "Europe/London")!, ids: ConfirmEnrichmentTestIDs(),
+            digester: SHA256Digester(), keyReadiness: readiness)
+        _ = await session.nutrients(try request(), mode: .automatic, preconditions: Self.on, locale: Self.locale)
+        eq(await session.nutrients(try request(eligible: [.fiber]), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale),
+           .failed(.limitReached), "the part is closed for the app session")
+        XCTAssertEqual(readiness.checks, 0)
+    }
+
+    func testWithoutAKeyStepANotValidatedKeySendsNothing() async throws {
+        let h = harness([try Self.ok()])
+        eq(await h.session.nutrients(try request(), mode: .askAgain, preconditions: Self.notValidated, locale: Self.locale), .failed(.keyNotValidated))
+        XCTAssertTrue(h.adapter.bodies.isEmpty)
     }
 }

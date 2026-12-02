@@ -42,6 +42,9 @@ CODE_READ_DOCS = {
     "docs/recipes-v1-phase-2.md",
     "docs/recipes-v1-phase-3.md",
     "docs/recipes-v1-phase-4.md",
+    # Cited by the Japan food catalogue adapter, regional order policy, enrichment policy,
+    # composition root and their tests (#590).
+    "docs/japan-food-catalogue-v1.md",
     # Metric semantics cited by model and presentation doc comments (#402).
     "docs/app-reference.md",
     "docs/food-healthkit-write-plan.md",
@@ -120,6 +123,8 @@ CODE_READ_DOCS = {
     "docs/label-photo-ai-prefill-v1.md",
     # Cited by the OpenRouter consent gate, its request sites, the Settings section and tests (#551).
     "docs/openrouter-single-consent-v1-amendment.md",
+    # Cited by the shared first-use key step, the journeys that call it and their tests (#586).
+    "docs/openrouter-key-first-use-v1-amendment.md",
     # Cited by the UK English development harness and, from P2, the UK reader code (#371).
     "docs/pasted-nutrition-label-uk-english-v1.md",
     # Cited by the UK reader target, its adapter and tests (#371 P2a).

@@ -39,6 +39,9 @@ public enum ConfirmEnrichmentPolicy {
         switch FoodSearchResultSummary.family(release.sourceID.value, recordID: source.recordID.value) {
         case .ukReference: return .compositionTable(sendsVariant: true)
         case .usReference, .taiwanReference, .frenchReference: return .compositionTable(sendsVariant: false)
+        // Japan reference rows are not offered for enrichment: they are outside the approved
+        // OpenRouter egress (docs/japan-food-catalogue-v1.md section 5).
+        case .japanReference: return nil
         default: return nil
         }
     }

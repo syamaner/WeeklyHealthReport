@@ -20,7 +20,7 @@ public final class CompositeGenericFoodSearch: GenericFoodSearching, @unchecked 
     private let databaseSource: (any GenericFoodSearching)?
     private let promotesRegional: (GenericFoodSearchRequest) -> Bool
     private let ids: any LedgerIDGenerating
-    /// `regionalSources` (Taiwan TFDA) are searched after `sources`. Their rows follow
+    /// `regionalSources` (Taiwan TFDA, Japan MEXT) are searched after `sources`. Their rows follow
     /// every default-source row within each preparation and fat tier unless
     /// `promotesRegional` returns true, in which case all sources interleave as in v8.
     /// `referenceSources` (Ciqual) are searched last; their rows follow every other row within

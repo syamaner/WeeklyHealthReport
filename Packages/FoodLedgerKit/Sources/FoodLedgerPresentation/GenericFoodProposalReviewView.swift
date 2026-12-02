@@ -4,7 +4,7 @@ import FoodLedgerApplication
 import FoodLedgerDomain
 
 public enum FoodReviewMarket: String, CaseIterable, Identifiable {
-    case unspecified = "Unspecified", taiwan = "Taiwan", unitedKingdom = "United Kingdom"
+    case unspecified = "Unspecified", taiwan = "Taiwan", japan = "Japan", unitedKingdom = "United Kingdom"
     public var id: String { rawValue }
 }
 
@@ -36,6 +36,7 @@ public final class GenericFoodProposalReviewViewModel: ObservableObject {
     private var task: Task<GenericFoodProposalReview, Error>?
     private var resultCredential: FoodWebRequestCredential?
     private var knownSources: [FoodWebLead] = []
+    private var keyWasUsable: Bool?
 
     /// `keyState` is the shared key model's state (`FoodWebDiscoveryViewModel.keyState`).
     public init(egress: any OpenRouterEgressPermitting, reviewer: any GenericFoodProposalReviewing,
@@ -75,10 +76,27 @@ public final class GenericFoodProposalReviewViewModel: ObservableObject {
         }
         // Consent and the key block at the send action, as the O1.4 row, not as a message.
         guard blockedReason == nil else { message = nil; objectWillChange.send(); return }
+        // A saved key not yet validated in this session is validated first (K1.2); Look up stays
+        // disabled meanwhile, and a change of terms, market or source cancels this tap.
+        isSearching = true
+        let readiness = await credentials.ensureValidatedKey()
+        guard generation == current else { return }
+        switch readiness {
+        case .ready: break
+        case .rejected:
+            isSearching = false
+            message = Self.message(FoodWebDiscoveryError.credentialRejected); return
+        case .notPermitted, .noKey:
+            // Nothing was sent: the blocked row alone says why (O1.2, O1.4).
+            isSearching = false
+            message = nil; objectWillChange.send(); return
+        case .notValidated:
+            isSearching = false
+            message = OpenRouterBlockedText.keyNotValidated; return
+        }
         let credential: FoodWebRequestCredential
         do { credential = try credentials.credentialForRequest() }
-        catch { message = OpenRouterBlockedText.keyNotValidated; return }
-        isSearching = true
+        catch { isSearching = false; message = OpenRouterBlockedText.keyNotValidated; return }
         let task = Task { [reviewer] in try await reviewer.review(foodTerms: query, sourceURL: url, key: credential.key) }
         self.task = task
         do {
@@ -165,6 +183,13 @@ public final class GenericFoodProposalReviewViewModel: ObservableObject {
             }
         }
         return lines
+    }
+    /// The shared key model's usability changed. Only a key that stops being usable cancels: the
+    /// first-use check publishes "not usable" again while it runs, which must not cancel the tap that
+    /// started it (docs/openrouter-key-first-use-v1-amendment.md K1.2).
+    public func keyUsabilityChanged(_ usable: Bool) {
+        defer { keyWasUsable = usable }
+        if !usable, keyWasUsable != false { cancel() }
     }
     public func cancel(clearResult: Bool = true) {
         generation += 1; task?.cancel(); task = nil; isSearching = false
@@ -310,7 +335,7 @@ public struct GenericFoodProposalReviewView: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
             model.consentChanged(); credentials.consentChanged()
         }
-        .onReceive(credentials.$keyIsUsable) { if !$0 { model.cancel() } }
+        .onReceive(credentials.$keyIsUsable) { model.keyUsabilityChanged($0) }
         .onChange(of: model.result) { _, _ in scope = nil; useMessage = nil; recordDiagnostics(model.diagnosticLines) }
         .onDisappear { model.cancel(clearResult: false) }
     }

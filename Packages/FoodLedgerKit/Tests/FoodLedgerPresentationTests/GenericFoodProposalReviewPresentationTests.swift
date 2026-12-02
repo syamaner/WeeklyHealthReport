@@ -558,10 +558,64 @@ final class GenericFoodProposalReviewPresentationTests: XCTestCase {
         XCTAssertEqual(model.message, "OpenRouter rejected the API key. Replace or revalidate it in Settings.")
     }
 
+    /// docs/openrouter-key-first-use-v1-amendment.md K1.7: Look up with a saved key not yet validated
+    /// checks it once, then looks up; a check that does not pass sends nothing else.
+    func testANotValidatedKeyIsCheckedBeforeLookUp() async throws {
+        let reviewer = ControlledProposalReview()
+        let keys = ProposalCredentials()
+        let model = make(reviewer, keys: keys, keyState: { .notValidated })
+        XCTAssertNil(model.blockedReason, "a saved key is validated on first use, not blocked")
+        XCTAssertEqual(keys.ensureCalls, 0, "opening Web lookup sends nothing")
+        model.foodTerms = "milk"
+        let search = Task { await model.search() }
+        await reviewer.waitForRequest()
+        XCTAssertEqual(keys.ensureCalls, 1)
+        await reviewer.complete(try ProposalPresentationFixture.result())
+        await search.value
+        XCTAssertNotNil(model.result)
+    }
+
+    func testAKeyCheckThatDoesNotPassSendsNoLookUp() async throws {
+        let cases: [(OpenRouterKeyReadiness, String?)] = [
+            (.rejected, "OpenRouter rejected the API key. Replace or revalidate it in Settings."),
+            (.notValidated, "Validate your OpenRouter key in Settings."), (.notPermitted, nil), (.noKey, nil),
+        ]
+        for (readiness, message) in cases {
+            let reviewer = ControlledProposalReview()
+            let keys = ProposalCredentials(); keys.readiness = readiness
+            let model = make(reviewer, keys: keys, keyState: { .notValidated })
+            model.foodTerms = "tofu"
+            await model.search()
+            let calls = await reviewer.callCount
+            XCTAssertEqual(calls, 0, "\(readiness)")
+            XCTAssertEqual(keys.reads, 0, "\(readiness): no request credential is granted")
+            XCTAssertEqual(model.message, message, "\(readiness)")
+            XCTAssertFalse(model.isSearching)
+        }
+    }
+
+    func testOnlyAKeyThatStopsBeingUsableCancelsALookUp() async throws {
+        let reviewer = ControlledProposalReview()
+        let model = make(reviewer)
+        model.keyUsabilityChanged(false)
+        model.foodTerms = "tofu"
+        let search = Task { await model.search() }
+        await reviewer.waitForRequest()
+        model.keyUsabilityChanged(false)
+        XCTAssertTrue(model.isSearching, "a repeated \"not usable\" (the first-use check running) does not cancel")
+        model.keyUsabilityChanged(true)
+        model.keyUsabilityChanged(false)
+        XCTAssertFalse(model.isSearching, "a key that stops being usable cancels")
+        await reviewer.complete(try ProposalPresentationFixture.result())
+        await search.value
+        XCTAssertNil(model.result)
+    }
+
     private func make(_ reviewer: any GenericFoodProposalReviewing, keys: ProposalCredentials = ProposalCredentials(),
+                      keyState: @escaping () -> OpenRouterKeyState = { .valid },
                       egress: any OpenRouterEgressPermitting = PermittingOpenRouterEgress(),
                       initialMarket: FoodReviewMarket = .unspecified, saveMarket: @escaping (FoodReviewMarket) -> Void = { _ in }) -> GenericFoodProposalReviewViewModel {
-        GenericFoodProposalReviewViewModel(egress: egress, reviewer: reviewer, credentials: keys, keyState: { .valid },
+        GenericFoodProposalReviewViewModel(egress: egress, reviewer: reviewer, credentials: keys, keyState: keyState,
             confirmation: ReviewedFoodProposalConfirmation(ids: RandomLedgerIDGenerator(), clock: SystemLedgerClock(),
                 encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester()), locale: try! LedgerText("en_GB"), initialMarket: initialMarket, saveMarket: saveMarket)
     }
@@ -570,6 +624,8 @@ final class GenericFoodProposalReviewPresentationTests: XCTestCase {
 @MainActor
 private final class ProposalCredentials: FoodWebCredentialAuthorizing {
     var version = 0; var rejections = 0; var reads = 0; var usable = true
+    var readiness: OpenRouterKeyReadiness = .ready; var ensureCalls = 0
+    func ensureValidatedKey() async -> OpenRouterKeyReadiness { ensureCalls += 1; return readiness }
     func credentialForRequest() throws -> FoodWebRequestCredential {
         reads += 1
         guard usable else { throw FoodSearchEnrichmentError.unavailable }

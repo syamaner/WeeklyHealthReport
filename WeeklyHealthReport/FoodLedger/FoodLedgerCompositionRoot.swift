@@ -174,6 +174,7 @@ final class FoodLedgerCompositionRoot {
         let cofid = try CoFIDGenericFoodSearch(library: PersonalLibraryGenericFoodSearch(reader: store), ids: ids)
         let usda = try USDAGenericFoodSearch(ids: ids)
         let tfda = try TFDAGenericFoodSearch(ids: ids)
+        let mext = try MEXTGenericFoodSearch(ids: ids)
         let recordLookup = GenericRecordLookupSet([.cofid: cofid, .usda: usda, .tfda: tfda])
         genericRecordLookup = recordLookup
         confirmations = FoodConfirmationService(
@@ -189,19 +190,22 @@ final class FoodLedgerCompositionRoot {
         )
         favourites = try FavouritesService(ledger: ledger, reader: store, confirmations: confirmations,
             clock: confirmationClock, ids: ids, digester: SHA256Digester(), calendar: confirmationCalendar)
-        // Taiwan rows follow UK and US rows unless the Settings market is Taiwan or the
-        // query names Taiwan or contains Chinese characters (composite-generic-ranking-v9).
+        // Taiwan and Japan rows follow UK and US rows unless the Settings market is Taiwan or Japan,
+        // or the query names either or contains Chinese characters or kana (regional-source-order-v2).
+        // Japan (MEXT) rows are search-only in v1: no Your food database references or estimate
+        // lookups (docs/japan-food-catalogue-v1.md section 5).
         // Ciqual (French reference) rows follow every other row and are never promoted
         // (composite-generic-ranking-v11); Your food database rows that contradict the request are
         // left out (v12); the label estimate pool searches this composite too.
         let market = foodMarket
         let ciqual = try CiqualGenericFoodSearch(ids: ids)
         referenceRecordDetails = ciqual
-        let promotesTaiwan: (GenericFoodSearchRequest) -> Bool = { request in
-            RegionalSourceOrderPolicy.promotesTaiwan(query: request.text.value, marketIsTaiwan: market.market == .taiwan)
+        let promotesRegional: (GenericFoodSearchRequest) -> Bool = { request in
+            RegionalSourceOrderPolicy.promotesRegional(query: request.text.value,
+                                                       marketIsRegional: market.market == .taiwan || market.market == .japan)
         }
-        genericFoodSearch = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda],
-            referenceSources: [ciqual], promotesRegional: promotesTaiwan, ids: ids)
+        genericFoodSearch = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda, mext],
+            referenceSources: [ciqual], promotesRegional: promotesRegional, ids: ids)
         let resolvers = GenericRecordResolverSet([.cofid: cofid, .usda: usda, .tfda: tfda])
         genericRecordResolvers = resolvers
         let index = PersonalFoodDatabaseIndex(store: databaseStore, resolver: resolvers)
@@ -211,14 +215,15 @@ final class FoodLedgerCompositionRoot {
         confirmEnrichment = ConfirmEnrichmentRootBranch.make(
             defaults: userDefaults, consent: consent, preference: enrichmentPreference, database: ActiveReleaseEntryReader(index: index),
             ids: ids, keys: openRouterKeys, directory: root,
-            keyState: { OpenRouterAccess.keyState(hasSavedKey: discovery.hasSavedKey, keyIsUsable: discovery.keyIsUsable) },
+            keyState: { discovery.keyState },
+            keyReadiness: discovery,
             clock: confirmationClock, timeZone: confirmationCalendar.timeZone,
             diagnostics: ConfirmEnrichmentDiagnosticsForwarder(log: diagnosticsLog))
-        foodSearchWithDatabase = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda],
+        foodSearchWithDatabase = CompositeGenericFoodSearch(sources: [cofid, usda], regionalSources: [tfda, mext],
             referenceSources: [ciqual],
             databaseSource: PersonalFoodDatabaseFoodSearch(index: index, resolver: resolvers, ids: ids,
                 estimates: ApprovedEstimateManifestBuilder(ids: ids, digester: SHA256Digester())),
-            promotesRegional: promotesTaiwan, ids: ids)
+            promotesRegional: promotesRegional, ids: ids)
         // The index loads off the main thread: at launch, after every import or removal, and when
         // protected data returns (phase 1 plan section 5.1 item 7). Search never waits for it.
         personalFoodDatabase = PersonalFoodDatabaseSettingsViewModel(
@@ -1977,16 +1982,27 @@ extension FoodLedgerCompositionRoot {
         let live = mode == .live, credentials = webDiscovery, consent = openRouterConsent
         let connectivity = Self.labelPhotoConnectivity
         // The key state comes from the mode's own source: the `-LabelPhotoKey` argument in a scripted
-        // mode, the shared key model live; never a fresh Keychain read (O1.2).
+        // mode, the shared key model live; never a fresh Keychain read (O1.2). A scripted `unvalidated`
+        // key validates on first use with the scripted check, which always passes and sends nothing
+        // (docs/openrouter-key-first-use-v1-amendment.md K1.6).
+        let scriptedCheck = ScriptedLabelPhotoKeyCheck()
         let keyState: () -> LabelPhotoScreenModel.KeyState = {
-            if live { return credentials.keyIsUsable ? .valid : credentials.hasSavedKey ? .notValidated : .missing }
-            return keyArgument == "missing" ? .missing : keyArgument == "unvalidated" ? .notValidated : .valid
+            if live {
+                // The shared key model's journey state: a key whose removal failed reads as missing (K1.5).
+                switch credentials.keyState {
+                case .valid: return .valid
+                case .notValidated: return .notValidated
+                case .missing: return .missing
+                }
+            }
+            if keyArgument == "missing" { return .missing }
+            return keyArgument == "unvalidated" && !scriptedCheck.passed ? .notValidated : .valid
         }
         return LabelPhotoScreenModel(environment: .init(
             prepare: { flow.prepare($0, crop: $1) },
             read: { image, progress in
                 // Switch off gives the switch-off row; a removed key with the switch on the no-key row.
-                // A not-validated key passes: the screen's row already stops the tap before this runs.
+                // A not-validated key passes: the screen validates it first (K1.2) before this runs.
                 if let refusal = Self.labelPhotoReadRefusal(consentOn: consent.permits(.labelPhotoRead), keyState: keyState().openRouter) {
                     return .failed(refusal)
                 }
@@ -1996,6 +2012,12 @@ extension FoodLedgerCompositionRoot {
             keyState: keyState,
             isOnline: { live ? connectivity.isOnline : !defaults.bool(forKey: "LabelPhotoOffline") },
             consentOn: { consent.permits(.labelPhotoRead) },
+            ensureKey: {
+                if live { return await credentials.ensureValidatedKey() }
+                guard consent.permits(.keyValidation) else { return .notPermitted }
+                scriptedCheck.passed = true
+                return .ready
+            },
             makeConfirm: { review, image, details in
                 try LabelPhotoSourceModel(review: review, imageBytes: image.bytes, details: details, builder: builder,
                     imageEvidenceID: ids.makeID(EvidenceTag.self), manifestEvidenceID: ids.makeID(EvidenceTag.self),
@@ -2004,13 +2026,18 @@ extension FoodLedgerCompositionRoot {
     }
 
     /// The read closure's decision (O1.2), pure: switch off refuses as `.notPermitted`, a missing key
-    /// as `.keyMissing`; a not-validated key passes.
+    /// as `.keyMissing`; a not-validated key passes (the screen's first-use check runs before the read).
     nonisolated static func labelPhotoReadRefusal(consentOn: Bool, keyState: OpenRouterKeyState) -> LabelImageReadingFailure? {
         switch OpenRouterAccess.blockedReason(consentOn: consentOn, keyState: keyState) {
         case .switchOff: .notPermitted
         case .noKey: .keyMissing
         case .keyNotValidated, nil: nil
         }
+    }
+
+    /// The scripted label photo key's first-use check for this screen (K1.6): nothing is sent.
+    @MainActor final class ScriptedLabelPhotoKeyCheck {
+        var passed = false
     }
 
     /// Settings › OpenRouter (O1.1, CE1 section 8). The label reads and Confirm suggestions rows show
@@ -2022,7 +2049,7 @@ extension FoodLedgerCompositionRoot {
         let consent = openRouterConsent, credentials = webDiscovery, ledgerURL = labelPhotoLiveSpendLedgerURL
         let clock = confirmationClock, calendar = confirmationCalendar, enrichment = confirmEnrichment
         return OpenRouterSettingsContribution.section(consent: consent, enrichment: confirmEnrichmentPreference, webLookup: webDiscovery,
-            readsVisible: { consent.isOn && credentials.hasSavedKey },
+            readsVisible: { consent.isOn && credentials.keyState != .missing },
             labelReads: {
                 OpenRouterSettingsContribution.readsDetail(FileLabelPhotoSpendLedger(url: ledgerURL).load(),
                                                            today: LabelPhotoSpendPolicy.dayKey(clock.now(), calendar: calendar))
@@ -2367,10 +2394,12 @@ struct ConfirmEnrichmentRootBranch: Sendable {
     }
 
     /// `directory` is the backup-excluded, file-protected FoodLedger root; `keyState` reads the shared
-    /// key model and is called on the main actor.
+    /// key model and is called on the main actor; `keyReadiness` is the shared key model's first-use
+    /// step (docs/openrouter-key-first-use-v1-amendment.md K1.2), used by the live session only.
     static func make(defaults: UserDefaults, consent: OpenRouterConsentPreference, preference: ConfirmEnrichmentPreference,
                      database: any PersonalFoodDatabaseEntryReading, ids: any LedgerIDGenerating, keys: any FoodWebKeyStoring,
                      directory: URL, keyState: @escaping @MainActor @Sendable () -> OpenRouterKeyState,
+                     keyReadiness: (any OpenRouterKeyReadying)? = nil,
                      clock: any LedgerClock, timeZone: TimeZone,
                      diagnostics: (any ConfirmEnrichmentDiagnosticsRecording)?) -> ConfirmEnrichmentRootBranch {
         #if DEBUG
@@ -2402,7 +2431,7 @@ struct ConfirmEnrichmentRootBranch: Sendable {
             checker: ConfirmEnrichmentRouteChecker(egress: egress, transport: transport), cache: cache,
             ledger: ledger, egress: egress, delaying: TaskConfirmEnrichmentDelaying(),
             timing: ContinuousConfirmEnrichmentTiming(), jitter: SystemConfirmEnrichmentJitter(), clock: clock,
-            timeZone: timeZone, ids: ids, digester: SHA256Digester(), diagnostics: diagnostics)
+            timeZone: timeZone, ids: ids, digester: SHA256Digester(), diagnostics: diagnostics, keyReadiness: keyReadiness)
         return ConfirmEnrichmentRootBranch(mode: .live, session: session, preconditions: {
             ConfirmEnrichmentSession.Preconditions(openRouterOn: consent.isOn, enrichmentOn: preference.isOn, keyState: keyState())
         }, database: database, cache: cache, ledger: ledger)

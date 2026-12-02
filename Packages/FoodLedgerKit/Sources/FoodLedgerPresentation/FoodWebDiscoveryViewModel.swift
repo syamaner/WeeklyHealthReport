@@ -33,6 +33,16 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// A recheck asked for while validation was running; it runs once validation finishes, fails
     /// or is cancelled, and only if the key is still unread (#493).
     private var recheckPending = false
+    /// The one first-use validation in flight, shared by every caller (K1.2).
+    private var firstUseValidation: Task<OpenRouterKeyReadiness, Never>?
+    /// What the last validation of this model ended with, so the first-use step can tell a rejected
+    /// key from one that could not be checked. Cleared when a validation starts.
+    private var lastValidationFailure: FoodWebDiscoveryError?
+    /// Remove key failed, or a key OpenRouter rejected could not be deleted, this session: the retained
+    /// key is never validated on first use and journeys see no usable key (the O1.4 no-key row), so a
+    /// key the person asked to remove, or a known-rejected key, is never sent again (K1.5). A new key
+    /// clears it.
+    @Published public private(set) var removalFailed = false
 
     public init(egress: any OpenRouterEgressPermitting, provider: any FoodWebDiscovering, keys: any FoodWebKeyStoring,
                 providerName: String = "Gemini", operatorName: String = "Google", keyManagementName: String = "AI Studio") {
@@ -72,17 +82,22 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             let key = try keys.load()
             keyLoadFailed = false
             hasSavedKey = key != nil
-            keyMessage = key != nil ? "Revalidate the saved key before searching the web." : nil
+            keyMessage = key != nil ? Self.firstUseKeyMessage : nil
         } catch {
             markKeyUnread()
             keyMessage = Self.unreadKeyMessage
         }
     }
 
+    /// docs/openrouter-key-first-use-v1-amendment.md K1.4.
+    public static let firstUseKeyMessage = "The saved key is checked with OpenRouter the first time you use a feature that needs it."
+
     private static let unreadKeyMessage = "The device Keychain is unavailable, so the saved key could not be read yet. It is checked again when you unlock your device or return to the app."
 
     /// The key as a journey sees it (section 6): a usable key is valid, else a saved key is not validated.
-    public var keyState: OpenRouterKeyState { OpenRouterAccess.keyState(hasSavedKey: hasSavedKey, keyIsUsable: keyIsUsable) }
+    public var keyState: OpenRouterKeyState {
+        OpenRouterAccess.keyState(hasSavedKey: hasSavedKey && !removalFailed, keyIsUsable: keyIsUsable)
+    }
 
     /// Whether Settings › OpenRouter permits key validation now. Read on demand, never stored.
     public var validationPermitted: Bool { egress.permits(.keyValidation) }
@@ -101,8 +116,9 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// Settings › OpenRouter changed: redraw what reads the switch on demand.
     public func consentChanged() { objectWillChange.send() }
 
+    /// A saved key not yet validated in this session does not disable the action: the tap validates it first (K1.3).
     public var canSearch: Bool {
-        keyIsUsable && !isValidating && !isSearching && !outboundTerms.isEmpty && outboundTerms.count <= 300
+        (keyIsUsable || (hasSavedKey && !removalFailed)) && !isValidating && !isSearching && !outboundTerms.isEmpty && outboundTerms.count <= 300
     }
     public var outboundTerms: String { foodTerms.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -133,10 +149,45 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         await validate(key: key, saveNewKey: false)
     }
 
+    /// The shared first-use step (docs/openrouter-key-first-use-v1-amendment.md K1.2). Called only by a
+    /// send site immediately before it would send. A key validated this session is ready at once; a saved
+    /// key not yet validated is validated with the key-only check (the same path as Revalidate saved key)
+    /// while Settings › OpenRouter permits key validation. Concurrent callers share one check.
+    public func ensureValidatedKey() async -> OpenRouterKeyReadiness {
+        if let firstUseValidation { return await firstUseValidation.value }
+        if keyIsUsable, validatedKey != nil, !isValidating { return .ready }
+        // Asked first, so a refusal sends nothing and changes no key state (O1.2).
+        guard egress.permits(.keyValidation) else { return .notPermitted }
+        guard hasSavedKey, !removalFailed else { return .noKey }
+        // An explicit validation from Settings is running: this send does not wait for or repeat it.
+        guard !isValidating else { return .notValidated }
+        let task = Task { @MainActor [weak self] () -> OpenRouterKeyReadiness in
+            guard let self else { return .notValidated }
+            self.lastValidationFailure = nil
+            await self.revalidateSavedKey()
+            let outcome = self.readinessAfterValidation()
+            self.firstUseValidation = nil
+            return outcome
+        }
+        firstUseValidation = task
+        return await task.value
+    }
+
+    private func readinessAfterValidation() -> OpenRouterKeyReadiness {
+        if keyIsUsable, validatedKey != nil { return .ready }
+        switch lastValidationFailure {
+        case .credentialRejected?: return .rejected
+        case .notPermitted?: return .notPermitted
+        default: return hasSavedKey || keyLoadFailed ? .notValidated : .noKey
+        }
+    }
+
     private func validate(key: String, saveNewKey: Bool) async {
         guard !isValidating else { return }
+        lastValidationFailure = nil
         // Asked first, before usability is cleared: a refusal never changes key state (O1.2).
         guard egress.permits(.keyValidation) else {
+            lastValidationFailure = .notPermitted
             if saveNewKey { saveWithoutValidating(key) } else { keyMessage = message(for: FoodWebDiscoveryError.notPermitted) }
             return
         }
@@ -178,6 +229,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             }
             hasSavedKey = true
             keyLoadFailed = false
+            // A new key, or the saved key passing an explicit or first-use check, is usable (K1.5).
+            removalFailed = false
             validatedKey = key
             keyIsUsable = true
             keyMessage = saveNewKey
@@ -185,6 +238,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
                 : "Saved key revalidated. Search access and quota are checked when you search."
         } catch {
             guard generation == current else { return }
+            lastValidationFailure = error as? FoodWebDiscoveryError
             if error as? FoodWebDiscoveryError == .notPermitted {
                 // A refusal is never a rejected key and never changes key state: nothing was sent.
                 isValidating = false
@@ -199,8 +253,11 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
                 runPendingRecheck()
                 return
             }
-            if error as? FoodWebDiscoveryError == .credentialRejected, (try? loadKey()) == key {
-                invalidateRejectedKey(expectedKey: key)
+            if error as? FoodWebDiscoveryError == .credentialRejected {
+                // A saved key that cannot be read now (the device locked mid-check) may still be the
+                // rejected one: it is treated as retained, so the unlock recheck never re-sends it (K1.5).
+                // A new key that was never saved leaves the saved key alone.
+                do { if try loadKey() == key { invalidateRejectedKey(expectedKey: key) } } catch { if !saveNewKey { removalFailed = true } }
             }
             keyMessage = message(for: error) + (saveNewKey ? " The new key was not saved." : "")
         }
@@ -224,14 +281,26 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             keyMessage = "The device Keychain could not save the key."
             return
         }
+        removalFailed = false
         hasSavedKey = true
         keyLoadFailed = false
         keyMessage = "Key saved. Turn on OpenRouter in Settings to validate it."
     }
 
-    /// No automatic retries, typing hooks, offline fallbacks or lifecycle calls invoke this.
+    /// No automatic retries, typing hooks, offline fallbacks or lifecycle calls invoke this. A saved key
+    /// not yet validated in this session is validated first (K1.2); the search is sent only if that passed.
     public func searchTheWeb() async {
         guard canSearch else { return }
+        if !keyIsUsable {
+            let terms = outboundTerms
+            let readiness = await ensureValidatedKey()
+            guard readiness == .ready else {
+                searchMessage = firstUseFailureMessage(readiness)
+                return
+            }
+            // The terms changed while the key was checked: this tap's search is not sent.
+            guard outboundTerms == terms, canSearch else { return }
+        }
         let key: String
         do {
             guard let saved = try loadKey(), FoodWebKeySyntax.isValid(saved) else {
@@ -283,6 +352,18 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         }
         isSearching = false
         search = nil
+    }
+
+    /// The search line for a first-use check that did not pass (K1.3): the existing rejected-key and
+    /// blocked-row copy; nothing else was sent.
+    private func firstUseFailureMessage(_ readiness: OpenRouterKeyReadiness) -> String? {
+        switch readiness {
+        case .ready: nil
+        case .rejected: message(for: FoodWebDiscoveryError.credentialRejected)
+        case .notPermitted: OpenRouterBlockedText.switchOff
+        case .noKey: OpenRouterBlockedText.noKey
+        case .notValidated: keyMessage ?? OpenRouterBlockedText.keyNotValidated
+        }
     }
 
     public func credentialForRequest() throws -> FoodWebRequestCredential {
@@ -352,6 +433,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         invalidateUsability()
         let current: String?
         do { current = try loadKey() } catch {
+            // Unreadable, so not deleted: the rejected key is treated as retained (K1.5).
+            removalFailed = true
             keyMessage = Self.unreadKeyMessage
             return
         }
@@ -365,7 +448,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             try keys.delete()
             hasSavedKey = false
             keyLoadFailed = false
-        } catch { keyMessage = "The rejected key could not be removed. Unlock your device and retry Remove key." }
+        } catch {
+            removalFailed = true
+            keyMessage = "The rejected key could not be removed. Unlock your device and retry Remove key."
+        }
     }
 
     public func removeKey() {
@@ -375,8 +461,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             try keys.delete()
             hasSavedKey = false
             keyLoadFailed = false
+            removalFailed = false
             keyMessage = "Key removed from this device. Requests already received by \(operatorName) cannot be recalled. Revoke the key in \(keyManagementName) if needed."
         } catch {
+            removalFailed = true
             keyMessage = "Could not remove the key from Keychain. Web search is disabled here; unlock the device and retry removal."
         }
     }

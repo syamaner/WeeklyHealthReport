@@ -51,6 +51,30 @@ final class LabelPhotoCompositionTests: XCTestCase {
         XCTAssertGreaterThan(settingsChanges, 0, "an open Settings screen redraws the Web lookup row")
     }
 
+    /// docs/openrouter-key-first-use-v1-amendment.md K1.5: a retained key that is not usable this
+    /// session reads as missing in Settings › OpenRouter, as in the journeys.
+    func testARetainedKeyReadsAsMissingInSettingsAndHidesTheReadsRows() throws {
+        let (root, _) = try makeRoot(route: nil, switchOn: true, keys: UndeletableOpenRouterKeys(key: "sk-or-v1-synthetic"))
+        let settings = WeeklyHealthReportApp.makeSettings(foodLedger: root, defaults: root.userDefaults, medicationAccessAvailable: false)
+        XCTAssertEqual(webLookupDetail(settings), "Revalidate key")
+        XCTAssertNotNil(valueDetail(settings, id: "value.labelPhotoReadsToday"))
+        root.webDiscovery.removeKey()
+        XCTAssertTrue(root.webDiscovery.removalFailed)
+        XCTAssertTrue(root.webDiscovery.hasSavedKey, "the key is still stored")
+        XCTAssertEqual(webLookupDetail(settings), "Key missing")
+        XCTAssertNil(valueDetail(settings, id: "value.labelPhotoReadsToday"))
+        XCTAssertNil(valueDetail(settings, id: "value.confirmSuggestionsToday"))
+    }
+
+    private func valueDetail(_ settings: AppSettings, id: String) -> String? {
+        for section in settings.sections {
+            for row in section.rows where row.id == id {
+                if case let .value(detail) = row.kind { return detail() }
+            }
+        }
+        return nil
+    }
+
     func testAKeyThatStaysUnreadableKeepsTheRouteHidden() throws {
         let keys = LockedAtLaunchOpenRouterKeys(key: "sk-or-v1-synthetic", failingReads: .max)
         let (root, _) = try makeRoot(route: nil, switchOn: true, keys: keys)
@@ -395,6 +419,14 @@ private struct SyntheticOpenRouterKeys: FoodWebKeyStoring {
     func load() throws -> String? { key }
     func save(_ key: String) throws {}
     func delete() throws {}
+}
+
+/// A synthetic key store whose delete always fails, as a locked Keychain's does.
+private struct UndeletableOpenRouterKeys: FoodWebKeyStoring {
+    let key: String?
+    func load() throws -> String? { key }
+    func save(_ key: String) throws {}
+    func delete() throws { throw CocoaError(.fileWriteNoPermission) }
 }
 
 /// A synthetic key store whose first reads throw, as the Keychain does before first unlock (#493).

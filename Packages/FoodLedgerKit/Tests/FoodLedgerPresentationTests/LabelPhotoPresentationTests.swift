@@ -185,6 +185,11 @@ final class LabelPhotoPresentationTests: XCTestCase {
         var status = LabelPhotoReadSession.Status(day: .open(reads: 3), routeUnavailable: false)
         var hold = false
         var finishedReads = 0
+        /// The shared first-use key step's answer (K1.2) and how often it ran.
+        var readiness: OpenRouterKeyReadiness = .ready
+        var keyChecks = 0
+        /// While true the first-use key check stays pending, as a slow `v1/key` request does.
+        var holdKeyCheck = false
     }
 
     func screen(_ script: Script, prepare: LabelImagePreparationError? = nil) throws -> LabelPhotoScreenModel {
@@ -205,6 +210,17 @@ final class LabelPhotoPresentationTests: XCTestCase {
             status: { script.status },
             keyState: { script.key }, isOnline: { script.online },
             consentOn: { script.consented },
+            ensureKey: {
+                script.keyChecks += 1
+                while script.holdKeyCheck { await Task.yield() }
+                // The key state the live shared key model would then report (K1.5).
+                switch script.readiness {
+                case .ready: script.key = .valid
+                case .rejected, .noKey: script.key = .missing
+                case .notPermitted, .notValidated: break
+                }
+                return script.readiness
+            },
             makeConfirm: { _, _, _ in source }))
     }
 
@@ -232,9 +248,9 @@ final class LabelPhotoPresentationTests: XCTestCase {
         XCTAssertEqual(model.blocker?.text, "Add your OpenRouter key in Settings.")
         XCTAssertEqual(model.blocker?.action, "OpenRouter settings")
         script.key = .notValidated
-        XCTAssertEqual(model.blocker, .openRouter(.keyNotValidated))
-        XCTAssertEqual(model.blocker?.text, "Validate your OpenRouter key in Settings.")
-        XCTAssertEqual(model.blocker?.action, "OpenRouter settings")
+        XCTAssertNil(model.blocker, "a saved key not yet validated is validated on first use, not blocked (K1.3)")
+        XCTAssertTrue(model.canRead)
+        XCTAssertEqual(script.keyChecks, 0, "reading the screen's state sends nothing")
         script.key = .valid; script.online = false
         XCTAssertEqual(model.blocker, .offline)
         XCTAssertEqual(model.blocker?.action, "Paste nutrition label")
@@ -324,6 +340,66 @@ final class LabelPhotoPresentationTests: XCTestCase {
         XCTAssertEqual(model.phase, .editing)
         XCTAssertEqual(model.blocker, .openRouter(.noKey))
         XCTAssertFalse(LabelPhotoText.failure(.keyMissing).contains("unavailable"))
+    }
+
+    /// docs/openrouter-key-first-use-v1-amendment.md K1.7: a not-validated key is checked after the tap,
+    /// once, and the read is sent only when the check passed.
+    func testANotValidatedKeyIsCheckedOnTheTapThenRead() async throws {
+        let script = Script(); script.key = .notValidated
+        let model = try screen(script)
+        await ready(model)
+        XCTAssertEqual(script.keyChecks, 0, "opening the screen sends nothing")
+        model.readTapped()
+        try await waitUntil { script.reads == 1 && !model.isBusy }
+        XCTAssertEqual(script.keyChecks, 1)
+        model.readTapped()
+        try await waitUntil { script.reads == 2 && !model.isBusy }
+        XCTAssertEqual(script.keyChecks, 1, "a key validated this session is not checked again")
+    }
+
+    func testAKeyCheckThatDoesNotPassSendsNoRead() async throws {
+        let cases: [(OpenRouterKeyReadiness, LabelPhotoScreenModel.Phase)] = [
+            (.rejected, .failed(LabelPhotoText.failure(.keyRejected))),
+            (.notValidated, .failed("Validate your OpenRouter key in Settings.")),
+            (.notPermitted, .editing), (.noKey, .editing),
+        ]
+        for (readiness, phase) in cases {
+            let script = Script(); script.key = .notValidated; script.readiness = readiness
+            let model = try screen(script)
+            await ready(model)
+            model.readTapped()
+            if readiness == .notPermitted { script.consented = false }
+            try await waitUntil { script.keyChecks == 1 && !model.isBusy }
+            XCTAssertEqual(script.reads, 0, "\(readiness): nothing else is sent")
+            XCTAssertEqual(model.phase, phase, "\(readiness)")
+            switch readiness {
+            case .rejected, .noKey: XCTAssertEqual(model.blocker, .openRouter(.noKey), "\(readiness): the no-key row")
+            case .notPermitted: XCTAssertEqual(model.blocker, .openRouter(.switchOff))
+            default: XCTAssertNil(model.blocker)
+            }
+        }
+    }
+
+    func testCancelDuringThePendingKeyCheckReturnsAtOnceAndStartsNoRead() async throws {
+        let script = Script(); script.key = .notValidated; script.holdKeyCheck = true
+        let model = try screen(script)
+        await ready(model)
+        model.readTapped()
+        try await waitUntil { script.keyChecks == 1 }
+        XCTAssertTrue(model.isBusy)
+        model.cancel()
+        XCTAssertEqual(model.phase, .editing, "Cancel returns to editing at once, before the check answers")
+        XCTAssertFalse(model.isBusy)
+        script.holdKeyCheck = false
+        try await waitUntil { script.key == .valid }
+        // The check has answered; give its task ample turns to act on the answer, if it wrongly would.
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(script.reads, 0, "the check's later answer starts no read")
+        XCTAssertEqual(model.phase, .editing)
+        XCTAssertTrue(model.canRead, "the next tap reads with the key validated in the background")
+        model.readTapped()
+        try await waitUntil { script.reads == 1 && !model.isBusy }
+        XCTAssertEqual(script.keyChecks, 1)
     }
 
     func testOutcomesShowTheirCopyAndTryAgainIsANewTap() async throws {

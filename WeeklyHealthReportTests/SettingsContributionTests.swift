@@ -137,7 +137,7 @@ final class SettingsContributionTests: XCTestCase {
         guard case let .link(keyDetail, _) = section.rows[4].kind, case let .value(reads) = section.rows[5].kind else {
             return XCTFail("Expected the key link and the reads row")
         }
-        XCTAssertEqual(keyDetail(), FoodSearchSettingsContribution.webLookupDetail(hasSavedKey: root.webDiscovery.hasSavedKey,
+        XCTAssertEqual(keyDetail(), FoodSearchSettingsContribution.webLookupDetail(hasSavedKey: root.webDiscovery.keyState != .missing,
             keyIsUsable: root.webDiscovery.keyIsUsable, keyLoadFailed: root.webDiscovery.keyLoadFailed))
         XCTAssertNil(reads(), "hidden while the switch is off")
         toggle.set(true)
@@ -209,6 +209,10 @@ final class SettingsContributionTests: XCTestCase {
         root.foodMarket.market = .taiwan
         XCTAssertEqual(defaults.string(forKey: FoodMarketPreference.key), "Taiwan")
         XCTAssertEqual(try root.proposalReviewModel(initialQuery: "synthetic").market, .taiwan)
+
+        root.foodMarket.market = .japan
+        XCTAssertEqual(defaults.string(forKey: FoodMarketPreference.key), "Japan")
+        XCTAssertEqual(try root.proposalReviewModel(initialQuery: "synthetic").market, .japan)
 
         root.foodMarket.market = .unspecified
         XCTAssertNil(defaults.object(forKey: FoodMarketPreference.key))
