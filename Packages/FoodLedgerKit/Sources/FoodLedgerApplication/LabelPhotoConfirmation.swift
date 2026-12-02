@@ -102,6 +102,8 @@ public struct LabelPhotoConfirmation: Sendable {
 
     public func review(reading: LabelPhotoReading, image: PreparedLabelImage, reply: LabelPhotoWireReply,
                        request: LabelPhotoManifest.Request, locations: LabelPhotoManifest.Locations) throws -> LabelPhotoReview {
+        // A Japanese read is confirmed by `LabelPhotoJapanConfirmation` only (Japan contract 7).
+        guard reading.format == .taiwan else { throw LabelPhotoConfirmationError.mismatch("format") }
         guard reading.isUsable, let stored = reading.storedHeaderID else {
             throw LabelPhotoConfirmationError.notUsable(reading.hardDeclines)
         }
@@ -187,9 +189,18 @@ public struct LabelPhotoConfirmation: Sendable {
     /// a nutrient printed once there in its ledger unit, or the serving lines.
     func correction(_ item: String, value: PastedLabelManifest.Correction.Value,
                     in review: LabelPhotoReview) throws -> PastedLabelManifest.Correction {
-        let candidate = review.reading.candidate
-        let stored = review.storedHeaderID
-        let at = clock.now()
+        try Self.correction(item, value: value, candidate: review.reading.candidate, storedHeaderID: review.storedHeaderID, at: clock.now())
+    }
+
+    /// The correction rule shared with the Japanese label photo builder: the pasted rules over the
+    /// read candidate and its stored column.
+    /// `conversions` (the Japan builder's only) makes a conversion's source cell correctable: the
+    /// correction is of the calculated nutrient (sodium from 食塩相当量), in its ledger unit, bound to
+    /// the source cell it replaces, the pasted rule the verifiers already admit. The v1 builder
+    /// passes none, so its behaviour is unchanged.
+    static func correction(_ item: String, value: PastedLabelManifest.Correction.Value, candidate: PastedLabelManifest.Candidate,
+                           storedHeaderID stored: String, at: Date,
+                           conversions: [PastedLabelManifest.Conversion] = []) throws -> PastedLabelManifest.Correction {
         if item == PastedLabelManifest.Correction.servingsPerPack {
             guard candidate.servingsPerPack == nil else { throw LabelPhotoConfirmationError.notCorrectable(item) }
             guard value.comparator == "=", value.unit == "count", let count = PastedLabelSource.amount(value.decimalText), count > 0 else {
@@ -209,7 +220,22 @@ public struct LabelPhotoConfirmation: Sendable {
             }
             return .init(kind: .entered, nutrient: item, rowID: nil, headerID: stored, recognised: nil, corrected: value, at: at)
         }
-        guard let cell = review.cell(item) else { throw LabelPhotoConfirmationError.notAnItem(item) }
+        guard let cell = candidate.cells.first(where: { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) == item }) else {
+            throw LabelPhotoConfirmationError.notAnItem(item)
+        }
+        if let conversion = conversions.first(where: { $0.sourceRowID == cell.rowID && $0.sourceHeaderID == cell.headerID }) {
+            guard cell.headerID == stored, let key = PastedLabelSource.ledgerKeys[conversion.nutrient],
+                  !candidate.cells.contains(where: { $0.headerID == stored && $0.nutrient == conversion.nutrient }) else {
+                throw LabelPhotoConfirmationError.notCorrectable(item)
+            }
+            guard value.unit == key.canonicalUnit.rawValue, ["=", "<", "<="].contains(value.comparator),
+                  PastedLabelSource.amount(value.decimalText) != nil else {
+                throw LabelPhotoConfirmationError.invalidValue(item)
+            }
+            return .init(kind: .corrected, nutrient: conversion.nutrient, rowID: cell.rowID, headerID: stored,
+                         recognised: .init(printedText: cell.printedText, decimalText: cell.decimalText, unit: cell.unit, comparator: cell.comparator),
+                         corrected: value, at: at)
+        }
         guard cell.headerID == stored, cell.basis != "reference_intake", cell.canonicalUnit != "%",
               let key = PastedLabelSource.ledgerKeys[cell.nutrient], cell.canonicalUnit == key.canonicalUnit.rawValue,
               candidate.cells.filter({ $0.headerID == stored && $0.nutrient == cell.nutrient }).count == 1 else {

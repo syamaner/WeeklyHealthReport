@@ -101,7 +101,7 @@ final class LabelPhotoServingsTests: XCTestCase {
                            PastedLabelServingPolicy.servingsOnly(pasted, candidate: candidate), name)
             XCTAssertEqual(LabelServingPolicy.wholePack(pasted, candidate: candidate), PastedLabelServingPolicy.wholePack(pasted, candidate: candidate), name)
         }
-        XCTAssertEqual(LabelServingPolicy.admittedVersions, PastedLabelServingPolicy.admittedVersions + ["label-photo-serving-v1"])
+        XCTAssertEqual(LabelServingPolicy.admittedVersions, PastedLabelServingPolicy.admittedVersions + ["label-photo-serving-v1", "label-photo-serving-japan-v1"])
     }
 
     func testAPhotoFavouriteInServingsSaysServings() throws {

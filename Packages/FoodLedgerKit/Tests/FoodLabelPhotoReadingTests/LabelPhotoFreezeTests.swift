@@ -1,5 +1,6 @@
 import CryptoKit
 import FoodLabelPhotoReading
+import FoodLedgerApplication
 import XCTest
 
 /// Photo freeze (docs/label-photo-ai-prefill-v1.md 17.8, L3): the files that define a version the
@@ -18,6 +19,17 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicy.swift": "005cc3c2d8329857f6fc303871e0474020ff435549cbc3fd342e474b591ba9ee",
         "Sources/FoodLedgerApplication/LabelPhotoAttention.swift": "4314c9c239947738d8c4554a22640850780c3f78b80e7e93087fd6915be765f1",
         "Sources/FoodLedgerApplication/LabelPhotoManifest.swift": "c72e3fe426feeaae380de70ee05e38a91124d0e0954dc9c6b264863e937971a9",
+        // Japanese label photo J1 (#593, docs/label-photo-ai-japan-v1.md 10.3 test 10): the Japan wire
+        // schema and mapping, the Japan gate and its script table, the label-photo-ai-japan-v1 codec,
+        // attention and serving. Additive only. The J1 review folds re-pinned these files
+        // file before any release (nothing had shipped under them).
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "5891d1c7c0f29a48fe6f2e9d1e9b8c502237ce8e0ce188dfe879d649bc01e57e",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "cb715d2a98878a14f49bdf0d73452563695b8fe6ac106f810a118842aa14394a",
+        "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "6e8710f16b814f94a55d31d5f2ff992a2fe69f7719d2881866971cbba9139f83",
+        "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
+        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "edd44e0f8e673e914837cded2acc13fb302e6e0b046741394d08490e7f712aa6",
+        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "0021101a1a65182987c0a3be5a1334319c89f99bb739dd488a40350a33695edf",
+        "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "aaeb00207d357242a38ce373c1197daedc333a7b7888b7efdaeb0b4895d1c6cc",
     ]
 
     var packageRoot: URL {
@@ -41,6 +53,22 @@ final class LabelPhotoFreezeTests: XCTestCase {
 
     func testMatcherVersionIsPinned() {
         XCTAssertEqual(LabelValueMatcher.version, "label-photo-vision-locate-v3")
+    }
+
+    /// Every Japan version string the app will record (Japan test 10).
+    func testJapanVersionsArePinned() {
+        XCTAssertEqual(LabelPhotoJapanManifest.version, "label-photo-ai-japan-v1")
+        XCTAssertEqual(LabelPhotoWireJapan.schemaVersion, "label-photo-wire-schema-japan-v1")
+        XCTAssertEqual(LabelPhotoWireMappingJapan.version, "label-photo-wire-mapping-japan-v1")
+        XCTAssertEqual(LabelPhotoJapanManifest.instructionVersion, "label-photo-instruction-japan-v1")
+        XCTAssertEqual(JapanLabelGate.version, "label-capture-decline-gate-japan-v1")
+        XCTAssertEqual(LabelPhotoJapanManifest.arithmeticVersion, "label-arithmetic-checks-v2")
+        XCTAssertEqual(LabelPhotoJapanManifest.arithmeticJurisdiction, "taiwan")
+        XCTAssertEqual(LabelPhotoJapanManifest.conversionVersion, "pasted-label-conversions-v1")
+        XCTAssertEqual(LabelPhotoServingPolicyJapan.version, "label-photo-serving-japan-v1")
+        XCTAssertEqual(LabelPhotoAttentionJapan.version, "label-photo-attention-japan-v1")
+        XCTAssertEqual(LabelPhotoJapanManifest.labelFormat, "japan_nutrition_labelling")
+        XCTAssertEqual(LabelPhotoJapanManifest.locatorLanguages, ["ja-JP", "en-US"])
     }
 
     static func sha256(_ data: Data) -> String {

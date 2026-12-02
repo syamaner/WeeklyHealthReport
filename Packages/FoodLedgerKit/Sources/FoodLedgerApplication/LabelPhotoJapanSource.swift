@@ -1,0 +1,615 @@
+import Foundation
+import FoodLedgerDomain
+
+/// The ledger records a `label-photo-ai-japan-v1` manifest stands for, and their verification
+/// (docs/label-photo-ai-japan-v1.md sections 5 and 7). The Japan twin of `LabelPhotoSource`: the
+/// same source ID and release shape (so values export as `label_checked_by_you`), its own manifest,
+/// versions, attention rule and estimate states. The stored manifest is projected onto the pasted
+/// manifest's shape (in memory only) and the frozen pasted rules derive the stored basis,
+/// nutrients, conversions and servings from it, called not copied. Verification reads the stored
+/// manifest and never re-runs the mapping, the gate or the checks. It rejects v1 evidence, and the
+/// v1 verifier rejects this route's.
+public enum LabelPhotoJapanSource {
+    public static let sourceID = LabelPhotoSource.sourceID
+    /// The routes a Japan manifest may name: only the route sent when Japan shipped (append-only).
+    public static let admittedRoutes: [LabelPhotoRoute.Route] = [LabelPhotoRoute.v2US]
+
+    /// `<route>:<model>@<endpoint>:<instruction>:<mapping>:<gate>:<arithmetic>:<jurisdiction>:<consistency>:<conversion>:<serving>:<locator>:<attention>`.
+    public static func pipeline(_ manifest: LabelPhotoJapanManifest) -> String {
+        [manifest.routeVersion, manifest.request.model + "@" + manifest.request.endpoint, manifest.request.instructionVersion,
+         manifest.mappingVersion, manifest.gateVersion, manifest.arithmeticVersion, manifest.arithmeticJurisdiction,
+         manifest.consistencyVersion, manifest.conversionVersion, manifest.servingVersion, manifest.locations.locatorVersion,
+         manifest.attentionVersion].joined(separator: ":")
+    }
+
+    /// Closed and append-only: the pipelines a Japan manifest may name. Pinned by a test.
+    public static let admittedPipelines: [String] = LabelPhotoSource.admittedLocatorVersions.flatMap { locator in
+        admittedRoutes.map { route in
+            [route.version, route.model + "@" + route.endpoint, LabelPhotoJapanManifest.instructionVersion,
+             LabelPhotoJapanManifest.mappingVersion, LabelPhotoJapanManifest.gateVersion, LabelPhotoJapanManifest.arithmeticVersion,
+             LabelPhotoJapanManifest.arithmeticJurisdiction, LabelPhotoManifest.consistencyVersion, LabelPhotoJapanManifest.conversionVersion,
+             LabelPhotoJapanManifest.servingVersion, locator, LabelPhotoAttentionJapan.version].joined(separator: ":")
+        }
+    }
+
+    /// `label-photo-ai-japan-v1:japan_nutrition_labelling`.
+    public static func schemaVersion(_ manifest: LabelPhotoJapanManifest) -> String { manifest.version + ":" + manifest.labelFormat }
+
+    // MARK: Projection onto the pasted shape
+
+    /// As `LabelPhotoSource.projection`: a value left unknown takes every cell of its nutrient in
+    /// its column out, with any conversion from those cells. A left-unknown row of a nutrient wins,
+    /// read or unread: if any row of it in a column is left unknown, the nutrient is unknown there
+    /// (two read rows of one nutrient are ambiguous, and so unknown, as in v1).
+    static func projection(_ manifest: LabelPhotoJapanManifest) -> PastedLabelEvidenceManifest {
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        let candidate = manifest.candidate
+        let unknownInColumn = leftUnknownColumns(manifest)
+        let headers = candidate.headers
+        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }
+        let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
+        let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
+            declineReasons: candidate.declineReasons, wouldMarkReady: candidate.wouldMarkReady, language: candidate.language,
+            servingSize: projectedServingSize(manifest, lineLeftUnknown: leftUnknown.contains(PastedLabelManifest.Correction.servingSize)),
+            servingsPerPack: leftUnknown.contains(PastedLabelManifest.Correction.servingsPerPack) ? nil : candidate.servingsPerPack,
+            headers: headers, cells: cells, warnings: candidate.warnings)
+        let conversions = manifest.conversions.filter { kept.contains(LabelPhotoManifest.cellItem(rowID: $0.sourceRowID, headerID: $0.sourceHeaderID)) }
+        return .v1(PastedLabelManifest(pastedText: "", pastedTextSHA256: manifest.image.sha256, parserVersion: PastedLabelSource.parserVersionV3,
+            gateVersion: manifest.gateVersion, arithmeticVersion: manifest.arithmeticVersion, conversionVersion: manifest.conversionVersion,
+            labelFormat: manifest.labelFormat, launchScope: manifest.launchScope, identityMapping: manifest.identityMapping,
+            candidate: projected, storedHeaderID: manifest.storedHeaderID, conversions: conversions, flagsShown: manifest.flagsShown,
+            corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
+    }
+
+    /// One rule for every conversion in a column (salt to sodium, kJ to kcal): admitted only when its
+    /// target is printed nowhere in that column (read or unread) and exactly one row of its source
+    /// nutrient is printed there (read or unread, any unit). Two 食塩相当量 rows mean no sodium from salt.
+    public static func conversionAdmitted(target: String, headerID: String, candidate: PastedLabelManifest.Candidate,
+                                          details: LabelPhotoJapanManifest.ReadDetails) -> Bool {
+        guard let rule = PastedLabelSource.rules.values.first(where: { $0.nutrient == target }) else { return false }
+        let printed = { (nutrient: String) in
+            candidate.cells.filter { $0.headerID == headerID && $0.nutrient == nutrient && $0.basis != "reference_intake" }.count
+                + details.unreadCells.filter { $0.headerID == headerID && $0.nutrient == nutrient }.count
+        }
+        return printed(rule.nutrient) == 0 && printed(rule.sourceNutrient) == 1
+    }
+
+    /// The per-serving stored column's weight as the basis (v1, rule A): its header's own exact weight,
+    /// else none (per 1 count). A serving line's weight is never borrowed. Projection, verification and
+    /// the builder all use it.
+    public static func storedServingWeight(candidate: PastedLabelManifest.Candidate,
+                                           storedHeaderID: String) -> PastedLabelManifest.Candidate.ServingSize? {
+        guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }), header.basis == "per_serving",
+              let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText) else { return nil }
+        return .init(printedText: header.printedText, decimalText: exact.number, unit: exact.unit,
+                     canonicalUnit: LabelPhotoJapanManifest.canonicalUnit(exact.unit))
+    }
+
+    /// Whether the person's serving size may be recorded: only beside a per 100 g or ml stored column.
+    public static func servingSizeEditable(candidate: PastedLabelManifest.Candidate, storedHeaderID: String) -> Bool {
+        guard let header = candidate.headers.first(where: { $0.headerID == storedHeaderID }) else { return false }
+        return header.basis == "per_100g" || header.basis == "per_100ml"
+    }
+
+    /// In memory only, the serving size the shared basis rule reads: for a per-serving stored column,
+    /// `storedServingWeight` (so the basis is the column's weight, or per 1 count); for a per 100 column,
+    /// the printed line unless the person left it unknown.
+    static func projectedServingSize(_ manifest: LabelPhotoJapanManifest, lineLeftUnknown: Bool) -> PastedLabelManifest.Candidate.ServingSize? {
+        let stored = manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }
+        if stored?.basis == "per_serving" {
+            return storedServingWeight(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID)
+        }
+        return lineLeftUnknown ? nil : manifest.candidate.servingSize
+    }
+
+    /// The nutrient and column pairs a left-unknown resolution makes unknown (read and unread rows).
+    static func leftUnknownColumns(_ manifest: LabelPhotoJapanManifest) -> Set<String> {
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        let read = manifest.candidate.cells.filter { leftUnknown.contains(LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID)) }
+            .map { $0.nutrient + "@" + $0.headerID }
+        let unread = manifest.readDetails.unreadCells.filter { leftUnknown.contains($0.item) }.map { $0.nutrient + "@" + $0.headerID }
+        return Set(read + unread)
+    }
+
+    // MARK: Attention
+
+    /// The attention set the stored locations, flags and failed checks yield under
+    /// `label-photo-attention-japan-v1`: every candidate cell and printed serving line has exactly
+    /// one location record, and nothing else has one.
+    public static func attention(_ manifest: LabelPhotoJapanManifest) throws -> LabelPhotoAttentionJapan.Findings {
+        var byItem: [String: LabelPhotoManifest.Location] = [:]
+        for record in manifest.locations.records {
+            guard byItem.updateValue(record, forKey: record.item) == nil else { throw LabelPhotoSourceError.invalidManifest("location twice") }
+            switch (record.status, record.region) {
+            case (.found, let region?) where region.isInsideUnitSquare: break
+            case (.notFound, nil), (.ambiguous, nil): break
+            default: throw LabelPhotoSourceError.invalidManifest("region")
+            }
+        }
+        let candidate = manifest.candidate
+        var expected = candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+        if candidate.servingSize != nil { expected.append(PastedLabelManifest.Correction.servingSize) }
+        // A printed but unread servings-per-pack line is still a printed line: it needs its own resolution.
+        if candidate.servingsPerPack != nil || manifest.readDetails.unreadServingsPerPack != nil {
+            expected.append(PastedLabelManifest.Correction.servingsPerPack)
+        }
+        guard Set(expected).count == expected.count, Set(expected) == Set(byItem.keys) else {
+            throw LabelPhotoSourceError.invalidManifest("locations")
+        }
+        let cells = candidate.cells.map { cell -> LabelPhotoAttention.Cell in
+            let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
+            return LabelPhotoAttention.Cell(id: item, nutrient: cell.nutrient, basis: cell.basis, known: true, location: byItem[item]!.status)
+        }
+        let lines = [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack].compactMap { id in
+            byItem[id].map { LabelPhotoAttention.ServingLine(id: id, location: $0.status) }
+        }
+        let flagged = Set(manifest.flagsShown.compactMap { LabelReading.Flag(code: $0.code, concerns: $0.concerns).nutrient })
+        let failed = manifest.checksFailed.map { LabelPhotoAttention.FailedCheck(name: $0.name, basis: $0.basis, nutrient: $0.nutrient, child: $0.child) }
+        return LabelPhotoAttentionJapan.items(cells: cells,
+                                              itemCells: LabelPhotoAttentionJapan.itemCells(candidate, details: manifest.readDetails,
+                                                                                           storedHeaderID: manifest.storedHeaderID),
+                                              unreadItems: LabelPhotoAttentionJapan.unreadItems(candidate, details: manifest.readDetails), servingLines: lines, gateFlaggedNutrients: flagged, failedChecks: failed)
+    }
+
+    /// The stored attention records equal the recomputed set exactly, each resolved, and every
+    /// resolution agrees with the corrections.
+    static func checkAttention(_ manifest: LabelPhotoJapanManifest, evidence: CaptureEvidence) throws {
+        guard manifest.checksFailed.allSatisfy({ LabelPhotoSource.checkNames.contains($0.name) }) else {
+            throw LabelPhotoSourceError.invalidManifest("check name")
+        }
+        let findings = try attention(manifest)
+        guard manifest.attention.map(\.item) == findings.items.map(\.id),
+              manifest.attention.map(\.reasons) == findings.items.map(\.reasons),
+              manifest.warningsShown == manifest.checksFailed.map(\.warningCode) else {
+            throw LabelPhotoSourceError.invalidManifest("attention")
+        }
+        let captured = PastedLabelBasisChoice.milliseconds(evidence.capturedAt)
+        for record in manifest.attention {
+            guard manifest.response.completedAt <= record.at, record.at <= captured else {
+                throw LabelPhotoSourceError.invalidManifest("attention time")
+            }
+        }
+        try checkCorrectionBindings(manifest)
+    }
+
+    /// Every correction is bound, by `correction_items`, to exactly one item, and agrees with it:
+    /// a read cell's correction names that cell (`corrected`, or the calculated nutrient for a
+    /// conversion source); an unread cell's is an entry of its nutrient (sodium for an unread
+    /// 食塩相当量) in its column, replacing nothing; a serving line's names the line. A bound attention
+    /// item is resolved `corrected` or `entered` to match the correction's kind, and every item so
+    /// resolved has exactly one correction. Only a serving line the label does not print may take an
+    /// entry without being an attention item.
+    static func checkCorrectionBindings(_ manifest: LabelPhotoJapanManifest) throws {
+        guard manifest.correctionItems.count == manifest.corrections.count,
+              Set(manifest.correctionItems).count == manifest.correctionItems.count else {
+            throw LabelPhotoSourceError.invalidManifest("correction bindings")
+        }
+        let cells = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
+            (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
+        })
+        let unread = Dictionary(manifest.readDetails.unreadCells.map { ($0.item, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
+        let lines = [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack]
+        for (item, correction) in zip(manifest.correctionItems, manifest.corrections) {
+            let agrees: Bool
+            if lines.contains(item) {
+                agrees = correction.nutrient == item && correction.rowID == nil
+            } else if let cell = cells[item] {
+                agrees = correction.kind == .corrected && correction.rowID == cell.rowID && correction.headerID == cell.headerID
+            } else if let cell = unread[item] {
+                agrees = correction.kind == .entered && correction.rowID == nil && correction.recognised == nil
+                    && correction.headerID == cell.headerID && correction.nutrient == enteredNutrient(cell)
+            } else {
+                agrees = false
+            }
+            guard agrees else { throw LabelPhotoSourceError.invalidManifest("correction binding") }
+            switch resolutions[item] {
+            case .corrected?: guard correction.kind == .corrected else { throw LabelPhotoSourceError.invalidManifest("corrected") }
+            case .entered?: guard correction.kind == .entered else { throw LabelPhotoSourceError.invalidManifest("entered") }
+            case .checked?, .leftUnknown?: throw LabelPhotoSourceError.invalidManifest("resolution without correction")
+            case nil:
+                // Not an attention item: only an entry for a serving line the label does not print.
+                let printed = item == PastedLabelManifest.Correction.servingSize ? manifest.candidate.servingSize != nil
+                    : manifest.candidate.servingsPerPack != nil || manifest.readDetails.unreadServingsPerPack != nil
+                guard lines.contains(item), !printed, correction.kind == .entered else {
+                    throw LabelPhotoSourceError.invalidManifest("unbound correction")
+                }
+            }
+        }
+        let bound = Set(manifest.correctionItems)
+        for record in manifest.attention where record.resolution == .corrected || record.resolution == .entered {
+            guard bound.contains(record.item) else { throw LabelPhotoSourceError.invalidManifest("resolution without its correction") }
+            if record.resolution == .entered, cells[record.item] != nil { throw LabelPhotoSourceError.invalidManifest("entered on a read cell") }
+        }
+    }
+
+    /// A value left unknown stays unknown, and a left-unknown row wins for its whole nutrient in its
+    /// column, read or unread: nothing may supply that nutrient there (no correction, entry or
+    /// conversion), and nothing may be derived from it there (a left-unknown 食塩相当量 row means no
+    /// sodium from salt in that column: no conversion, no entered conversion and no correction bound
+    /// to a salt row). A left-unknown serving line takes no correction.
+    static func checkLeftUnknown(_ manifest: LabelPhotoJapanManifest) throws {
+        let cells = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
+            (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
+        })
+        for pair in leftUnknownPairs(manifest) {
+            let (nutrient, header) = (pair.nutrient, pair.headerID)
+            let derived = Set(PastedLabelSource.rules.values.filter { $0.sourceNutrient == nutrient }.map(\.nutrient))
+            let sourceRows = Set(manifest.candidate.cells.filter { $0.headerID == header && $0.nutrient == nutrient }.map(\.rowID)
+                                 + manifest.readDetails.unreadCells.filter { $0.headerID == header && $0.nutrient == nutrient }.map(\.rowID))
+            let supplied = manifest.corrections.contains { $0.nutrient == nutrient && $0.headerID == header }
+                || manifest.conversions.contains { $0.nutrient == nutrient && $0.sourceHeaderID == header }
+            let derivedFrom = manifest.conversions.contains { $0.sourceHeaderID == header && (derived.contains($0.nutrient) || sourceRows.contains($0.sourceRowID)) }
+                || manifest.enteredConversions.contains { $0.sourceHeaderID == header && (derived.contains($0.nutrient) || sourceRows.contains($0.sourceRowID)) }
+                || manifest.corrections.contains { correction in
+                    correction.headerID == header && derived.contains(correction.nutrient)
+                        && correction.rowID.map { sourceRows.contains($0) } == true
+                }
+            guard !supplied, !derivedFrom else { throw LabelPhotoSourceError.invalidManifest("left unknown supplied") }
+        }
+        for record in manifest.attention where record.resolution == .leftUnknown && cells[record.item] == nil
+            && !manifest.readDetails.unreadCells.contains(where: { $0.item == record.item }) {
+            guard !manifest.corrections.contains(where: { $0.nutrient == record.item }) else {
+                throw LabelPhotoSourceError.invalidManifest("left unknown line supplied")
+            }
+        }
+    }
+
+    /// The nutrient and column pairs left unknown, from read and unread rows.
+    static func leftUnknownPairs(_ manifest: LabelPhotoJapanManifest) -> [(nutrient: String, headerID: String)] {
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        let read = manifest.candidate.cells.filter { leftUnknown.contains(LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID)) }
+            .map { ($0.nutrient, $0.headerID) }
+        let unread = manifest.readDetails.unreadCells.filter { leftUnknown.contains($0.item) }.map { ($0.nutrient, $0.headerID) }
+        return (read + unread).map { (nutrient: $0.0, headerID: $0.1) }
+    }
+
+    /// The mapping's whole-string rules, re-checked on the stored candidate, never from warnings:
+    /// every read value is an exact printed amount (with its unit, or the one its label prints); every
+    /// per 100 header is an exact per 100 expression and no per-serving header is one; a read
+    /// servings-per-pack line is an exact count; Japan's mandatory rows are present (read or unread)
+    /// and a salt row prints 食塩相当量. Script and supplement-marker checks need the frozen gate tables,
+    /// which this layer cannot read, so they are not re-run on reopen (as the v1 verifier, 17.1).
+    static func checkMappingRules(_ manifest: LabelPhotoJapanManifest) throws {
+        let candidate = manifest.candidate
+        try checkWireRowsAccountedFor(manifest)
+        for cell in candidate.cells {
+            guard let exact = LabelPhotoJapanManifest.exactValue(cell.printedText, printedLabel: cell.printedLabel, nutrient: cell.nutrient),
+                  exact.comparator == cell.comparator, exact.decimalText == cell.decimalText, exact.unit == cell.unit,
+                  LabelPhotoJapanManifest.canonicalUnit(exact.unit) == cell.canonicalUnit else {
+                throw LabelPhotoSourceError.invalidManifest("value text")
+            }
+        }
+        for header in candidate.headers {
+            // The mapper's printed-basis rule: a header printing a basis the model contradicts is refused.
+            if let printed = LabelPhotoJapanManifest.printedBasis(header.printedText), printed != header.basis {
+                throw LabelPhotoSourceError.invalidManifest("printed basis")
+            }
+            switch header.basis {
+            case "per_100g", "per_100ml":
+                guard LabelPhotoJapanManifest.exactPer100Basis(header.printedText) == header.basis else {
+                    throw LabelPhotoSourceError.invalidManifest("per 100 basis")
+                }
+            case "per_serving":
+                guard LabelPhotoJapanManifest.exactPer100Basis(header.printedText) == nil else {
+                    throw LabelPhotoSourceError.invalidManifest("per serving basis")
+                }
+            default: break
+            }
+        }
+        if let pack = candidate.servingsPerPack {
+            guard let exact = LabelPhotoJapanManifest.exactServingsPerPack(pack.printedText), exact.number == pack.decimalText,
+                  exact.approximate == pack.approximate else {
+                throw LabelPhotoSourceError.invalidManifest("servings per pack text")
+            }
+        }
+        // Cell and header agree (the frozen validation, mirrored): every cell's column is declared once,
+        // with the cell's basis; a percentage only in a reference column; a per-serving cell carries its
+        // column's weight (or `unknown`), every other cell `not_applicable`.
+        let headers = Dictionary(candidate.headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
+        guard Set(candidate.headers.map(\.headerID)).count == candidate.headers.count else {
+            throw LabelPhotoSourceError.invalidManifest("headers")
+        }
+        for cell in candidate.cells {
+            guard let header = headers[cell.headerID], header.basis == cell.basis,
+                  (cell.basis == "reference_intake") == (cell.canonicalUnit == "%"),
+                  cell.servingConversion == (cell.basis == "per_serving" ? (header.servingConversion ?? "unknown") : "not_applicable") else {
+                throw LabelPhotoSourceError.invalidManifest("cell and header")
+            }
+        }
+        // Mirrors the mapping (rule A): each per-serving column's weight is its header's own exact weight,
+        // else none, never a line's; the line has an amount beside a per-serving stored column only when
+        // it states that column header's exact weight.
+        let lineQuantity = candidate.servingSize.flatMap { size in size.decimalText.flatMap { d in size.unit.map { d + $0 } } }
+        for header in candidate.headers where header.basis == "per_serving" {
+            let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText).map { $0.number + $0.unit }
+            guard header.servingConversion == exact else { throw LabelPhotoSourceError.invalidManifest("serving weight") }
+            if header.headerID == manifest.storedHeaderID, let lineQuantity {
+                let agrees = exact.map { LabelPhotoJapanManifest.sameMass(lineQuantity, $0) } ?? false
+                guard agrees else { throw LabelPhotoSourceError.invalidManifest("serving size against its column") }
+            }
+        }
+        // The person's serving size: only beside a per 100 stored column, and a correction names the
+        // printed serving line itself (its text, amount and unit), never a header.
+        for correction in manifest.corrections where correction.nutrient == PastedLabelManifest.Correction.servingSize {
+            guard servingSizeEditable(candidate: candidate, storedHeaderID: manifest.storedHeaderID) else {
+                throw LabelPhotoSourceError.invalidManifest("serving size beside a per-serving column")
+            }
+            if let recognised = correction.recognised {
+                guard let line = candidate.servingSize, recognised.printedText == line.printedText, recognised.decimalText == line.decimalText,
+                      recognised.unit == line.unit else {
+                    throw LabelPhotoSourceError.invalidManifest("serving size recognised")
+                }
+            }
+        }
+        guard manifest.readDetails.servingSizeFromHeader == nil else {
+            throw LabelPhotoSourceError.invalidManifest("serving size made from a header")
+        }
+        let amount = Set(candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
+        let present = Set(candidate.cells.filter { amount.contains($0.headerID) }.map(\.nutrient)
+                          + manifest.readDetails.unreadCells.filter { amount.contains($0.headerID) }.map(\.nutrient))
+        let saltLabels = candidate.cells.filter { $0.nutrient == "salt" }.map(\.printedLabel)
+            + manifest.readDetails.unreadCells.filter { $0.nutrient == "salt" }.map(\.printedLabel)
+        guard LabelPhotoJapanManifest.requiredRows.allSatisfy(present.contains),
+              saltLabels.contains(where: { $0.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+                  .contains(LabelPhotoJapanManifest.saltLabel) }) else {
+            throw LabelPhotoSourceError.invalidManifest("mandatory rows")
+        }
+    }
+
+    /// Every printed labelled row of the stored answer is accounted for: no value names a column the
+    /// answer never declared, and each labelled row (by the mapping's row IDs) is a read or unread cell
+    /// in an amount column. Read from the retained wire text, whose hash the release already binds.
+    static func checkWireRowsAccountedFor(_ manifest: LabelPhotoJapanManifest) throws {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(manifest.response.wireText.utf8)) as? [String: Any],
+              let wireHeaders = object["headers"] as? [[String: Any]], let rows = object["rows"] as? [[String: Any]] else {
+            throw LabelPhotoSourceError.invalidManifest("wire rows")
+        }
+        let declared = Set(wireHeaders.compactMap { $0["header_id"] as? String })
+        let amount = Set(manifest.candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
+        let accounted = Set(manifest.candidate.cells.filter { amount.contains($0.headerID) }.map(\.rowID)
+                            + manifest.readDetails.unreadCells.filter { amount.contains($0.headerID) }.map(\.rowID))
+        var seen: [String: Int] = [:]
+        for (index, row) in rows.enumerated() {
+            guard let label = row["printed_label"] as? String, let nutrient = row["nutrient"] as? String,
+                  let values = row["values"] as? [[String: Any]] else { throw LabelPhotoSourceError.invalidManifest("wire rows") }
+            guard values.allSatisfy({ ($0["header_id"] as? String).map(declared.contains) == true }) else {
+                throw LabelPhotoSourceError.invalidManifest("value for an undeclared column")
+            }
+            let effective = LabelPhotoJapanManifest.isToushitsu(label) ? "unrecognised" : nutrient
+            let base = effective != "unrecognised" ? effective : "row_\(index + 1)"
+            seen[base, default: 0] += 1
+            let rowID = seen[base] == 1 ? base : "\(base)_\(seen[base]!)"
+            let printed = !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard !printed || accounted.contains(rowID) else { throw LabelPhotoSourceError.invalidManifest("printed row not accounted for") }
+        }
+    }
+
+    /// The nutrient a value entered for an unread cell is stored as: sodium for an unread 食塩相当量
+    /// (converted from the salt the person entered), else the cell's own nutrient.
+    static func enteredNutrient(_ unread: LabelPhotoJapanManifest.UnreadCell) -> String {
+        unread.nutrient == "salt" ? "sodium" : unread.nutrient
+    }
+
+    /// J7, salt entered for an unread 食塩相当量 cell: each record is `salt_to_sodium_v1` from that
+    /// unread row in the stored column, recomputed by the frozen rule through the checker, with no
+    /// sodium row printed (read or not) in the column; the row is resolved `entered`, and exactly one
+    /// entered sodium correction there carries the record's stored text and comparator. An unread salt
+    /// row resolved `entered` has exactly one record.
+    static func checkEnteredConversions(_ manifest: LabelPhotoJapanManifest, checker: (any PastedLabelConversionChecking)?) throws {
+        let unread = manifest.readDetails.unreadCells
+        let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
+        var sources: Set<String> = []
+        for record in manifest.enteredConversions {
+            let item = LabelPhotoManifest.cellItem(rowID: record.sourceRowID, headerID: record.sourceHeaderID)
+            let column = record.sourceHeaderID
+            let sodiumPrinted = manifest.candidate.cells.contains { $0.headerID == column && $0.nutrient == "sodium" }
+                || unread.contains { $0.headerID == column && $0.nutrient == "sodium" }
+            // The one correction bound to the unread salt item, and no other sodium correction in the column.
+            let entries = zip(manifest.correctionItems, manifest.corrections).filter { $0.0 == item }.map(\.1)
+            let otherSodium = zip(manifest.correctionItems, manifest.corrections).contains { $0.0 != item && $0.1.nutrient == "sodium"
+                && $0.1.headerID == column }
+            guard sources.insert(item).inserted, record.rule == "salt_to_sodium_v1", record.nutrient == "sodium",
+                  record.ruleVersion == LabelPhotoJapanManifest.conversionVersion, record.operandUnit == "g_salt", record.factorText == "2.5",
+                  column == manifest.storedHeaderID, unread.contains(where: { $0.item == item && $0.nutrient == "salt" }),
+                  resolutions[item] == .entered, !sodiumPrinted,
+                  !manifest.conversions.contains(where: { $0.nutrient == "sodium" && $0.sourceHeaderID == column }),
+                  let checker, checker.storedTextMatches(record),
+                  entries.count == 1, !otherSodium, let entry = entries.first, entry.kind == .entered, entry.rowID == nil, entry.recognised == nil,
+                  entry.corrected.unit == "mg", entry.corrected.decimalText == record.storedText,
+                  entry.corrected.comparator == (record.comparator ?? "=") else {
+                throw LabelPhotoSourceError.invalidManifest("entered conversion")
+            }
+        }
+        for cell in unread where cell.nutrient == "salt" && resolutions[cell.item] == .entered {
+            guard sources.contains(cell.item) else { throw LabelPhotoSourceError.invalidManifest("entered salt without conversion") }
+        }
+    }
+
+    /// J5, J6 and J8 on the stored manifest: no 糖質 row carries a nutrient, the printed-zero cells
+    /// are exactly the candidate's, and named estimate rows are rows of the candidate (read or
+    /// unread). A printed sodium row, even unread, means salt is never converted to sodium there.
+    static func checkJapanRecords(_ manifest: LabelPhotoJapanManifest) throws {
+        let unread = manifest.readDetails.unreadCells
+        // Structured read details: every ID admitted, each unread cell in a declared amount column,
+        // once, not also a read cell, with a wire nutrient; an unread pack line only when none was read.
+        let headers = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
+        let readItems = Set(manifest.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
+        guard manifest.candidate.headers.allSatisfy({ LabelPhotoJapanManifest.isAdmittedWireID($0.headerID) }),
+              Set(unread.map(\.item)).count == unread.count,
+              unread.allSatisfy({ cell in
+                  LabelPhotoJapanManifest.isAdmittedWireID(cell.rowID) && headers[cell.headerID].map({ $0.basis != "reference_intake" }) == true
+                      && !readItems.contains(cell.item) && LabelPhotoJapanManifest.wireNutrients.contains(cell.nutrient)
+              }),
+              manifest.readDetails.unreadServingsPerPack == nil || manifest.candidate.servingsPerPack == nil else {
+            throw LabelPhotoSourceError.invalidManifest("read details")
+        }
+        guard (manifest.conversions + manifest.enteredConversions).allSatisfy({ conversion in
+            conversionAdmitted(target: conversion.nutrient, headerID: conversion.sourceHeaderID, candidate: manifest.candidate,
+                               details: manifest.readDetails)
+        }) else {
+            throw LabelPhotoSourceError.invalidManifest("conversion not admitted")
+        }
+        guard manifest.candidate.cells.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }),
+              unread.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {
+            throw LabelPhotoSourceError.invalidManifest("toushitsu stored")
+        }
+        try checkMappingRules(manifest)
+        guard manifest.printedZeroCells == LabelPhotoJapanManifest.printedZeroCells(manifest.candidate) else {
+            throw LabelPhotoSourceError.invalidManifest("printed zero cells")
+        }
+        // Any stored serving amount is the exact weight its printed text states (the whitelist), with or
+        // without a warning; a serving size taken from a header is exactly that header's.
+        if let size = manifest.candidate.servingSize, size.decimalText != nil || size.unit != nil || size.canonicalUnit != nil {
+            guard let exact = LabelPhotoJapanManifest.exactServingMass(size.printedText), size.decimalText == exact.number,
+                  size.unit == exact.unit, size.canonicalUnit == (exact.unit == "g" ? "g" : "ml") else {
+                throw LabelPhotoSourceError.invalidManifest("serving size text")
+            }
+        }
+        let rows = Set(manifest.candidate.cells.map(\.rowID) + unread.map(\.rowID))
+        guard manifest.estimateStatement.rowIDs.allSatisfy(rows.contains) else {
+            throw LabelPhotoSourceError.invalidManifest("estimate rows")
+        }
+    }
+
+    // MARK: Building
+
+    /// The confirmation input for a Japan manifest the person is logging (the v1 shape: manifest
+    /// evidence, image evidence, release and candidate). Nothing is committed here.
+    public static func confirmation(manifest: LabelPhotoJapanManifest, imageEvidenceID: EvidenceID, manifestEvidenceID: EvidenceID,
+                                    attachment: AttachmentDescriptor?, capturedAt: Date, locale: LedgerText,
+                                    encoder: any CanonicalEncoding, digester: any Digesting,
+                                    conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodConfirmation {
+        let manifestData = try encoder.encode(manifest)
+        guard isCanonical(manifestData, encoder: encoder) else { throw LabelPhotoSourceError.invalidManifest("canonical bytes") }
+        let manifestHash = try digester.sha256(manifestData)
+        let imageHash = try SHA256Digest(manifest.image.sha256)
+        let image = try CaptureEvidence(evidenceID: imageEvidenceID, kind: .packageImage, capturedAt: capturedAt, locale: locale,
+            captureMethod: LedgerText(LabelPhotoSource.imageCaptureMethod), captureMethodVersion: LedgerText(manifest.image.preparationVersion),
+            originalPayload: .descriptor(LedgerText(manifest.image.mediaType)), byteHash: imageHash, attachment: attachment)
+        let evidence = try CaptureEvidence(evidenceID: manifestEvidenceID, kind: .packageImage, capturedAt: capturedAt, locale: locale,
+            captureMethod: LedgerText(LabelPhotoSource.manifestCaptureMethod), captureMethodVersion: LedgerText(manifest.version),
+            originalPayload: .text(LedgerText(String(decoding: manifestData, as: UTF8.self))), byteHash: manifestHash)
+        let release = try SourceRelease(sourceReleaseID: ExternalIdentifier(sourceID + ":" + manifestHash.value),
+            sourceID: ExternalIdentifier(sourceID), releasedAt: capturedAt, artifactHash: imageHash,
+            schemaVersion: LedgerText(schemaVersion(manifest)), pipelineVersion: LedgerText(pipeline(manifest)),
+            licence: LedgerText(LabelPhotoSource.licence), attribution: LedgerText(LabelPhotoSource.attribution), manifestHash: manifestHash)
+        let candidate = try expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
+                                              digester: digester, conversions: conversions)
+        return try PopulatedFoodConfirmation(evidence: [evidence, image], sourceReleases: [release], candidates: [candidate],
+            expectedIdentity: candidate.candidate.identity, expectedEdibleQuantity: candidate.candidate.edibleQuantity)
+    }
+
+    // MARK: Verification
+
+    /// Save and reopen verification against the stored Japan manifest.
+    public static func verify(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate, encoder: any CanonicalEncoding,
+                              digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) -> Bool {
+        let source = candidate.candidate
+        guard let release = input.sourceReleases.first(where: { $0.sourceReleaseID == source.sourceReleaseID }),
+              release.sourceID.value == sourceID, source.evidenceIDs.count == 2,
+              let evidence = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[0] }),
+              let image = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[1] }),
+              evidence.kind == .packageImage, evidence.captureMethod.value == LabelPhotoSource.manifestCaptureMethod,
+              evidence.captureMethodVersion.value == LabelPhotoJapanManifest.version, evidence.attachment == nil,
+              case let .text(payload) = evidence.originalPayload else { return false }
+        let data = Data(payload.value.utf8)
+        guard let hash = try? digester.sha256(data), evidence.byteHash == hash, release.manifestHash == hash,
+              isCanonical(data, encoder: encoder), let manifest = LabelPhotoJapanManifest.decode(data),
+              let expected = try? expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
+                                                    digester: digester, conversions: conversions) else { return false }
+        return expected == candidate
+    }
+
+    /// Canonical bytes only: a strict manifest that re-encodes to exactly itself.
+    public static func isCanonical(_ data: Data, encoder: any CanonicalEncoding) -> Bool {
+        guard let manifest = LabelPhotoJapanManifest.decode(data), let encoded = try? encoder.encode(manifest) else { return false }
+        return encoded == data
+    }
+
+    /// The candidate a manifest yields, after checking the release, evidence and image it is bound to.
+    static func expectedCandidate(manifest: LabelPhotoJapanManifest, release: SourceRelease, evidence: CaptureEvidence, image: CaptureEvidence,
+                                  digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodCandidate {
+        let hash = release.manifestHash
+        let wire = Data(manifest.response.wireText.utf8)
+        guard release.sourceID.value == sourceID, release.sourceReleaseID.value == sourceID + ":" + hash.value,
+              release.schemaVersion.value == schemaVersion(manifest),
+              admittedPipelines.contains(pipeline(manifest)), release.pipelineVersion.value == pipeline(manifest),
+              release.licence.value == LabelPhotoSource.licence, release.attribution.value == LabelPhotoSource.attribution,
+              release.releasedAt == evidence.capturedAt, release.artifactHash.value == manifest.image.sha256,
+              manifest.labelFormat == LabelPhotoJapanManifest.labelFormat, manifest.launchScope == LabelPhotoJapanManifest.launchScope,
+              manifest.arithmeticJurisdiction == LabelPhotoJapanManifest.arithmeticJurisdiction,
+              manifest.servingVersion == LabelPhotoJapanManifest.servingVersion, manifest.attentionVersion == LabelPhotoAttentionJapan.version,
+              manifest.consistencyVersion == LabelPhotoManifest.consistencyVersion,
+              manifest.candidate.route == "C", manifest.candidate.inputSHA256 == manifest.image.sha256, !manifest.candidate.declined,
+              LabelPhotoJapanManifest.wireLanguages.contains(manifest.candidate.language),
+              wire.count <= LabelPhotoManifest.maximumWireBytes, (try digester.sha256(wire)).value == manifest.response.wireSHA256,
+              manifest.response.attempts >= 1, manifest.response.completedAt >= manifest.response.requestedAt,
+              manifest.request.model == manifest.request.catalogueCheck.slug,
+              manifest.request.wireSchemaVersion == LabelPhotoJapanManifest.wireSchemaVersion,
+              manifest.image.mediaType == LabelPhotoManifest.mediaType,
+              manifest.request.endpoint == manifest.request.catalogueCheck.endpoint,
+              admittedRoutes.contains(where: { $0 == LabelPhotoRoute.route(for: manifest.request) }),
+              LabelPhotoRoute.route(for: manifest.request)?.version == manifest.routeVersion,
+              manifest.locations.languages == LabelPhotoJapanManifest.locatorLanguages else {
+            throw LabelPhotoSourceError.invalidManifest("release")
+        }
+        guard image.kind == .packageImage, image.captureMethod.value == LabelPhotoSource.imageCaptureMethod,
+              image.captureMethodVersion.value == manifest.image.preparationVersion,
+              image.captureMethodVersion.value == LabelPhotoManifest.preparationVersion, image.capturedAt == evidence.capturedAt,
+              image.originalPayload == .descriptor(try LedgerText(LabelPhotoManifest.mediaType)),
+              image.byteHash?.value == manifest.image.sha256,
+              image.attachment.map({ $0.sha256.value == manifest.image.sha256 && $0.byteCount == manifest.image.byteCount
+                  && $0.mediaKind.value == LabelPhotoManifest.mediaType }) ?? true else {
+            throw LabelPhotoSourceError.invalidManifest("image")
+        }
+        guard LabelPhotoSource.admittedLocatorVersions.contains(manifest.locations.locatorVersion) else {
+            throw LabelPhotoSourceError.invalidManifest("locator")
+        }
+        try checkJapanRecords(manifest)
+        try checkAttention(manifest, evidence: evidence)
+        try checkLeftUnknown(manifest)
+        try checkEnteredConversions(manifest, checker: conversions)
+        let projected = projection(manifest)
+        let basis: ResolutionBasis
+        do { basis = try PastedLabelSource.storedBasis(projected) } catch { throw LabelPhotoSourceError.invalidManifest("stored column") }
+        guard manifest.identityMapping.isCoherent(servingBasis: basis) else { throw LabelPhotoSourceError.invalidManifest("identity") }
+        let pasted = try PastedLabelSource.expectedNutrients(manifest: projected, basis: basis, hash: hash, release: release,
+                                                             evidence: evidence, conversions: conversions)
+        // J8: the estimate statement is kept in the manifest and shown on Confirm only; the values
+        // stay panel declarations exactly as without one.
+        let nutrients = try LabelPhotoSource.relabel(pasted)
+        let neutral = try ProviderNeutralCandidate(sourceReleaseID: release.sourceReleaseID,
+            recordID: ExternalIdentifier(sourceID + ":" + hash.value + "#header=" + manifest.storedHeaderID),
+            identity: manifest.identityMapping.identity, edibleQuantity: try PastedLabelSource.edibleQuantity(basis), nutrients: nutrients,
+            evidenceIDs: [evidence.evidenceID, image.evidenceID])
+        return try PopulatedFoodCandidate(candidate: neutral, name: LedgerText(manifest.name),
+            brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
+    }
+
+    /// The manifest bound to a candidate through its first evidence, if it is a Japan manifest.
+    static func manifest(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> LabelPhotoJapanManifest? {
+        guard let evidence = input.evidence.first(where: { candidate.candidate.evidenceIDs.contains($0.evidenceID)
+                  && $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }),
+              case let .text(payload) = evidence.originalPayload else { return nil }
+        return LabelPhotoJapanManifest.decode(Data(payload.value.utf8))
+    }
+
+    /// Whether the candidate's evidence names this route's manifest version.
+    public static func hasJapanEvidence(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {
+        input.evidence.contains { candidate.candidate.evidenceIDs.contains($0.evidenceID)
+            && $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }
+    }
+
+    /// On reopen the immutable source candidate keeps the manifest's name, brand and class.
+    public static func restoredSourceCandidate(_ input: PopulatedFoodConfirmation,
+                                               candidate: PopulatedFoodCandidate) throws -> PopulatedFoodCandidate {
+        let source = candidate.candidate
+        guard source.evidenceIDs.count == 2, let evidence = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[0] }),
+              case let .text(payload) = evidence.originalPayload, let manifest = LabelPhotoJapanManifest.decode(Data(payload.value.utf8)) else {
+            throw LabelPhotoSourceError.invalidManifest("evidence")
+        }
+        return try PopulatedFoodCandidate(candidate: source, name: LedgerText(manifest.name),
+            brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
+    }
+}

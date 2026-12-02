@@ -13,11 +13,82 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
     public static let versions = LabelPhotoReading.Versions(mapping: LabelPhotoWireMapping.version, gate: LabelDeclineGate.version,
                                                             arithmetic: LabelArithmeticChecksV2.version, conversion: PastedLabelConversions.version)
 
+    /// The Japan read's versions (docs/label-photo-ai-japan-v1.md section 7).
+    public static let japanVersions = LabelPhotoReading.Versions(mapping: LabelPhotoWireMappingJapan.version, gate: JapanLabelGate.version,
+                                                                 arithmetic: LabelArithmeticChecksV2.version, conversion: PastedLabelConversions.version)
+    /// The Taiwan-branch decline for a candidate printing Japanese row words (Japan invariant 2).
+    public static let japaneseLabelSigns = "japanese_label_signs"
+    /// Japanese row words a Taiwan 營養標示 never prints: 相当量 (食塩相当量) or its normalised 相當量,
+    /// 脂質 (Taiwan prints 脂肪) and たんぱく. A salt row alone is not a sign.
+    static let japaneseRowWords = ["相当量", "相當量", "脂質", "たんぱく"]
+
     public init() {}
 
     public func reading(wireText: String, imageSHA256: String) -> LabelPhotoReading? {
         guard let wire = LabelPhotoWire.decode(wireText) else { return nil }
         return reading(LabelPhotoWireMapping.map(wire, inputSHA256: imageSHA256))
+    }
+
+    /// The read for the format the person chose (J3): Taiwan exactly as above, Japan under the
+    /// Japan schema, mapping and gate. Format is never inferred for Japan.
+    public func reading(wireText: String, imageSHA256: String, format: LabelPhotoFormat) -> LabelPhotoReading? {
+        switch format {
+        case .taiwan: return reading(wireText: wireText, imageSHA256: imageSHA256)
+        case .japan:
+            guard let wire = LabelPhotoWireJapan.decode(wireText) else { return nil }
+            return japanReading(LabelPhotoWireMappingJapan.map(wire, inputSHA256: imageSHA256), language: wire.language)
+        }
+    }
+
+    func japanReading(_ mapped: LabelPhotoWireMappingJapan.Result, language: String) -> LabelPhotoReading {
+        let candidate = mapped.candidate
+        var gate: LabelReading.Gate?
+        var checks: [LabelReading.Check] = []
+        var conversions: [PastedLabelManifest.Conversion] = []
+        let storedHeaderID = candidate.declined ? nil : PastedLabelStoredColumn.headerID(for: candidate)
+        if !candidate.declined {
+            let report = JapanLabelGate.evaluate(candidate, unreadCells: mapped.details.unreadCells,
+                                                unreadLines: [mapped.details.unreadServingsPerPack].compactMap { $0 })
+            gate = LabelReading.Gate(format: LabelPhotoFormat.japan.rawValue, skipped: report.skipped, hardDeclines: report.hardDeclineCodes,
+                                     flags: report.skipped == nil ? report.flags : [])
+            // `label-arithmetic-checks-v2` under the Taiwan jurisdiction (section 4), called not copied.
+            let table = LabelArithmeticTable(jurisdiction: LabelPhotoJapanManifest.arithmeticJurisdiction, declined: candidate.declined,
+                servingSize: candidate.servingSize.map { .init(decimalText: $0.decimalText, canonicalUnit: $0.canonicalUnit) },
+                servingsPerPack: candidate.servingsPerPack.map { .init(decimalText: $0.decimalText, approximate: $0.approximate) },
+                cells: candidate.cells.map(LabelArithmeticCell.init))
+            let amountBases = candidate.headers.filter { $0.basis != .referenceIntake }.map(\.basis.rawValue)
+            checks = LabelArithmeticChecksV2.check(table, amountBases: amountBases).checks.map(Self.check)
+            if let storedHeaderID {
+                // A printed target, even unread (ナトリウム 100～200mg), means no conversion to it
+                // (section 4: sodium printed is stored as printed and salt is not converted).
+                // Japan's conversion rule: no printed target (read or unread) and exactly one source row.
+                let projectedCandidate = Self.candidate(candidate)
+                conversions = PastedLabelConversions.conversions(for: candidate, storedHeaderID: storedHeaderID)
+                    .filter { LabelPhotoJapanSource.conversionAdmitted(target: $0.record.nutrient, headerID: storedHeaderID,
+                                                                       candidate: projectedCandidate, details: mapped.details) }
+                    .map { Self.conversion($0.record) }
+            }
+        }
+        var projected = Self.candidate(candidate)
+        projected = PastedLabelManifest.Candidate(route: projected.route, inputSHA256: projected.inputSHA256, declined: projected.declined,
+            declineReasons: projected.declineReasons, wouldMarkReady: projected.wouldMarkReady, language: language,
+            servingSize: projected.servingSize, servingsPerPack: projected.servingsPerPack, headers: projected.headers, cells: projected.cells,
+            warnings: projected.warnings)
+        return LabelPhotoReading(imageSHA256: candidate.inputSHA256, candidate: projected, inferredFormat: LabelPhotoFormat.japan.rawValue,
+                                 gate: gate, checks: checks, conversions: conversions, storedHeaderID: storedHeaderID,
+                                 versions: Self.japanVersions, format: .japan, estimateStatement: mapped.estimateStatement,
+                                 japanDetails: mapped.details)
+    }
+
+    /// Whether a candidate's printed text holds a Japanese row word (after NFKC).
+    static func showsJapaneseRowWords(_ candidate: LabelCaptureCandidate) -> Bool {
+        var texts = candidate.headers.map(\.printedText) + candidate.cells.flatMap { [$0.printedLabel, $0.printedText] }
+        if let serving = candidate.servingSize { texts.append(serving.printedText) }
+        if let pack = candidate.servingsPerPack { texts.append(pack.printedText) }
+        return texts.contains { text in
+            let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+            return japaneseRowWords.contains { normalised.contains($0) }
+        }
     }
 
     func reading(_ candidate: LabelCaptureCandidate) -> LabelPhotoReading {
@@ -29,8 +100,11 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
         // Taiwan only in v1 (invariant 9): any other inferred format is declined by the reading.
         if !candidate.declined, format == .taiwan {
             let report = LabelDeclineGate.apply(candidate, format: .taiwan).report
+            // Japan invariant 2: a Taiwan-format candidate printing Japanese row words declines, with
+            // copy suggesting the Japanese label switch (J3).
+            let signs = Self.showsJapaneseRowWords(candidate) ? [Self.japaneseLabelSigns] : []
             gate = LabelReading.Gate(format: LabelGateFormat.taiwan.rawValue, skipped: report.skipped?.rawValue,
-                                     hardDeclines: report.hardDeclineCodes, flags: Self.flags(report, candidate: candidate))
+                                     hardDeclines: report.hardDeclineCodes + signs, flags: Self.flags(report, candidate: candidate))
             let amountBases = candidate.headers.filter { $0.basis != .referenceIntake }.map(\.basis.rawValue)
             checks = LabelArithmeticChecksV2.check(LabelArithmeticTable(candidate, format: .taiwan), amountBases: amountBases).checks
                 .map(Self.check)

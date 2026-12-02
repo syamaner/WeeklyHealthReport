@@ -31,8 +31,13 @@ public enum LabelSourceAdmission {
                               digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) -> Bool {
         switch route(input, candidate: candidate) {
         case .photo:
-            return photoValuesNameOnlyThisRelease(input, candidate: candidate)
-                && LabelPhotoSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
+            // By the manifest evidence's capture method version (docs/label-photo-ai-japan-v1.md 7):
+            // Japan evidence goes to the Japan verifier only, anything else to the v1 verifier, and
+            // each refuses the other's manifest.
+            guard photoValuesNameOnlyThisRelease(input, candidate: candidate) else { return false }
+            return LabelPhotoJapanSource.hasJapanEvidence(input, candidate: candidate)
+                ? LabelPhotoJapanSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
+                : LabelPhotoSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
         case .pasted:
             return PanelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
         case .refused:

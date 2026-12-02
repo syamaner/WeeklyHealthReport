@@ -723,7 +723,7 @@ final class RecipesContractTests: XCTestCase {
 
     func testArchiveContractFourteenOnlyWhenRecipeContentExistsAndOlderContractsRejectIt() throws {
         let plain = try LedgerFixtures.baseMutation()
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 14)
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 15)
         XCTAssertEqual(CanonicalFoodProjection.exportContractVersion(for: plain), CanonicalFoodProjection.exportFloorContractVersion)
         XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(14))
         XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(12), "contract 12 stays retired")
@@ -892,9 +892,9 @@ final class RecipesContractTests: XCTestCase {
         let check = try DatabaseQueue(path: database.path)
         XCTAssertEqual(try F.payloads(check), payloads, "every payload BLOB is copied verbatim")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 14)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v14_recipes")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 15)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v15")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v15_label_photo_japan")
             XCTAssertTrue(try Row.fetchAll(db, sql: "PRAGMA foreign_key_check").isEmpty)
             let triggers = Set(try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'trigger'"))
             XCTAssertTrue(triggers.isSuperset(of: ["log_item_version_lineage", "log_item_version_immutable_update", "log_item_version_immutable_delete",

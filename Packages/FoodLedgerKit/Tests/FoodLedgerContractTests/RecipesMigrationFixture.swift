@@ -63,7 +63,8 @@ enum RecipesMigrationFixture {
                         BEGIN SELECT RAISE(ABORT, 'immutable log_item_version'); END;
                         """)
                 }
-                try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v14_recipes'")
+                // The metadata-only v15 (Japanese label photo) is undone with it.
+                try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier IN ('v14_recipes', 'v15_label_photo_japan')")
                 try db.execute(sql: "UPDATE ledger_metadata SET value = 'food-ledger-v13' WHERE key = 'schema_identity'")
                 try db.execute(sql: "PRAGMA user_version = 13")
                 return .commit

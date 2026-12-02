@@ -121,6 +121,8 @@ CODE_READ_DOCS = {
     "docs/count-portion-estimate-v1.md",
     # Cited by the label photo L0 locate tooling and, from L1, the photo route code (#316).
     "docs/label-photo-ai-prefill-v1.md",
+    # Cited by the Japanese label photo reader, records, verifier and tests (#593).
+    "docs/label-photo-ai-japan-v1.md",
     # Cited by the OpenRouter consent gate, its request sites, the Settings section and tests (#551).
     "docs/openrouter-single-consent-v1-amendment.md",
     # Cited by the shared first-use key step, the journeys that call it and their tests (#586).
