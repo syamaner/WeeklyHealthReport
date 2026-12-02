@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -163,17 +164,33 @@ def report(records: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def same_file(first: Path, second: Path) -> bool:
+    """Whether two paths may name one file: resolved paths equal ignoring case (as the default
+    macOS volume compares them), or, when both exist, the same file by identity (a hard or symbolic
+    link). Fails closed: a path that cannot be compared counts as the same file."""
+    a, b = first.expanduser().resolve(), second.expanduser().resolve()
+    if str(a).casefold() == str(b).casefold():
+        return True
+    if a.exists() and b.exists():
+        try:
+            return os.path.samefile(a, b)
+        except OSError:
+            return True
+    return False
+
+
 def refuse_destination(out: Path, inputs: list[Path], force: bool) -> str | None:
-    """Why the report may not be written to `out`, or None. Paths are compared resolved (symbolic
-    links followed): never an input, never inside a git checkout, never over an existing file
-    unless `force`, and never a directory."""
+    """Why the report may not be written to `out`, or None. Every check fails closed: never an
+    input (by resolved path ignoring case, or by file identity, so a hard link or a case-only alias
+    is refused), never inside a git checkout (or when git cannot tell), never a directory, and never
+    over an existing file unless `force`."""
     target = out.expanduser().resolve()
     for path in inputs:
-        if target == path.expanduser().resolve():
+        if same_file(target, path):
             return f"refusing --out {out}: it is an input ({path})"
     checkout = acquire_off_japan.git_checkout_containing(target)
     if checkout is not None:
-        return f"refusing --out inside a git checkout: {checkout}"
+        return f"refusing --out inside a git checkout or where git cannot tell: {checkout}"
     if target.is_dir():
         return f"refusing --out {out}: it is a directory"
     if target.exists() and not force:

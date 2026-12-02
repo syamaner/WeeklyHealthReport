@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from helpers import HERE  # noqa: F401  (puts the harness folder on sys.path)
 
@@ -276,6 +279,50 @@ class ReportTests(unittest.TestCase):
             checkout_link.symlink_to(HERE)
             self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(checkout_link / "not-created.md")]), 2)
             self.assertFalse((HERE / "not-created.md").exists())
+
+    def test_a_hard_link_or_case_only_alias_of_the_input_is_refused_even_with_force(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            records = self.write_records(folder)
+            original = records.read_bytes()
+            hard = folder / "hard-link.md"
+            os.link(records, hard)
+            alias = folder / records.name.upper()
+            for out in [hard, alias]:
+                self.assertIsNotNone(e13_japan_report.refuse_destination(out, [records], force=True), out)
+                self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(out), "--force"]), 2, out)
+            self.assertEqual(records.read_bytes(), original)
+
+    def test_an_existing_tracked_file_in_a_checkout_is_refused_even_with_force(self):
+        tracked = HERE / "README.md"
+        before = tracked.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            records = self.write_records(Path(tmp))
+            refusal = e13_japan_report.refuse_destination(tracked, [records], force=True)
+            self.assertIsNotNone(refusal)
+            if refusal is not None:
+                self.assertEqual(e13_japan_report.main(["--records", str(records), "--out", str(tracked), "--force"]), 2)
+        self.assertEqual(tracked.read_bytes(), before)
+
+    def test_the_git_probe_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "report.md"
+            self.assertIsNone(acquire_off_japan.git_checkout_containing(target), "outside any checkout")
+            failures: list[Any] = [
+                OSError("no git"),
+                subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="fatal: unsafe repository"),
+                subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+            ]
+            for failure in failures:
+
+                def run(*args: Any, failure: Any = failure, **kwargs: Any) -> Any:
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+
+                with mock.patch.object(acquire_off_japan.subprocess, "run", run):
+                    self.assertIsNotNone(acquire_off_japan.git_checkout_containing(target), failure)
+                    self.assertIsNotNone(e13_japan_report.refuse_destination(target, [], force=True), failure)
 
 
 if __name__ == "__main__":

@@ -58,7 +58,47 @@ final class E13SafetyTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("again.jsonl"),
                                                    withDestinationURL: folder.appendingPathComponent("e13-japan-records.jsonl"))
         XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: Decimal(string: "0.05")!), Decimal(string: "0.12"))
-        XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder.appendingPathComponent("missing"), formatTag: "japan", unknownCharge: 1), 0)
+    }
+
+    func testOnlyAWholePlainDecimalIsACharge() throws {
+        for text in ["0", "0.0123", "10", "0.50"] { XCTAssertNotNil(E13Safety.charge(text), text) }
+        for text in ["0garbage", "1e3", "-0.1", "+1", " 1", "1 ", "NaN", "inf", "", ".5", "1.", "0x1", "１"] {
+            XCTAssertNil(E13Safety.charge(text), text)
+        }
+        try write("e13-japan-records.jsonl", [line("a", "0garbage"), line("b", "0.01")])
+        XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: Decimal(string: "0.05")!), Decimal(string: "0.06"))
+    }
+
+    func testListingAndReadingErrorsStopTheRun() throws {
+        // A missing folder cannot be listed.
+        XCTAssertThrowsError(try E13Safety.cumulativeSpend(in: folder.appendingPathComponent("missing"), formatTag: "japan", unknownCharge: 1)) {
+            guard case .unlistableDirectory = $0 as? E13Safety.SpendError else { return XCTFail("\($0)") }
+        }
+        // Invalid UTF-8.
+        try Data([0x7B, 0xFF, 0xFE, 0x7D, 0x0A]).write(to: folder.appendingPathComponent("binary.jsonl"))
+        XCTAssertThrowsError(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1)) {
+            guard case let .unreadableFile(file, _) = $0 as? E13Safety.SpendError else { return XCTFail("\($0)") }
+            XCTAssertEqual(file, "binary.jsonl")
+        }
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("binary.jsonl"))
+        // A file without read permission.
+        try write("locked.jsonl", [line("a", "0.02")])
+        let locked = folder.appendingPathComponent("locked.jsonl")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locked.path) }
+        XCTAssertThrowsError(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1)) {
+            guard case let .unreadableFile(file, _) = $0 as? E13Safety.SpendError else { return XCTFail("\($0)") }
+            XCTAssertEqual(file, "locked.jsonl")
+        }
+        // A folder that cannot be listed.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locked.path)
+        let closed = folder.appendingPathComponent("closed")
+        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path) }
+        XCTAssertThrowsError(try E13Safety.cumulativeSpend(in: closed, formatTag: "japan", unknownCharge: 1)) {
+            guard case .unlistableDirectory = $0 as? E13Safety.SpendError else { return XCTFail("\($0)") }
+        }
     }
 
     func testAnUnreadableLineStopsTheRun() throws {

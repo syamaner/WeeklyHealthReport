@@ -69,7 +69,8 @@ def candidate_from_hit(hit: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(selected, dict) and isinstance(nested, dict):
         nutrition = nested.get("nutrition")
         selected = nutrition.get("ja") if isinstance(nutrition, dict) else None
-        uploaded = images.get("uploaded") if isinstance(images.get("uploaded"), dict) else {}
+        raw_uploads = images.get("uploaded")
+        uploaded = raw_uploads if isinstance(raw_uploads, dict) else {}
     if not isinstance(selected, dict) or "rev" not in selected:
         return None
     code = str(hit.get("code", ""))
@@ -193,12 +194,26 @@ def manifest(chosen: list[dict[str, Any]], eligible: int, search_count: Any, acq
 
 
 def git_checkout_containing(path: Path) -> str | None:
-    """The top of the git checkout holding `path` (or its nearest existing ancestor), or None."""
+    """Why `path` may be inside a git checkout, or None only when git says it is not.
+
+    Probes the nearest existing directory (the path itself when it is one, else its parent,
+    walking up past parts that do not exist yet). Fails closed: the checkout's top when there is
+    one, and a description of the error when git cannot be run or fails for any reason other
+    than "not a git repository"."""
     probe_at = path
-    while not probe_at.exists():
+    while not probe_at.exists() and probe_at != probe_at.parent:
         probe_at = probe_at.parent
-    probe = subprocess.run(["git", "-C", str(probe_at), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return probe.stdout.strip() if probe.returncode == 0 else None
+    if not probe_at.is_dir():
+        probe_at = probe_at.parent
+    try:
+        probe = subprocess.run(["git", "-C", str(probe_at), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except OSError as error:
+        return f"git could not be run to check {probe_at}: {error}"
+    if probe.returncode == 0:
+        return probe.stdout.strip() or f"git reported a checkout at {probe_at}"
+    if "not a git repository" in probe.stderr:
+        return None
+    return f"git could not check {probe_at}: {probe.stderr.strip() or f'exit {probe.returncode}'}"
 
 
 def fetch_all_hits(
