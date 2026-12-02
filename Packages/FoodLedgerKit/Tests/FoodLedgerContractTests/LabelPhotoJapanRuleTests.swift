@@ -239,6 +239,26 @@ extension LabelPhotoJapanContractTests {
         XCTAssertNil(LabelServingPolicy.wholePack(perServingInput, candidate: perServingInput.candidates[0]))
     }
 
+    func testRuleAnIllegibleTargetRowStopsTheConversion() throws {
+        let (candidate, details) = withUnread(try F.candidate(), row: "sodium", nutrient: "sodium", label: "ナトリウム", printed: "unknown")
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(candidate: candidate, conversions: [], details: details))))
+        assertRefused(candidate, details: details, conversions: [F.sodium], "a conversion beside an illegible sodium row")
+    }
+
+    func testRulePrintedBasisAgreesWithTheModelsBasis() throws {
+        let base = try F.candidate(perServing: true)
+        let header = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "100g～200g当たり", basis: "per_serving", servingConversion: nil)
+        let cells = base.cells.map { Cell(rowID: $0.rowID, parentRowID: $0.parentRowID, nutrient: $0.nutrient, printedLabel: $0.printedLabel,
+            headerID: "h1", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator, decimalText: $0.decimalText,
+            unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: "unknown") }
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: replacing(base, cells: cells, headers: [header]),
+                                                        servingBasis: .perServing(try PositiveQuantity(value: 1, unit: .count)))),
+                             "a header printing 100g tagged per serving")
+        // The per-unit fallback still holds: 1袋(100g)当たり is per serving.
+        XCTAssertEqual(LabelPhotoJapanManifest.printedBasis("1袋(100g)当たり"), "per_serving")
+        XCTAssertNil(LabelPhotoJapanManifest.printedBasis("11個当たり"))
+    }
+
     func testRuleCellsAgreeWithTheirHeaders() throws {
         let base = try F.candidate()
         var cells = base.cells

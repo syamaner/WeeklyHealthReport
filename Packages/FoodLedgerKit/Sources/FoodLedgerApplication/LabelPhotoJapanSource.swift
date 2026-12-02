@@ -280,6 +280,10 @@ public enum LabelPhotoJapanSource {
             }
         }
         for header in candidate.headers {
+            // The mapper's printed-basis rule: a header printing a basis the model contradicts is refused.
+            if let printed = LabelPhotoJapanManifest.printedBasis(header.printedText), printed != header.basis {
+                throw LabelPhotoSourceError.invalidManifest("printed basis")
+            }
             switch header.basis {
             case "per_100g", "per_100ml":
                 guard LabelPhotoJapanManifest.exactPer100Basis(header.printedText) == header.basis else {

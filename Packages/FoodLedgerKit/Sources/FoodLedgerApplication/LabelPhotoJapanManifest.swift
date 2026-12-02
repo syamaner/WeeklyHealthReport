@@ -504,6 +504,29 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         return found
     }
 
+    /// The per-unit marks a per-serving header prints.
+    static let perUnitMarks = ["1食", "1個", "1本", "1枚", "1袋", "1包装"]
+
+    /// The basis a Japanese header prints (`per_serving`, `per_100g`, `per_100ml`), or nil when it
+    /// prints none this rule knows. A per-unit mark wins over a mass inside it (1袋(100g)当たり is per
+    /// serving); a mark preceded by a digit (11個) is not one. A header whose model basis disagrees is
+    /// left out by the mapping and refused by the verifier.
+    public static func printedBasis(_ text: String) -> String? {
+        let characters = Array(text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace })
+        func has(_ mark: String) -> Bool {
+            let pattern = Array(mark)
+            guard characters.count >= pattern.count else { return false }
+            for start in 0...(characters.count - pattern.count) where Array(characters[start..<(start + pattern.count)]) == pattern {
+                if start == 0 || !(characters[start - 1].isASCII && characters[start - 1].isNumber) { return true }
+            }
+            return false
+        }
+        if perUnitMarks.contains(where: has) { return "per_serving" }
+        if has("100g") { return "per_100g" }
+        if has("100ml") || has("100mL") { return "per_100ml" }
+        return nil
+    }
+
     /// The exact per 100 basis a header prints (`per_100g` or `per_100ml`), or nil.
     public static func exactPer100Basis(_ text: String) -> String? {
         let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }

@@ -156,8 +156,14 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         let reading = try japan(text)
         XCTAssertTrue(reading.isUsable, "a present but unread mandatory row is not missing: \(reading.hardDeclines)")
         XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["fat@h1"])
-        // An empty or `unknown` value is not printed, so the row is still missing.
-        let absent = mandatory().map { $0.replacingOccurrences(of: "\"10.1g\"", with: "\"unknown\"") }
+        // A printed label with an illegible (`unknown`) value is a printed row: present and unread.
+        let illegible = mandatory().map { $0.replacingOccurrences(of: "\"10.1g\"", with: "\"unknown\"") }
+        let illegibleReading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: illegible.joined(separator: ",")))
+        XCTAssertTrue(illegibleReading.isUsable, "\(illegibleReading.hardDeclines)")
+        XCTAssertEqual(illegibleReading.japanDetails?.unreadCells.map(\.item), ["fat@h1"])
+        // A row with no printed label is absent, so the mandatory row is missing.
+        let absent = mandatory().map { $0.replacingOccurrences(of: #""printed_label":"脂質""#, with: #""printed_label":"""#)
+            .replacingOccurrences(of: "\"10.1g\"", with: "\"unknown\"") }
         XCTAssertEqual(try japan(wire(headers: header("100g当たり", "per_100g"), rows: absent.joined(separator: ","))).hardDeclines,
                        ["japanese_required_row_missing"])
     }
@@ -228,6 +234,14 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertTrue(reading.conversions.isEmpty)
         XCTAssertEqual(reading.japanDetails?.unreadCells.map(\.headerID), ["per 100g"])
         XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["sodium@per 100g"])
+    }
+
+    func testAnIllegibleSodiumRowStopsTheSaltConversion() throws {
+        let rows = mandatory() + [row("ナトリウム", "sodium", "unknown")]
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertTrue(reading.conversions.isEmpty, "a printed sodium row, even illegible, means no salt to sodium")
+        XCTAssertEqual(LabelPhotoAttentionJapan.unreadItems(reading.candidate, details: try XCTUnwrap(reading.japanDetails)), ["sodium@h1"])
     }
 
     func testAnUnreadSaltBesidePrintedSodiumIsNoItem() throws {

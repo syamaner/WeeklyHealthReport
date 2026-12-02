@@ -170,9 +170,10 @@ public enum LabelPhotoWireMappingJapan {
                 }
                 guard let value = parsed else {
                     warnings.append("value_not_read: \(rowID) \(header.headerID) \(PythonText.repr(printed))")
-                    // J7: a printed value the grammar cannot read (a range, an approximate amount) keeps
-                    // its row present and its value unknown; `unknown` means nothing was printed.
-                    if header.basis != .referenceIntake, PythonText.strip(printed).lowercased() != "unknown", !PythonText.strip(printed).isEmpty {
+                    // J7: a printed row whose value cannot be read (a range, an approximate amount, or an
+                    // illegible value the model reports as `unknown`) stays present with its value unknown.
+                    // Only a row with no printed label is absent.
+                    if header.basis != .referenceIntake, !PythonText.strip(row.printedLabel).isEmpty {
                         unreadCells.append(.init(rowID: rowID, headerID: header.headerID, nutrient: nutrient, printedLabel: row.printedLabel,
                                                  printedValue: printed))
                     }
@@ -273,24 +274,9 @@ public enum LabelPhotoWireMappingJapan {
 
     // MARK: Basis headers and serving lines
 
-    static let perUnitMarks = ["1食", "1個", "1本", "1枚", "1袋", "1包装"]
-
-    /// The basis a Japanese header prints, or nil when it prints none this rule knows. A per-unit
-    /// mark wins over a mass inside it (1袋(100g)当たり is per serving).
+    /// The basis a Japanese header prints (the shared rule the verifier re-checks), or nil.
     static func printedBasis(_ text: String) -> LabelBasis? {
-        let characters = Array(nfkc(text).filter { !$0.isWhitespace })
-        func has(_ mark: String) -> Bool {
-            let pattern = Array(mark)
-            guard characters.count >= pattern.count else { return false }
-            for start in 0...(characters.count - pattern.count) where Array(characters[start..<(start + pattern.count)]) == pattern {
-                if start == 0 || !(characters[start - 1].isASCII && characters[start - 1].isNumber) { return true }
-            }
-            return false
-        }
-        if perUnitMarks.contains(where: has) { return .perServing }
-        if has("100g") { return .per100g }
-        if has("100ml") || has("100mL") { return .per100ml }
-        return nil
+        LabelPhotoJapanManifest.printedBasis(text).flatMap(LabelBasis.init(rawValue:))
     }
 
     static func servingSize(_ text: String) -> LabelServingSize? {

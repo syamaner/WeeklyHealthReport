@@ -441,6 +441,21 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         }
     }
 
+    /// ナトリウム printed but illegible beside 食塩相当量 0.6: no conversion, the sodium row is the person's
+    /// to resolve; left unknown, sodium is unknown through save and reopen.
+    func testAnIllegibleSodiumRowIsResolvedByThePerson() throws {
+        let sodiumRow = row("ナトリウム（mg）", "sodium", "unknown")
+        let text = wire().replacingOccurrences(of: #"],"estimate_statement""#, with: ",\(sodiumRow)],\"estimate_statement\"")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.conversions.isEmpty)
+        let input = try confirm(reading, image: image, wireText: text, leavingUnknown: ["sodium@h1"])
+        XCTAssertEqual(input.candidates[0].candidate.nutrients.entries.first { $0.key == .sodium }?.value, .unknown(.notDeclared))
+        let (service, saved) = try save(input)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       input.candidates[0].candidate.nutrients)
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
                  entering: [String: String] = [:], leavingUnknown: [String] = []) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
