@@ -283,10 +283,62 @@ final class LabelPhotoJapanContractTests: XCTestCase {
             XCTAssertThrowsError(try F.input(try F.manifest(candidate: tampered,
                                                             servingBasis: .perServing(try PositiveQuantity(value: 45, unit: .grams)))), text)
         }
-        // Per 100 g with a Japanese serving line: the frozen pasted serving-size grammar does not
-        // read 1袋(45g) as exact, so no servings are offered (called, not copied).
+    }
+
+    func testAPer100TableWithAnExactJapaneseServingLineOffersServingsAndReopens() throws {
+        // 100g当たり with 1袋(45g): Japan's exactness, the frozen conversion arithmetic.
         let per100 = try F.input(try F.manifest())
-        XCTAssertNil(LabelServingPolicy.serving(per100, candidate: per100.candidates[0]))
+        XCTAssertEqual(LabelServingPolicy.serving(per100, candidate: per100.candidates[0]), try PositiveQuantity(value: 45, unit: .grams))
+        XCTAssertEqual(LabelServingPolicy.method(per100, candidate: per100.candidates[0]), "label-photo-serving-japan-v1")
+        let saved = try service().saveLabelPhoto(state(per100, amount: 2, unit: .count), imageBytes: F.imageBytes, attachmentStore: store,
+                                                 operationID: LedgerFixtures.operationID(9_994))
+        XCTAssertEqual(saved.quantityConversion?.convertedQuantity, try PositiveQuantity(value: 90, unit: .grams))
+        XCTAssertEqual(saved.quantityConversion?.methodVersion.value, "label-photo-serving-japan-v1")
+        XCTAssertNotNil(try service().reopen(logItemID: saved.logItem.logItemID), "reopen reverifies the conversion")
+        // A bare 45g line is exact too; a qualified one offers no servings.
+        for (text, expected) in [("45g", 45.0), ("1袋(約45g)", nil)] as [(String, Double?)] {
+            let base = try F.candidate()
+            let candidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+                wouldMarkReady: true, language: "ja",
+                servingSize: .init(printedText: text, decimalText: expected == nil ? nil : "45", unit: expected == nil ? nil : "g",
+                                   canonicalUnit: expected == nil ? nil : "g"),
+                servingsPerPack: nil, headers: base.headers, cells: base.cells, warnings: base.warnings)
+            let input = try F.input(try F.manifest(candidate: candidate))
+            XCTAssertEqual(LabelServingPolicy.serving(input, candidate: input.candidates[0]),
+                           try expected.map { try PositiveQuantity(value: $0, unit: .grams) }, text)
+        }
+    }
+
+    func testARangedValueCanBeEnteredOrLeftUnknownAndReopens() throws {
+        // The mapping's output for 脂質 printed as 0.5～1.2g: no fat cell, one unread cell.
+        var cells = F.baseCells
+        cells.removeAll { $0.nutrient == "fat" || $0.nutrient == "saturates" }
+        let base = try F.candidate(cells: cells)
+        let candidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: false, language: "ja", servingSize: base.servingSize, servingsPerPack: nil, headers: base.headers, cells: cells,
+            warnings: base.warnings + ["value_not_read: fat h1 '0.5～1.2g'", J.unreadCellPrefix + "fat@h1 fat 脂質"])
+        let (builder, review) = try japanReview(candidate: candidate)
+        XCTAssertEqual(review.findings.items.first { $0.id == "fat@h1" }?.reasons, [.unevaluatedLocale])
+        var entered = try builder.correct("fat@h1", value: .init(decimalText: "1.0", unit: "g", comparator: "="), in: review)
+        XCTAssertEqual(entered.resolutions["fat@h1"]?.resolution, .entered)
+        XCTAssertEqual(entered.corrections.map(\.kind), [.entered])
+        XCTAssertNil(entered.corrections.first?.rowID)
+        for item in entered.unresolved { entered = try builder.check(item, in: entered) }
+        let input = try log(builder, entered)
+        guard case let .measured(fat) = try XCTUnwrap(F.value(input, .fatTotal)) else { return XCTFail("the entered fat is stored") }
+        XCTAssertEqual(fat.amount, 1)
+        XCTAssertEqual(fat.provenance.first?.sourceKind, .manualDeclaration)
+        let saved = try service().saveLabelPhoto(state(input, amount: 100, unit: .grams), imageBytes: F.imageBytes, attachmentStore: store,
+                                                 operationID: LedgerFixtures.operationID(9_995))
+        let reopened = try XCTUnwrap(try service().reopen(logItemID: saved.logItem.logItemID))
+        XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients.entries.first { $0.key == .fatTotal }?.value, F.value(input, .fatTotal))
+        // Left unknown, it stays unknown and still verifies; Log waits for it either way.
+        var unknown = try builder.leaveUnknown("fat@h1", in: review)
+        XCTAssertFalse(unknown.canLog)
+        for item in unknown.unresolved { unknown = try builder.check(item, in: unknown) }
+        let leftInput = try log(builder, unknown)
+        XCTAssertEqual(F.value(leftInput, .fatTotal), .unknown(.notDeclared))
+        XCTAssertTrue(F.verify(leftInput))
     }
 
     // MARK: Test 6, attention

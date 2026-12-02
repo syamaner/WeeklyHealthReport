@@ -21,15 +21,15 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLedgerApplication/LabelPhotoManifest.swift": "c72e3fe426feeaae380de70ee05e38a91124d0e0954dc9c6b264863e937971a9",
         // Japanese label photo J1 (#593, docs/label-photo-ai-japan-v1.md 10.3 test 10): the Japan wire
         // schema and mapping, the Japan gate and its script table, the label-photo-ai-japan-v1 codec,
-        // attention and serving. Additive only. The J1 review fold re-pinned the mapping and the codec
+        // attention and serving. Additive only. The J1 review folds re-pinned these files
         // file before any release (nothing had shipped under them).
         "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "d4bb9e56130cc79089128bf8ed118d4d3f7298d4503fdefc15c9fea8fd14f3df",
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "ba44827dc943389c6c69519f3bab4cdf420fbe331bc152318a1fdcebb1a28708",
-        "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "75b6b8f53fb821e2323bc1ea12cdd9d11831b04cd12ab5aa6159b521309e8470",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "1b1f62ac4bbd2e1430efe5c89ce0e7202165bb17a59ae16c6cbe6b8d21d11e37",
+        "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "58e0b7ae57036d84faecf24fb96f21bb0f4ca70281016ff6a262e11eaf65f30b",
         "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
-        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "c07eefba145119fd26af25c1257f1ab2900c321dc2cd9785aa7fc1b34fb26386",
-        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "c119abe0a7c92d464ba4487255ff57cfbc86c0bbd897b53a2b22a9b8a0a8eb6a",
-        "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "eb936eb81b0fc3f7415e2e457bf8fd3beaff22d63349c41aa4f011586ccdaaca",
+        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "ac4914bb3b163414728009de9ab393fc79288d0ba3f1a1a4a3bfe8c8392a15b1",
+        "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "a638b7864768f257f3b1f8b141c94a98151ec3cc1870fa1c3f30c382c5fd07a4",
+        "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "6dde4dbac602b15049e7ab1bb5fccb2ad482a86ddce616c093494f18e144b664",
     ]
 
     var packageRoot: URL {

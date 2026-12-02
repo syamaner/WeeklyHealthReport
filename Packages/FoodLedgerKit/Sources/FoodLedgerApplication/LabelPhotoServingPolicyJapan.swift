@@ -5,8 +5,10 @@ import FoodLedgerDomain
 /// `label-photo-serving-v1` for a Japanese label photo. The frozen v1 policy decodes v1 manifests
 /// only, so a Japan servings conversion would never reverify under it; this method reads the Japan
 /// manifest through the same projection its verifier uses and calls the pasted rules on it, never a
-/// copy. A per-unit basis without a weight (1個当たり) is stored per 1 count and offers servings only,
-/// as v1 does. Registered in the composite `LabelServingPolicy`.
+/// copy, except that a per 100 column judges its printed serving line with Japan's exact-weight
+/// whitelist (the frozen pasted grammar knows only Taiwan and UK lines). A per-unit basis without a
+/// weight (1個当たり) is stored per 1 count and offers servings only, as v1 does. Registered in the
+/// composite `LabelServingPolicy`.
 public enum LabelPhotoServingPolicyJapan {
     public static let version = LabelPhotoJapanManifest.servingVersion
 
@@ -15,7 +17,38 @@ public enum LabelPhotoServingPolicyJapan {
         let source = candidate.candidate
         guard input.sourceReleases.contains(where: { $0.sourceReleaseID == source.sourceReleaseID && $0.sourceID.value == LabelPhotoSource.sourceID }),
               let manifest = LabelPhotoJapanSource.manifest(input, candidate: candidate) else { return nil }
-        return LabelPhotoServingPolicy.serving(LabelPhotoJapanSource.projection(manifest), basis: source.identity.servingBasis)
+        return serving(LabelPhotoJapanSource.projection(manifest), basis: source.identity.servingBasis)
+    }
+
+    /// As `label-photo-serving-v1`, with Japan's exactness: a per 100 g or ml column offers servings
+    /// through a serving size the person corrected or entered, else a printed serving line that is a
+    /// recognised exact weight (`exactServingMass`) in the column's unit. The frozen pasted grammar
+    /// is for Taiwan and UK serving lines and never reads 1袋(45g); the conversion arithmetic stays
+    /// the frozen one.
+    static func serving(_ projected: PastedLabelEvidenceManifest, basis: ResolutionBasis) -> PositiveQuantity? {
+        let unit: QuantityUnit
+        switch basis {
+        case let .perServing(serving): return serving
+        case .per100Grams: unit = .grams
+        case .per100Millilitres: unit = .millilitres
+        case .perUnit, .named, .unknown: return nil
+        }
+        let size: PositiveQuantity?
+        do {
+            if let corrected = try PastedLabelSource.servingSizeCorrection(projected) {
+                size = corrected
+            } else if let printed = projected.candidate.servingSize,
+                      let exact = LabelPhotoJapanManifest.exactServingMass(printed.printedText),
+                      printed.decimalText == exact.number, printed.unit == exact.unit {
+                size = PastedLabelSource.quantity(exact.number, unit: exact.unit)
+            } else {
+                size = nil
+            }
+        } catch {
+            return nil
+        }
+        guard let size, size.unit == unit else { return nil }
+        return size
     }
 
     public static func applies(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {

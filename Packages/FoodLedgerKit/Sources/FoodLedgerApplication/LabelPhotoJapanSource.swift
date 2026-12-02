@@ -94,7 +94,7 @@ public enum LabelPhotoJapanSource {
         let flagged = Set(manifest.flagsShown.compactMap { LabelReading.Flag(code: $0.code, concerns: $0.concerns).nutrient })
         let failed = manifest.checksFailed.map { LabelPhotoAttention.FailedCheck(name: $0.name, basis: $0.basis, nutrient: $0.nutrient, child: $0.child) }
         return LabelPhotoAttentionJapan.items(cells: cells, itemCells: LabelPhotoAttentionJapan.itemCells(candidate, storedHeaderID: manifest.storedHeaderID),
-                                              servingLines: lines, gateFlaggedNutrients: flagged, failedChecks: failed)
+                                              unreadItems: LabelPhotoAttentionJapan.unreadItems(candidate), servingLines: lines, gateFlaggedNutrients: flagged, failedChecks: failed)
     }
 
     /// The stored attention records equal the recomputed set exactly, each resolved, and every
@@ -113,13 +113,20 @@ public enum LabelPhotoJapanSource {
         let cellsByItem = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
             (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
         })
+        let unread = Dictionary(LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings).map { ($0.item, $0) },
+                                uniquingKeysWith: { first, _ in first })
         for record in manifest.attention {
             guard manifest.response.completedAt <= record.at, record.at <= captured else {
                 throw LabelPhotoSourceError.invalidManifest("attention time")
             }
             let line = record.item == PastedLabelManifest.Correction.servingSize || record.item == PastedLabelManifest.Correction.servingsPerPack
+            let unreadCell = cellsByItem[record.item] == nil ? unread[record.item] : nil
             let matching = manifest.corrections.filter { correction in
                 if line { return correction.nutrient == record.item }
+                // J7: a value entered for an unread cell replaces nothing; it names the cell's nutrient and column.
+                if let unreadCell {
+                    return correction.rowID == nil && correction.nutrient == unreadCell.nutrient && correction.headerID == unreadCell.headerID
+                }
                 guard let cell = cellsByItem[record.item] else { return false }
                 return correction.rowID == cell.rowID && correction.headerID == cell.headerID
             }
@@ -129,7 +136,9 @@ public enum LabelPhotoJapanSource {
             case .corrected:
                 guard matching.count == 1, matching[0].kind == .corrected else { throw LabelPhotoSourceError.invalidManifest("corrected") }
             case .entered:
-                guard line, matching.count == 1, matching[0].kind == .entered else { throw LabelPhotoSourceError.invalidManifest("entered") }
+                guard line || unreadCell != nil, matching.count == 1, matching[0].kind == .entered else {
+                    throw LabelPhotoSourceError.invalidManifest("entered")
+                }
             }
         }
     }
@@ -148,6 +157,10 @@ public enum LabelPhotoJapanSource {
                 guard !manifest.corrections.contains(where: { $0.nutrient == cell.nutrient && $0.headerID == cell.headerID }),
                       !manifest.conversions.contains(where: { $0.nutrient == cell.nutrient && $0.sourceHeaderID == cell.headerID }),
                       !fromLeftUnknown else {
+                    throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
+                }
+            } else if let unread = LabelPhotoJapanManifest.unreadCells(manifest.candidate.warnings).first(where: { $0.item == record.item }) {
+                guard !manifest.corrections.contains(where: { $0.nutrient == unread.nutrient && $0.headerID == unread.headerID }) else {
                     throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
                 }
             } else {

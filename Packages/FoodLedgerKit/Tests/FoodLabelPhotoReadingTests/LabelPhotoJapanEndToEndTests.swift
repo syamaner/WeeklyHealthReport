@@ -153,7 +153,27 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
     }
 
-    func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String) throws -> PopulatedFoodConfirmation {
+    /// A range in a mandatory row (脂質 0.5～1.2) through the real reader: the read is usable, the person
+    /// enters a value for the unread cell, and it is stored as theirs and reopens.
+    func testARangedMandatoryValueIsEnteredByThePersonAndReopens() throws {
+        let text = wire().replacingOccurrences(of: #""printed_text":"0.1"}"#, with: #""printed_text":"0.5～1.2"}"#)
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertNil(reading.candidate.cells.first { $0.nutrient == "fat" })
+        let input = try confirm(reading, image: image, wireText: text, entering: ["fat@h1": "1.0"])
+        guard case let .measured(fat) = try XCTUnwrap(input.candidates[0].candidate.nutrients.entries.first { $0.key == .fatTotal }?.value) else {
+            return XCTFail("the entered fat is stored")
+        }
+        XCTAssertEqual(fat.amount, 1)
+        XCTAssertEqual(fat.provenance.first?.sourceKind, .manualDeclaration)
+        let (service, saved) = try save(input)
+        let reopened = try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID))
+        XCTAssertEqual(reopened.input.candidates[0].candidate.nutrients, input.candidates[0].candidate.nutrients)
+    }
+
+    func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String,
+                 entering: [String: String] = [:]) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if reading.candidate.servingSize != nil { items.append("serving_size") }
         if reading.candidate.servingsPerPack != nil || LabelPhotoJapanManifest.hasUnreadServingsPerPack(reading.candidate) {
@@ -173,6 +193,7 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
             requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
         let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions())
         var review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
+        for (item, value) in entering { review = try builder.correct(item, value: .init(decimalText: value, unit: "g", comparator: "="), in: review) }
         for item in review.unresolved { review = try builder.check(item, in: review) }
         return try builder.confirmation(review, details: PastedLabelDetails(name: "Synthetic konnyaku jelly", brand: nil, fortification: .no),
             imageEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009401"), manifestEvidenceID: try LedgerID("00000000-0000-0000-0000-000000009400"),

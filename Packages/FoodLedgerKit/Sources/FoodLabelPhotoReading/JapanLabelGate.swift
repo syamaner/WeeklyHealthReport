@@ -12,7 +12,7 @@ import NutritionLabelParsing
 ///   Kana and the Japanese kanji of the table are admitted.
 /// - `not_a_food_nutrition_panel`: a supplement marker (gate v2's matcher).
 /// - `japanese_required_row_missing`: one of Japan's mandatory rows (熱量, たんぱく質, 脂質,
-///   炭水化物, 食塩相当量) has no amount.
+///   炭水化物, 食塩相当量) is not printed (a row printed with an unread value, J7, is present).
 /// - `japanese_script_missing`: the 食塩相当量 row does not print 食塩相当量 in Japanese script
 ///   (a Taiwan, UK or other label read with the switch on).
 ///
@@ -81,12 +81,16 @@ public enum JapanLabelGate {
         }
         var byNutrient: [String: Set<String>] = [:]
         for cell in candidate.cells where cell.basis != .referenceIntake { byNutrient[cell.nutrient, default: []].insert(cell.headerID) }
+        // J7: a mandatory row printed with an unread value (a range) is present, not missing.
+        for unread in LabelPhotoJapanManifest.unreadCells(candidate.warnings) { byNutrient[unread.nutrient, default: []].insert(unread.headerID) }
         let missing = requiredRows.filter { byNutrient[$0] == nil }
         if !missing.isEmpty {
             declines.append(.requiredRowMissing)
             details.append("required_rows_without_amount: " + missing.joined(separator: ", "))
         }
-        let saltLabels = candidate.cells.filter { $0.nutrient == "salt" }.map { $0.printedLabel.precomposedStringWithCompatibilityMapping }
+        let saltLabels = (candidate.cells.filter { $0.nutrient == "salt" }.map(\.printedLabel)
+            + LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter { $0.nutrient == "salt" }.map(\.printedLabel))
+            .map { $0.precomposedStringWithCompatibilityMapping }
         if !saltLabels.isEmpty, !saltLabels.contains(where: { $0.filter { !$0.isWhitespace }.contains(saltLabel) }) {
             declines.append(.scriptMissing)
             details.append("salt_row_not_in_japanese_script")

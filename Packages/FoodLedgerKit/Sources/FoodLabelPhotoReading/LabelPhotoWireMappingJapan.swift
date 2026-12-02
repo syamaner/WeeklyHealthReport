@@ -21,8 +21,11 @@ import NutritionLabelParsing
 ///   serving line with a mass is printed, recorded with `serving_size_from_header`, so the stored
 ///   basis keeps the weight. A qualified or ranged weight (約45g, 40～45g, 45g前後) is recorded with
 ///   `serving_weight_not_exact` and stays unknown (per 1 count, as v1).
-/// - A servings-per-pack line in Japanese (1袋に2食分, 本品は2食分, 3食入り) is read; one printed but
-///   not read is recorded with `servings_per_pack_not_read` and stays an attention item.
+/// - A servings-per-pack line is read only in a recognised exact Japanese form (1袋に2食分,
+///   本品は約2食分, 3食入り, 2食分); any other printed line is recorded with
+///   `servings_per_pack_not_read` and stays an attention item.
+/// - J7: a printed value the grammar cannot read (a range) is recorded with `unread_cell`, so its
+///   row stays present and the person may enter a value; no number is taken from it.
 /// - J5: a row whose printed label is 糖質 (bracketed units included) is stored as `unrecognised`,
 ///   whatever the model tagged it, so it is never stored. A 糖類 row whose parent is that 糖質 row
 ///   keeps no parent and gets a warning; nothing is remapped.
@@ -130,6 +133,12 @@ public enum LabelPhotoWireMappingJapan {
                 }
                 guard let value = parsed else {
                     warnings.append("value_not_read: \(rowID) \(header.headerID) \(PythonText.repr(printed))")
+                    // J7: a printed value the grammar cannot read (a range, an approximate amount) keeps
+                    // its row present and its value unknown; `unknown` means nothing was printed.
+                    if header.basis != .referenceIntake, PythonText.strip(printed).lowercased() != "unknown", !PythonText.strip(printed).isEmpty {
+                        warnings.append(LabelPhotoJapanManifest.unreadCellPrefix + rowID + "@" + header.headerID + " " + nutrient + " "
+                                        + row.printedLabel)
+                    }
                     if header.basis != .referenceIntake { leftOutAmounts += 1 }
                     continue
                 }
@@ -246,34 +255,13 @@ public enum LabelPhotoWireMappingJapan {
         return Parts.servingSize(printedText: text, decimalText: mass.number, unit: mass.unit, canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
     }
 
+    /// Only a recognised exact Japanese line is read (`exactServingsPerPack`, a whole-string
+    /// whitelist); the v1 Chinese and English grammars are not used for Japan, and any other printed
+    /// line (2–3食分, 2食分～3食分, 2食分程度) is unread and stays an attention item.
     static func servingsPerPack(_ text: String) -> LabelServingsPerPack? {
-        guard !text.isEmpty, PythonText.strip(text).lowercased() != "unknown" else { return nil }
-        let normalised = nfkc(text)
-        guard let match = LabelPhotoWireMapping.servingsZh(normalised) ?? LabelPhotoWireMapping.servingsEnTrailing(normalised)
-                ?? LabelPhotoWireMapping.servingsEn(normalised) ?? servingsJa(normalised), isASCIIDecimal(match.number) else { return nil }
+        guard !text.isEmpty, PythonText.strip(text).lowercased() != "unknown",
+              let match = LabelPhotoJapanManifest.exactServingsPerPack(text) else { return nil }
         return Parts.servingsPerPack(printedText: text, decimalText: match.number, approximate: match.approximate)
-    }
-
-    /// `(約)?\s*(\d+(\.\d+)?)\s*(食分|食入り|食入)`, leftmost, on the NFKC text: 1袋に2食分 is 2,
-    /// 本品は約2食分 is about 2, 3食入り is 3. A range (2～3食分) or a trailing qualifier (2食分以下,
-    /// 2食分程度, 2食分前後, 2食分以上) is not read.
-    static func servingsJa(_ text: String) -> (number: String, approximate: Bool)? {
-        let c = Array(text)
-        for start in c.indices where PythonText.isDigit(c[start]) && (start == 0 || !PythonText.isDigit(c[start - 1])) {
-            guard let end = PythonText.decimalEnds(c, from: start, separators: ["."]).first else { continue }
-            let mark = PythonText.skipSpace(c, from: end)
-            guard let word = ["食分", "食入り", "食入"].first(where: { PythonText.starts(c, at: mark, with: $0) }) else { continue }
-            // A trailing qualifier (2食分以下, 2食分程度, 2食分前後, 2食分以上) is not an exact count: unread.
-            let after = PythonText.skipSpace(c, from: mark + word.count)
-            if ["以下", "以上", "未満", "程度", "前後", "くらい", "ぐらい", "位"].contains(where: { PythonText.starts(c, at: after, with: $0) }) {
-                return nil
-            }
-            var before = start - 1
-            while before >= 0, PythonText.isSpace(c[before]) { before -= 1 }
-            if before >= 0, ["~", "～", "〜", "-", "－"].contains(c[before]) { return nil }
-            return (String(c[start..<end]), before >= 0 && c[before] == "約")
-        }
-        return nil
     }
 
     // MARK: Estimate statement (J8)

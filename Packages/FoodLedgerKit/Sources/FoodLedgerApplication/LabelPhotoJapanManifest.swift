@@ -279,6 +279,44 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         return nil
     }
 
+    /// The recognised exact servings-per-pack lines, a whitelist: after NFKC and without white space,
+    /// an optional 1袋に or 本品は, an optional 約 (approximate), a whole number, then 食分, 食入り or
+    /// 食入 (1袋に2食分, 本品は約2食分, 3食入り, 2食分). Anything else (2–3食分, 2食分～3食分, 2食分程度)
+    /// is not read.
+    // A constant pattern, checked by the tests, so it cannot fail at run time.
+    // swiftlint:disable:next force_try
+    static let exactServingsPerPackPattern = try! NSRegularExpression(pattern: #"^(?:1袋に|本品は)?(約)?([0-9]+)(?:食分|食入り|食入)$"#)
+
+    /// The count and whether it is approximate, or nil when the line is not a recognised exact form.
+    public static func exactServingsPerPack(_ text: String) -> (number: String, approximate: Bool)? {
+        let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        let range = NSRange(normalised.startIndex..., in: normalised)
+        guard let match = exactServingsPerPackPattern.firstMatch(in: normalised, range: range),
+              let number = Range(match.range(at: 2), in: normalised) else { return nil }
+        return (String(normalised[number]), match.range(at: 1).location != NSNotFound)
+    }
+
+    /// J7: recorded for each amount cell printed but not read (a range such as 0.5～1.2g), as
+    /// `unread_cell: <row_id>@<header_id> <nutrient> <printed label>`. The cell stays unknown; its
+    /// row is present.
+    public static let unreadCellPrefix = "unread_cell: "
+
+    public struct UnreadCell: Equatable, Sendable {
+        public let item: String, rowID: String, headerID: String, nutrient: String, printedLabel: String
+    }
+
+    /// The printed but unread amount cells a candidate records, in order.
+    public static func unreadCells(_ warnings: [String]) -> [UnreadCell] {
+        warnings.compactMap { warning in
+            guard warning.hasPrefix(unreadCellPrefix) else { return nil }
+            let parts = warning.dropFirst(unreadCellPrefix.count).split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+                .map(String.init)
+            let cell = parts.first?.split(separator: "@", maxSplits: 1).map(String.init) ?? []
+            guard parts.count == 3, cell.count == 2 else { return nil }
+            return UnreadCell(item: parts[0], rowID: cell[0], headerID: cell[1], nutrient: parts[1], printedLabel: parts[2])
+        }
+    }
+
     /// Whether the candidate prints a servings-per-pack line the mapping could not read.
     public static func hasUnreadServingsPerPack(_ candidate: PastedLabelManifest.Candidate) -> Bool {
         candidate.servingsPerPack == nil && candidate.warnings.contains { $0.hasPrefix(servingsPerPackNotReadPrefix) }

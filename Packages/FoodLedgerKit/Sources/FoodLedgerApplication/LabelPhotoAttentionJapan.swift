@@ -55,7 +55,19 @@ public enum LabelPhotoAttentionJapan {
 
     /// The attention set. `cells` are every candidate cell with its location (as v1); only those in
     /// `itemCells` become items. Serving lines are the printed ones.
-    public static func items(cells: [LabelPhotoAttention.Cell], itemCells: [String], servingLines: [LabelPhotoAttention.ServingLine],
+    /// The unread cells that are items (J7): printed but not read, with a ledger-key or conversion
+    /// source nutrient, in an amount column. Each needs its own resolution: entered, checked (still
+    /// unknown) or left unknown.
+    public static func unreadItems(_ candidate: PastedLabelManifest.Candidate) -> [String] {
+        let amount = Set(candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
+        let sources = Set(PastedLabelSource.rules.values.map(\.sourceNutrient))
+        return LabelPhotoJapanManifest.unreadCells(candidate.warnings).filter {
+            amount.contains($0.headerID) && (PastedLabelSource.ledgerKeys[$0.nutrient] != nil || sources.contains($0.nutrient))
+        }.map(\.item)
+    }
+
+    public static func items(cells: [LabelPhotoAttention.Cell], itemCells: [String], unreadItems: [String] = [],
+                             servingLines: [LabelPhotoAttention.ServingLine],
                              gateFlaggedNutrients: Set<String>, failedChecks: [LabelPhotoAttention.FailedCheck]) -> Findings {
         let set = Set(itemCells)
         let groups = failedChecks.map { LabelPhotoAttention.CheckGroup(check: $0, itemIDs: LabelPhotoAttention.implicated(by: $0, in: cells)
@@ -70,6 +82,8 @@ public enum LabelPhotoAttentionJapan {
             if byCheck.contains(cell.id) { reasons.append(.checkFailed) }
             items.append(Item(id: cell.id, reasons: reasons + [.unevaluatedLocale]))
         }
+        let read = Set(cells.map(\.id))
+        for id in unreadItems where !read.contains(id) { items.append(Item(id: id, reasons: [.unevaluatedLocale])) }
         for line in servingLines {
             switch line.location {
             case .found: items.append(Item(id: line.id, reasons: [.unevaluatedLocale]))

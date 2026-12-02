@@ -60,10 +60,17 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
 
+    /// The unread cell behind an item (J7), if it is one.
+    func unreadCell(_ item: String) -> LabelPhotoJapanManifest.UnreadCell? {
+        cell(item) == nil ? LabelPhotoJapanManifest.unreadCells(reading.candidate.warnings).first { $0.item == item } : nil
+    }
+
     mutating func replaceCorrection(for item: String, with correction: PastedLabelManifest.Correction?) {
         let cell = cell(item)
+        let unread = unreadCell(item)
         corrections.removeAll { existing in
             if let cell { return existing.rowID == cell.rowID && existing.headerID == cell.headerID }
+            if let unread { return existing.rowID == nil && existing.nutrient == unread.nutrient && existing.headerID == unread.headerID }
             return existing.rowID == nil && existing.nutrient == item
         }
         if let correction { corrections.append(correction) }
@@ -124,6 +131,21 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     /// "Correct": the person's value for a cell of the stored column or the serving size line.
     public func correct(_ item: String, value: PastedLabelManifest.Correction.Value,
                         in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        // J7: a printed but unread value (a range) may be entered by the person, in the stored column,
+        // in the nutrient's ledger unit; it replaces nothing. No number is ever taken from the range.
+        if let unread = review.unreadCell(item) {
+            guard review.findings.items.contains(where: { $0.id == item }) else { throw LabelPhotoConfirmationError.notAnItem(item) }
+            guard unread.headerID == review.storedHeaderID, let key = PastedLabelSource.ledgerKeys[unread.nutrient] else {
+                throw LabelPhotoConfirmationError.notCorrectable(item)
+            }
+            guard value.unit == key.canonicalUnit.rawValue, ["=", "<", "<="].contains(value.comparator),
+                  PastedLabelSource.amount(value.decimalText) != nil else {
+                throw LabelPhotoConfirmationError.invalidValue(item)
+            }
+            let entry = PastedLabelManifest.Correction(kind: .entered, nutrient: unread.nutrient, rowID: nil, headerID: review.storedHeaderID,
+                                                       recognised: nil, corrected: value, at: clock.now())
+            return try resolve(item, .entered, correction: entry, in: review)
+        }
         let correction = try LabelPhotoConfirmation.correction(item, value: value, candidate: review.reading.candidate,
                                                                storedHeaderID: review.storedHeaderID, at: clock.now(),
                                                                conversions: review.reading.conversions)
