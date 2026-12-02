@@ -167,11 +167,18 @@ public enum LabelPhotoJapanSource {
         guard manifest.printedZeroCells == LabelPhotoJapanManifest.printedZeroCells(manifest.candidate) else {
             throw LabelPhotoSourceError.invalidManifest("printed zero cells")
         }
-        // A serving size taken from a per-serving header's printed weight is exactly that header's.
+        // Any stored serving amount is the exact weight its printed text states (the whitelist), with or
+        // without a warning; a serving size taken from a header is exactly that header's.
+        if let size = manifest.candidate.servingSize, size.decimalText != nil || size.unit != nil || size.canonicalUnit != nil {
+            guard let exact = LabelPhotoJapanManifest.exactServingMass(size.printedText), size.decimalText == exact.number,
+                  size.unit == exact.unit, size.canonicalUnit == (exact.unit == "g" ? "g" : "ml") else {
+                throw LabelPhotoSourceError.invalidManifest("serving size text")
+            }
+        }
         for warning in manifest.candidate.warnings where warning.hasPrefix(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix) {
             let id = String(warning.dropFirst(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix.count))
             guard let header = manifest.candidate.headers.first(where: { $0.headerID == id }), header.basis == "per_serving",
-                  LabelPhotoJapanManifest.isUnqualified(header.printedText),
+                  LabelPhotoJapanManifest.exactServingMass(header.printedText) != nil,
                   let size = manifest.candidate.servingSize, size.printedText == header.printedText,
                   let decimal = size.decimalText, let unit = size.unit, header.servingConversion == decimal + unit else {
                 throw LabelPhotoSourceError.invalidManifest("serving size from header")

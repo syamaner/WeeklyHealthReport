@@ -201,8 +201,32 @@ final class LabelPhotoJapanReaderTests: XCTestCase {
         XCTAssertTrue(line.candidate.warnings.contains("serving_line_without_mass: '1袋'"))
     }
 
+    func testOnlyARecognisedExactWeightIsAServingQuantity() throws {
+        let qualified = ["1袋(約45g)当たり", "1袋(40～45g)当たり", "1袋(40–45g)当たり", "1袋(40—45g)当たり", "1袋(40-45g)当たり",
+                         "1袋(40\u{301C}45g)当たり", "約45g", "40–45g", "45g前後", "1枚(10g×2)", "1袋(45kg)", "1袋45g"]
+        for text in qualified {
+            XCTAssertNil(LabelPhotoJapanManifest.exactServingMass(text), text)
+            // As the serving line: printed, but no amount.
+            let line = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), serving: text))
+            XCTAssertEqual(line.candidate.servingSize?.printedText, text)
+            XCTAssertNil(line.candidate.servingSize?.decimalText, "serving line \(text)")
+            // As both the header and the serving line: never an exact serving size, and no promotion.
+            let both = try mapped(wire(headers: header(text, "per_serving"), rows: mandatory().joined(separator: ","), serving: text))
+            XCTAssertNil(both.candidate.servingSize?.decimalText, "header and line \(text)")
+            XCTAssertFalse(both.candidate.warnings.contains { $0.hasPrefix("serving_size_from_header") }, text)
+            XCTAssertNil(both.candidate.headers.first?.servingConversion, "no serving quantity from \(text)")
+        }
+        for (text, number, unit) in [("45g", "45", "g"), ("1袋(45g)当たり", "45", "g"), ("1食分(80g)", "80", "g"), ("１本（５００ｍｌ）あたり", "500", "ml"),
+                                     ("(12.5g)", "12.5", "g"), ("1包装 (200 mL) 当たり", "200", "mL")] {
+            let mass = try XCTUnwrap(LabelPhotoJapanManifest.exactServingMass(text), text)
+            XCTAssertEqual([mass.number, mass.unit], [number, unit], text)
+        }
+        let plain = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","), serving: "1袋(45g)"))
+        XCTAssertEqual(plain.candidate.servingSize?.decimalText, "45")
+    }
+
     func testAQualifiedOrRangedHeaderWeightIsNeverAnExactServingSize() throws {
-        for text in ["1袋(約45g)当たり", "1袋(40～45g)当たり", "1袋(45g前後)当たり", "1袋(45g程度)当たり", "1袋(45g以上)当たり",
+        for text in ["1袋(約45g)当たり", "1袋(40～45g)当たり", "1袋(40–45g)当たり", "1袋(45g前後)当たり", "1袋(45g程度)当たり", "1袋(45g以上)当たり",
                      "1袋(45g以下)当たり", "1袋(45g未満)当たり", "1袋（４０〜４５ｇ）当たり"] {
             let result = try mapped(wire(headers: header(text, "per_serving"), rows: mandatory().joined(separator: ",")))
             XCTAssertNil(result.candidate.servingSize?.decimalText, text)

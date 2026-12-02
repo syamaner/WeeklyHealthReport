@@ -24,10 +24,10 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // attention and serving. Additive only. The J1 review fold re-pinned the mapping and the codec
         // file before any release (nothing had shipped under them).
         "Sources/FoodLabelPhotoReading/LabelPhotoWireJapan.swift": "d4bb9e56130cc79089128bf8ed118d4d3f7298d4503fdefc15c9fea8fd14f3df",
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "7c1d48595288e22095e86ee58336d21c37e86542f8fd21ce59e4a1d13c1dc46b",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapan.swift": "ba44827dc943389c6c69519f3bab4cdf420fbe331bc152318a1fdcebb1a28708",
         "Sources/FoodLabelPhotoReading/JapanLabelGate.swift": "75b6b8f53fb821e2323bc1ea12cdd9d11831b04cd12ab5aa6159b521309e8470",
         "Sources/FoodLabelPhotoReading/JapanLabelScriptTable.swift": "ab45480b5687a0b0e247639f486cc6637ce890f3352700d3e4e113ec507ed2a7",
-        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "e20f9b9a38ad9ddbb9f1da2e5908c14f877c56294441768cc41d6d3efd5efdf0",
+        "Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift": "c07eefba145119fd26af25c1257f1ab2900c321dc2cd9785aa7fc1b34fb26386",
         "Sources/FoodLedgerApplication/LabelPhotoAttentionJapan.swift": "c119abe0a7c92d464ba4487255ff57cfbc86c0bbd897b53a2b22a9b8a0a8eb6a",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyJapan.swift": "eb936eb81b0fc3f7415e2e457bf8fd3beaff22d63349c41aa4f011586ccdaaca",
     ]

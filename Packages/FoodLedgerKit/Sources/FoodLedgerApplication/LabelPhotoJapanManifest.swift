@@ -256,14 +256,27 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     /// (1袋(約45g)当たり, 1袋(40～45g)当たり), followed by that header's ID: the weight stays unknown.
     public static let servingWeightNotExactPrefix = "serving_weight_not_exact: "
 
-    /// Words and marks that make a printed amount approximate, a range or a bound.
-    static let qualifiers = ["約", "前後", "程度", "以上", "以下", "未満", "くらい", "ぐらい", "位", "~", "〜", "～", "-", "－", "‐", "−", "/", "±"]
+    /// The recognised exact serving weights, a whitelist: after NFKC and without white space, the
+    /// text is either a plain mass (`45g`, `200ml`), or one of the serving nouns 1袋, 1個, 1食, 1食分,
+    /// 1本, 1枚, 1包装 (or none) followed by a bracketed plain mass and optionally 当たり or あたり
+    /// (`1袋(45g)当たり`, `(80g)`). A plain mass is ASCII digits with at most one decimal part and the
+    /// unit g, ml or mL. Anything else (約45g, 40～45g, 40–45g, 45g前後, 1枚(10g×2)) is not exact.
+    // A constant pattern, checked by the tests, so it cannot fail at run time.
+    // swiftlint:disable:next force_try
+    static let exactServingPattern = try! NSRegularExpression(
+        pattern: #"^(?:([0-9]+(?:\.[0-9]+)?)(g|ml|mL)|(?:1袋|1個|1食分|1食|1本|1枚|1包装)?\(([0-9]+(?:\.[0-9]+)?)(g|ml|mL)\)(?:当たり|あたり)?)$"#)
 
-    /// Whether a printed header or serving text carries no qualifier (after NFKC), so a single mass
-    /// in it may be read as exact.
-    public static func isUnqualified(_ text: String) -> Bool {
-        let normalised = text.precomposedStringWithCompatibilityMapping
-        return !qualifiers.contains { normalised.contains($0) }
+    /// The exact serving weight a printed serving line or per-serving header states, or nil.
+    public static func exactServingMass(_ text: String) -> (number: String, unit: String)? {
+        let normalised = text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        let range = NSRange(normalised.startIndex..., in: normalised)
+        guard let match = exactServingPattern.firstMatch(in: normalised, range: range) else { return nil }
+        for (number, unit) in [(1, 2), (3, 4)] {
+            if let numberRange = Range(match.range(at: number), in: normalised), let unitRange = Range(match.range(at: unit), in: normalised) {
+                return (String(normalised[numberRange]), String(normalised[unitRange]))
+            }
+        }
+        return nil
     }
 
     /// Whether the candidate prints a servings-per-pack line the mapping could not read.

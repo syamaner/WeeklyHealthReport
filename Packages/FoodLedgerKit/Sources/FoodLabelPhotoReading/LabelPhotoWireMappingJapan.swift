@@ -65,10 +65,14 @@ public enum LabelPhotoWireMappingJapan {
                 continue
             }
             var quantity = servingQuantity
-            if basis == .perServing, quantity == nil, let printed = LabelPhotoWireMapping.printedMass(nfkc(header.printedText)),
-               isASCIIDecimal(printed.number) {
-                quantity = printed.number + printed.unit
-                warnings.append("serving_quantity_from_header: \(header.headerID)")
+            if basis == .perServing, quantity == nil {
+                // M3, with the exact-weight whitelist: a qualified or ranged header weight is not a quantity.
+                if let printed = LabelPhotoJapanManifest.exactServingMass(header.printedText) {
+                    quantity = printed.number + printed.unit
+                    warnings.append("serving_quantity_from_header: \(header.headerID)")
+                } else if LabelPhotoWireMapping.printedMass(nfkc(header.printedText)) != nil {
+                    warnings.append(LabelPhotoJapanManifest.servingWeightNotExactPrefix + header.headerID)
+                }
             }
             headerIDs.insert(header.headerID)
             headers.append(Parts.header(id: header.headerID, printedText: header.printedText, basis: basis,
@@ -78,16 +82,11 @@ public enum LabelPhotoWireMappingJapan {
         // mass is printed, but only a plain exact mass: an approximate or ranged weight stays unknown.
         let weighed = headers.filter { $0.basis == .perServing && $0.servingConversion != nil }
         if serving?.decimalText == nil, weighed.count == 1, let header = weighed.first,
-           let mass = LabelPhotoWireMapping.printedMass(nfkc(header.printedText)), isASCIIDecimal(mass.number),
-           header.servingConversion == mass.number + mass.unit {
-            if LabelPhotoJapanManifest.isUnqualified(header.printedText) {
-                if let line = serving { warnings.append("serving_line_without_mass: " + PythonText.repr(line.printedText)) }
-                serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
-                                            canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
-                warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
-            } else {
-                warnings.append(LabelPhotoJapanManifest.servingWeightNotExactPrefix + header.headerID)
-            }
+           let mass = LabelPhotoJapanManifest.exactServingMass(header.printedText), header.servingConversion == mass.number + mass.unit {
+            if let line = serving { warnings.append("serving_line_without_mass: " + PythonText.repr(line.printedText)) }
+            serving = Parts.servingSize(printedText: header.printedText, decimalText: mass.number, unit: mass.unit,
+                                        canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))
+            warnings.append(LabelPhotoJapanManifest.servingSizeFromHeaderPrefix + header.headerID)
         }
         let byID = Dictionary(headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
         // J5: 糖質 rows are unrecognised whatever their tag; their original tags are kept for the parent rule.
@@ -239,7 +238,9 @@ public enum LabelPhotoWireMappingJapan {
 
     static func servingSize(_ text: String) -> LabelServingSize? {
         guard !text.isEmpty, PythonText.strip(text).lowercased() != "unknown" else { return nil }
-        guard let mass = LabelPhotoWireMapping.printedMass(nfkc(text)), isASCIIDecimal(mass.number) else {
+        // Only a recognised exact weight is a serving quantity (the whitelist); 1袋(約45g) or a range is
+        // a printed line with no amount.
+        guard let mass = LabelPhotoJapanManifest.exactServingMass(text) else {
             return Parts.servingSize(printedText: text, decimalText: nil, unit: nil, canonicalUnit: nil)
         }
         return Parts.servingSize(printedText: text, decimalText: mass.number, unit: mass.unit, canonicalUnit: LabelPhotoWireMapping.canonical(mass.unit))

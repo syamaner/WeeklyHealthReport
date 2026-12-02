@@ -141,6 +141,18 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
     }
 
+    /// A ranged serving line (1袋(40–45g)) under 1袋当たり stores per 1 count: no weight is invented.
+    func testARangedServingLineStoresPerOneCount() throws {
+        let text = wire(serving: "1袋(40–45g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1袋当たり")
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+        XCTAssertNil(reading.candidate.servingSize?.decimalText)
+        let input = try confirm(reading, image: image, wireText: text)
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+        let (service, saved) = try save(input, amount: 1, unit: .count)
+        XCTAssertNotNil(try service.reopen(logItemID: saved.logItem.logItemID))
+    }
+
     func confirm(_ reading: LabelPhotoReading, image: PreparedLabelImage, wireText: String) throws -> PopulatedFoodConfirmation {
         var items = reading.candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
         if reading.candidate.servingSize != nil { items.append("serving_size") }
