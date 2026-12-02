@@ -122,38 +122,62 @@ public enum LabelPhotoJapanSource {
             throw LabelPhotoSourceError.invalidManifest("attention")
         }
         let captured = PastedLabelBasisChoice.milliseconds(evidence.capturedAt)
-        let cellsByItem = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
-            (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
-        })
-        let unread = Dictionary(manifest.readDetails.unreadCells.map { ($0.item, $0) },
-                                uniquingKeysWith: { first, _ in first })
         for record in manifest.attention {
             guard manifest.response.completedAt <= record.at, record.at <= captured else {
                 throw LabelPhotoSourceError.invalidManifest("attention time")
             }
-            let line = record.item == PastedLabelManifest.Correction.servingSize || record.item == PastedLabelManifest.Correction.servingsPerPack
-            let unreadCell = cellsByItem[record.item] == nil ? unread[record.item] : nil
-            let matching = manifest.corrections.filter { correction in
-                if line { return correction.nutrient == record.item }
-                // J7: a value entered for an unread cell replaces nothing; it names the cell's nutrient
-                // (sodium, for salt the person entered) and column.
-                if let unreadCell {
-                    return correction.rowID == nil && correction.nutrient == enteredNutrient(unreadCell)
-                        && correction.headerID == unreadCell.headerID
-                }
-                guard let cell = cellsByItem[record.item] else { return false }
-                return correction.rowID == cell.rowID && correction.headerID == cell.headerID
+        }
+        try checkCorrectionBindings(manifest)
+    }
+
+    /// Every correction is bound, by `correction_items`, to exactly one item, and agrees with it:
+    /// a read cell's correction names that cell (`corrected`, or the calculated nutrient for a
+    /// conversion source); an unread cell's is an entry of its nutrient (sodium for an unread
+    /// 食塩相当量) in its column, replacing nothing; a serving line's names the line. A bound attention
+    /// item is resolved `corrected` or `entered` to match the correction's kind, and every item so
+    /// resolved has exactly one correction. Only a serving line the label does not print may take an
+    /// entry without being an attention item.
+    static func checkCorrectionBindings(_ manifest: LabelPhotoJapanManifest) throws {
+        guard manifest.correctionItems.count == manifest.corrections.count,
+              Set(manifest.correctionItems).count == manifest.correctionItems.count else {
+            throw LabelPhotoSourceError.invalidManifest("correction bindings")
+        }
+        let cells = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
+            (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
+        })
+        let unread = Dictionary(manifest.readDetails.unreadCells.map { ($0.item, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
+        let lines = [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack]
+        for (item, correction) in zip(manifest.correctionItems, manifest.corrections) {
+            let agrees: Bool
+            if lines.contains(item) {
+                agrees = correction.nutrient == item && correction.rowID == nil
+            } else if let cell = cells[item] {
+                agrees = correction.kind == .corrected && correction.rowID == cell.rowID && correction.headerID == cell.headerID
+            } else if let cell = unread[item] {
+                agrees = correction.kind == .entered && correction.rowID == nil && correction.recognised == nil
+                    && correction.headerID == cell.headerID && correction.nutrient == enteredNutrient(cell)
+            } else {
+                agrees = false
             }
-            switch record.resolution {
-            case .checked, .leftUnknown:
-                guard matching.isEmpty else { throw LabelPhotoSourceError.invalidManifest("resolution without correction") }
-            case .corrected:
-                guard matching.count == 1, matching[0].kind == .corrected else { throw LabelPhotoSourceError.invalidManifest("corrected") }
-            case .entered:
-                guard line || unreadCell != nil, matching.count == 1, matching[0].kind == .entered else {
-                    throw LabelPhotoSourceError.invalidManifest("entered")
+            guard agrees else { throw LabelPhotoSourceError.invalidManifest("correction binding") }
+            switch resolutions[item] {
+            case .corrected?: guard correction.kind == .corrected else { throw LabelPhotoSourceError.invalidManifest("corrected") }
+            case .entered?: guard correction.kind == .entered else { throw LabelPhotoSourceError.invalidManifest("entered") }
+            case .checked?, .leftUnknown?: throw LabelPhotoSourceError.invalidManifest("resolution without correction")
+            case nil:
+                // Not an attention item: only an entry for a serving line the label does not print.
+                let printed = item == PastedLabelManifest.Correction.servingSize ? manifest.candidate.servingSize != nil
+                    : manifest.candidate.servingsPerPack != nil || manifest.readDetails.unreadServingsPerPack != nil
+                guard lines.contains(item), !printed, correction.kind == .entered else {
+                    throw LabelPhotoSourceError.invalidManifest("unbound correction")
                 }
             }
+        }
+        let bound = Set(manifest.correctionItems)
+        for record in manifest.attention where record.resolution == .corrected || record.resolution == .entered {
+            guard bound.contains(record.item) else { throw LabelPhotoSourceError.invalidManifest("resolution without its correction") }
+            if record.resolution == .entered, cells[record.item] != nil { throw LabelPhotoSourceError.invalidManifest("entered on a read cell") }
         }
     }
 
@@ -264,14 +288,17 @@ public enum LabelPhotoJapanSource {
             let column = record.sourceHeaderID
             let sodiumPrinted = manifest.candidate.cells.contains { $0.headerID == column && $0.nutrient == "sodium" }
                 || unread.contains { $0.headerID == column && $0.nutrient == "sodium" }
-            let entries = manifest.corrections.filter { $0.nutrient == "sodium" && $0.headerID == column }
+            // The one correction bound to the unread salt item, and no other sodium correction in the column.
+            let entries = zip(manifest.correctionItems, manifest.corrections).filter { $0.0 == item }.map(\.1)
+            let otherSodium = zip(manifest.correctionItems, manifest.corrections).contains { $0.0 != item && $0.1.nutrient == "sodium"
+                && $0.1.headerID == column }
             guard sources.insert(item).inserted, record.rule == "salt_to_sodium_v1", record.nutrient == "sodium",
                   record.ruleVersion == LabelPhotoJapanManifest.conversionVersion, record.operandUnit == "g_salt", record.factorText == "2.5",
                   column == manifest.storedHeaderID, unread.contains(where: { $0.item == item && $0.nutrient == "salt" }),
                   resolutions[item] == .entered, !sodiumPrinted,
                   !manifest.conversions.contains(where: { $0.nutrient == "sodium" && $0.sourceHeaderID == column }),
                   let checker, checker.storedTextMatches(record),
-                  entries.count == 1, let entry = entries.first, entry.kind == .entered, entry.rowID == nil, entry.recognised == nil,
+                  entries.count == 1, !otherSodium, let entry = entries.first, entry.kind == .entered, entry.rowID == nil, entry.recognised == nil,
                   entry.corrected.unit == "mg", entry.corrected.decimalText == record.storedText,
                   entry.corrected.comparator == (record.comparator ?? "=") else {
                 throw LabelPhotoSourceError.invalidManifest("entered conversion")

@@ -54,7 +54,7 @@ final class LabelPhotoJapanContractTests: XCTestCase {
                        #""serving_version":"label-photo-serving-japan-v1""#, #""attention_version":"label-photo-attention-japan-v1""#,
                        #""gate_version":"label-capture-decline-gate-japan-v1""#, #""mapping_version":"label-photo-wire-mapping-japan-v1""#,
                        #""label_format":"japan_nutrition_labelling""#, #""printed_zero_cells":["saturates@h1"]"#,
-                       #""estimate_statement":{"row_ids":[],"scope":"none"}"#, #""entered_conversions":[]"#,
+                       #""estimate_statement":{"row_ids":[],"scope":"none"}"#, #""entered_conversions":[]"#, #""correction_items":[]"#,
                        #""read_details":{"serving_size_from_header":null,"unread_cells":[],"unread_servings_per_pack":null}"#, #""unevaluated_locale""#] {
             XCTAssertTrue(text.contains(member), member)
         }
@@ -63,7 +63,7 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertNil(J.decode(try LedgerFixtures.encoder.encode(try LabelPhotoFixtures.manifest())))
     }
 
-    static let manifestGoldenSHA256 = "8f5bcbb4a4ba476e374c321ba6eae8d2ad72cd956e7528edfd4fd1e28620e438"
+    static let manifestGoldenSHA256 = "a4ddd715be33de0d2d25e3553e2cab978a3d5b19675dee8d0332485f0c290479"
 
     func testUnknownOrMissingMembersAndIncoherentStatementsThrow() throws {
         let data = try LedgerFixtures.encoder.encode(try F.manifest())

@@ -127,6 +127,11 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
     /// What the mapping read beyond the candidate's shape (J7 unread cells and lines, the header
     /// serving weight), structured.
     public let readDetails: ReadDetails
+    /// The item each correction is bound to, index for index with `corrections`: a cell item
+    /// (`<row_id>@<header_id>`, read or unread) or a serving line. Each correction binds exactly one
+    /// item resolved `corrected` or `entered`, and each such item exactly one correction; a serving
+    /// line the label does not print takes an entry bound to the line itself.
+    public let correctionItems: [String]
     public let name: String
     public let brand: String?
 
@@ -139,7 +144,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
                 flagsShown: [PastedLabelManifest.Flag], checksFailed: [LabelPhotoManifest.FailedCheck],
                 corrections: [PastedLabelManifest.Correction], attention: [Attention], estimateStatement: EstimateStatement,
                 enteredConversions: [PastedLabelManifest.Conversion] = [], readDetails: ReadDetails = .empty,
-                name: String, brand: String?) {
+                correctionItems: [String], name: String, brand: String?) {
         version = Self.version
         routeVersion = LabelPhotoRoute.route(for: request)?.version ?? ""
         self.image = image; self.request = request; self.response = response
@@ -152,7 +157,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         self.attention = attention; attentionVersion = LabelPhotoAttentionJapan.version
         consistencyVersion = LabelPhotoManifest.consistencyVersion; self.estimateStatement = estimateStatement
         printedZeroCells = Self.printedZeroCells(candidate); self.enteredConversions = enteredConversions
-        self.readDetails = readDetails
+        self.readDetails = readDetails; self.correctionItems = correctionItems
         self.name = name; self.brand = brand.flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -165,7 +170,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         case checksFailed = "checks_failed", warningsShown = "warnings_shown", corrections, attention
         case attentionVersion = "attention_version", consistencyVersion = "consistency_version"
         case estimateStatement = "estimate_statement", printedZeroCells = "printed_zero_cells"
-        case enteredConversions = "entered_conversions", readDetails = "read_details", name, brand
+        case enteredConversions = "entered_conversions", readDetails = "read_details", correctionItems = "correction_items", name, brand
     }
 
     public init(from decoder: any Decoder) throws {
@@ -201,6 +206,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         printedZeroCells = try c.decode([String].self, forKey: .printedZeroCells)
         enteredConversions = try c.decode([PastedLabelManifest.Conversion].self, forKey: .enteredConversions)
         readDetails = try c.decode(ReadDetails.self, forKey: .readDetails)
+        correctionItems = try c.decode([String].self, forKey: .correctionItems)
         name = try c.decode(String.self, forKey: .name); brand = try c.decodeIfPresent(String.self, forKey: .brand)
         if brand?.isEmpty == true {
             throw DecodingError.dataCorruptedError(forKey: .brand, in: c, debugDescription: "Empty brand member")
@@ -223,6 +229,7 @@ public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
         try c.encode(attentionVersion, forKey: .attentionVersion); try c.encode(consistencyVersion, forKey: .consistencyVersion)
         try c.encode(estimateStatement, forKey: .estimateStatement); try c.encode(printedZeroCells, forKey: .printedZeroCells)
         try c.encode(enteredConversions, forKey: .enteredConversions); try c.encode(readDetails, forKey: .readDetails)
+        try c.encode(correctionItems, forKey: .correctionItems)
         try c.encode(name, forKey: .name); try c.encodeIfPresent(brand, forKey: .brand)
     }
 

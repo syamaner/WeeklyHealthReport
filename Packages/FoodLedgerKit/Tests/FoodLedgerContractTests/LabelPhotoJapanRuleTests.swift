@@ -31,9 +31,10 @@ extension LabelPhotoJapanContractTests {
     func assertRefused(_ candidate: PastedLabelManifest.Candidate, details: J.ReadDetails = .empty,
                        corrections: [PastedLabelManifest.Correction] = [], resolutions: [String: LabelPhotoAttention.Resolution] = [:],
                        conversions: [PastedLabelManifest.Conversion] = [F.sodium], entered: [PastedLabelManifest.Conversion] = [],
-                       _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+                       correctionItems: [String]? = nil, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try F.input(try F.manifest(candidate: candidate, corrections: corrections, resolutions: resolutions,
-                                                        conversions: conversions, details: details, enteredConversions: entered)),
+                                                        conversions: conversions, details: details, enteredConversions: entered,
+                                                        correctionItems: correctionItems)),
                              message, file: file, line: line)
     }
 

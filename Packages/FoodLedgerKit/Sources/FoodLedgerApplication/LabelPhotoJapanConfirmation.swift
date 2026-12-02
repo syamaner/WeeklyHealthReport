@@ -25,6 +25,8 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
     public let findings: LabelPhotoAttentionJapan.Findings
     public internal(set) var resolutions: [String: LabelPhotoJapanManifest.Attention]
     public internal(set) var corrections: [PastedLabelManifest.Correction]
+    /// The item each correction is bound to, index for index (the manifest's `correction_items`).
+    public internal(set) var correctionItems: [String] = []
     /// J7: salt entered for an unread 食塩相当量 cell, as its frozen conversion, keyed by item.
     public internal(set) var enteredConversions: [String: PastedLabelManifest.Conversion] = [:]
 
@@ -76,6 +78,15 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 
     public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
 
+    /// A serving line the label does not print at all (neither read nor unread).
+    func isUnprintedLine(_ item: String) -> Bool {
+        switch item {
+        case PastedLabelManifest.Correction.servingSize: reading.candidate.servingSize == nil
+        case PastedLabelManifest.Correction.servingsPerPack: reading.candidate.servingsPerPack == nil && details.unreadServingsPerPack == nil
+        default: false
+        }
+    }
+
     /// The nutrient and column of a cell item, read or unread.
     func row(_ item: String) -> (nutrient: String, headerID: String)? {
         if let cell = cell(item) { return (cell.nutrient, cell.headerID) }
@@ -94,18 +105,16 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
         cell(item) == nil ? details.unreadCells.first { $0.item == item } : nil
     }
 
+    /// One correction per item, bound explicitly: a new one replaces the item's old one, and nil removes it.
     mutating func replaceCorrection(for item: String, with correction: PastedLabelManifest.Correction?) {
-        let cell = cell(item)
-        let unread = unreadCell(item)
-        corrections.removeAll { existing in
-            if let cell { return existing.rowID == cell.rowID && existing.headerID == cell.headerID }
-            if let unread {
-                return existing.rowID == nil && existing.nutrient == LabelPhotoJapanSource.enteredNutrient(unread)
-                    && existing.headerID == unread.headerID
-            }
-            return existing.rowID == nil && existing.nutrient == item
+        if let index = correctionItems.firstIndex(of: item) {
+            correctionItems.remove(at: index)
+            corrections.remove(at: index)
         }
-        if let correction { corrections.append(correction) }
+        if let correction {
+            correctionItems.append(item)
+            corrections.append(correction)
+        }
     }
 }
 
@@ -201,6 +210,8 @@ public struct LabelPhotoJapanConfirmation: Sendable {
                                                                storedHeaderID: review.storedHeaderID, at: clock.now(),
                                                                conversions: review.reading.conversions)
         guard review.findings.items.contains(where: { $0.id == item }) else {
+            // Only a serving line the label does not print takes a value without being an item.
+            guard review.isUnprintedLine(item) else { throw LabelPhotoConfirmationError.notAnItem(item) }
             var updated = review
             updated.replaceCorrection(for: item, with: correction)
             return updated
@@ -208,12 +219,13 @@ public struct LabelPhotoJapanConfirmation: Sendable {
         return try resolve(item, correction.kind == .entered ? .entered : .corrected, correction: correction, in: review)
     }
 
-    /// Fills a serving line the label does not print (the pasted rule).
+    /// Fills a serving line the label does not print (the pasted rule). A printed line, read or
+    /// unread, is an attention item: its value goes through `correct`, which resolves it.
     public func enter(_ line: String, value: PastedLabelManifest.Correction.Value,
                       in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
         let candidate = review.reading.candidate
-        let printed = line == PastedLabelManifest.Correction.servingSize ? candidate.servingSize != nil : candidate.servingsPerPack != nil
-        guard [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack].contains(line), !printed else {
+        if review.findings.items.contains(where: { $0.id == line }) { return try correct(line, value: value, in: review) }
+        guard review.isUnprintedLine(line) else {
             throw LabelPhotoConfirmationError.notCorrectable(line)
         }
         var updated = review
@@ -277,6 +289,7 @@ public struct LabelPhotoJapanConfirmation: Sendable {
                 conversions: review.conversionsShown, flagsShown: review.flags, checksFailed: review.checksFailed,
                 corrections: review.corrections, attention: attention, estimateStatement: review.estimateStatement,
                 enteredConversions: review.findings.items.compactMap { review.enteredConversions[$0.id] }, readDetails: review.details,
+                correctionItems: review.correctionItems,
                 name: name, brand: brand)
         }
         let provisional = build(try .init(fortificationAnswer: details.fortification, servingBasis: .per100Grams))
