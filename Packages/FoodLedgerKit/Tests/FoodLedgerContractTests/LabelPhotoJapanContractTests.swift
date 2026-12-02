@@ -122,6 +122,10 @@ final class LabelPhotoJapanContractTests: XCTestCase {
             "label-photo-ai-route-v2:google/gemini-4-argon@google-vertex/us:label-photo-instruction-japan-v1:label-photo-wire-mapping-japan-v1:"
                 + "label-capture-decline-gate-japan-v1:label-arithmetic-checks-v2:taiwan:label-photo-serving-consistency-v1:"
                 + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
+            // Route v3 (label-photo-ai-prefill-v1.md 17.23), appended: the global endpoint after the US tag was delisted.
+            "label-photo-ai-route-v3:google/gemini-4-argon@google-vertex/global:label-photo-instruction-japan-v1:label-photo-wire-mapping-japan-v1:"
+                + "label-capture-decline-gate-japan-v1:label-arithmetic-checks-v2:taiwan:label-photo-serving-consistency-v1:"
+                + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
         ])
         let v1Request = LabelPhotoFixtures.request()
         let japanOnV1Route = try? F.manifest(request: LabelPhotoManifest.Request(model: v1Request.model, endpoint: v1Request.endpoint,

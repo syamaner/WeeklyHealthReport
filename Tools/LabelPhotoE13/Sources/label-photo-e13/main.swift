@@ -8,7 +8,7 @@ import Foundation
 // `ImageIOLabelImagePreparer` on the whole photo (E3; the evaluation photos are already panel
 // photos), then `LabelPhotoReadSession` over `OpenRouterLabelPhotoAttempt`,
 // `OpenRouterLabelRouteChecker` and the live `OpenRouterTransport`, with the app's retry policy
-// (E11, `Retry-After` honoured), per-tap $0.05 limit and catalogue check. The only difference is
+// (E11, `Retry-After` honoured), per-tap limit (`LabelPhotoSpendPolicy.perTapLimit`) and catalogue check. The only difference is
 // the spend ledger: an in-memory one that starts each photo on a fresh day, because the run reads
 // more photos than the app's 30-a-day limit. The run's own limits replace it: a hard total stop,
 // and a pause point at which the run stops for a report.

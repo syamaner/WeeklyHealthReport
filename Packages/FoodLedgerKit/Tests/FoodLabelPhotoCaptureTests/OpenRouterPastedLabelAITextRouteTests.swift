@@ -390,7 +390,9 @@ final class OpenRouterPastedLabelAITextRouteTests: XCTestCase {
     func testTheTextCheckerMatchesThePhotoCheckersRules() throws {
         let (listing, zdr) = catalogue()
         let text = try OpenRouterPastedLabelAITextRouteChecker.parse(listing: listing, zeroDataRetention: zdr, route: Self.route, at: 1, reasoningBilledSeparately: true)
-        let photo = try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: zdr, route: LabelPhotoRoute.current, at: 1, reasoningBilledSeparately: true)
+        // The photo route on the text route's endpoint: route v2 (`google-vertex/us`), still admitted
+        // for its records although route v3 is the one sent (label-photo-ai-prefill-v1.md 17.23).
+        let photo = try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: zdr, route: LabelPhotoRoute.v2US, at: 1, reasoningBilledSeparately: true)
         XCTAssertEqual(text, photo, "the same listing gives the same check under both checkers")
         // The photo parse admits only the closed photo route set (gate finding 13).
         XCTAssertThrowsError(try OpenRouterLabelRouteChecker.parse(listing: listing, zeroDataRetention: zdr,

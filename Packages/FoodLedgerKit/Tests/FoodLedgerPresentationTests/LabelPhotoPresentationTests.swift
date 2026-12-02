@@ -525,7 +525,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
             .notPermitted, .notPermittedAfterSending]
         for failure in failures { XCTAssertFalse(LabelPhotoText.failure(failure).isEmpty, "\(failure)") }
         XCTAssertEqual(LabelPhotoText.failure(.quotaLimited), "OpenRouter reports a quota or rate limit. Check your quota and billing before trying again.")
-        XCTAssertEqual(LabelPhotoText.failure(.paused), "This read cost more than the $0.05 limit, so label photo reading is paused for today.")
+        XCTAssertEqual(LabelPhotoText.failure(.paused), "This read cost more than the $0.10 limit, so label photo reading is paused for today.")
         for key in PastedLabelCodes.CopyKey.allCases {
             XCTAssertEqual(LabelPhotoText.declines([key.rawValue]).count, 1, key.rawValue)
         }

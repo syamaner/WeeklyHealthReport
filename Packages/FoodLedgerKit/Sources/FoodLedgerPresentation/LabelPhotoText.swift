@@ -37,7 +37,7 @@ public enum LabelPhotoText {
     public static let offline = "You're offline. Reading a label photo needs a connection. You can paste the label text instead."
     public static let pasteLabel = "Paste nutrition label"
     public static let searchFoods = "Search foods"
-    public static let dailyLimit = "You've reached today's limit of 30 label photo reads (or $0.50 of reported cost). It resets at midnight."
+    public static let dailyLimit = "You've reached today's limit of 30 label photo reads (or $1.00 of reported cost). It resets at midnight."
     public static let routeUnavailable = "Label photo reading is unavailable: the model's private endpoint could not be confirmed. Nothing was sent."
     public static let cropTooSmall = "This crop is too small to read. Move closer or crop less tightly."
     public static let photoTooLarge = "This photo could not be made small enough to send. Crop more tightly and try again."
@@ -51,7 +51,7 @@ public enum LabelPhotoText {
     public static let failedKeyRejected = "OpenRouter rejected the API key. Replace or revalidate it in Settings."
     public static let failedQuota = "OpenRouter reports a quota or rate limit. Check your quota and billing before trying again."
     public static let failedUnusable = "The model's answer could not be used, so nothing is shown. You can try again, or paste the label text."
-    public static let failedCostPaused = "This read cost more than the $0.05 limit, so label photo reading is paused for today."
+    public static let failedCostPaused = "This read cost more than the $0.10 limit, so label photo reading is paused for today."
     public static let tryAgain = "Try again"
     /// Decision (17.19): a photo that cannot be decoded at all, which 7.2 does not name.
     public static let photoUnreadable = "This photo could not be opened. Choose another photo."
@@ -152,9 +152,10 @@ public enum LabelPhotoText {
     public static let retakeOrAdjust = "Retake or adjust photo"
     /// Display names for the stored model and endpoint tag of an admitted route; anything else is
     /// shown exactly as stored. The provider is named from the endpoint the request pinned, since
-    /// OpenRouter returns only "Google" for the US endpoint (17.21).
+    /// OpenRouter returns only "Google" for the US and global endpoints (17.21, 17.23).
     public static let modelNames = ["google/gemini-4-argon": modelName]
-    public static let providerNames = ["Google Vertex": providerName, "google-vertex": providerName, "google-vertex/us": providerName]
+    public static let providerNames = ["Google Vertex": providerName, "google-vertex": providerName, "google-vertex/us": providerName,
+                                       "google-vertex/global": providerName]
 
     public static func savedSource(model: String, provider: String, date: String) -> String {
         "Read by \(modelNames[model] ?? model) on \(providerNames[provider] ?? provider) through OpenRouter, \(date); checked by you"

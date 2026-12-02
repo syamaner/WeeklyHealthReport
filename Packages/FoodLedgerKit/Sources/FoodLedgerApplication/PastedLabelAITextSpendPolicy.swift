@@ -28,9 +28,10 @@ public struct LabelAISpendRouteShare: Equatable, Sendable, Codable {
 /// Spend rules for the pasted label AI text route (docs/pasted-label-ai-text-v1.md 4.2, D14, D17,
 /// T11; contract tests 11 and 20). Pure, over the one day record the photo route also writes:
 ///
-/// - **One shared cap (D14):** at most 30 reads and $0.50 a day across both routes. A text tap is
+/// - **One shared cap (D14):** at most 30 reads and `LabelPhotoSpendPolicy.dailyCostLimit` a day
+///   across both routes ($1.00 since label-photo-ai-prefill-v1.md 17.23; $0.50 before). A text tap is
 ///   admitted only while the day's total reads are under 30 and its total cost plus a whole text
-///   tap's cap stays within $0.50.
+///   tap's cap stays within that limit. The text route's own per-read cap is unchanged by 17.23.
 /// - **Its own per-read cap:** `perTapLimit`, and its own prompt-token ceiling, sized for 8,000
 ///   scalars of Traditional Chinese. Both are provisional until A3 measures the evaluation's costs
 ///   (T11); a change is reviewed with the route.
