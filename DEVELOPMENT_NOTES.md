@@ -5659,3 +5659,19 @@ Excluded: this edit, the commit, the pull request, the review at the PR head and
 Core rework: to be measured on the merge commit with `Tools/CoreRework/core_rework.py --merge SHA --categories --details` and reported on #590.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 1 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-586-587-2026-12-01: Claude Code key validation on first use (#586) and automatic export offered in Release builds (#587)
+
+Claude Code (`claude-opus-5-5`, session `3ce000f1`) did both changes from one boundary, on the owner's request of 1 December 2026 after the P4 device run on build 49:
+- #587 (PR 588): Release turns the automatic export offer on, Debug keeps it off; boundary rule and fixtures, P3 and egress amendments; two blind invariant reviews, both folded. Done in the main session.
+- #586 (PR 589): one implementation agent for the K1 amendment, the shared first-use key check and its four journeys, then one blind invariant review and one blind defect review (both NEEDS-WORK, minor), folded by the same agent with regression tests.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #586 and #587 design, implementation, reviews and folds | 52,446,671 (50,488,301) | 1,957,804 | 209,137 | 52,655,808 | **$24.36** |
+
+Method: `phase_usage.py --format claude --since 2026-12-01T19:55:59Z --until 2026-12-01T21:07:38Z --include-subagents` (exact USD 24.3589612; 1,862,045 5-minute and 95,759 1-hour cache writes). Every subagent is included. Split: the main session alone over the same window is USD 4.0087448 (13,123,818 tokens); the subagents' USD 20.35 is derived by subtraction, most of it the implementation agent. The cache-write tokens are part of the input figure. Both PRs share this one row; PR 588 carries none.
+
+Excluded: this edit, the review of the fold at the PR 589 head, hosted checks, the merges, the TestFlight build 50 release and the owner's device check.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 1 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

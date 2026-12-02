@@ -84,7 +84,7 @@ final class FoodWebDiscoveryPresentationTests: XCTestCase {
             let keys = MemoryWebKeys(key: key)
             let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(error: error, searchOnlyError: true), keys: keys)
             model.foodTerms = "milk"
-            XCTAssertFalse(model.canSearch)
+            XCTAssertTrue(model.canSearch, "a saved key is validated on first use (K1.3)")
             await model.revalidateSavedKey()
             XCTAssertTrue(model.canSearch)
             await model.searchTheWeb()
@@ -162,7 +162,7 @@ final class FoodWebDiscoveryPresentationTests: XCTestCase {
         XCTAssertFalse(model.keyLoadFailed)
         XCTAssertTrue(model.hasSavedKey)
         XCTAssertFalse(model.keyIsUsable, "a recheck never validates or enables the key")
-        XCTAssertEqual(model.keyMessage, "Revalidate the saved key before searching the web.")
+        XCTAssertEqual(model.keyMessage, "The saved key is checked with OpenRouter the first time you use a feature that needs it.")
         XCTAssertThrowsError(try model.credentialForRequest())
         var counts = await provider.counts()
         XCTAssertEqual(counts, [0, 0], "a recheck sends nothing")
@@ -342,7 +342,7 @@ final class FoodWebDiscoveryPresentationTests: XCTestCase {
         model.foodTerms = String(repeating: "x", count: 301)
         XCTAssertFalse(model.canSearch)
         model.foodTerms = "rice"
-        XCTAssertFalse(model.canSearch)
+        XCTAssertTrue(model.canSearch, "a saved key is validated on first use (K1.3)")
         await model.revalidateSavedKey()
         XCTAssertTrue(model.canSearch)
         await model.searchTheWeb()
@@ -354,18 +354,27 @@ final class FoodWebDiscoveryPresentationTests: XCTestCase {
         let keys = MemoryWebKeys(key: key, deleteFails: true)
         let first = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(), keys: keys)
         first.foodTerms = "milk"
-        XCTAssertFalse(first.canSearch)
         await first.revalidateSavedKey()
         XCTAssertTrue(first.canSearch)
         first.removeKey()
         XCTAssertFalse(first.canSearch)
         XCTAssertNotNil(try keys.load())
+        let provider = DiscoverySpy()
+        let retained = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys)
+        retained.removeKey()
+        retained.foodTerms = "milk"
+        XCTAssertFalse(retained.canSearch, "a key whose removal failed is not validated on first use")
+        let readiness = await retained.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        await retained.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [0, 0])
 
         let reopened = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(), keys: keys)
         reopened.foodTerms = "milk"
         XCTAssertTrue(reopened.hasSavedKey)
-        XCTAssertFalse(reopened.keyIsUsable)
-        XCTAssertFalse(reopened.canSearch)
+        XCTAssertFalse(reopened.keyIsUsable, "a new session never assumes the retained key is valid")
+        XCTAssertTrue(reopened.canSearch, "after a restart the retained key is a saved key, validated on first use (K1.5)")
     }
 
     func testReplacementKeyCannotInheritEarlierValidation() async throws {
@@ -412,12 +421,15 @@ final class FoodWebDiscoveryPresentationTests: XCTestCase {
         let provider = DiscoverySpy(); let keys = MemoryWebKeys(key: key)
         let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys)
         model.foodTerms = "milk"; await model.revalidateSavedKey()
-        model.cancelPending(); await model.searchTheWeb()
+        model.cancelPending()
         XCTAssertFalse(model.keyIsUsable)
-        await model.revalidateSavedKey(); XCTAssertTrue(model.keyIsUsable)
+        // Leaving drops the session's validation; the next search validates again first (K1.2).
+        await model.searchTheWeb()
+        XCTAssertTrue(model.keyIsUsable)
+        var counts = await provider.counts(); XCTAssertEqual(counts, [2, 1])
         model.keyEntry = "bad"; await model.validateAndSaveKey()
         XCTAssertFalse(model.keyIsUsable); XCTAssertEqual(try keys.load(), key)
-        let counts = await provider.counts(); XCTAssertEqual(counts, [2, 0])
+        counts = await provider.counts(); XCTAssertEqual(counts, [2, 1])
     }
 
     func testSuggestionsPreserveSuppliedHTMLInsideRestrictedDocument() {
@@ -480,7 +492,8 @@ final class FoodWebDiscoveryConsentTests: XCTestCase {
         egress.set(true)
         XCTAssertEqual(model.saveButtonTitle, "Save and validate key")
         XCTAssertThrowsError(try model.credentialForRequest(), "turning the switch on validates nothing by itself")
-        XCTAssertEqual(model.blockedReason, .keyNotValidated)
+        XCTAssertEqual(model.keyState, .notValidated)
+        XCTAssertNil(model.blockedReason, "a saved key is validated on first use, not blocked (K1.3)")
         let counts = await provider.counts()
         XCTAssertEqual(counts, [1, 0], "nothing is sent while saving")
     }
@@ -523,6 +536,213 @@ final class FoodWebDiscoveryConsentTests: XCTestCase {
         XCTAssertTrue(model.keyIsUsable)
         XCTAssertEqual(try keys.load(), key)
         XCTAssertEqual(model.searchMessage, "Turn on OpenRouter in Settings to use this.")
+    }
+}
+
+/// docs/openrouter-key-first-use-v1-amendment.md K1.7: the saved key is validated on first use.
+@MainActor
+final class FoodWebDiscoveryFirstUseTests: XCTestCase {
+    private let key = "synthetic-key-for-contract-tests-only"
+
+    func testLaunchRecheckAndReadingStateSendNothing() async {
+        let provider = DiscoverySpy()
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: MemoryWebKeys(key: key))
+        model.recheckSavedKey()
+        model.consentChanged()
+        model.foodTerms = "milk"
+        XCTAssertEqual(model.keyState, .notValidated)
+        XCTAssertNil(model.blockedReason)
+        XCTAssertTrue(model.canSearch)
+        XCTAssertThrowsError(try model.credentialForRequest(), "a grant never validates")
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [0, 0], "nothing is sent at launch, on recheck or by reading state")
+    }
+
+    func testTheFirstSearchValidatesOnceThenSearches() async {
+        let provider = DiscoverySpy()
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: MemoryWebKeys(key: key))
+        model.foodTerms = "Greek yoghurt"
+        await model.searchTheWeb()
+        var counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 1])
+        XCTAssertTrue(model.keyIsUsable)
+        XCTAssertEqual(model.result?.leads.count, 1)
+        model.foodTerms = "whole milk"
+        await model.searchTheWeb()
+        counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 2], "a key validated this session is not checked again")
+    }
+
+    func testConcurrentCallersShareOneValidation() async {
+        let provider = DiscoverySpy(suspended: true)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: MemoryWebKeys(key: key))
+        let first = Task { await model.ensureValidatedKey() }
+        let second = Task { await model.ensureValidatedKey() }
+        await provider.waitUntilPending()
+        let third = Task { await model.ensureValidatedKey() }
+        await Task.yield()
+        await provider.release()
+        let outcomes = [await first.value, await second.value, await third.value]
+        XCTAssertEqual(outcomes, [.ready, .ready, .ready])
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0], "one key check for every concurrent caller")
+    }
+
+    func testARejectedKeyOnFirstUseIsRemovedAndNothingElseIsSent() async {
+        let keys = MemoryWebKeys(key: key)
+        let provider = DiscoverySpy(error: .credentialRejected)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys, operatorName: "OpenRouter")
+        model.foodTerms = "milk"
+        await model.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0])
+        XCTAssertNil(try? keys.load(), "the rejected key is removed")
+        XCTAssertFalse(model.hasSavedKey)
+        XCTAssertEqual(model.keyState, .missing)
+        XCTAssertEqual(model.searchMessage, "OpenRouter rejected the API key. Replace or revalidate it.")
+    }
+
+    func testARejectedKeyThatCannotBeDeletedIsNeverSentAgainAndReadsAsMissing() async {
+        let keys = MemoryWebKeys(key: key, deleteFails: true)
+        let provider = DiscoverySpy(error: .credentialRejected)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys, operatorName: "OpenRouter")
+        model.foodTerms = "milk"
+        await model.searchTheWeb()
+        XCTAssertEqual(try keys.load(), key, "the delete failed, so the rejected key is still stored")
+        XCTAssertEqual(model.keyState, .missing, "journeys see no usable key (K1.5)")
+        XCTAssertEqual(model.blockedReason, .noKey, "the O1.4 no-key row")
+        XCTAssertFalse(model.canSearch)
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        await model.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0], "a known-rejected key is never sent again")
+    }
+
+    func testARejectionWhileTheKeyCannotBeReadIsNeverReSentAfterUnlock() async {
+        let keys = LockableWebKeys(key: key, failingReads: 0)
+        let provider = DiscoverySpy(error: .credentialRejected, suspended: true)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys, operatorName: "OpenRouter")
+        model.foodTerms = "milk"
+        let search = Task { await model.searchTheWeb() }
+        await provider.waitUntilPending()
+        keys.locked = true
+        await provider.release()
+        await search.value
+        keys.locked = false
+        model.recheckSavedKey()
+        XCTAssertTrue(model.hasSavedKey, "the unlock recheck finds the retained key")
+        XCTAssertEqual(model.keyState, .missing, "a key rejected while unreadable is retained, not usable (K1.5)")
+        XCTAssertEqual(model.blockedReason, .noKey)
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        await model.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0], "the known-rejected key is never sent again")
+    }
+
+    func testANewKeyRejectedWhileLockedLeavesTheSavedKeyUsable() async {
+        let saved = "saved-synthetic-key-for-tests"
+        let keys = LockableWebKeys(key: saved, failingReads: 0)
+        let provider = DiscoverySpy(error: .credentialRejected, suspended: true)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys)
+        model.keyEntry = "new-synthetic-key-for-tests"
+        let save = Task { await model.validateAndSaveKey() }
+        await provider.waitUntilPending()
+        keys.locked = true
+        await provider.release()
+        await save.value
+        keys.locked = false
+        model.recheckSavedKey()
+        XCTAssertEqual(try keys.load(), saved, "the rejected new key was never saved")
+        XCTAssertEqual(model.keyState, .notValidated, "the saved key is not treated as retained")
+        model.foodTerms = "milk"
+        XCTAssertTrue(model.canSearch)
+        let readiness = Task { await model.ensureValidatedKey() }
+        await provider.waitUntilPending()
+        await provider.release()
+        let answer = await readiness.value
+        XCTAssertEqual(answer, .rejected, "first use validates the saved key (the scripted provider rejects every check)")
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [2, 0], "the saved key was checked on first use")
+    }
+
+    func testARejectionWhileLockedDuringASearchIsRetained() async throws {
+        let keys = LockableWebKeys(key: key, failingReads: 0)
+        let provider = DiscoverySpy(error: .credentialRejected, searchOnlyError: true, suspendOnlyOnSearch: true)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys)
+        await model.revalidateSavedKey()
+        XCTAssertTrue(model.keyIsUsable)
+        let credential = try model.credentialForRequest()
+        keys.locked = true
+        model.reject(credential)
+        keys.locked = false
+        model.recheckSavedKey()
+        XCTAssertTrue(model.hasSavedKey)
+        XCTAssertEqual(model.keyState, .missing, "a rejection the Keychain could not read is retained (K1.5)")
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0])
+    }
+
+    func testAPassingRevalidationClearsTheRetainedState() async {
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(),
+                                              keys: MemoryWebKeys(key: key, deleteFails: true))
+        model.removeKey()
+        XCTAssertEqual(model.keyState, .missing)
+        await model.revalidateSavedKey()
+        XCTAssertEqual(model.keyState, .valid)
+        XCTAssertFalse(model.removalFailed)
+        model.cancelPending()
+        XCTAssertEqual(model.keyState, .notValidated, "after a passing revalidation the saved key is validated on first use again")
+    }
+
+    func testAFailedRemovalReadsAsMissing() async {
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: DiscoverySpy(),
+                                              keys: MemoryWebKeys(key: key, deleteFails: true))
+        XCTAssertEqual(model.keyState, .notValidated)
+        model.removeKey()
+        XCTAssertEqual(model.keyState, .missing)
+        XCTAssertEqual(model.blockedReason, .noKey)
+    }
+
+    func testAFailedCheckKeepsTheKeyAndSendsNothingElse() async {
+        let keys = MemoryWebKeys(key: key)
+        let provider = DiscoverySpy(error: .connectionFailed)
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: keys)
+        model.foodTerms = "milk"
+        await model.searchTheWeb()
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [1, 0])
+        XCTAssertEqual(try keys.load(), key)
+        XCTAssertEqual(model.keyState, .notValidated)
+        XCTAssertNotNil(model.searchMessage)
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .notValidated)
+    }
+
+    func testWithTheSwitchOffNothingIsSent() async {
+        let provider = DiscoverySpy()
+        let egress = RecordingOpenRouterEgress(permits: false)
+        let model = FoodWebDiscoveryViewModel(egress: egress, provider: provider, keys: MemoryWebKeys(key: key))
+        model.foodTerms = "milk"
+        await model.searchTheWeb()
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .notPermitted)
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [0, 0])
+        XCTAssertEqual(model.searchMessage, "Turn on OpenRouter in Settings to use this.")
+        XCTAssertEqual(model.keyState, .notValidated, "a refusal changes no key state")
+    }
+
+    func testNoSavedKeyIsNotChecked() async {
+        let provider = DiscoverySpy()
+        let model = FoodWebDiscoveryViewModel(egress: PermittingOpenRouterEgress(), provider: provider, keys: MemoryWebKeys())
+        let readiness = await model.ensureValidatedKey()
+        XCTAssertEqual(readiness, .noKey)
+        let counts = await provider.counts()
+        XCTAssertEqual(counts, [0, 0])
     }
 }
 

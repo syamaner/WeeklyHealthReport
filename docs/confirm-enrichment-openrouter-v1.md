@@ -1,5 +1,7 @@
 # Confirm enrichment through OpenRouter v1 (CE1)
 
+**Amendment, 1 December 2026 (#586): the saved key is validated on first use in a session ([K1](openrouter-key-first-use-v1-amendment.md)).** CE1.1 rule 5, the section 6 note table and CE-T7 are amended in place below: a saved key not yet validated in this session is validated immediately before the first request that would be sent, never for a cache hit or a cache-only Confirm.
+
 Status: **approved by the owner on 20 November 2026: decisions CE-D1 to CE-D5 (section 16), egress terms
 CE-T1 to CE-T15 as written (section 10) and the truthful provenance choice of section 14.
 Documentation only; no app code or egress yet.** The implementation is a later phase with its own
@@ -76,7 +78,7 @@ the re-resolution screen, the quick add sheet or a reopened log whose details ar
 ### CE1.1 Trigger
 
 Under decision CE-D1, **decided as recommended: automatic**: once the enrichment switch (section 9) and the
-OpenRouter switch (O1) are on and the key is validated in this session, Confirm starts enrichment by
+OpenRouter switch (O1) are on and a key is saved (validated in this session, or on first use under rule 5), Confirm starts enrichment by
 itself when the bound candidate has gaps and the debounce below has passed. (The one-tap alternative
 was not chosen.) The request rules:
 
@@ -100,8 +102,11 @@ was not chosen.) The request rules:
    foreground, or Confirm closes, is
    cancelled; its answer, if it arrives, is discarded and never cached. A request already sent cannot
    be recalled.
-5. **No key validation.** Enrichment never validates or revalidates the key. If the key is not
-   validated in this session (after a relaunch, say), nothing is sent and no note is shown.
+5. **Key validated on first use ([K1](openrouter-key-first-use-v1-amendment.md)).** A saved key not yet validated in this session is validated
+   by the shared first-use check immediately before the first request that would be sent, never for a
+   cache hit or a Confirm that reads the cache only. If the check does not pass, nothing is sent and no
+   note is shown. (Until 1 December 2026: "No key validation. Enrichment never validates or revalidates
+   the key.")
 6. **Log never waits.** Log is enabled or blocked exactly as today while a request is in flight. If
    the owner logs first, the late answer is discarded.
 
@@ -452,7 +457,7 @@ Food details or nutrient section, never a sheet or alert:
 
 | State | Note |
 |---|---|
-| OpenRouter off, no key or key not validated | none (O1's blocked row appears only on the `Ask again` row) |
+| OpenRouter off, no key, or a first-use key check that did not pass ([K1](openrouter-key-first-use-v1-amendment.md)) | none (O1's blocked row appears only on the `Ask again` row) |
 | Enrichment switch off | none |
 | Offline, timeout, connection failure | `Suggestions are not available right now.` |
 | Refusal, invalid or mismatched response, route check failed | `Suggestions are not available right now.` |
@@ -573,7 +578,8 @@ for that food is skipped, with no note), and the gate is a backstop, not a guara
   before a foreground request, never on a timer.) E7's catalogue check per route, once per app session and per
   local day, and again after a check that could not connect.
 - [x] **CE-T7 Key.** The existing OpenRouter key from this-device-only Keychain, validated in the
-  session; never in a body, log, capture, cache or export.
+  session, or, for a saved key not yet validated in the session, validated by the shared first-use check
+  immediately before the first request ([K1](openrouter-key-first-use-v1-amendment.md), 1 December 2026); never in a body, log, capture, cache or export.
 - [x] **CE-T8 Caps.** CE-D4's daily cap in `confirm-enrichment-day-v1`, the per-request caps of CE1.3,
   and the owner's own limit on the key.
 - [x] **CE-T9 Retries.** As CE1.3.
@@ -601,8 +607,8 @@ for that food is skipped, with no note), and the gate is a backstop, not a guara
 ### 11.1 `docs/privacy-and-egress.md`, Allowed egress, two rows
 
 ```diff
-+| OpenRouter System One and its one allow-listed Jev endpoint (ZDR, data collection denied, no fallbacks; not enabled where no ZDR endpoint is listed) | One food description for the food on Confirm (the source's name and brand, CoFID's variant text, and for Your food database entries the category, product type and state where present (pack details only as written in the title), a closed source token and the food details already known) and fixed choice questions for each unknown food detail; never the search text typed, text typed in a correction, the amount eaten, time or date, notes, other entries, Health data, barcode, entry, record, release, evidence, decision, device or account identifiers, digests, the catalogue's free-text states, addresses, location, photos, receipt text, shop names other than the brand, prices or the key outside the Authorization header (section 7 of the contract) | With OpenRouter turned on in Settings (O1) and Suggest missing food details and values on, with the user's own validated key: automatically on Confirm, 1.5 s after a food with gaps is chosen, once per food and its details, or on a tap of Ask again, within the cap, when the selected food has unknown food details. Never on a Confirm opened by re-log or quick add, on the quick add sheet, on a reopened log, on re-resolution, from search results or in the background; never for web lookup, pasted label, label photo or Your foods rows; nutrient estimates only on a per 100 g or per 100 ml basis. Two keyless catalogue requests confirm the endpoint on the first request of a session and of each local day, and again after a check that could not connect; at most 3 attempts in 60 s and $0.01 per request; at most 100 requests and $0.50 of reported cost per day across both Confirm suggestion rows; a cached answer is reused without sending | [confirm-enrichment-openrouter-v1.md](confirm-enrichment-openrouter-v1.md) |
-+| OpenRouter and its one allow-listed model endpoint for nutrient estimates (ZDR, data collection denied, no fallbacks; not enabled where no ZDR endpoint is listed) | The same food description, the food details after any suggestion, the nutrition basis, each known nutrient value with its unit and source phrase, the unknown nutrients asked, a fixed instruction and output schema; never the items listed in the row above | With OpenRouter turned on in Settings (O1) and Suggest missing food details and values on, with the user's own validated key: automatically on Confirm, 1.5 s after a food with gaps is chosen, once per food and its details, or on a tap of Ask again, within the cap, when at least one nutrient is unknown and eligible. Never on a Confirm opened by re-log or quick add, on the quick add sheet, on a reopened log, on re-resolution, from search results or in the background; never for web lookup, pasted label, label photo or Your foods rows; nutrient estimates only on a per 100 g or per 100 ml basis. Two keyless catalogue requests confirm the endpoint as in the row above; at most 3 attempts in 60 s and $0.04 per request, and the shared daily cap | [confirm-enrichment-openrouter-v1.md](confirm-enrichment-openrouter-v1.md) |
++| OpenRouter System One and its one allow-listed Jev endpoint (ZDR, data collection denied, no fallbacks; not enabled where no ZDR endpoint is listed) | One food description for the food on Confirm (the source's name and brand, CoFID's variant text, and for Your food database entries the category, product type and state where present (pack details only as written in the title), a closed source token and the food details already known) and fixed choice questions for each unknown food detail; never the search text typed, text typed in a correction, the amount eaten, time or date, notes, other entries, Health data, barcode, entry, record, release, evidence, decision, device or account identifiers, digests, the catalogue's free-text states, addresses, location, photos, receipt text, shop names other than the brand, prices or the key outside the Authorization header (section 7 of the contract) | With OpenRouter turned on in Settings (O1) and Suggest missing food details and values on, with the user's own key, validated in the session (on first use, immediately before the first request, [K1](openrouter-key-first-use-v1-amendment.md)): automatically on Confirm, 1.5 s after a food with gaps is chosen, once per food and its details, or on a tap of Ask again, within the cap, when the selected food has unknown food details. Never on a Confirm opened by re-log or quick add, on the quick add sheet, on a reopened log, on re-resolution, from search results or in the background; never for web lookup, pasted label, label photo or Your foods rows; nutrient estimates only on a per 100 g or per 100 ml basis. Two keyless catalogue requests confirm the endpoint on the first request of a session and of each local day, and again after a check that could not connect; at most 3 attempts in 60 s and $0.01 per request; at most 100 requests and $0.50 of reported cost per day across both Confirm suggestion rows; a cached answer is reused without sending | [confirm-enrichment-openrouter-v1.md](confirm-enrichment-openrouter-v1.md) |
++| OpenRouter and its one allow-listed model endpoint for nutrient estimates (ZDR, data collection denied, no fallbacks; not enabled where no ZDR endpoint is listed) | The same food description, the food details after any suggestion, the nutrition basis, each known nutrient value with its unit and source phrase, the unknown nutrients asked, a fixed instruction and output schema; never the items listed in the row above | With OpenRouter turned on in Settings (O1) and Suggest missing food details and values on, with the user's own key, validated in the session (on first use, immediately before the first request, [K1](openrouter-key-first-use-v1-amendment.md)): automatically on Confirm, 1.5 s after a food with gaps is chosen, once per food and its details, or on a tap of Ask again, within the cap, when at least one nutrient is unknown and eligible. Never on a Confirm opened by re-log or quick add, on the quick add sheet, on a reopened log, on re-resolution, from search results or in the background; never for web lookup, pasted label, label photo or Your foods rows; nutrient estimates only on a per 100 g or per 100 ml basis. Two keyless catalogue requests confirm the endpoint as in the row above; at most 3 attempts in 60 s and $0.04 per request, and the shared daily cap | [confirm-enrichment-openrouter-v1.md](confirm-enrichment-openrouter-v1.md) |
 ```
 
 `Stays on the device unless the user sends it`, added: "**Confirm suggestions** (#549): the

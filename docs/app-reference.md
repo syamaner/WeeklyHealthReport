@@ -185,7 +185,8 @@ or kana, so the two markets promote each other's rows. Japan rows are not offere
 for confirm enrichment.
 
 **Web nutrition review** opens an explicit OpenRouter search and source-review flow.
-Add or revalidate your key under **API key and privacy**, then submit displayed food
+Add your key under **API key and privacy** (a saved key is checked the first time you
+use it in a session), then submit displayed food
 terms or a public HTTPS source URL. Typing, opening the screen and storing a key do
 not submit food terms. The key uses a separate ThisDeviceOnly Keychain namespace;
 an existing Gemini key cannot authorise OpenRouter requests. The food-market picker

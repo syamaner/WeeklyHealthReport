@@ -38,3 +38,21 @@ public final class RecordingOpenRouterEgress: OpenRouterEgressPermitting, @unche
         return asked
     }
 }
+
+/// The shared first-use key step with a scripted answer, counting each key check it would send
+/// (docs/openrouter-key-first-use-v1-amendment.md K1.7). After a `ready` answer the key stays ready.
+@MainActor
+public final class ScriptedOpenRouterKeyReadiness: OpenRouterKeyReadying {
+    public var outcome: OpenRouterKeyReadiness
+    public private(set) var checks = 0
+    private var validated = false
+
+    public init(_ outcome: OpenRouterKeyReadiness) { self.outcome = outcome }
+
+    public func ensureValidatedKey() async -> OpenRouterKeyReadiness {
+        if validated { return .ready }
+        checks += 1
+        if outcome == .ready { validated = true }
+        return outcome
+    }
+}
