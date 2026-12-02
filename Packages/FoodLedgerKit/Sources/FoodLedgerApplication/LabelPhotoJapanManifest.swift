@@ -1,0 +1,243 @@
+import Foundation
+import FoodLedgerDomain
+
+/// `label-photo-ai-japan-v1` (docs/label-photo-ai-japan-v1.md sections 5, 7 and J5 to J8): the
+/// retained evidence of a Japanese label photo read by AI, stored verbatim as canonical JSON and
+/// verified against itself. Its own strict codec: every member is required, no other member is
+/// admitted, an absent optional value is an explicit `null`, and `brand` alone is omitted when
+/// empty. It reuses the v1 manifest's image, request, response, location and failed-check records
+/// and the pasted manifest's candidate, identity, conversion, flag and correction types, so the
+/// shared rules read it through the same projection. It never decodes a v1 manifest, and the v1
+/// codec never decodes it. A change to any member is a new version.
+public struct LabelPhotoJapanManifest: Codable, Equatable, Sendable {
+    public static let version = "label-photo-ai-japan-v1"
+    public static let instructionVersion = "label-photo-instruction-japan-v1"
+    public static let wireSchemaVersion = "label-photo-wire-schema-japan-v1"
+    public static let mappingVersion = "label-photo-wire-mapping-japan-v1"
+    public static let gateVersion = "label-capture-decline-gate-japan-v1"
+    public static let arithmeticVersion = "label-arithmetic-checks-v2"
+    /// Japan's energy and sub-row rules are the Taiwan jurisdiction's (section 4, Arithmetic).
+    public static let arithmeticJurisdiction = "taiwan"
+    /// J1: `salt_to_sodium_v1` at 2.5, called not copied.
+    public static let conversionVersion = "pasted-label-conversions-v1"
+    public static let servingVersion = "label-photo-serving-japan-v1"
+    public static let labelFormat = LabelPhotoFormat.japan.rawValue
+    public static let launchScope = [LabelPhotoFormat.japan.rawValue]
+    /// The Vision languages the locator runs with for a Japanese label (section 7, Locator).
+    public static let locatorLanguages = ["ja-JP", "en-US"]
+    /// The wire languages a Japan answer may report (the v1 set and `ja`).
+    public static let wireLanguages: Set<String> = ["en", "zh-Hant", "mixed", "unknown", "ja"]
+
+    // MARK: Nested records
+
+    /// J8: what the label says about estimated values (推定値, 「この表示値は、目安です。」), as the
+    /// model reported it: nothing, the whole table, or named rows (their candidate row IDs).
+    public struct EstimateStatement: Codable, Equatable, Sendable {
+        public enum Scope: String, Codable, CaseIterable, Sendable {
+            case none
+            case wholeTable = "whole_table"
+            case rows
+        }
+
+        public let scope: Scope
+        public let rowIDs: [String]
+
+        public static let none = EstimateStatement(uncheckedScope: .none, rowIDs: [])
+        public static let wholeTable = EstimateStatement(uncheckedScope: .wholeTable, rowIDs: [])
+
+        /// Named rows: at least one, each once. Nil otherwise.
+        public static func rows(_ rowIDs: [String]) -> EstimateStatement? {
+            guard !rowIDs.isEmpty, Set(rowIDs).count == rowIDs.count else { return nil }
+            return EstimateStatement(uncheckedScope: .rows, rowIDs: rowIDs)
+        }
+
+        private init(uncheckedScope: Scope, rowIDs: [String]) { scope = uncheckedScope; self.rowIDs = rowIDs }
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case scope, rowIDs = "row_ids" }
+
+        public init(from decoder: any Decoder) throws {
+            try StrictManifestKeys.require(CodingKeys.self, in: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            scope = try c.decode(Scope.self, forKey: .scope)
+            rowIDs = try c.decode([String].self, forKey: .rowIDs)
+            let coherent = scope == .rows ? !rowIDs.isEmpty && Set(rowIDs).count == rowIDs.count : rowIDs.isEmpty
+            guard coherent else {
+                throw DecodingError.dataCorruptedError(forKey: .rowIDs, in: c, debugDescription: "Estimate rows do not fit the scope")
+            }
+        }
+    }
+
+    /// One resolved attention item under `label-photo-attention-japan-v1`.
+    public struct Attention: Codable, Equatable, Sendable {
+        public let item: String
+        public let reasons: [LabelPhotoAttentionJapan.Reason]
+        public let resolution: LabelPhotoAttention.Resolution
+        /// Whole milliseconds since 1970 from the injected clock.
+        public let at: Int64
+
+        public init(item: String, reasons: [LabelPhotoAttentionJapan.Reason], resolution: LabelPhotoAttention.Resolution, at: Int64) {
+            self.item = item; self.reasons = reasons; self.resolution = resolution; self.at = at
+        }
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case item, reasons, resolution, at }
+
+        public init(from decoder: any Decoder) throws {
+            try StrictManifestKeys.require(CodingKeys.self, in: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            item = try c.decode(String.self, forKey: .item)
+            reasons = try c.decode([LabelPhotoAttentionJapan.Reason].self, forKey: .reasons)
+            resolution = try c.decode(LabelPhotoAttention.Resolution.self, forKey: .resolution); at = try c.decode(Int64.self, forKey: .at)
+        }
+    }
+
+    // MARK: Members
+
+    public let version: String
+    public let routeVersion: String
+    public let image: LabelPhotoManifest.Image
+    public let request: LabelPhotoManifest.Request
+    public let response: LabelPhotoManifest.Response
+    public let mappingVersion: String
+    public let gateVersion: String
+    public let arithmeticVersion: String
+    public let arithmeticJurisdiction: String
+    public let conversionVersion: String
+    public let servingVersion: String
+    public let labelFormat: String
+    public let launchScope: [String]
+    public let identityMapping: PastedLabelManifest.IdentityMapping
+    public let candidate: PastedLabelManifest.Candidate
+    public let locations: LabelPhotoManifest.Locations
+    public let storedHeaderID: String
+    public let conversions: [PastedLabelManifest.Conversion]
+    public let flagsShown: [PastedLabelManifest.Flag]
+    public let checksFailed: [LabelPhotoManifest.FailedCheck]
+    public let warningsShown: [String]
+    public let corrections: [PastedLabelManifest.Correction]
+    public let attention: [Attention]
+    public let attentionVersion: String
+    public let consistencyVersion: String
+    public let estimateStatement: EstimateStatement
+    /// J6: the cells that printed an exact 0, as `<row_id>@<header_id>`, in cell order.
+    public let printedZeroCells: [String]
+    public let name: String
+    public let brand: String?
+
+    /// A manifest under this version. The route version is the admitted route the request
+    /// describes (empty, and so never verified, when none does); the printed-zero cells are
+    /// derived from the candidate.
+    public init(image: LabelPhotoManifest.Image, request: LabelPhotoManifest.Request, response: LabelPhotoManifest.Response,
+                identityMapping: PastedLabelManifest.IdentityMapping, candidate: PastedLabelManifest.Candidate,
+                locations: LabelPhotoManifest.Locations, storedHeaderID: String, conversions: [PastedLabelManifest.Conversion],
+                flagsShown: [PastedLabelManifest.Flag], checksFailed: [LabelPhotoManifest.FailedCheck],
+                corrections: [PastedLabelManifest.Correction], attention: [Attention], estimateStatement: EstimateStatement,
+                name: String, brand: String?) {
+        version = Self.version
+        routeVersion = LabelPhotoRoute.route(for: request)?.version ?? ""
+        self.image = image; self.request = request; self.response = response
+        mappingVersion = Self.mappingVersion; gateVersion = Self.gateVersion; arithmeticVersion = Self.arithmeticVersion
+        arithmeticJurisdiction = Self.arithmeticJurisdiction; conversionVersion = Self.conversionVersion; servingVersion = Self.servingVersion
+        labelFormat = Self.labelFormat; launchScope = Self.launchScope
+        self.identityMapping = identityMapping; self.candidate = candidate; self.locations = locations
+        self.storedHeaderID = storedHeaderID; self.conversions = conversions; self.flagsShown = flagsShown
+        self.checksFailed = checksFailed; warningsShown = checksFailed.map(\.warningCode); self.corrections = corrections
+        self.attention = attention; attentionVersion = LabelPhotoAttentionJapan.version
+        consistencyVersion = LabelPhotoManifest.consistencyVersion; self.estimateStatement = estimateStatement
+        printedZeroCells = Self.printedZeroCells(candidate)
+        self.name = name; self.brand = brand.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case version, routeVersion = "route_version", image, request, response
+        case mappingVersion = "mapping_version", gateVersion = "gate_version", arithmeticVersion = "arithmetic_version"
+        case arithmeticJurisdiction = "arithmetic_jurisdiction", conversionVersion = "conversion_version", servingVersion = "serving_version"
+        case labelFormat = "label_format", launchScope = "launch_scope", identityMapping = "identity_mapping", candidate, locations
+        case storedHeaderID = "stored_header_id", conversions, flagsShown = "flags_shown"
+        case checksFailed = "checks_failed", warningsShown = "warnings_shown", corrections, attention
+        case attentionVersion = "attention_version", consistencyVersion = "consistency_version"
+        case estimateStatement = "estimate_statement", printedZeroCells = "printed_zero_cells", name, brand
+    }
+
+    public init(from decoder: any Decoder) throws {
+        try StrictManifestKeys.require(CodingKeys.self, optional: [.brand], in: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(String.self, forKey: .version)
+        guard version == Self.version else {
+            throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "Not a Japanese label photo manifest")
+        }
+        routeVersion = try c.decode(String.self, forKey: .routeVersion)
+        image = try c.decode(LabelPhotoManifest.Image.self, forKey: .image)
+        request = try c.decode(LabelPhotoManifest.Request.self, forKey: .request)
+        response = try c.decode(LabelPhotoManifest.Response.self, forKey: .response)
+        mappingVersion = try c.decode(String.self, forKey: .mappingVersion); gateVersion = try c.decode(String.self, forKey: .gateVersion)
+        arithmeticVersion = try c.decode(String.self, forKey: .arithmeticVersion)
+        arithmeticJurisdiction = try c.decode(String.self, forKey: .arithmeticJurisdiction)
+        conversionVersion = try c.decode(String.self, forKey: .conversionVersion)
+        servingVersion = try c.decode(String.self, forKey: .servingVersion)
+        labelFormat = try c.decode(String.self, forKey: .labelFormat); launchScope = try c.decode([String].self, forKey: .launchScope)
+        identityMapping = try c.decode(PastedLabelManifest.IdentityMapping.self, forKey: .identityMapping)
+        candidate = try c.decode(PastedLabelManifest.Candidate.self, forKey: .candidate)
+        locations = try c.decode(LabelPhotoManifest.Locations.self, forKey: .locations)
+        storedHeaderID = try c.decode(String.self, forKey: .storedHeaderID)
+        conversions = try c.decode([PastedLabelManifest.Conversion].self, forKey: .conversions)
+        flagsShown = try c.decode([PastedLabelManifest.Flag].self, forKey: .flagsShown)
+        checksFailed = try c.decode([LabelPhotoManifest.FailedCheck].self, forKey: .checksFailed)
+        warningsShown = try c.decode([String].self, forKey: .warningsShown)
+        corrections = try c.decode([PastedLabelManifest.Correction].self, forKey: .corrections)
+        attention = try c.decode([Attention].self, forKey: .attention)
+        attentionVersion = try c.decode(String.self, forKey: .attentionVersion)
+        consistencyVersion = try c.decode(String.self, forKey: .consistencyVersion)
+        estimateStatement = try c.decode(EstimateStatement.self, forKey: .estimateStatement)
+        printedZeroCells = try c.decode([String].self, forKey: .printedZeroCells)
+        name = try c.decode(String.self, forKey: .name); brand = try c.decodeIfPresent(String.self, forKey: .brand)
+        if brand?.isEmpty == true {
+            throw DecodingError.dataCorruptedError(forKey: .brand, in: c, debugDescription: "Empty brand member")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version); try c.encode(routeVersion, forKey: .routeVersion)
+        try c.encode(image, forKey: .image); try c.encode(request, forKey: .request); try c.encode(response, forKey: .response)
+        try c.encode(mappingVersion, forKey: .mappingVersion); try c.encode(gateVersion, forKey: .gateVersion)
+        try c.encode(arithmeticVersion, forKey: .arithmeticVersion); try c.encode(arithmeticJurisdiction, forKey: .arithmeticJurisdiction)
+        try c.encode(conversionVersion, forKey: .conversionVersion); try c.encode(servingVersion, forKey: .servingVersion)
+        try c.encode(labelFormat, forKey: .labelFormat); try c.encode(launchScope, forKey: .launchScope)
+        try c.encode(identityMapping, forKey: .identityMapping); try c.encode(candidate, forKey: .candidate)
+        try c.encode(locations, forKey: .locations); try c.encode(storedHeaderID, forKey: .storedHeaderID)
+        try c.encode(conversions, forKey: .conversions); try c.encode(flagsShown, forKey: .flagsShown)
+        try c.encode(checksFailed, forKey: .checksFailed); try c.encode(warningsShown, forKey: .warningsShown)
+        try c.encode(corrections, forKey: .corrections); try c.encode(attention, forKey: .attention)
+        try c.encode(attentionVersion, forKey: .attentionVersion); try c.encode(consistencyVersion, forKey: .consistencyVersion)
+        try c.encode(estimateStatement, forKey: .estimateStatement); try c.encode(printedZeroCells, forKey: .printedZeroCells)
+        try c.encode(name, forKey: .name); try c.encodeIfPresent(brand, forKey: .brand)
+    }
+
+    /// Stored manifest bytes decoded strictly, with the canonical date strategy; nil otherwise.
+    public static func decode(_ data: Data) -> LabelPhotoJapanManifest? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return try? decoder.decode(Self.self, from: data)
+    }
+
+    // MARK: Derived values (pure, recomputed by the verifier)
+
+    /// J6: every amount cell (not reference intake, not a percentage, not an unrecognised row)
+    /// printed as an exact 0, in cell order.
+    public static func printedZeroCells(_ candidate: PastedLabelManifest.Candidate) -> [String] {
+        candidate.cells.filter { cell in
+            cell.basis != "reference_intake" && cell.canonicalUnit != "%" && cell.nutrient != "unrecognised" && cell.comparator == "="
+                && PastedLabelSource.amount(cell.decimalText) == 0
+        }.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+    }
+
+    /// J5: whether a printed row label is 糖質 (after NFKC, without white space and without the
+    /// indent marks labels print before a sub-row). Such a row is never stored, whatever the model
+    /// tagged it: the mapping makes it `unrecognised` and the verifier refuses anything else.
+    public static func isToushitsu(_ printedLabel: String) -> Bool {
+        var text = printedLabel.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        let indents: Set<Character> = ["-", "－", "ー", "‐", "−", "–", "—", "・", "･", "·"]
+        while let first = text.first, indents.contains(first) { text.removeFirst() }
+        return text == "糖質"
+    }
+}

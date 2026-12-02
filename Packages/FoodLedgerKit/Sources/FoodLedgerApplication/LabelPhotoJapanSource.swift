@@ -1,0 +1,312 @@
+import Foundation
+import FoodLedgerDomain
+
+/// The ledger records a `label-photo-ai-japan-v1` manifest stands for, and their verification
+/// (docs/label-photo-ai-japan-v1.md sections 5 and 7). The Japan twin of `LabelPhotoSource`: the
+/// same source ID and release shape (so values export as `label_checked_by_you`), its own manifest,
+/// versions, attention rule and estimate states. The stored manifest is projected onto the pasted
+/// manifest's shape (in memory only) and the frozen pasted rules derive the stored basis,
+/// nutrients, conversions and servings from it, called not copied. Verification reads the stored
+/// manifest and never re-runs the mapping, the gate or the checks. It rejects v1 evidence, and the
+/// v1 verifier rejects this route's.
+public enum LabelPhotoJapanSource {
+    public static let sourceID = LabelPhotoSource.sourceID
+    /// The routes a Japan manifest may name: only the route sent when Japan shipped (append-only).
+    public static let admittedRoutes: [LabelPhotoRoute.Route] = [LabelPhotoRoute.v2US]
+
+    /// `<route>:<model>@<endpoint>:<instruction>:<mapping>:<gate>:<arithmetic>:<jurisdiction>:<consistency>:<conversion>:<serving>:<locator>:<attention>`.
+    public static func pipeline(_ manifest: LabelPhotoJapanManifest) -> String {
+        [manifest.routeVersion, manifest.request.model + "@" + manifest.request.endpoint, manifest.request.instructionVersion,
+         manifest.mappingVersion, manifest.gateVersion, manifest.arithmeticVersion, manifest.arithmeticJurisdiction,
+         manifest.consistencyVersion, manifest.conversionVersion, manifest.servingVersion, manifest.locations.locatorVersion,
+         manifest.attentionVersion].joined(separator: ":")
+    }
+
+    /// Closed and append-only: the pipelines a Japan manifest may name. Pinned by a test.
+    public static let admittedPipelines: [String] = LabelPhotoSource.admittedLocatorVersions.flatMap { locator in
+        admittedRoutes.map { route in
+            [route.version, route.model + "@" + route.endpoint, LabelPhotoJapanManifest.instructionVersion,
+             LabelPhotoJapanManifest.mappingVersion, LabelPhotoJapanManifest.gateVersion, LabelPhotoJapanManifest.arithmeticVersion,
+             LabelPhotoJapanManifest.arithmeticJurisdiction, LabelPhotoManifest.consistencyVersion, LabelPhotoJapanManifest.conversionVersion,
+             LabelPhotoJapanManifest.servingVersion, locator, LabelPhotoAttentionJapan.version].joined(separator: ":")
+        }
+    }
+
+    /// `label-photo-ai-japan-v1:japan_nutrition_labelling`.
+    public static func schemaVersion(_ manifest: LabelPhotoJapanManifest) -> String { manifest.version + ":" + manifest.labelFormat }
+
+    // MARK: Projection onto the pasted shape
+
+    /// As `LabelPhotoSource.projection`: a value left unknown takes every cell of its nutrient in
+    /// its column out, with any conversion from those cells.
+    static func projection(_ manifest: LabelPhotoJapanManifest) -> PastedLabelEvidenceManifest {
+        let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
+        let candidate = manifest.candidate
+        let unknownInColumn = Set(candidate.cells.filter { leftUnknown.contains(LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID)) }
+            .map { $0.nutrient + "@" + $0.headerID })
+        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }
+        let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
+        let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
+            declineReasons: candidate.declineReasons, wouldMarkReady: candidate.wouldMarkReady, language: candidate.language,
+            servingSize: leftUnknown.contains(PastedLabelManifest.Correction.servingSize) ? nil : candidate.servingSize,
+            servingsPerPack: leftUnknown.contains(PastedLabelManifest.Correction.servingsPerPack) ? nil : candidate.servingsPerPack,
+            headers: candidate.headers, cells: cells, warnings: candidate.warnings)
+        let conversions = manifest.conversions.filter { kept.contains(LabelPhotoManifest.cellItem(rowID: $0.sourceRowID, headerID: $0.sourceHeaderID)) }
+        return .v1(PastedLabelManifest(pastedText: "", pastedTextSHA256: manifest.image.sha256, parserVersion: PastedLabelSource.parserVersionV3,
+            gateVersion: manifest.gateVersion, arithmeticVersion: manifest.arithmeticVersion, conversionVersion: manifest.conversionVersion,
+            labelFormat: manifest.labelFormat, launchScope: manifest.launchScope, identityMapping: manifest.identityMapping,
+            candidate: projected, storedHeaderID: manifest.storedHeaderID, conversions: conversions, flagsShown: manifest.flagsShown,
+            corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
+    }
+
+    // MARK: Attention
+
+    /// The attention set the stored locations, flags and failed checks yield under
+    /// `label-photo-attention-japan-v1`: every candidate cell and printed serving line has exactly
+    /// one location record, and nothing else has one.
+    public static func attention(_ manifest: LabelPhotoJapanManifest) throws -> LabelPhotoAttentionJapan.Findings {
+        var byItem: [String: LabelPhotoManifest.Location] = [:]
+        for record in manifest.locations.records {
+            guard byItem.updateValue(record, forKey: record.item) == nil else { throw LabelPhotoSourceError.invalidManifest("location twice") }
+            switch (record.status, record.region) {
+            case (.found, let region?) where region.isInsideUnitSquare: break
+            case (.notFound, nil), (.ambiguous, nil): break
+            default: throw LabelPhotoSourceError.invalidManifest("region")
+            }
+        }
+        let candidate = manifest.candidate
+        var expected = candidate.cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+        if candidate.servingSize != nil { expected.append(PastedLabelManifest.Correction.servingSize) }
+        if candidate.servingsPerPack != nil { expected.append(PastedLabelManifest.Correction.servingsPerPack) }
+        guard Set(expected).count == expected.count, Set(expected) == Set(byItem.keys) else {
+            throw LabelPhotoSourceError.invalidManifest("locations")
+        }
+        let cells = candidate.cells.map { cell -> LabelPhotoAttention.Cell in
+            let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
+            return LabelPhotoAttention.Cell(id: item, nutrient: cell.nutrient, basis: cell.basis, known: true, location: byItem[item]!.status)
+        }
+        let lines = [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack].compactMap { id in
+            byItem[id].map { LabelPhotoAttention.ServingLine(id: id, location: $0.status) }
+        }
+        let flagged = Set(manifest.flagsShown.compactMap { LabelReading.Flag(code: $0.code, concerns: $0.concerns).nutrient })
+        let failed = manifest.checksFailed.map { LabelPhotoAttention.FailedCheck(name: $0.name, basis: $0.basis, nutrient: $0.nutrient, child: $0.child) }
+        return LabelPhotoAttentionJapan.items(cells: cells, itemCells: LabelPhotoAttentionJapan.itemCells(candidate, storedHeaderID: manifest.storedHeaderID),
+                                              servingLines: lines, gateFlaggedNutrients: flagged, failedChecks: failed)
+    }
+
+    /// The stored attention records equal the recomputed set exactly, each resolved, and every
+    /// resolution agrees with the corrections.
+    static func checkAttention(_ manifest: LabelPhotoJapanManifest, evidence: CaptureEvidence) throws {
+        guard manifest.checksFailed.allSatisfy({ LabelPhotoSource.checkNames.contains($0.name) }) else {
+            throw LabelPhotoSourceError.invalidManifest("check name")
+        }
+        let findings = try attention(manifest)
+        guard manifest.attention.map(\.item) == findings.items.map(\.id),
+              manifest.attention.map(\.reasons) == findings.items.map(\.reasons),
+              manifest.warningsShown == manifest.checksFailed.map(\.warningCode) else {
+            throw LabelPhotoSourceError.invalidManifest("attention")
+        }
+        let captured = PastedLabelBasisChoice.milliseconds(evidence.capturedAt)
+        let cellsByItem = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
+            (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
+        })
+        for record in manifest.attention {
+            guard manifest.response.completedAt <= record.at, record.at <= captured else {
+                throw LabelPhotoSourceError.invalidManifest("attention time")
+            }
+            let line = record.item == PastedLabelManifest.Correction.servingSize || record.item == PastedLabelManifest.Correction.servingsPerPack
+            let matching = manifest.corrections.filter { correction in
+                if line { return correction.nutrient == record.item }
+                guard let cell = cellsByItem[record.item] else { return false }
+                return correction.rowID == cell.rowID && correction.headerID == cell.headerID
+            }
+            switch record.resolution {
+            case .checked, .leftUnknown:
+                guard matching.isEmpty else { throw LabelPhotoSourceError.invalidManifest("resolution without correction") }
+            case .corrected:
+                guard matching.count == 1, matching[0].kind == .corrected else { throw LabelPhotoSourceError.invalidManifest("corrected") }
+            case .entered:
+                guard line, matching.count == 1, matching[0].kind == .entered else { throw LabelPhotoSourceError.invalidManifest("entered") }
+            }
+        }
+    }
+
+    /// A value left unknown stays unknown: nothing may supply its nutrient in its column.
+    static func checkLeftUnknown(_ manifest: LabelPhotoJapanManifest) throws {
+        let cells = Dictionary(uniqueKeysWithValues: manifest.candidate.cells.map {
+            (LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID), $0)
+        })
+        for record in manifest.attention where record.resolution == .leftUnknown {
+            if let cell = cells[record.item] {
+                let fromLeftUnknown = manifest.conversions.contains { conversion in
+                    conversion.sourceHeaderID == cell.headerID
+                        && cells[LabelPhotoManifest.cellItem(rowID: conversion.sourceRowID, headerID: conversion.sourceHeaderID)]?.nutrient == cell.nutrient
+                }
+                guard !manifest.corrections.contains(where: { $0.nutrient == cell.nutrient && $0.headerID == cell.headerID }),
+                      !manifest.conversions.contains(where: { $0.nutrient == cell.nutrient && $0.sourceHeaderID == cell.headerID }),
+                      !fromLeftUnknown else {
+                    throw LabelPhotoSourceError.invalidManifest("left unknown supplied")
+                }
+            } else {
+                guard !manifest.corrections.contains(where: { $0.nutrient == record.item }) else {
+                    throw LabelPhotoSourceError.invalidManifest("left unknown line supplied")
+                }
+            }
+        }
+    }
+
+    /// J5, J6 and J8 on the stored manifest: no 糖質 row carries a nutrient, the printed-zero cells
+    /// are exactly the candidate's, and named estimate rows are rows of the candidate.
+    static func checkJapanRecords(_ manifest: LabelPhotoJapanManifest) throws {
+        guard manifest.candidate.cells.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {
+            throw LabelPhotoSourceError.invalidManifest("toushitsu stored")
+        }
+        guard manifest.printedZeroCells == LabelPhotoJapanManifest.printedZeroCells(manifest.candidate) else {
+            throw LabelPhotoSourceError.invalidManifest("printed zero cells")
+        }
+        let rows = Set(manifest.candidate.cells.map(\.rowID))
+        guard manifest.estimateStatement.rowIDs.allSatisfy(rows.contains) else {
+            throw LabelPhotoSourceError.invalidManifest("estimate rows")
+        }
+    }
+
+    // MARK: Building
+
+    /// The confirmation input for a Japan manifest the person is logging (the v1 shape: manifest
+    /// evidence, image evidence, release and candidate). Nothing is committed here.
+    public static func confirmation(manifest: LabelPhotoJapanManifest, imageEvidenceID: EvidenceID, manifestEvidenceID: EvidenceID,
+                                    attachment: AttachmentDescriptor?, capturedAt: Date, locale: LedgerText,
+                                    encoder: any CanonicalEncoding, digester: any Digesting,
+                                    conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodConfirmation {
+        let manifestData = try encoder.encode(manifest)
+        guard isCanonical(manifestData, encoder: encoder) else { throw LabelPhotoSourceError.invalidManifest("canonical bytes") }
+        let manifestHash = try digester.sha256(manifestData)
+        let imageHash = try SHA256Digest(manifest.image.sha256)
+        let image = try CaptureEvidence(evidenceID: imageEvidenceID, kind: .packageImage, capturedAt: capturedAt, locale: locale,
+            captureMethod: LedgerText(LabelPhotoSource.imageCaptureMethod), captureMethodVersion: LedgerText(manifest.image.preparationVersion),
+            originalPayload: .descriptor(LedgerText(manifest.image.mediaType)), byteHash: imageHash, attachment: attachment)
+        let evidence = try CaptureEvidence(evidenceID: manifestEvidenceID, kind: .packageImage, capturedAt: capturedAt, locale: locale,
+            captureMethod: LedgerText(LabelPhotoSource.manifestCaptureMethod), captureMethodVersion: LedgerText(manifest.version),
+            originalPayload: .text(LedgerText(String(decoding: manifestData, as: UTF8.self))), byteHash: manifestHash)
+        let release = try SourceRelease(sourceReleaseID: ExternalIdentifier(sourceID + ":" + manifestHash.value),
+            sourceID: ExternalIdentifier(sourceID), releasedAt: capturedAt, artifactHash: imageHash,
+            schemaVersion: LedgerText(schemaVersion(manifest)), pipelineVersion: LedgerText(pipeline(manifest)),
+            licence: LedgerText(LabelPhotoSource.licence), attribution: LedgerText(LabelPhotoSource.attribution), manifestHash: manifestHash)
+        let candidate = try expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
+                                              digester: digester, conversions: conversions)
+        return try PopulatedFoodConfirmation(evidence: [evidence, image], sourceReleases: [release], candidates: [candidate],
+            expectedIdentity: candidate.candidate.identity, expectedEdibleQuantity: candidate.candidate.edibleQuantity)
+    }
+
+    // MARK: Verification
+
+    /// Save and reopen verification against the stored Japan manifest.
+    public static func verify(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate, encoder: any CanonicalEncoding,
+                              digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) -> Bool {
+        let source = candidate.candidate
+        guard let release = input.sourceReleases.first(where: { $0.sourceReleaseID == source.sourceReleaseID }),
+              release.sourceID.value == sourceID, source.evidenceIDs.count == 2,
+              let evidence = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[0] }),
+              let image = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[1] }),
+              evidence.kind == .packageImage, evidence.captureMethod.value == LabelPhotoSource.manifestCaptureMethod,
+              evidence.captureMethodVersion.value == LabelPhotoJapanManifest.version, evidence.attachment == nil,
+              case let .text(payload) = evidence.originalPayload else { return false }
+        let data = Data(payload.value.utf8)
+        guard let hash = try? digester.sha256(data), evidence.byteHash == hash, release.manifestHash == hash,
+              isCanonical(data, encoder: encoder), let manifest = LabelPhotoJapanManifest.decode(data),
+              let expected = try? expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
+                                                    digester: digester, conversions: conversions) else { return false }
+        return expected == candidate
+    }
+
+    /// Canonical bytes only: a strict manifest that re-encodes to exactly itself.
+    public static func isCanonical(_ data: Data, encoder: any CanonicalEncoding) -> Bool {
+        guard let manifest = LabelPhotoJapanManifest.decode(data), let encoded = try? encoder.encode(manifest) else { return false }
+        return encoded == data
+    }
+
+    /// The candidate a manifest yields, after checking the release, evidence and image it is bound to.
+    static func expectedCandidate(manifest: LabelPhotoJapanManifest, release: SourceRelease, evidence: CaptureEvidence, image: CaptureEvidence,
+                                  digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodCandidate {
+        let hash = release.manifestHash
+        let wire = Data(manifest.response.wireText.utf8)
+        guard release.sourceID.value == sourceID, release.sourceReleaseID.value == sourceID + ":" + hash.value,
+              release.schemaVersion.value == schemaVersion(manifest),
+              admittedPipelines.contains(pipeline(manifest)), release.pipelineVersion.value == pipeline(manifest),
+              release.licence.value == LabelPhotoSource.licence, release.attribution.value == LabelPhotoSource.attribution,
+              release.releasedAt == evidence.capturedAt, release.artifactHash.value == manifest.image.sha256,
+              manifest.labelFormat == LabelPhotoJapanManifest.labelFormat, manifest.launchScope == LabelPhotoJapanManifest.launchScope,
+              manifest.arithmeticJurisdiction == LabelPhotoJapanManifest.arithmeticJurisdiction,
+              manifest.servingVersion == LabelPhotoJapanManifest.servingVersion, manifest.attentionVersion == LabelPhotoAttentionJapan.version,
+              manifest.consistencyVersion == LabelPhotoManifest.consistencyVersion,
+              manifest.candidate.route == "C", manifest.candidate.inputSHA256 == manifest.image.sha256, !manifest.candidate.declined,
+              LabelPhotoJapanManifest.wireLanguages.contains(manifest.candidate.language),
+              wire.count <= LabelPhotoManifest.maximumWireBytes, (try digester.sha256(wire)).value == manifest.response.wireSHA256,
+              manifest.response.attempts >= 1, manifest.response.completedAt >= manifest.response.requestedAt,
+              manifest.request.model == manifest.request.catalogueCheck.slug,
+              manifest.request.wireSchemaVersion == LabelPhotoJapanManifest.wireSchemaVersion,
+              manifest.image.mediaType == LabelPhotoManifest.mediaType,
+              manifest.request.endpoint == manifest.request.catalogueCheck.endpoint,
+              admittedRoutes.contains(where: { $0 == LabelPhotoRoute.route(for: manifest.request) }),
+              LabelPhotoRoute.route(for: manifest.request)?.version == manifest.routeVersion,
+              manifest.locations.languages == LabelPhotoJapanManifest.locatorLanguages else {
+            throw LabelPhotoSourceError.invalidManifest("release")
+        }
+        guard image.kind == .packageImage, image.captureMethod.value == LabelPhotoSource.imageCaptureMethod,
+              image.captureMethodVersion.value == manifest.image.preparationVersion,
+              image.captureMethodVersion.value == LabelPhotoManifest.preparationVersion, image.capturedAt == evidence.capturedAt,
+              image.originalPayload == .descriptor(try LedgerText(LabelPhotoManifest.mediaType)),
+              image.byteHash?.value == manifest.image.sha256,
+              image.attachment.map({ $0.sha256.value == manifest.image.sha256 && $0.byteCount == manifest.image.byteCount
+                  && $0.mediaKind.value == LabelPhotoManifest.mediaType }) ?? true else {
+            throw LabelPhotoSourceError.invalidManifest("image")
+        }
+        guard LabelPhotoSource.admittedLocatorVersions.contains(manifest.locations.locatorVersion) else {
+            throw LabelPhotoSourceError.invalidManifest("locator")
+        }
+        try checkJapanRecords(manifest)
+        try checkAttention(manifest, evidence: evidence)
+        try checkLeftUnknown(manifest)
+        let projected = projection(manifest)
+        let basis: ResolutionBasis
+        do { basis = try PastedLabelSource.storedBasis(projected) } catch { throw LabelPhotoSourceError.invalidManifest("stored column") }
+        guard manifest.identityMapping.isCoherent(servingBasis: basis) else { throw LabelPhotoSourceError.invalidManifest("identity") }
+        let pasted = try PastedLabelSource.expectedNutrients(manifest: projected, basis: basis, hash: hash, release: release,
+                                                             evidence: evidence, conversions: conversions)
+        // J8: the estimate statement is kept in the manifest and shown on Confirm only; the values
+        // stay panel declarations exactly as without one.
+        let nutrients = try LabelPhotoSource.relabel(pasted)
+        let neutral = try ProviderNeutralCandidate(sourceReleaseID: release.sourceReleaseID,
+            recordID: ExternalIdentifier(sourceID + ":" + hash.value + "#header=" + manifest.storedHeaderID),
+            identity: manifest.identityMapping.identity, edibleQuantity: try PastedLabelSource.edibleQuantity(basis), nutrients: nutrients,
+            evidenceIDs: [evidence.evidenceID, image.evidenceID])
+        return try PopulatedFoodCandidate(candidate: neutral, name: LedgerText(manifest.name),
+            brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
+    }
+
+    /// The manifest bound to a candidate through its first evidence, if it is a Japan manifest.
+    static func manifest(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> LabelPhotoJapanManifest? {
+        guard let evidence = input.evidence.first(where: { candidate.candidate.evidenceIDs.contains($0.evidenceID)
+                  && $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }),
+              case let .text(payload) = evidence.originalPayload else { return nil }
+        return LabelPhotoJapanManifest.decode(Data(payload.value.utf8))
+    }
+
+    /// Whether the candidate's evidence names this route's manifest version.
+    public static func hasJapanEvidence(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {
+        input.evidence.contains { candidate.candidate.evidenceIDs.contains($0.evidenceID)
+            && $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }
+    }
+
+    /// On reopen the immutable source candidate keeps the manifest's name, brand and class.
+    public static func restoredSourceCandidate(_ input: PopulatedFoodConfirmation,
+                                               candidate: PopulatedFoodCandidate) throws -> PopulatedFoodCandidate {
+        let source = candidate.candidate
+        guard source.evidenceIDs.count == 2, let evidence = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[0] }),
+              case let .text(payload) = evidence.originalPayload, let manifest = LabelPhotoJapanManifest.decode(Data(payload.value.utf8)) else {
+            throw LabelPhotoSourceError.invalidManifest("evidence")
+        }
+        return try PopulatedFoodCandidate(candidate: source, name: LedgerText(manifest.name),
+            brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
+    }
+}

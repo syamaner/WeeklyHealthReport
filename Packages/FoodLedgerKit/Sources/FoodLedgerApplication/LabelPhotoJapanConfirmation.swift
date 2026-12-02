@@ -1,0 +1,214 @@
+import Foundation
+import FoodLedgerDomain
+
+/// What Confirm shows for one Japanese label photo read, and the person's resolutions so far
+/// (docs/label-photo-ai-japan-v1.md J2 and section 6). A value: every action returns a new review.
+/// Nothing here saves.
+public struct LabelPhotoJapanReview: Equatable, Sendable {
+    public let reading: LabelPhotoReading
+    public let image: LabelPhotoManifest.Image
+    public let request: LabelPhotoManifest.Request
+    public let response: LabelPhotoManifest.Response
+    public let locations: LabelPhotoManifest.Locations
+    public let storedHeaderID: String
+    public let flags: [PastedLabelManifest.Flag]
+    public let checksFailed: [LabelPhotoManifest.FailedCheck]
+    /// Every value to check, from the same rule the verifier recomputes.
+    public let findings: LabelPhotoAttentionJapan.Findings
+    public internal(set) var resolutions: [String: LabelPhotoJapanManifest.Attention]
+    public internal(set) var corrections: [PastedLabelManifest.Correction]
+
+    init(reading: LabelPhotoReading, image: LabelPhotoManifest.Image, request: LabelPhotoManifest.Request,
+         response: LabelPhotoManifest.Response, locations: LabelPhotoManifest.Locations, storedHeaderID: String,
+         flags: [PastedLabelManifest.Flag], checksFailed: [LabelPhotoManifest.FailedCheck], findings: LabelPhotoAttentionJapan.Findings) {
+        self.reading = reading; self.image = image; self.request = request; self.response = response; self.locations = locations
+        self.storedHeaderID = storedHeaderID; self.flags = flags; self.checksFailed = checksFailed; self.findings = findings
+        resolutions = [:]; corrections = []
+    }
+
+    /// The items still needing the person, in order. Log is enabled only when this is empty.
+    public var unresolved: [String] { LabelPhotoAttentionJapan.unresolved(findings, resolutions: resolutions.mapValues(\.resolution)) }
+    public var canLog: Bool { unresolved.isEmpty }
+
+    /// J8: what the label says about estimates.
+    public var estimateStatement: LabelPhotoJapanManifest.EstimateStatement { reading.estimateStatement ?? .none }
+    /// J6: the cells that printed an exact 0 (Confirm shows the zero note when any exist).
+    public var printedZeroCells: [String] { LabelPhotoJapanManifest.printedZeroCells(reading.candidate) }
+    /// J5: the 糖質 rows, shown as "Read, not stored".
+    public var readNotStoredRows: [String] {
+        var seen: [String] = []
+        for cell in reading.candidate.cells where LabelPhotoJapanManifest.isToushitsu(cell.printedLabel) && !seen.contains(cell.rowID) {
+            seen.append(cell.rowID)
+        }
+        return seen
+    }
+
+    func cell(_ item: String) -> PastedLabelManifest.Candidate.Cell? {
+        reading.candidate.cells.first { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) == item }
+    }
+
+    var leftUnknownColumns: Set<String> {
+        Set(resolutions.values.filter { $0.resolution == .leftUnknown }.compactMap { cell($0.item).map { $0.nutrient + "@" + $0.headerID } })
+    }
+
+    func isLeftUnknown(_ conversion: PastedLabelManifest.Conversion) -> Bool {
+        let unknown = leftUnknownColumns
+        let source = reading.candidate.cells.first { $0.rowID == conversion.sourceRowID && $0.headerID == conversion.sourceHeaderID }
+        return source.map { unknown.contains($0.nutrient + "@" + $0.headerID) } == true
+            || unknown.contains(conversion.nutrient + "@" + conversion.sourceHeaderID)
+    }
+
+    public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
+
+    mutating func replaceCorrection(for item: String, with correction: PastedLabelManifest.Correction?) {
+        let cell = cell(item)
+        corrections.removeAll { existing in
+            if let cell { return existing.rowID == cell.rowID && existing.headerID == cell.headerID }
+            return existing.rowID == nil && existing.nutrient == item
+        }
+        if let correction { corrections.append(correction) }
+    }
+}
+
+/// The Japanese label photo Confirm builder (docs/label-photo-ai-japan-v1.md sections 6 and 7):
+/// as `LabelPhotoConfirmation`, with the Japan attention set and manifest, and no bulk action: each
+/// item is checked, corrected, entered or left unknown on its own. It never saves.
+public struct LabelPhotoJapanConfirmation: Sendable {
+    private let clock: any LedgerClock
+    private let encoder: any CanonicalEncoding
+    private let digester: any Digesting
+    private let conversions: (any PastedLabelConversionChecking)?
+
+    public init(clock: any LedgerClock, encoder: any CanonicalEncoding, digester: any Digesting,
+                conversions: (any PastedLabelConversionChecking)?) {
+        self.clock = clock; self.encoder = encoder; self.digester = digester; self.conversions = conversions
+    }
+
+    private var now: Int64 { PastedLabelBasisChoice.milliseconds(clock.now()) }
+
+    public func review(reading: LabelPhotoReading, image: PreparedLabelImage, reply: LabelPhotoWireReply,
+                       request: LabelPhotoManifest.Request, locations: LabelPhotoManifest.Locations) throws -> LabelPhotoJapanReview {
+        guard reading.format == .japan else { throw LabelPhotoConfirmationError.mismatch("format") }
+        guard reading.isUsable, let stored = reading.storedHeaderID else {
+            throw LabelPhotoConfirmationError.notUsable(reading.hardDeclines)
+        }
+        guard reading.imageSHA256 == image.sha256, reading.candidate.inputSHA256 == image.sha256 else {
+            throw LabelPhotoConfirmationError.mismatch("image")
+        }
+        guard reply.wireText.utf8.count <= LabelPhotoManifest.maximumWireBytes else { throw LabelPhotoConfirmationError.mismatch("wire") }
+        let response = LabelPhotoManifest.Response(model: reply.model, provider: reply.provider, generationID: reply.generationID,
+            finishReason: reply.finishReason, attempts: reply.attempts, usage: reply.usage, requestedAt: reply.requestedAt,
+            completedAt: reply.completedAt, wireText: reply.wireText, wireSHA256: try digester.sha256(Data(reply.wireText.utf8)).value)
+        let flags = (reading.gate?.flags ?? []).map { PastedLabelManifest.Flag(code: $0.code, concerns: $0.concerns) }
+        let failed = reading.checks.filter { $0.status == .fail }
+            .map { LabelPhotoManifest.FailedCheck(name: $0.name, basis: $0.basis, nutrient: $0.nutrient, child: $0.child) }
+        let review = LabelPhotoJapanReview(reading: reading, image: image.manifestImage, request: request, response: response,
+                                           locations: locations, storedHeaderID: stored, flags: flags, checksFailed: failed,
+                                           findings: .init(items: [], checks: []))
+        let provisional = try manifest(review, details: PastedLabelDetails(name: "provisional"), attention: [])
+        let findings = try LabelPhotoJapanSource.attention(provisional)
+        return LabelPhotoJapanReview(reading: reading, image: review.image, request: request, response: response, locations: locations,
+                                     storedHeaderID: stored, flags: flags, checksFailed: failed, findings: findings)
+    }
+
+    /// "Matches the photo" on one item.
+    public func check(_ item: String, in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        try resolve(item, .checked, correction: nil, in: review)
+    }
+
+    /// "Leave unknown": the value, and every value of its nutrient in its column, is stored unknown.
+    public func leaveUnknown(_ item: String, in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        try resolve(item, .leftUnknown, correction: nil, in: review)
+    }
+
+    /// "Correct": the person's value for a cell of the stored column or the serving size line.
+    public func correct(_ item: String, value: PastedLabelManifest.Correction.Value,
+                        in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        let correction = try LabelPhotoConfirmation.correction(item, value: value, candidate: review.reading.candidate,
+                                                               storedHeaderID: review.storedHeaderID, at: clock.now())
+        guard review.findings.items.contains(where: { $0.id == item }) else {
+            var updated = review
+            updated.replaceCorrection(for: item, with: correction)
+            return updated
+        }
+        return try resolve(item, correction.kind == .entered ? .entered : .corrected, correction: correction, in: review)
+    }
+
+    /// Fills a serving line the label does not print (the pasted rule).
+    public func enter(_ line: String, value: PastedLabelManifest.Correction.Value,
+                      in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        let candidate = review.reading.candidate
+        let printed = line == PastedLabelManifest.Correction.servingSize ? candidate.servingSize != nil : candidate.servingsPerPack != nil
+        guard [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack].contains(line), !printed else {
+            throw LabelPhotoConfirmationError.notCorrectable(line)
+        }
+        var updated = review
+        updated.replaceCorrection(for: line, with: try LabelPhotoConfirmation.correction(line, value: value, candidate: candidate,
+                                                                                        storedHeaderID: review.storedHeaderID, at: clock.now()))
+        return updated
+    }
+
+    private func resolve(_ item: String, _ resolution: LabelPhotoAttention.Resolution, correction: PastedLabelManifest.Correction?,
+                         in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
+        guard let found = review.findings.items.first(where: { $0.id == item }) else { throw LabelPhotoConfirmationError.notAnItem(item) }
+        var updated = review
+        updated.replaceCorrection(for: item, with: correction)
+        updated.resolutions[item] = LabelPhotoJapanManifest.Attention(item: item, reasons: found.reasons, resolution: resolution, at: now)
+        return updated
+    }
+
+    /// The manifest as logged. Refused while any item is unresolved.
+    public func manifest(_ review: LabelPhotoJapanReview, details: PastedLabelDetails, capturedAt: Date? = nil) throws -> LabelPhotoJapanManifest {
+        let unresolved = review.unresolved
+        guard unresolved.isEmpty else { throw LabelPhotoConfirmationError.unresolved(unresolved) }
+        let captured = capturedAt.map(PastedLabelBasisChoice.milliseconds)
+        let records = review.findings.items.compactMap { item -> LabelPhotoJapanManifest.Attention? in
+            guard let record = review.resolutions[item.id] else { return nil }
+            let at = max(review.response.completedAt, captured.map { min(record.at, $0) } ?? record.at)
+            return LabelPhotoJapanManifest.Attention(item: record.item, reasons: record.reasons, resolution: record.resolution, at: at)
+        }
+        return try manifest(review, details: details, attention: records)
+    }
+
+    private func manifest(_ review: LabelPhotoJapanReview, details: PastedLabelDetails,
+                          attention: [LabelPhotoJapanManifest.Attention]) throws -> LabelPhotoJapanManifest {
+        let name = details.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw LabelPhotoConfirmationError.nameMissing }
+        let brand = details.brand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        func build(_ identity: PastedLabelManifest.IdentityMapping) -> LabelPhotoJapanManifest {
+            LabelPhotoJapanManifest(image: review.image, request: review.request, response: review.response, identityMapping: identity,
+                candidate: review.reading.candidate, locations: review.locations, storedHeaderID: review.storedHeaderID,
+                conversions: review.conversionsShown, flagsShown: review.flags, checksFailed: review.checksFailed,
+                corrections: review.corrections, attention: attention, estimateStatement: review.estimateStatement, name: name, brand: brand)
+        }
+        let provisional = build(try .init(fortificationAnswer: details.fortification, servingBasis: .per100Grams))
+        let basis = try PastedLabelSource.storedBasis(LabelPhotoJapanSource.projection(provisional))
+        return build(try .init(fortificationAnswer: details.fortification, servingBasis: basis))
+    }
+
+    /// Display input while items are unresolved: each unresolved item shown as left unknown. Log
+    /// builds its input with `confirmation`, which refuses an unresolved review.
+    public func preview(_ review: LabelPhotoJapanReview, details: PastedLabelDetails, imageEvidenceID: EvidenceID,
+                        manifestEvidenceID: EvidenceID, locale: LedgerText) throws -> PopulatedFoodConfirmation {
+        var shown = review
+        for item in review.unresolved { shown = try leaveUnknown(item, in: shown) }
+        return try confirmation(shown, details: details, imageEvidenceID: imageEvidenceID, manifestEvidenceID: manifestEvidenceID,
+                                attachment: nil, locale: locale)
+    }
+
+    /// The shared Confirm input for Log, verified with the save verifier before it is returned.
+    public func confirmation(_ review: LabelPhotoJapanReview, details: PastedLabelDetails, imageEvidenceID: EvidenceID,
+                             manifestEvidenceID: EvidenceID, attachment: AttachmentDescriptor?,
+                             locale: LedgerText) throws -> PopulatedFoodConfirmation {
+        let now = max(clock.now(), Date(timeIntervalSince1970: TimeInterval(review.response.completedAt) / 1_000))
+        let manifest = try manifest(review, details: details, capturedAt: now)
+        let input = try LabelPhotoJapanSource.confirmation(manifest: manifest, imageEvidenceID: imageEvidenceID,
+            manifestEvidenceID: manifestEvidenceID, attachment: attachment, capturedAt: now, locale: locale, encoder: encoder,
+            digester: digester, conversions: conversions)
+        guard let candidate = input.candidates.first,
+              LabelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions) else {
+            throw LabelPhotoConfirmationError.notVerified
+        }
+        return input
+    }
+}

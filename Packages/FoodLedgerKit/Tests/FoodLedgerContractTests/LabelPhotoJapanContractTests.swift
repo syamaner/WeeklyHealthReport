@@ -1,0 +1,347 @@
+import Foundation
+import FoodLedgerApplication
+import FoodLedgerDomain
+import FoodLedgerGRDB
+import FoodLedgerTestSupport
+import GRDB
+import XCTest
+
+/// Japan contract tests 4 to 8 (docs/label-photo-ai-japan-v1.md 10.3): conversion, serving,
+/// attention, the manifest and verifier, and the archive and store. Synthetic fixtures only.
+final class LabelPhotoJapanContractTests: XCTestCase {
+    typealias F = LabelPhotoJapanFixtures
+    typealias J = LabelPhotoJapanManifest
+
+    var directory: URL!
+    var store: FoodLedgerGRDBStore!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("photo-japan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        store = try FoodLedgerGRDBStore.temporary(directory: directory, encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester)
+    }
+
+    override func tearDownWithError() throws {
+        store = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func service() throws -> FoodConfirmationService {
+        try FoodConfirmationService(ledger: LedgerFixtures.service(store), reader: store, clock: LedgerFixtures.clock,
+            ids: RandomLedgerIDGenerator(), digester: LedgerFixtures.digester, pastedLabelConversions: GoldenPastedLabelConversions())
+    }
+
+    func state(_ input: PopulatedFoodConfirmation, amount: Double, unit: QuantityUnit) -> FoodConfirmationState {
+        var state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(amount, unit))
+        state.answerPendingDifferences()
+        FoodConfirmationReducer.reduce(state: &state, action: .accept)
+        return state
+    }
+
+    // MARK: Test 7, manifest and verifier
+
+    func testManifestRoundTripsByteForByteAndIsPinned() throws {
+        let manifest = try F.manifest()
+        let data = try LedgerFixtures.encoder.encode(manifest)
+        XCTAssertEqual(J.decode(data), manifest)
+        XCTAssertEqual(try LedgerFixtures.encoder.encode(try XCTUnwrap(J.decode(data))), data)
+        XCTAssertTrue(LabelPhotoJapanSource.isCanonical(data, encoder: LedgerFixtures.encoder))
+        XCTAssertEqual(try F.sha(data), Self.manifestGoldenSHA256, "a change to the manifest bytes is a new version")
+        let text = String(decoding: data, as: UTF8.self)
+        for member in [#""version":"label-photo-ai-japan-v1""#, #""route_version":"label-photo-ai-route-v2""#,
+                       #""arithmetic_jurisdiction":"taiwan""#, #""conversion_version":"pasted-label-conversions-v1""#,
+                       #""serving_version":"label-photo-serving-japan-v1""#, #""attention_version":"label-photo-attention-japan-v1""#,
+                       #""gate_version":"label-capture-decline-gate-japan-v1""#, #""mapping_version":"label-photo-wire-mapping-japan-v1""#,
+                       #""label_format":"japan_nutrition_labelling""#, #""printed_zero_cells":["saturates@h1"]"#,
+                       #""estimate_statement":{"row_ids":[],"scope":"none"}"#, #""unevaluated_locale""#] {
+            XCTAssertTrue(text.contains(member), member)
+        }
+        // Neither codec reads the other's manifest.
+        XCTAssertNil(LabelPhotoManifest.decode(data))
+        XCTAssertNil(J.decode(try LedgerFixtures.encoder.encode(try LabelPhotoFixtures.manifest())))
+    }
+
+    static let manifestGoldenSHA256 = "4145b323907e933455e3a8b0d73952bbb7e67cb90105b5204b30daf9c6fb229c"
+
+    func testUnknownOrMissingMembersAndIncoherentStatementsThrow() throws {
+        let data = try LedgerFixtures.encoder.encode(try F.manifest())
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["extra"] = 1
+        XCTAssertNil(J.decode(try JSONSerialization.data(withJSONObject: object)))
+        object["extra"] = nil
+        object["printed_zero_cells"] = nil
+        XCTAssertNil(J.decode(try JSONSerialization.data(withJSONObject: object)))
+        object["printed_zero_cells"] = ["saturates@h1"]
+        object["estimate_statement"] = ["scope": "none", "row_ids": ["fat"]]
+        XCTAssertNil(J.decode(try JSONSerialization.data(withJSONObject: object)))
+        object["estimate_statement"] = ["scope": "rows", "row_ids": []]
+        XCTAssertNil(J.decode(try JSONSerialization.data(withJSONObject: object)))
+        object["estimate_statement"] = ["scope": "rows", "row_ids": ["fat"]]
+        XCTAssertNotNil(J.decode(try JSONSerialization.data(withJSONObject: object)))
+    }
+
+    func testEachVerifierRejectsTheOtherRoutesEvidenceAndAdmissionRoutesByVersion() throws {
+        let japan = try F.input(try F.manifest())
+        let taiwan = try LabelPhotoFixtures.input(try LabelPhotoFixtures.manifest())
+        XCTAssertEqual(LabelSourceAdmission.route(japan, candidate: japan.candidates[0]), .photo)
+        XCTAssertTrue(F.verify(japan))
+        XCTAssertTrue(LabelPhotoJapanSource.verify(japan, candidate: japan.candidates[0], encoder: LedgerFixtures.encoder,
+                                                   digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+        XCTAssertTrue(F.verify(taiwan), "Taiwan evidence still verifies through admission")
+        XCTAssertFalse(LabelPhotoSource.verify(japan, candidate: japan.candidates[0], encoder: LedgerFixtures.encoder,
+                                               digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+        XCTAssertFalse(LabelPhotoJapanSource.verify(taiwan, candidate: taiwan.candidates[0], encoder: LedgerFixtures.encoder,
+                                                    digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+        // Cross-relabel both ways: the evidence's method version names the other route.
+        func relabelled(_ input: PopulatedFoodConfirmation, as version: String) throws -> PopulatedFoodConfirmation {
+            let old = input.evidence[0]
+            let evidence = try CaptureEvidence(evidenceID: old.evidenceID, kind: old.kind, capturedAt: old.capturedAt, locale: old.locale,
+                captureMethod: old.captureMethod, captureMethodVersion: LedgerText(version), originalPayload: old.originalPayload,
+                byteHash: old.byteHash)
+            return try PopulatedFoodConfirmation(evidence: [evidence, input.evidence[1]], sourceReleases: input.sourceReleases,
+                candidates: input.candidates, expectedIdentity: input.expectedIdentity, expectedEdibleQuantity: input.expectedEdibleQuantity)
+        }
+        XCTAssertFalse(F.verify(try relabelled(japan, as: LabelPhotoManifest.version)))
+        XCTAssertFalse(F.verify(try relabelled(taiwan, as: J.version)))
+        // A Japan release claiming the Taiwan schema fails.
+        let release = japan.sourceReleases[0]
+        let taiwanRelease = try SourceRelease(sourceReleaseID: release.sourceReleaseID, sourceID: release.sourceID, releasedAt: release.releasedAt,
+            artifactHash: release.artifactHash, schemaVersion: LedgerText("label-photo-ai-v1:taiwan_nutrition_labelling"),
+            pipelineVersion: release.pipelineVersion, licence: release.licence, attribution: release.attribution, manifestHash: release.manifestHash)
+        let relabelledRelease = try PopulatedFoodConfirmation(evidence: japan.evidence, sourceReleases: [taiwanRelease], candidates: japan.candidates,
+            expectedIdentity: japan.expectedIdentity, expectedEdibleQuantity: japan.expectedEdibleQuantity)
+        XCTAssertFalse(F.verify(relabelledRelease))
+        // Restore goes to the route's own manifest.
+        XCTAssertEqual(try LabelPhotoSource.restoredSourceCandidate(japan, candidate: japan.candidates[0]).name.value, "Synthetic rice crackers")
+    }
+
+    func testAdmittedPipelinesArePinned() {
+        XCTAssertEqual(LabelPhotoJapanSource.admittedPipelines, [
+            "label-photo-ai-route-v2:google/gemini-4-argon@google-vertex/us:label-photo-instruction-japan-v1:label-photo-wire-mapping-japan-v1:"
+                + "label-capture-decline-gate-japan-v1:label-arithmetic-checks-v2:taiwan:label-photo-serving-consistency-v1:"
+                + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
+        ])
+        let v1Request = LabelPhotoFixtures.request()
+        let japanOnV1Route = try? F.manifest(request: LabelPhotoManifest.Request(model: v1Request.model, endpoint: v1Request.endpoint,
+            reasoningLimit: 500, maxOutputTokens: 1_200, instructionVersion: J.instructionVersion, instructionSHA256: F.hex64,
+            wireSchemaVersion: J.wireSchemaVersion, wireSchemaSHA256: F.hex64, catalogueCheck: v1Request.catalogueCheck))
+        XCTAssertThrowsError(try F.input(try XCTUnwrap(japanOnV1Route)), "only the route sent when Japan shipped is admitted")
+    }
+
+    func testToushitsuStoredAsANutrientAndTamperedZeroCellsAreRefused() throws {
+        let input = try F.input(try F.manifest())
+        var cells = F.baseCells
+        cells[5] = F.cell("sugars", "sugars", "糖質", "30.1g", "30.1", "g", parent: "carbohydrate")
+        XCTAssertThrowsError(try F.input(try F.manifest(candidate: try F.candidate(cells: cells))), "糖質 is never stored")
+        let data = try LedgerFixtures.encoder.encode(try F.manifest())
+        let tampered = String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""printed_zero_cells":["saturates@h1"]"#,
+                                                                                    with: #""printed_zero_cells":[]"#)
+        let manifest = try XCTUnwrap(J.decode(Data(tampered.utf8)))
+        XCTAssertFalse(F.verify(try F.rebound(input, manifest: manifest)))
+        XCTAssertTrue(F.verify(try F.rebound(input, manifest: try F.manifest())), "the rebinding alone refuses nothing")
+    }
+
+    func testEstimateStatementsRoundTripAndLeaveStoredValuesUnchanged() throws {
+        let plain = try F.input(try F.manifest())
+        for statement in [J.EstimateStatement.none, .wholeTable, try XCTUnwrap(J.EstimateStatement.rows(["fat", "salt"]))] {
+            let manifest = try F.manifest(estimate: statement)
+            let data = try LedgerFixtures.encoder.encode(manifest)
+            XCTAssertEqual(J.decode(data)?.estimateStatement, statement)
+            let input = try F.input(manifest)
+            XCTAssertTrue(F.verify(input))
+            for entry in input.candidates[0].candidate.nutrients.entries {
+                let reference = try XCTUnwrap(plain.candidates[0].candidate.nutrients.entries.first { $0.key == entry.key })
+                switch (entry.value, reference.value) {
+                case let (.measured(a), .measured(b)):
+                    XCTAssertEqual(a.amount, b.amount); XCTAssertEqual(a.provenance.map(\.sourceKind), b.provenance.map(\.sourceKind))
+                case let (.bounded(a), .bounded(b)): XCTAssertEqual(a.origin, b.origin); XCTAssertEqual(a.upper, b.upper)
+                case (.unknown, .unknown): break
+                default: XCTFail("\(entry.key) changed state with \(statement.scope)")
+                }
+            }
+        }
+        XCTAssertThrowsError(try F.input(try F.manifest(estimate: try XCTUnwrap(J.EstimateStatement.rows(["row_99"])))),
+                             "named rows must be rows of the candidate")
+    }
+
+    // MARK: Test 4, conversion
+
+    func testASaltOnlyRecordConvertsUnderSaltToSodiumV1AndVerifiesOnSaveAndReopen() throws {
+        let input = try F.input(try F.manifest())
+        guard case let .measured(sodium) = try XCTUnwrap(F.value(input, .sodium)) else { return XCTFail("sodium is measured") }
+        XCTAssertEqual(sodium.amount, 240)
+        XCTAssertEqual(sodium.provenance.first?.transforms.map(\.transformID.value), ["salt_to_sodium_v1"])
+        XCTAssertEqual(sodium.provenance.first?.sourceKind, .userVerifiedPanel)
+        XCTAssertEqual(sodium.provenance.first?.sourceID.value, "label-photo-ai")
+        XCTAssertEqual(F.value(input, .sugar), .unknown(.notDeclared), "糖質 alone leaves sugars unknown")
+        let saved = try service().saveLabelPhoto(state(input, amount: 100, unit: .grams), imageBytes: F.imageBytes, attachmentStore: store,
+                                                 operationID: LedgerFixtures.operationID(9_990))
+        XCTAssertNotNil(try service().reopen(logItemID: saved.logItem.logItemID))
+        let detail = SavedFoodEntryDetail(stored: saved, isEstimate: false, history: [])
+        XCTAssertNotNil(detail.labelPhotoJapan)
+        XCTAssertNil(detail.labelPhoto)
+    }
+
+    func testASodiumCorrectionOnAConvertedValueVerifies() throws {
+        let correction = PastedLabelManifest.Correction(kind: .corrected, nutrient: "sodium", rowID: "salt", headerID: "h1",
+            recognised: .init(printedText: "0.6g", decimalText: "0.6", unit: "g", comparator: "="),
+            corrected: .init(decimalText: "236", unit: "mg", comparator: "="), at: Date(timeIntervalSince1970: 1_700_000_800))
+        let input = try F.input(try F.manifest(corrections: [correction], resolutions: ["salt@h1": .corrected]))
+        XCTAssertTrue(F.verify(input))
+        guard case let .measured(sodium) = try XCTUnwrap(F.value(input, .sodium)) else { return XCTFail("sodium is measured") }
+        XCTAssertEqual(sodium.amount, 236)
+        XCTAssertEqual(sodium.provenance.first?.sourceKind, .manualDeclaration)
+    }
+
+    // MARK: Test 5, serving
+
+    func testServingsConvertAndReverifyUnderTheJapanMethod() throws {
+        // A 1袋(45g)当たり column with its printed serving line: the stored basis is per 45 g serving.
+        let input = try F.input(try F.manifest(candidate: try F.candidate(perServing: true),
+                                               servingBasis: .perServing(try PositiveQuantity(value: 45, unit: .grams))))
+        let candidate = input.candidates[0]
+        XCTAssertNil(LabelPhotoServingPolicy.serving(input, candidate: candidate), "the frozen v1 policy never claims a Japan entry")
+        XCTAssertEqual(LabelServingPolicy.serving(input, candidate: candidate), try PositiveQuantity(value: 45, unit: .grams))
+        XCTAssertEqual(LabelServingPolicy.method(input, candidate: candidate), "label-photo-serving-japan-v1")
+        let saved = try service().saveLabelPhoto(state(input, amount: 2, unit: .count), imageBytes: F.imageBytes, attachmentStore: store,
+                                                 operationID: LedgerFixtures.operationID(9_991))
+        let conversion = try XCTUnwrap(saved.quantityConversion)
+        XCTAssertEqual(conversion.methodVersion.value, "label-photo-serving-japan-v1")
+        XCTAssertEqual(conversion.convertedQuantity, try PositiveQuantity(value: 90, unit: .grams))
+        XCTAssertNotNil(try service().reopen(logItemID: saved.logItem.logItemID), "reopen verifies the stored conversion")
+        XCTAssertTrue(LabelServingPolicy.isServingsAmount(enteredUnit: .count, conversion: conversion, sourceID: LabelPhotoSource.sourceID))
+        // Per 100 g with a Japanese serving line: the frozen pasted serving-size grammar does not
+        // read 1袋(45g) as exact, so no servings are offered (called, not copied).
+        let per100 = try F.input(try F.manifest())
+        XCTAssertNil(LabelServingPolicy.serving(per100, candidate: per100.candidates[0]))
+    }
+
+    // MARK: Test 6, attention
+
+    func testTheItemSetIsLedgerKeysConversionSourcesAndServingLinesEachUnevaluated() throws {
+        let manifest = try F.manifest()
+        let findings = try LabelPhotoJapanSource.attention(manifest)
+        XCTAssertEqual(findings.items.map(\.id), ["energy_kcal@h1", "protein@h1", "fat@h1", "saturates@h1", "carbohydrate@h1", "salt@h1",
+                                                  "serving_size"])
+        XCTAssertEqual(findings.items.first { $0.id == "protein@h1" }?.reasons, [.notFound, .unevaluatedLocale])
+        XCTAssertTrue(findings.items.filter { $0.id != "protein@h1" }.allSatisfy { $0.reasons == [.unevaluatedLocale] })
+        XCTAssertFalse(findings.items.contains { $0.id == "row_6@h1" }, "rows not stored create no item")
+        // Salt printed beside sodium is no conversion source and no item.
+        let withSodium = try F.candidate(cells: F.baseCells + [F.cell("sodium", "sodium", "ナトリウム", "236mg", "236", "mg")])
+        XCTAssertFalse(LabelPhotoAttentionJapan.itemCells(withSodium, storedHeaderID: "h1").contains("salt@h1"))
+        XCTAssertTrue(LabelPhotoAttentionJapan.itemCells(withSodium, storedHeaderID: "h1").contains("sodium@h1"))
+        // The verifier recomputes the set and requires a match.
+        let input = try F.input(manifest)
+        let short = try F.manifest(attention: Array(manifest.attention.dropLast()))
+        XCTAssertFalse(F.verify(try F.rebound(input, manifest: short)))
+        let wrongReasons = try F.manifest(attention: manifest.attention.map {
+            J.Attention(item: $0.item, reasons: $0.reasons.filter { $0 != .unevaluatedLocale }, resolution: $0.resolution, at: $0.at)
+        })
+        XCTAssertFalse(F.verify(try F.rebound(input, manifest: wrongReasons)))
+    }
+
+    final class Clock: LedgerClock, @unchecked Sendable {
+        var value = Date(timeIntervalSince1970: 1_700_000_900)
+        func now() -> Date { value }
+    }
+
+    func testLogWaitsForEveryItemOneRowAtATime() throws {
+        let clock = Clock()
+        let builder = LabelPhotoJapanConfirmation(clock: clock, encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
+                                                  conversions: GoldenPastedLabelConversions())
+        let candidate = try F.candidate()
+        let reading = LabelPhotoReading(imageSHA256: try F.imageSHA(), candidate: candidate, inferredFormat: "japan_nutrition_labelling",
+            gate: LabelReading.Gate(format: "japan_nutrition_labelling", skipped: nil, hardDeclines: [], flags: []),
+            checks: [LabelReading.Check(name: "energy", basis: "per_100g", nutrient: nil, child: nil, status: .fail)],
+            conversions: [F.sodium], storedHeaderID: "h1",
+            versions: .init(mapping: J.mappingVersion, gate: J.gateVersion, arithmetic: J.arithmeticVersion, conversion: J.conversionVersion),
+            format: .japan, estimateStatement: .wholeTable)
+        let image = try PreparedLabelImageFactory.make(bytes: F.imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8",
+                                                       digester: LedgerFixtures.digester)
+        let response = try F.response()
+        let reply = LabelPhotoWireReply(wireText: response.wireText, model: response.model, provider: response.provider,
+            generationID: response.generationID, finishReason: "stop", attempts: 1, usage: response.usage, requestedAt: response.requestedAt,
+            completedAt: response.completedAt)
+        // The v1 builder refuses a Japan read.
+        XCTAssertThrowsError(try LabelPhotoConfirmation(clock: clock, encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
+            conversions: GoldenPastedLabelConversions()).review(reading: reading, image: image, reply: reply, request: F.request(),
+                                                                 locations: F.locations(candidate)))
+        var review = try builder.review(reading: reading, image: image, reply: reply, request: F.request(), locations: F.locations(candidate))
+        XCTAssertEqual(review.findings.items.count, 7)
+        XCTAssertEqual(review.findings.checks.first?.itemIDs, ["energy_kcal@h1", "protein@h1", "fat@h1", "carbohydrate@h1"],
+                       "a failed check lists its rows together")
+        XCTAssertEqual(review.printedZeroCells, ["saturates@h1"])
+        XCTAssertEqual(review.readNotStoredRows, ["row_6"])
+        XCTAssertEqual(review.estimateStatement, .wholeTable)
+        let details = PastedLabelDetails(name: "Synthetic rice crackers", brand: "Synthetic Seika", fortification: .no)
+        func log() throws -> PopulatedFoodConfirmation {
+            try builder.confirmation(review, details: details, imageEvidenceID: LedgerFixtures.id(9_301, EvidenceTag.self),
+                                     manifestEvidenceID: LedgerFixtures.id(9_300, EvidenceTag.self), attachment: nil, locale: LedgerText("ja_JP"))
+        }
+        for item in review.findings.items.map(\.id) {
+            XCTAssertFalse(review.canLog)
+            XCTAssertThrowsError(try log(), "Log stays disabled while \(item) is unresolved")
+            review = item == "fat@h1" ? try builder.leaveUnknown(item, in: review) : try builder.check(item, in: review)
+        }
+        XCTAssertTrue(review.canLog)
+        let input = try log()
+        XCTAssertTrue(F.verify(input))
+        XCTAssertEqual(F.value(input, .fatTotal), .unknown(.notDeclared), "a value left unknown is stored unknown")
+        // An item outside the set cannot be resolved.
+        XCTAssertThrowsError(try builder.check("row_6@h1", in: review))
+    }
+
+    // MARK: Test 8, archive and store
+
+    func testArchiveContractFifteenOnlyWithJapanEvidenceAndLowerContractsRejectIt() throws {
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 15)
+        XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(15))
+        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(12), "contract 12 stays retired")
+        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(16))
+        let japan = try F.input(try F.manifest())
+        let taiwan = try LabelPhotoFixtures.input(try LabelPhotoFixtures.manifest())
+        var withJapan = LedgerMutation()
+        withJapan.evidence = japan.evidence
+        var withTaiwan = LedgerMutation()
+        withTaiwan.evidence = taiwan.evidence
+        XCTAssertEqual(CanonicalFoodProjection.minimumContractVersion(for: withJapan), 15)
+        XCTAssertLessThan(CanonicalFoodProjection.minimumContractVersion(for: withTaiwan), 14, "Taiwan evidence keeps its contract")
+        XCTAssertEqual(CanonicalFoodProjection.exportContractVersion(for: withJapan), 15)
+        XCTAssertThrowsError(try CanonicalFoodProjection(records: withJapan, foodContractVersion: 14))
+        let fifteen = try LedgerFixtures.encoder.encode(try CanonicalFoodProjection(records: withJapan))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        XCTAssertNoThrow(try decoder.decode(CanonicalFoodProjection.self, from: fifteen))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: fifteen) as? [String: Any])
+        object["foodContractVersion"] = 14
+        XCTAssertThrowsError(try decoder.decode(CanonicalFoodProjection.self, from: JSONSerialization.data(withJSONObject: object)),
+                             "Japan evidence below contract 15 fails decode")
+        // A Taiwan-only projection keeps the bytes it had: no member names contract 15.
+        let taiwanBytes = try LedgerFixtures.encoder.encode(try CanonicalFoodProjection(records: withTaiwan))
+        XCTAssertFalse(String(decoding: taiwanBytes, as: UTF8.self).contains(#""foodContractVersion":15"#))
+    }
+
+    func testTheStoreIsSchemaFifteenAndAFourteenReaderDeclinesIt() throws {
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 15)
+        _ = try service().saveLabelPhoto(state(try F.input(try F.manifest()), amount: 100, unit: .grams), imageBytes: F.imageBytes,
+                                         attachmentStore: store, operationID: LedgerFixtures.operationID(9_992))
+        try store.verifyIntegrity()
+        let state = try store.archiveState()
+        XCTAssertEqual(CanonicalFoodProjection.minimumContractVersion(for: state.records), 15)
+        store = nil
+        let queue = try DatabaseQueue(path: directory.appendingPathComponent("food-ledger-v1.sqlite").path)
+        try queue.read { db in
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 15)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v15")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v15_label_photo_japan")
+        }
+        // A schema 14 reader applies the pre-migration rule (user_version above its schema) and
+        // declines; this build declines the next schema the same way.
+        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 16") }
+        try queue.close()
+        XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(16))
+        }
+    }
+}

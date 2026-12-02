@@ -54,6 +54,9 @@ public struct SavedFoodEntryDetail: Sendable {
     /// A label photo's stored manifest (#316), for the saved source line and per-value states;
     /// nil for every other route.
     public let labelPhoto: LabelPhotoManifest?
+    /// A Japanese label photo's stored manifest (label-photo-ai-japan-v1, #593); nil for every
+    /// other route. Its Confirm notes and detail lines arrive with the J3 presentation.
+    public let labelPhotoJapan: LabelPhotoJapanManifest?
     /// The logged photo's attachment, when it is on this device (E15).
     public let labelPhotoAttachment: AttachmentDescriptor?
     /// "Fortification on the label" for a photo entry, worded as for a pasted label (#328 QA).
@@ -174,13 +177,22 @@ public struct SavedFoodEntryDetail: Sendable {
            let manifestEvidence = photoEvidence.first(where: { $0.captureMethodVersion.value == LabelPhotoManifest.version }),
            case let .text(payload) = manifestEvidence.originalPayload {
             labelPhoto = LabelPhotoManifest.decode(Data(payload.value.utf8))
+            labelPhotoJapan = nil
+            labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
+        } else if release?.sourceID.value == LabelPhotoSource.sourceID,
+                  let manifestEvidence = photoEvidence.first(where: { $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }),
+                  case let .text(payload) = manifestEvidence.originalPayload {
+            labelPhoto = nil
+            labelPhotoJapan = LabelPhotoJapanManifest.decode(Data(payload.value.utf8))
             labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
         } else {
             labelPhoto = nil
+            labelPhotoJapan = nil
             labelPhotoAttachment = nil
         }
         pastedLabelFortification = manifest.map { PastedLabelFortificationText.value(stored, manifest: $0) }
         labelPhotoFortification = labelPhoto.map { PastedLabelFortificationText.value(stored, manifest: LabelPhotoSource.projection($0)) }
+            ?? labelPhotoJapan.map { PastedLabelFortificationText.value(stored, manifest: LabelPhotoJapanSource.projection($0)) }
         let estimate = LabelEstimateDetail(stored)
         labelEstimate = estimate
         // An estimated value is not the label's: it keeps no label origin, so it reads "Estimated".
@@ -195,7 +207,9 @@ public struct SavedFoodEntryDetail: Sendable {
         // manifest's projection onto the pasted shape (the same rule, 17.20).
         servingSize = amountIsServings && stored.quantityConversion != nil
             ? (manifest.flatMap { PastedLabelServingPolicy.storedServingSize($0, basis: stored.resolution.basis) }
-               ?? labelPhoto.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoSource.projection($0), basis: stored.resolution.basis) })
+               ?? labelPhoto.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoSource.projection($0), basis: stored.resolution.basis) }
+               ?? labelPhotoJapan.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoJapanSource.projection($0),
+                                                                                       basis: stored.resolution.basis) })
             : nil
     }
 

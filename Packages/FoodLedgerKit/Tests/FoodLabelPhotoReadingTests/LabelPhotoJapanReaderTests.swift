@@ -1,0 +1,274 @@
+@testable import FoodLabelPhotoReading
+import FoodLedgerApplication
+import Foundation
+import NutritionLabelParsing
+import XCTest
+
+/// Japan contract tests 1 to 3 (docs/label-photo-ai-japan-v1.md 10.3): the Japan wire schema, the
+/// Japan mapping and the Japan gate, plus the Taiwan-branch decline (invariant 2). Synthetic
+/// Japanese tables only; nothing here was read from a photo or a model.
+final class LabelPhotoJapanReaderTests: XCTestCase {
+    let sha = String(repeating: "b", count: 64)
+
+    func wire(headers: String, rows: String, serving: String = "unknown", pack: String = "unknown", language: String = "ja",
+              estimate: String = #"{"scope":"none","rows":[]}"#, declined: Bool = false) -> String {
+        #"{"declined":\#(declined),"decline_reasons":\#(declined ? #"["not_a_label"]"# : "[]"),"language":"\#(language)","serving_size_text":"\#(serving)","servings_per_pack_text":"\#(pack)","headers":[\#(headers)],"rows":[\#(rows)],"estimate_statement":\#(estimate)}"#
+    }
+
+    func header(_ text: String, _ basis: String, id: String = "h1") -> String {
+        #"{"header_id":"\#(id)","printed_text":"\#(text)","basis":"\#(basis)"}"#
+    }
+
+    func row(_ label: String, _ nutrient: String, _ value: String, parent: String = "none", header: String = "h1") -> String {
+        #"{"printed_label":"\#(label)","nutrient":"\#(nutrient)","parent_nutrient":"\#(parent)","values":[{"header_id":"\#(header)","printed_text":"\#(value)"}]}"#
+    }
+
+    /// The five mandatory rows in Japanese script, per 100 g.
+    func mandatory(energy: String = "250kcal", salt: String = "0.8g") -> [String] {
+        [row("エネルギー", "energy_kcal", energy), row("たんぱく質", "protein", "5.2g"), row("脂質", "fat", "10.1g"),
+         row("炭水化物", "carbohydrate", "34.6g"), row("食塩相当量", "salt", salt)]
+    }
+
+    func japan(_ text: String) throws -> LabelPhotoReading {
+        try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: sha, format: .japan))
+    }
+
+    func mapped(_ text: String) throws -> LabelPhotoWireMappingJapan.Result {
+        LabelPhotoWireMappingJapan.map(try XCTUnwrap(LabelPhotoWireJapan.decode(text)), inputSHA256: sha)
+    }
+
+    // MARK: Test 1, wire
+
+    func testJapanWireDecodesJaAndEstimateStatementAndIsDisjointFromV1() throws {
+        let text = wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","),
+                        estimate: #"{"scope":"rows","rows":[1,5]}"#)
+        let decoded = try XCTUnwrap(LabelPhotoWireJapan.decode(text))
+        XCTAssertEqual(decoded.language, "ja")
+        XCTAssertEqual(decoded.estimateStatement, LabelPhotoWireJapan.EstimateStatement(scope: "rows", rows: [1, 5]))
+        XCTAssertEqual(LabelPhotoWireJapan.schemaVersion, "label-photo-wire-schema-japan-v1")
+        // A Japan answer is not a v1 answer, and a v1 answer is not a Japan one.
+        XCTAssertNil(LabelPhotoWire.decode(text))
+        let v1 = text.replacingOccurrences(of: #","estimate_statement":{"scope":"rows","rows":[1,5]}"#, with: "")
+            .replacingOccurrences(of: #""language":"ja""#, with: #""language":"zh-Hant""#)
+        XCTAssertNotNil(LabelPhotoWire.decode(v1))
+        XCTAssertNil(LabelPhotoWireJapan.decode(v1))
+        // Unknown members, unknown scopes and incoherent rows are refused.
+        XCTAssertNil(LabelPhotoWireJapan.decode(text.replacingOccurrences(of: #""declined":false"#, with: #""declined":false,"extra":1"#)))
+        XCTAssertNil(LabelPhotoWireJapan.decode(text.replacingOccurrences(of: #""scope":"rows""#, with: #""scope":"some""#)))
+        XCTAssertNil(LabelPhotoWireJapan.decode(text.replacingOccurrences(of: #""scope":"rows""#, with: #""scope":"none""#)))
+        XCTAssertNil(LabelPhotoWireJapan.decode(text.replacingOccurrences(of: #""language":"ja""#, with: #""language":"ko""#)))
+        XCTAssertNil(LabelPhotoWireJapan.decode(text.replacingOccurrences(of: #""rows":[1,5]}"#, with: #""rows":[1,5],"note":""}"#)))
+    }
+
+    // MARK: Test 2, mapping
+
+    func testBasisHeadersPer100GramsAndPer100Millilitres() throws {
+        let grams = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ",")))
+        XCTAssertEqual(grams.candidate.headers.map(\.basis), [.per100g])
+        XCTAssertTrue(grams.candidate.wouldMarkReady)
+        let millilitres = try mapped(wire(headers: header("100ml当たり", "per_100ml"), rows: mandatory().joined(separator: ",")))
+        XCTAssertEqual(millilitres.candidate.headers.map(\.basis), [.per100ml])
+        // A header whose printed basis disagrees with the model's is left out, with its values.
+        let disagreeing = try mapped(wire(headers: header("100g当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertTrue(disagreeing.candidate.headers.isEmpty)
+        XCTAssertTrue(disagreeing.candidate.warnings.contains("basis_disagrees_with_header: h1"))
+        XCTAssertFalse(disagreeing.candidate.wouldMarkReady)
+    }
+
+    func testPerServingHeadersWithAndWithoutAWeight() throws {
+        let meal = try mapped(wire(headers: header("1食(80g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertEqual(meal.candidate.headers.first?.servingConversion, "80g")
+        XCTAssertTrue(meal.candidate.cells.allSatisfy { $0.servingConversion == "80g" })
+        let bag = try mapped(wire(headers: header("1袋(45g)当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertEqual(bag.candidate.headers.first?.servingConversion, "45g")
+        // 1個 without a weight: no serving quantity, cells per serving with an unknown conversion;
+        // stored per 1 count downstream, as v1 does.
+        let piece = try mapped(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertNil(piece.candidate.headers.first?.servingConversion)
+        XCTAssertTrue(piece.candidate.warnings.contains("per_serving_without_printed_serving_quantity"))
+        XCTAssertTrue(piece.candidate.cells.allSatisfy { $0.servingConversion == "unknown" })
+        let reading = try japan(wire(headers: header("1個当たり", "per_serving"), rows: mandatory().joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "a missing servings-per-pack line or weight never fails the gate: \(reading.hardDeclines)")
+        for (text, basis) in [("1本当たり", LabelBasis.perServing), ("1枚当たり", .perServing), ("1包装当たり", .perServing), ("100g", .per100g),
+                              ("1袋(100g)当たり", .perServing), ("1食分", .perServing), ("100mL当たり", .per100ml)] {
+            XCTAssertEqual(LabelPhotoWireMappingJapan.printedBasis(text), basis, text)
+        }
+        XCTAssertNil(LabelPhotoWireMappingJapan.printedBasis("11個当たり"))
+    }
+
+    func testFullWidthValuesParseWithOriginalPrintedTextAndASCIIDecimalText() throws {
+        let rows = [row("エネルギー", "energy_kcal", "２５０ｋｃａｌ"), row("たんぱく質", "protein", "５．２ｇ"), row("脂質", "fat", "10.1g"),
+                    row("炭水化物", "carbohydrate", "34.6g"), row("食塩相当量", "salt", "０．８ｇ")]
+        let result = try mapped(wire(headers: header("１００ｇ当たり", "per_100g"), rows: rows.joined(separator: ",")))
+        let energy = try XCTUnwrap(result.candidate.cells.first { $0.nutrient == "energy_kcal" })
+        XCTAssertEqual(energy.printedText, "２５０ｋｃａｌ")
+        XCTAssertEqual(energy.decimalText, "250")
+        XCTAssertEqual(energy.canonicalUnit, "kcal")
+        let protein = try XCTUnwrap(result.candidate.cells.first { $0.nutrient == "protein" })
+        XCTAssertEqual(protein.printedText, "５．２ｇ")
+        XCTAssertEqual(protein.decimalText, "5.2")
+        XCTAssertTrue(result.candidate.cells.allSatisfy { $0.decimalText.allSatisfy { $0.isASCII } })
+        XCTAssertEqual(result.candidate.headers.first?.printedText, "１００ｇ当たり")
+        // A comma (a thousands separator here) and non-ASCII digits leave the value unread.
+        XCTAssertNil(LabelPhotoWireMappingJapan.parseValue("1,050kJ"))
+        XCTAssertNil(LabelPhotoWireMappingJapan.parseValue("٢٥٠kcal"))
+    }
+
+    func testMimanAndIkaReadAsUpperBoundsAndRangesStayUnread() throws {
+        XCTAssertEqual(LabelPhotoWireMappingJapan.parseValue("0.5g未満")?.comparator, .less)
+        XCTAssertEqual(LabelPhotoWireMappingJapan.parseValue("0.5g未満")?.decimalText, "0.5")
+        XCTAssertEqual(LabelPhotoWireMappingJapan.parseValue("５ｍｇ以下")?.comparator, .lessOrEqual)
+        XCTAssertEqual(LabelPhotoWireMappingJapan.parseValue("0.1 g 未満")?.comparator, .less)
+        XCTAssertNil(LabelPhotoWireMappingJapan.parseValue("<0.5g未満"), "two comparators are not one amount")
+        var rows = mandatory()
+        rows.append(row("食物繊維", "fibre", "0.5～1.2g", parent: "carbohydrate"))
+        rows.append(row("飽和脂肪酸", "saturates", "0.1g未満", parent: "fat"))
+        let result = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+        XCTAssertNil(result.candidate.cells.first { $0.nutrient == "fibre" }, "a printed range is not read")
+        XCTAssertTrue(result.candidate.warnings.contains { $0.hasPrefix("value_not_read: fibre h1") })
+        XCTAssertEqual(result.candidate.cells.first { $0.nutrient == "saturates" }?.comparator, .less)
+    }
+
+    func testToushitsuIsNeverStoredWhateverItIsTagged() throws {
+        for tag in ["sugars", "carbohydrate", "unrecognised"] {
+            var rows = mandatory()
+            rows.append(row("糖質", tag, "30.1g", parent: "carbohydrate"))
+            rows.append(row("食物繊維", "fibre", "4.5g", parent: "carbohydrate"))
+            let result = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+            let toushitsu = try XCTUnwrap(result.candidate.cells.first { $0.printedLabel == "糖質" }, tag)
+            XCTAssertEqual(toushitsu.nutrient, "unrecognised", tag)
+            XCTAssertEqual(toushitsu.rowID, "row_6", tag)
+            XCTAssertNil(result.candidate.cells.first { $0.nutrient == "sugars" }, "糖質 alone leaves sugars unknown (\(tag))")
+            XCTAssertEqual(result.candidate.cells.filter { $0.nutrient == "carbohydrate" }.map(\.printedLabel), ["炭水化物"], tag)
+            XCTAssertTrue(result.candidate.warnings.contains("not_stored_row: row_6"), tag)
+        }
+        XCTAssertTrue(LabelPhotoJapanManifest.isToushitsu("－糖質"))
+        XCTAssertTrue(LabelPhotoJapanManifest.isToushitsu(" ・ 糖 質 "))
+        XCTAssertFalse(LabelPhotoJapanManifest.isToushitsu("糖類"))
+    }
+
+    func testToruiUnderToushitsuGetsNoParentAndAWarning() throws {
+        var rows = mandatory()
+        rows.append(row("糖質", "carbohydrate", "30.1g", parent: "carbohydrate"))
+        rows.append(row("糖類", "sugars", "12.0g", parent: "carbohydrate"))
+        rows.append(row("食物繊維", "fibre", "4.5g", parent: "carbohydrate"))
+        let result = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows.joined(separator: ",")))
+        let sugars = try XCTUnwrap(result.candidate.cells.first { $0.nutrient == "sugars" })
+        XCTAssertNil(sugars.parentRowID)
+        XCTAssertTrue(result.candidate.warnings.contains("parent_not_stored: sugars"))
+        // Fibre keeps its parent: only the 糖類 row sits under 糖質.
+        XCTAssertEqual(result.candidate.cells.first { $0.nutrient == "fibre" }?.parentRowID, "carbohydrate")
+    }
+
+    func testEstimateStatementNamesCandidateRows() throws {
+        let rows = mandatory().joined(separator: ",")
+        XCTAssertEqual(try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows)).estimateStatement, .none)
+        XCTAssertEqual(try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows,
+                                       estimate: #"{"scope":"whole_table","rows":[]}"#)).estimateStatement, .wholeTable)
+        let named = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: rows, estimate: #"{"scope":"rows","rows":[3,9]}"#))
+        XCTAssertEqual(named.estimateStatement, LabelPhotoJapanManifest.EstimateStatement.rows(["fat"])!)
+        XCTAssertTrue(named.candidate.warnings.contains("estimate_row_out_of_range: 9"))
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: rows, estimate: #"{"scope":"whole_table","rows":[]}"#))
+        XCTAssertEqual(reading.estimateStatement, .wholeTable)
+    }
+
+    // MARK: Test 3, gate
+
+    func testJapanGateAdmitsKanaAndToAndRunsTheFrozenRulesItCalls() throws {
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ",")))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.format, .japan)
+        XCTAssertEqual(reading.inferredFormat, "japan_nutrition_labelling")
+        XCTAssertEqual(reading.gate?.format, "japan_nutrition_labelling")
+        XCTAssertEqual(reading.candidate.language, "ja", "the wire language is recorded as a string")
+        XCTAssertEqual(reading.versions, LabelPhotoReading.Versions(mapping: "label-photo-wire-mapping-japan-v1",
+            gate: "label-capture-decline-gate-japan-v1", arithmetic: "label-arithmetic-checks-v2", conversion: "pasted-label-conversions-v1"))
+        // Salt only: sodium converts under salt_to_sodium_v1 at 2.5.
+        XCTAssertEqual(reading.conversions.map(\.rule), ["salt_to_sodium_v1"])
+        XCTAssertEqual(reading.conversions.first?.factorText, "2.5")
+        XCTAssertEqual(reading.conversions.first?.storedText, "320.0")
+        // The arithmetic checks ran under the Taiwan jurisdiction.
+        let candidate = try mapped(wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","))).candidate
+        let table = LabelArithmeticTable(jurisdiction: "taiwan", declined: false, servingSize: nil, servingsPerPack: nil,
+                                         cells: candidate.cells.map(LabelArithmeticCell.init))
+        XCTAssertEqual(reading.checks.map(\.name), LabelArithmeticChecksV2.check(table, amountBases: ["per_100g"]).checks.map(\.name))
+        // Gate v2 would decline the same candidate on script.
+        XCTAssertTrue(LabelDeclineGate.apply(candidate, format: .taiwan).report.hardDeclines.contains(.unsupportedScript))
+        // The pinned table: 180 Japanese kanji, every one in gate v2's Simplified-only table.
+        XCTAssertEqual(JapanLabelScriptTable.japaneseKanjiInSimplifiedOnly.count, JapanLabelScriptTable.count)
+        for value in JapanLabelScriptTable.japaneseKanjiInSimplifiedOnly {
+            XCTAssertTrue(LabelDeclineGate.isSimplifiedOnly(try XCTUnwrap(Unicode.Scalar(value))))
+        }
+        XCTAssertTrue(JapanLabelGate.isAdmitted("当"))
+        XCTAssertTrue(JapanLabelGate.isAdmitted("ん"))
+        XCTAssertTrue(JapanLabelGate.isAdmitted("ｶ"))
+    }
+
+    func testAMissingMandatoryRowDeclines() throws {
+        let rows = Array(mandatory().dropLast()).joined(separator: ",")
+        let reading = try japan(wire(headers: header("100g当たり", "per_100g"), rows: rows))
+        XCTAssertEqual(reading.hardDeclines, ["japanese_required_row_missing"])
+        XCTAssertFalse(reading.isUsable)
+    }
+
+    func testSimplifiedOnlyAndKoreanStillDecline() throws {
+        let simplified = mandatory().map { $0.replacingOccurrences(of: "\"脂質\"", with: "\"脂肪\"") } + [row("钠", "sodium", "300mg")]
+        XCTAssertEqual(try japan(wire(headers: header("100g当たり", "per_100g"), rows: simplified.joined(separator: ","))).hardDeclines,
+                       ["unsupported_script"])
+        let korean = mandatory() + [row("나트륨", "sodium", "300mg")]
+        XCTAssertEqual(try japan(wire(headers: header("100g当たり", "per_100g"), rows: korean.joined(separator: ","))).hardDeclines,
+                       ["unsupported_script"])
+    }
+
+    func testWithTheSwitchOnATaiwanOrUKLabelDeclines() throws {
+        let taiwan = [row("熱量", "energy_kcal", "400大卡"), row("蛋白質", "protein", "11.7公克"), row("脂肪", "fat", "13.3公克"),
+                      row("碳水化合物", "carbohydrate", "60公克"), row("鈉", "sodium", "283毫克")]
+        let fromTaiwan = try japan(wire(headers: header("每100公克", "per_100g"), rows: taiwan.joined(separator: ","), language: "zh-Hant"))
+        XCTAssertFalse(fromTaiwan.isUsable)
+        XCTAssertEqual(fromTaiwan.hardDeclines, ["japanese_required_row_missing"])
+        let uk = [row("Energy", "energy_kcal", "250kcal"), row("Protein", "protein", "5.2g"), row("Fat", "fat", "10.1g"),
+                  row("Carbohydrate", "carbohydrate", "34.6g"), row("Salt", "salt", "0.8g")]
+        let fromUK = try japan(wire(headers: header("Per 100g", "per_100g"), rows: uk.joined(separator: ","), language: "en"))
+        XCTAssertEqual(fromUK.hardDeclines, ["japanese_script_missing"])
+        // A Japan answer never reads under the Taiwan format, and a v1 answer never reads as Japan.
+        let japanText = wire(headers: header("100g当たり", "per_100g"), rows: mandatory().joined(separator: ","))
+        XCTAssertNil(LabelPhotoReader().reading(wireText: japanText, imageSHA256: sha, format: .taiwan))
+    }
+
+    // MARK: Invariant 2, the Taiwan branch
+
+    var taiwanRows: [String] {
+        [row("熱量", "energy_kcal", "400大卡"), row("蛋白質", "protein", "11.7公克"), row("脂肪", "fat", "13.3公克"),
+         row("飽和脂肪", "saturates", "4公克", parent: "fat"), row("反式脂肪", "trans_fat", "0公克", parent: "fat"),
+         row("碳水化合物", "carbohydrate", "60公克"), row("糖", "sugars", "3.3公克", parent: "carbohydrate"), row("鈉", "sodium", "283毫克")]
+    }
+
+    func taiwanWire(_ rows: [String]) -> String {
+        #"{"declined":false,"decline_reasons":[],"language":"zh-Hant","serving_size_text":"每一份量30公克","servings_per_pack_text":"本包裝含2份","headers":[{"header_id":"h1","printed_text":"每100公克","basis":"per_100g"}],"rows":[\#(rows.joined(separator: ","))]}"#
+    }
+
+    func testATaiwanTableWithAnExtraSaltRowIsStillAccepted() throws {
+        let plain = try XCTUnwrap(LabelPhotoReader().reading(wireText: taiwanWire(taiwanRows), imageSHA256: sha))
+        XCTAssertTrue(plain.isUsable, "\(plain.hardDeclines)")
+        let salted = try XCTUnwrap(LabelPhotoReader().reading(wireText: taiwanWire(taiwanRows + [row("食鹽", "salt", "0.7公克")]), imageSHA256: sha))
+        XCTAssertTrue(salted.isUsable, "a salt row alone is not a sign: \(salted.hardDeclines)")
+        XCTAssertEqual(salted.format, .taiwan)
+    }
+
+    func testATaiwanFormatCandidatePrintingJapaneseRowWordsDeclines() throws {
+        let normalised = taiwanRows + [row("食鹽相當量", "salt", "0.7公克")]
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: taiwanWire(normalised), imageSHA256: sha))
+        XCTAssertTrue(reading.hardDeclines.contains("japanese_label_signs"), "\(reading.hardDeclines)")
+        XCTAssertFalse(reading.isUsable)
+        let lipid = taiwanRows.map { $0.replacingOccurrences(of: "\"脂肪\"", with: "\"脂質\"") }
+        let second = try XCTUnwrap(LabelPhotoReader().reading(wireText: taiwanWire(lipid), imageSHA256: sha))
+        XCTAssertTrue(second.hardDeclines.contains("japanese_label_signs"), "\(second.hardDeclines)")
+    }
+
+    func testAFaithfulJapaneseCopyWithTheSwitchOffDeclinesOnScript() throws {
+        let text = #"{"declined":false,"decline_reasons":[],"language":"mixed","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[{"header_id":"h1","printed_text":"100g当たり","basis":"per_100g"}],"rows":[\#(mandatory().joined(separator: ","))]}"#
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: sha, format: .taiwan))
+        XCTAssertFalse(reading.isUsable)
+        XCTAssertEqual(reading.format, .taiwan)
+    }
+}

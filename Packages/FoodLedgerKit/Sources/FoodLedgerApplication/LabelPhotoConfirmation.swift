@@ -102,6 +102,8 @@ public struct LabelPhotoConfirmation: Sendable {
 
     public func review(reading: LabelPhotoReading, image: PreparedLabelImage, reply: LabelPhotoWireReply,
                        request: LabelPhotoManifest.Request, locations: LabelPhotoManifest.Locations) throws -> LabelPhotoReview {
+        // A Japanese read is confirmed by `LabelPhotoJapanConfirmation` only (Japan contract 7).
+        guard reading.format == .taiwan else { throw LabelPhotoConfirmationError.mismatch("format") }
         guard reading.isUsable, let stored = reading.storedHeaderID else {
             throw LabelPhotoConfirmationError.notUsable(reading.hardDeclines)
         }
@@ -187,9 +189,13 @@ public struct LabelPhotoConfirmation: Sendable {
     /// a nutrient printed once there in its ledger unit, or the serving lines.
     func correction(_ item: String, value: PastedLabelManifest.Correction.Value,
                     in review: LabelPhotoReview) throws -> PastedLabelManifest.Correction {
-        let candidate = review.reading.candidate
-        let stored = review.storedHeaderID
-        let at = clock.now()
+        try Self.correction(item, value: value, candidate: review.reading.candidate, storedHeaderID: review.storedHeaderID, at: clock.now())
+    }
+
+    /// The correction rule shared with the Japanese label photo builder: the pasted rules over the
+    /// read candidate and its stored column.
+    static func correction(_ item: String, value: PastedLabelManifest.Correction.Value, candidate: PastedLabelManifest.Candidate,
+                           storedHeaderID stored: String, at: Date) throws -> PastedLabelManifest.Correction {
         if item == PastedLabelManifest.Correction.servingsPerPack {
             guard candidate.servingsPerPack == nil else { throw LabelPhotoConfirmationError.notCorrectable(item) }
             guard value.comparator == "=", value.unit == "count", let count = PastedLabelSource.amount(value.decimalText), count > 0 else {
@@ -209,7 +215,9 @@ public struct LabelPhotoConfirmation: Sendable {
             }
             return .init(kind: .entered, nutrient: item, rowID: nil, headerID: stored, recognised: nil, corrected: value, at: at)
         }
-        guard let cell = review.cell(item) else { throw LabelPhotoConfirmationError.notAnItem(item) }
+        guard let cell = candidate.cells.first(where: { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) == item }) else {
+            throw LabelPhotoConfirmationError.notAnItem(item)
+        }
         guard cell.headerID == stored, cell.basis != "reference_intake", cell.canonicalUnit != "%",
               let key = PastedLabelSource.ledgerKeys[cell.nutrient], cell.canonicalUnit == key.canonicalUnit.rawValue,
               candidate.cells.filter({ $0.headerID == stored && $0.nutrient == cell.nutrient }).count == 1 else {

@@ -13,8 +13,8 @@ final class ConfirmEnrichmentStorageContractTests: XCTestCase {
     typealias F = ConfirmEnrichmentFixtures
 
     func testVersionsAllocatedByThePhaseGate() {
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 14)
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 14)
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 15)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 15)
         XCTAssertEqual(FoodDailyExportDocument.openRouterEstimatesSchemaVersion, 7)
         XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(12))
         XCTAssertEqual((1...14).filter(CanonicalFoodProjection.isAcceptedFoodContract), Array(1...11) + [13, 14])
@@ -110,10 +110,10 @@ final class ConfirmEnrichmentStorageContractTests: XCTestCase {
         let after = try ApprovedEstimateStorageContractTests.tableRows(check)
         XCTAssertEqual(Set(before.keys.filter { before[$0] != after[$0] }), ["ledger_metadata"], "Only ledger_metadata may change")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 14)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v14")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 15)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v15")
             let identifiers = try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
-            XCTAssertEqual(identifiers.last, "v14_recipes")
+            XCTAssertEqual(identifiers.last, "v15_label_photo_japan")
             XCTAssertFalse(identifiers.contains { $0.hasPrefix("v12_") })
         }
     }
