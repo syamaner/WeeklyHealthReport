@@ -6,7 +6,8 @@ label photos read through the approved route with the Japan instruction, reporte
 with no pass bar. Downloading them needs the owner's yes; this script makes no request until it
 is run. The selection rule mirrors `acquire_off_taiwan.py` and is covered by unit tests:
 
-1. Search-a-licious query `countries_tags:"en:japan"`, every page.
+1. Search-a-licious query `countries:"en:japan"` (the index renamed `countries_tags`; checked
+   2 December 2026), every page up to the index's 10,000-hit window (100 pages of 100).
 2. Keep products whose `images` include the key `nutrition_ja`.
 3. Sort by SHA-256 of the UTF-8 13-digit barcode (`code.zfill(13)`).
 4. Take the first 20, all development. There is no sealed set in J2.
@@ -41,7 +42,8 @@ if str(HERE) not in sys.path:
 import acquire_off_taiwan as off  # noqa: E402
 
 SEARCH_URL = off.SEARCH_URL
-QUERY = 'countries_tags:"en:japan"'
+QUERY = 'countries:"en:japan"'
+MAX_PAGES = 100  # Search-a-licious returns at most 10,000 hits; page 101 of 100 is a 422.
 IMAGE_KEY = "nutrition_ja"
 IMAGE_BASE = off.IMAGE_BASE
 USER_AGENT = off.USER_AGENT
@@ -60,6 +62,14 @@ PHOTO_FOLDER = "development"
 def candidate_from_hit(hit: dict[str, Any]) -> dict[str, Any] | None:
     images = hit.get("images") or {}
     selected = images.get(IMAGE_KEY)
+    uploaded = images
+    # Search-a-licious (checked 2 December 2026) nests selections as
+    # images.selected.nutrition.ja and raw uploads as images.uploaded[imgid].
+    nested = images.get("selected")
+    if not isinstance(selected, dict) and isinstance(nested, dict):
+        nutrition = nested.get("nutrition")
+        selected = nutrition.get("ja") if isinstance(nutrition, dict) else None
+        uploaded = images.get("uploaded") if isinstance(images.get("uploaded"), dict) else {}
     if not isinstance(selected, dict) or "rev" not in selected:
         return None
     code = str(hit.get("code", ""))
@@ -69,7 +79,7 @@ def candidate_from_hit(hit: dict[str, Any]) -> dict[str, Any] | None:
     if not rev.isdigit():
         return None
     imgid = str(selected.get("imgid", ""))
-    raw = images.get(imgid) if imgid else None
+    raw = uploaded.get(imgid) if imgid else None
     uploader = raw.get("uploader") if isinstance(raw, dict) else None
     return {
         "barcode": code,
@@ -204,7 +214,7 @@ def fetch_all_hits(
         page_hits = payload.get("hits") or []
         hits.extend(page_hits)
         pages.append({"page": page, "url": url, "hits": len(page_hits), "count": payload.get("count")})
-        if page >= int(payload.get("page_count") or 0) or not page_hits:
+        if page >= min(int(payload.get("page_count") or 0), MAX_PAGES) or not page_hits:
             return hits, pages
         page += 1
         time.sleep(pause)

@@ -48,7 +48,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(forward, backward)
 
     def test_query_key_and_bound(self):
-        self.assertEqual(acquire_off_japan.QUERY, 'countries_tags:"en:japan"')
+        self.assertEqual(acquire_off_japan.QUERY, 'countries:"en:japan"')
+        self.assertEqual(acquire_off_japan.MAX_PAGES, 100)
         self.assertEqual(acquire_off_japan.IMAGE_KEY, "nutrition_ja")
         self.assertEqual(acquire_off_japan.SELECTED, 20)
         self.assertEqual(acquire_off_japan.APPROVED_MAX_BYTES, 15_000_000)
@@ -234,3 +235,20 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NestedImagesShapeTests(unittest.TestCase):
+    def test_nested_selected_nutrition_ja_is_read(self):
+        hit = {"code": "4901777333802", "images": {
+            "selected": {"nutrition": {"ja": {"rev": 9, "imgid": 3}}},
+            "uploaded": {"3": {"uploader": "someone"}}}}
+        item = acquire_off_japan.candidate_from_hit(hit)
+        self.assertIsNotNone(item)
+        assert item is not None
+        self.assertEqual(item["revision"], "9")
+        self.assertTrue(item["url"].endswith("/490/177/733/3802/nutrition_ja.9.full.jpg"))
+
+    def test_nested_without_ja_is_skipped(self):
+        hit = {"code": "4901777333802", "images": {"selected": {"nutrition": {"en": {"rev": 2, "imgid": 1}}}, "uploaded": {}}}
+        self.assertIsNone(acquire_off_japan.candidate_from_hit(hit))
+
