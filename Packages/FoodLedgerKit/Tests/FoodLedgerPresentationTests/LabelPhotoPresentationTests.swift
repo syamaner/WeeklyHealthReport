@@ -190,14 +190,17 @@ final class LabelPhotoPresentationTests: XCTestCase {
         var keyChecks = 0
         /// While true the first-use key check stays pending, as a slow `v1/key` request does.
         var holdKeyCheck = false
+        /// The format each read was made for (the Japanese label switch, J3).
+        var formats: [LabelPhotoFormat] = []
     }
 
     func screen(_ script: Script, prepare: LabelImagePreparationError? = nil) throws -> LabelPhotoScreenModel {
         let source = try self.source()
         return LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in prepare.map { .failure($0) } ?? .success(Self.image) },
-            read: { _, progress in
+            read: { _, format, progress in
                 script.reads += 1
+                script.formats.append(format)
                 progress(1)
                 if script.hold {
                     progress(2)
@@ -458,7 +461,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
         let source = try self.source()
         let model = LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Self.image) },
-            read: { _, progress in
+            read: { _, _, progress in
                 script.reads += 1
                 if script.reads == 1 { stale = progress; return .failed(.timedOut) }
                 while !Task.isCancelled { await Task.yield() }
@@ -488,7 +491,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
         let source = try self.source()
         let model = LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Self.image) },
-            read: { _, _ in .failed(.timedOut) },
+            read: { _, _, _ in .failed(.timedOut) },
             status: {
                 calls += 1
                 if calls == 1 {
@@ -605,6 +608,9 @@ final class LabelPhotoPresentationTests: XCTestCase {
         // Amended by label-photo-ai-prefill-v1.md 17.23 (route v3, Google Safety Retention and caps, owner 2 December 2026).
         XCTAssertTrue(egress.contains("| OpenRouter and its one allow-listed model endpoint (ZDR, or Google Safety Retention for the current Gemini 4 Argon endpoint as approved by the owner on 2 December 2026; data collection denied, no fallbacks) | One cropped, downscaled label photo re-encoded with all metadata removed"))
         XCTAssertTrue(egress.contains("$0.10 in total per tap; at most 30 reads and $1.00 per day"))
+        // Amended by label-photo-ai-japan-v1.md section 8 (owner wording, 3 December 2026).
+        XCTAssertTrue(egress.contains("plus a fixed instruction and output schema (the Japanese nutrition label versions, label-photo-ai-japan-v1, only when the person turns on the Japanese label switch); no name"))
+        XCTAssertTrue(egress.contains("[label-photo-ai-prefill-v1.md](label-photo-ai-prefill-v1.md), [label-photo-ai-japan-v1.md](label-photo-ai-japan-v1.md) |"))
         XCTAssertTrue(policy.contains("Google may keep that request for up to 90 days to monitor for abuse."))
         XCTAssertTrue(policy.contains("30 photos and $1.00 of reported cost a day"))
         XCTAssertTrue(policy.contains("with no provider fallback; the one exception is label photo reading, whose Google endpoint is on Google Safety Retention as described above."))

@@ -48,6 +48,7 @@
 		F19400000000000000000016 /* FoodLedgerSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19400000000000000000015 /* FoodLedgerSettings.swift */; };
 		F55100000000000000000002 /* OpenRouterConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F55100000000000000000001 /* OpenRouterConsent.swift */; };
 		F54900000000000000000002 /* ConfirmEnrichmentPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54900000000000000000001 /* ConfirmEnrichmentPreference.swift */; };
+		F59300000000000000000002 /* LabelPhotoJapanesePreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = F59300000000000000000001 /* LabelPhotoJapanesePreference.swift */; };
 		F55100000000000000000004 /* OpenRouterConsentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F55100000000000000000003 /* OpenRouterConsentTests.swift */; };
 		F54900000000000000000004 /* ConfirmEnrichmentPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54900000000000000000003 /* ConfirmEnrichmentPreferenceTests.swift */; };
 		F19400000000000000000014 /* DeveloperToolsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19400000000000000000013 /* DeveloperToolsSettingsView.swift */; };
@@ -259,6 +260,7 @@
 		F19400000000000000000015 /* FoodLedgerSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodLedgerSettings.swift; sourceTree = "<group>"; };
 		F55100000000000000000001 /* OpenRouterConsent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenRouterConsent.swift; sourceTree = "<group>"; };
 		F54900000000000000000001 /* ConfirmEnrichmentPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmEnrichmentPreference.swift; sourceTree = "<group>"; };
+		F59300000000000000000001 /* LabelPhotoJapanesePreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelPhotoJapanesePreference.swift; sourceTree = "<group>"; };
 		F55100000000000000000003 /* OpenRouterConsentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenRouterConsentTests.swift; sourceTree = "<group>"; };
 		F54900000000000000000003 /* ConfirmEnrichmentPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmEnrichmentPreferenceTests.swift; sourceTree = "<group>"; };
 		F19400000000000000000013 /* DeveloperToolsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperToolsSettingsView.swift; sourceTree = "<group>"; };
@@ -743,6 +745,7 @@
 				F19400000000000000000015 /* FoodLedgerSettings.swift */,
 				F55100000000000000000001 /* OpenRouterConsent.swift */,
 				F54900000000000000000001 /* ConfirmEnrichmentPreference.swift */,
+				F59300000000000000000001 /* LabelPhotoJapanesePreference.swift */,
 				B96000000000000000000001 /* FoodVoiceCapture.swift */,
 				F57200000000000000000001 /* RecipesFlow.swift */,
 				B96000000000000000000002 /* FoodVoiceInputView.swift */,
@@ -993,6 +996,7 @@
 				F19400000000000000000016 /* FoodLedgerSettings.swift in Sources */,
 				F55100000000000000000002 /* OpenRouterConsent.swift in Sources */,
 				F54900000000000000000002 /* ConfirmEnrichmentPreference.swift in Sources */,
+				F59300000000000000000002 /* LabelPhotoJapanesePreference.swift in Sources */,
 				A96000000000000000000001 /* FoodVoiceCapture.swift in Sources */,
 				F57200000000000000000002 /* RecipesFlow.swift in Sources */,
 				A96000000000000000000002 /* FoodVoiceInputView.swift in Sources */,

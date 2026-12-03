@@ -53,12 +53,14 @@ final class NutritionLabelEntryPresentationTests: XCTestCase {
         let on = entry(photos: true, routes)
         XCTAssertTrue(on.showsPhotoSection)
         XCTAssertTrue(on.acceptsImages)
-        XCTAssertEqual(on.photoFooter, "Taiwan labels only.")
+        XCTAssertEqual(on.photoFooter, "Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch on the photo screen.")
         XCTAssertEqual(on.pasteFooter, "Paste a screenshot of a label, or its text. Text is read on this device.")
         XCTAssertEqual(on.addFoodRowSubtitle,
-                       "Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), read by AI; you check every value.")
+                       "Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch, read by AI; you check every value.")
         XCTAssertTrue(on.addFoodRowSubtitle.contains("Taiwan labels"), "the Taiwan scope stays in the not-off copy")
-        XCTAssertTrue(on.photoFooter.contains("Taiwan labels only"))
+        XCTAssertTrue(on.photoFooter.contains("Taiwan labels"))
+        XCTAssertTrue(on.addFoodRowSubtitle.contains("Japanese label switch") && on.photoFooter.contains("Japanese label switch"),
+                      "Japanese labels are read only with the switch (J3)")
 
         let off = entry(photos: false, routes)
         XCTAssertFalse(off.showsPhotoSection)
@@ -243,7 +245,7 @@ final class NutritionLabelEntryPresentationTests: XCTestCase {
     func screen(_ script: Script) -> LabelPhotoScreenModel {
         LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Self.prepared) },
-            read: { _, _ in script.reads += 1; return .failed(.timedOut) },
+            read: { _, _, _ in script.reads += 1; return .failed(.timedOut) },
             status: { script.status }, keyState: { script.key }, isOnline: { script.online },
             consentOn: { script.consented },
             makeConfirm: { _, _, _ in throw CancellationError() }))

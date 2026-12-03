@@ -25,6 +25,9 @@ public actor LabelPhotoReadSession {
     let route: LabelPhotoRoute.Route
     let checker: any LabelPhotoRouteChecking
     let attempter: any LabelPhotoAttempting
+    /// The Japan attempt (docs/label-photo-ai-japan-v1.md J3): the same route with the Japan
+    /// instruction and schema. Nil when Japan reads are not wired; a Japan read then sends nothing.
+    let japanAttempter: (any LabelPhotoAttempting)?
     let ledger: any LabelPhotoSpendLedger
     let keys: any FoodWebKeyStoring
     let clock: any LedgerClock
@@ -49,8 +52,8 @@ public actor LabelPhotoReadSession {
                 route: LabelPhotoRoute.Route = LabelPhotoRoute.current, checker: any LabelPhotoRouteChecking, attempter: any LabelPhotoAttempting,
                 ledger: any LabelPhotoSpendLedger, keys: any FoodWebKeyStoring, clock: any LedgerClock, calendar: Calendar,
                 sleeper: any LabelPhotoSleeping, jitter: @escaping @Sendable () -> Double, tapIDs: @escaping @Sendable () -> String,
-                reasoningBilledSeparately: Bool = false) {
-        self.tapIDs = tapIDs; self.egress = egress
+                reasoningBilledSeparately: Bool = false, japanAttempter: (any LabelPhotoAttempting)? = nil) {
+        self.tapIDs = tapIDs; self.egress = egress; self.japanAttempter = japanAttempter
         self.route = route; self.checker = checker; self.attempter = attempter; self.ledger = ledger; self.keys = keys; self.clock = clock
         self.calendar = calendar; self.sleeper = sleeper; self.jitter = jitter; self.reasoningBilledSeparately = reasoningBilledSeparately
     }
@@ -105,7 +108,18 @@ public actor LabelPhotoReadSession {
     private(set) var routeUnavailableOn: String?
 
     /// `progress` is told the number of each attempt as it starts (1, 2, 3), for the Retrying copy.
-    public func read(_ image: PreparedLabelImage, progress: (@Sendable (Int) -> Void)? = nil) async -> Outcome {
+    /// `format` is the person's choice (Japan contract J3): a Japan read uses the Japan attempt, in
+    /// this same session, under the same allowance and in-flight guard.
+    public func read(_ image: PreparedLabelImage, format: LabelPhotoFormat = .taiwan,
+                     progress: (@Sendable (Int) -> Void)? = nil) async -> Outcome {
+        // A Japan read with no Japan attempt wired fails before anything is checked, reserved or sent.
+        let attempter: any LabelPhotoAttempting
+        switch format {
+        case .taiwan: attempter = self.attempter
+        case .japan:
+            guard let japan = japanAttempter else { return .failed(.failed) }
+            attempter = japan
+        }
         // No suspension before this point: a concurrent tap is refused, never interleaved.
         guard !inFlight else { return .failed(.failed) }
         guard !ledgerFailed else { return .failed(.dailyLimit) }

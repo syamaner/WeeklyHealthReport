@@ -27,6 +27,7 @@ public struct LabelPhotoScreenView: View {
                     .accessibilityIdentifier("labelPhoto.name")
                 TextField("Brand (optional)", text: $model.brand).frame(minHeight: 44)
             } footer: { Text("Name and brand are saved with the entry and never sent.") }
+            japaneseLabelSection
             readSection
             outcomeSection
             Section {
@@ -71,6 +72,20 @@ public struct LabelPhotoScreenView: View {
                 }
                 views.sourceButtons(photo: { model.choose($0) }, cameraDenied: { model.cameraWasDenied() })
             }
+        }
+    }
+
+    /// The Japanese label switch (docs/label-photo-ai-japan-v1.md J3): off by default, remembered on
+    /// this device, and fixed while a read is under way.
+    @ViewBuilder private var japaneseLabelSection: some View {
+        Section {
+            Toggle(LabelPhotoText.japaneseLabelToggle, isOn: Binding(get: { model.japaneseLabel }, set: { model.setJapaneseLabel($0) }))
+                .frame(minHeight: 44)
+                .disabled(model.isBusy)
+                .accessibilityHint(LabelPhotoText.japaneseLabelHint)
+                .accessibilityIdentifier("labelPhoto.japaneseLabel")
+        } footer: {
+            Text(LabelPhotoText.japaneseLabelFooter)
         }
     }
 
@@ -165,11 +180,14 @@ public struct LabelPhotoSourceSections: View {
                 Text(summary).font(.subheadline.weight(.semibold)).accessibilityIdentifier("labelPhoto.attentionSummary")
             }
             Text(model.sourceLine).font(.footnote).foregroundStyle(.secondary)
+            ForEach(model.notes, id: \.self) { note in
+                Text(note).font(.footnote).accessibilityIdentifier("labelPhoto.note")
+            }
             ForEach(model.checkItems) { item in
                 VStack(alignment: .leading, spacing: 8) {
                     Label(item.text, systemImage: "exclamationmark.triangle")
                     Text(item.values).font(.footnote).foregroundStyle(.secondary)
-                    if !item.resolved {
+                    if !item.resolved && item.offersGroupAction {
                         Button(LabelPhotoText.checkedThem) { model.checkGroup(item.id) }.frame(minHeight: 44)
                     }
                 }
@@ -190,7 +208,7 @@ public struct LabelPhotoSourceSections: View {
             }
             Button(LabelPhotoText.cancel, role: .cancel) { correcting = nil }
         } message: {
-            if let row = correcting { Text("\(row.title), \(row.column.isEmpty ? row.unit : row.column), in \(row.unit)") }
+            if let row = correcting { Text("\(row.correctionTitle), \(row.column.isEmpty ? row.unit : row.column), in \(row.unit)") }
         }
         .onChange(of: model.focus) { _, focus in
             if let announcement = model.focusAnnouncement, focus != nil {
@@ -202,44 +220,80 @@ public struct LabelPhotoSourceSections: View {
     private func rowView(_ row: LabelPhotoSourceModel.Row) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { model.show(row.id) } label: {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.column.isEmpty ? row.title : "\(row.title), \(row.column)")
-                        Label(row.state.text, systemImage: row.state.needsCheck ? "exclamationmark.circle.fill" : "checkmark.circle")
-                            .font(.footnote)
-                            .foregroundStyle(row.state.needsCheck ? Color.orange : Color.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Text(row.value).monospacedDigit()
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                rowLabel(row)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(row.accessibilityLabel)
             .accessibilityHint(row.showOnPhotoLabel)
             .accessibilityIdentifier("labelPhoto.row.\(row.id)")
             if row.state.needsCheck || (!row.actions.isEmpty && row.isAttentionItem) {
-                ViewThatFits {
-                    HStack { actionButtons(row) }
-                    VStack(alignment: .leading) { actionButtons(row) }
+                if dynamicTypeSize.isAccessibilitySize {
+                    // At accessibility sizes the actions stack, each the full width, so no label is cut short.
+                    VStack(alignment: .leading, spacing: 8) { actionButtons(row) }
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ViewThatFits {
+                        HStack { actionButtons(row) }
+                        VStack(alignment: .leading) { actionButtons(row) }
+                    }
                 }
             } else if row.actions.contains(.correct) {
-                Button(LabelPhotoText.correct) { startCorrection(row) }.frame(minHeight: 44).buttonStyle(.borderless)
+                Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }
+                    .frame(minHeight: 44).buttonStyle(.borderless)
             }
+        }
+    }
+
+    /// The row's title, state and value: side by side, or stacked at accessibility sizes so the state
+    /// and title wrap between words instead of being squeezed beside the value.
+    @ViewBuilder private func rowLabel(_ row: LabelPhotoSourceModel.Row) -> some View {
+        let title = Text(row.column.isEmpty ? row.title : "\(row.title), \(row.column)").fixedSize(horizontal: false, vertical: true)
+        let state = Label(row.state.text, systemImage: row.state.needsCheck ? "exclamationmark.circle.fill"
+                            : row.state == .notStored ? "minus.circle" : "checkmark.circle")
+            .font(.footnote)
+            .foregroundStyle(row.state.needsCheck ? Color.orange : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                Text(row.value).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                state
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    title
+                    state
+                }
+                Spacer(minLength: 8)
+                Text(row.value).monospacedDigit()
+            }
+        }
+    }
+
+    /// An action's label, wrapping in full at accessibility sizes.
+    @ViewBuilder private func actionLabel(_ text: String) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(text)
         }
     }
 
     @ViewBuilder private func actionButtons(_ row: LabelPhotoSourceModel.Row) -> some View {
         if row.actions.contains(.matches) {
-            Button(LabelPhotoText.matchesPhoto) { model.matches(row.id) }.frame(minHeight: 44).buttonStyle(.bordered)
+            Button { model.matches(row.id) } label: { actionLabel(row.matchesTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.matches.\(row.id)")
         }
         if row.actions.contains(.correct) {
-            Button(LabelPhotoText.correct) { startCorrection(row) }.frame(minHeight: 44).buttonStyle(.bordered)
+            Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
         }
         if row.actions.contains(.leaveUnknown) {
-            Button(LabelPhotoText.leaveUnknown) { model.leaveUnknown(row.id) }.frame(minHeight: 44).buttonStyle(.bordered)
+            Button { model.leaveUnknown(row.id) } label: { actionLabel(LabelPhotoText.leaveUnknown) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.leaveUnknown.\(row.id)")
         }
     }
