@@ -1,21 +1,22 @@
 import Foundation
 
-/// Spend rules for label photo reading (docs/label-photo-ai-prefill-v1.md E9, E10 and 17.5).
+/// Spend rules for label photo reading (docs/label-photo-ai-prefill-v1.md E9, E10 and 17.5, with the
+/// caps raised for route v3 in 17.23: $0.10 a tap and $1.00 a day, owner decision 2 December 2026).
 /// Pure: prices, the day and the recorded counts come in; no clock, network or storage.
 ///
-/// - Per tap, $0.05 in total across every attempt that sent bytes. Before each attempt its worst
+/// - Per tap, $0.10 in total across every attempt that sent bytes. Before each attempt its worst
 ///   case W (6,000 prompt tokens at the prompt price, plus the route's `max_tokens` at the completion
 ///   price, plus the reasoning limit as well when the endpoint bills reasoning separately) must
 ///   fit in what the tap has left. An attempt is charged its reported cost, or W when none is
 ///   reported (including one cut by Cancel).
-/// - Per local calendar day, at most 30 reads and $0.50. A tap is admitted only while the day's
-///   cost plus a whole tap's $0.05 stays within $0.50, so the day never exceeds it. A tap with
-///   any attempt lacking a reported cost counts as at least $0.05 toward the day (E10): the larger
-///   of $0.05 and its reported costs plus W for each unreported attempt. Otherwise a tap counts its
+/// - Per local calendar day, at most 30 reads and $1.00. A tap is admitted only while the day's
+///   cost plus a whole tap's $0.10 stays within $1.00, so the day never exceeds it. A tap with
+///   any attempt lacking a reported cost counts as at least $0.10 toward the day (E10): the larger
+///   of $0.10 and its reported costs plus W for each unreported attempt. Otherwise a tap counts its
 ///   reported cost.
 /// - A stored day later than today (the clock moved back) is treated as the same day: the
 ///   allowance never resets early.
-/// - A tap whose reported cost exceeds $0.05, or whose reported prompt tokens exceed 6,000, pauses
+/// - A tap whose reported cost exceeds $0.10, or whose reported prompt tokens exceed 6,000, pauses
 ///   reading for the rest of that day.
 /// - A day record that cannot be read fails closed: reading is unavailable, as if the limit were
 ///   reached.
@@ -24,10 +25,12 @@ import Foundation
 ///   against the one daily cap, `paused` and `openTaps` stay the photo route's own, and `text`
 ///   holds the text route's share and its own pause. Every photo write carries `text` through
 ///   unchanged, so a photo tap never erases a text read. A record written before the text route
-///   (no version) decodes as photo-only.
+///   (no version) decodes as photo-only. The record holds counts, never the caps, so raising the
+///   caps (17.23) leaves the record and its version unchanged: every stored day decodes as before
+///   and is judged against the new caps.
 public enum LabelPhotoSpendPolicy {
-    public static let perTapLimit = Decimal(string: "0.05")!
-    public static let dailyCostLimit = Decimal(string: "0.50")!
+    public static let perTapLimit = Decimal(string: "0.10")!
+    public static let dailyCostLimit = Decimal(string: "1.00")!
     public static let dailyReadLimit = 30
     public static let promptTokenCeiling = 6_000
     /// Route v1's `max_tokens`; each route now carries its own (`LabelPhotoRoute.Route.maxOutputTokens`).
@@ -40,7 +43,7 @@ public enum LabelPhotoSpendPolicy {
         public let promptPerToken: Decimal
         public let completionPerToken: Decimal
         public let reasoningBilledSeparately: Bool
-        /// The route's `max_tokens` (17.21): 1,200 for route v1, 2,400 for route v2.
+        /// The route's `max_tokens` (17.21): 1,200 for route v1, 2,400 for routes v2 and v3.
         public let maxOutputTokens: Int
         /// `maxOutputTokens` has no default: every caller passes its route's tokens (invariant review of #329).
         public init(promptPerToken: Decimal, completionPerToken: Decimal, reasoningBilledSeparately: Bool, maxOutputTokens: Int) {
@@ -66,7 +69,7 @@ public enum LabelPhotoSpendPolicy {
         attempts.reduce(Decimal(0)) { $0 + ($1.reportedCost ?? worstCase(prices)) }
     }
 
-    /// Whether another attempt may start within the tap's $0.05.
+    /// Whether another attempt may start within the tap's $0.10.
     public static func mayStartAttempt(after attempts: [Attempt], prices: Prices) -> Bool {
         charged(attempts, prices: prices) + worstCase(prices) <= perTapLimit
     }
@@ -166,14 +169,14 @@ public enum LabelPhotoSpendPolicy {
     }
 
     /// What one tap costs the day (E10): its reported cost; with any unreported attempt, the larger
-    /// of $0.05 and its reported costs plus W for each unreported attempt.
+    /// of $0.10 and its reported costs plus W for each unreported attempt.
     public static func tapCost(_ attempts: [Attempt], prices: Prices) -> Decimal {
         let charged = charged(attempts, prices: prices)
         return attempts.contains { $0.reportedCost == nil } ? max(perTapLimit, charged) : charged
     }
 
     /// The day with a tap reserved before its first send (#326 review): one read and a whole tap's
-    /// $0.05, so a tap cut short by a crash or a kill still counts. `record` later reconciles it.
+    /// $0.10, so a tap cut short by a crash or a kill still counts. `record` later reconciles it.
     public static func reservation(today: String, stored: Day?, tap: String = "") -> Day {
         let base = current(today: today, stored: stored)
         return Day(day: base.day, reads: base.reads + 1, cost: base.cost + perTapLimit, paused: base.paused,
@@ -201,8 +204,8 @@ public enum LabelPhotoSpendPolicy {
 
     /// The reservation turned into the tap's cost, as a delta on the day as it is now (#326
     /// re-check): another session's taps since the reservation are kept. Reads are unchanged (the
-    /// reservation already counted this one); the cost moves from $0.05 to the tap's cost, up or
-    /// down; a reported cost over $0.05 or an input over the ceiling pauses the day. A day other
+    /// reservation already counted this one); the cost moves from $0.10 to the tap's cost, up or
+    /// down; a reported cost over $0.10 or an input over the ceiling pauses the day. A day other
     /// than the tap's is left as it is.
     public static func reconciled(_ now: Day, today: String, attempts: [Attempt], prices: Prices) -> Day {
         guard now.day == today else { return now }
@@ -213,7 +216,7 @@ public enum LabelPhotoSpendPolicy {
                    paused: now.paused || overCap || overInput, text: now.text)
     }
 
-    /// A reservation released by a tap that sent nothing: one read and $0.05 fewer, as a delta.
+    /// A reservation released by a tap that sent nothing: one read and $0.10 fewer, as a delta.
     public static func released(_ now: Day, today: String) -> Day {
         guard now.day == today else { return now }
         return Day(day: now.day, reads: max(now.text.reads, now.reads - 1), cost: max(now.text.cost, now.cost - perTapLimit), paused: now.paused,

@@ -7,7 +7,7 @@ import Foundation
 ///    a full allowance sends nothing).
 /// 2. On the session's first tap only, the catalogue check before any image request: the route's
 ///    slug, endpoint, image input, zero data retention and prices must match, and the worst case
-///    of one attempt must fit the tap's $0.05; any mismatch or failure ends the tap with nothing
+///    of one attempt must fit the tap's $0.10; any mismatch or failure ends the tap with nothing
 ///    sent. A pass is kept for the session.
 /// 3. Attempts, each only when the tap's remaining budget covers a whole worst case, with the
 ///    retry policy's delay and clamped timeout, until an answer, a non-retryable failure, the

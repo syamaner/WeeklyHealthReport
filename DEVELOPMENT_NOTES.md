@@ -5711,6 +5711,20 @@ Rework note: most of the cost is review-driven rework. The first build passed ev
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 2 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
 
+## WHR-597-2026-12-02: Claude Code label photo route v3 on google-vertex/global (#597)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) found the delisting while starting the #593 J4 run, put the endpoint, cost and retention choices to the owner one at a time, and had one implementation agent build route v3, the caps, the retention check, the catalogue fixtures and the 17.23 amendment; then added the owner-approved privacy wording and its verbatim test after a Codex (`gpt-6-astra`) review asked for it.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Diagnosis, owner decisions and route v3 (with the implementation agent) | 23,252,365 (22,957,861) | 294,304 | 69,373 | 23,321,738 | $7.49 |
+| Safety Retention follow-up, privacy wording, review and delivery (main session) | 22,042,807 (22,006,690) | 36,013 | 21,975 | 22,064,782 | $5.13 |
+| **Total** | 45,295,172 (44,964,551) | 330,317 | 91,348 | 45,386,520 | **$12.62** |
+
+Method: `phase_usage.py --format claude`, `--include-subagents --since 2026-12-02T20:14:47Z --until 2026-12-02T21:30:00Z` (exact USD 7.4895902), then the main session only `--since 2026-12-02T21:30:00Z --until 2026-12-02T22:40:02Z` (exact USD 5.129358). Both windows also contain main-session work on #593 J2 and J4 done alongside (reading run results, briefing that agent), which cannot be separated by time; the #593 J2 agent's own usage after 21:30 is excluded from this row. The cache-write tokens are part of the input figure.
+
+Excluded: the Codex review (separate subscription), the J4 run's OpenRouter spend (recorded on #593), hosted checks and the merge.
+
 ## WHR-593-2026-12-02-J2: Claude Code Japanese label photo request path, J4 development run and tooling (#593)
 
 Claude Code (`claude-opus-5-5`, session `a8edc589`) delivered J2 of `docs/label-photo-ai-japan-v1.md` through one implementation agent, resumed for each fold:
