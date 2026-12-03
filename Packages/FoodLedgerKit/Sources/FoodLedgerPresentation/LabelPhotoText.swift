@@ -25,6 +25,9 @@ public enum LabelPhotoText {
     // The egress statement, the under-button line and the first-use sheet are removed by O1.4
     // (docs/openrouter-single-consent-v1-amendment.md): Settings › OpenRouter and the privacy policy explain them.
     public static let readButton = "Read label with AI"
+    /// A usable reading held for its name (the name is never sent, so Read does not wait for it).
+    public static let nameNeeded = "Label read. Enter a name above to continue; it is saved with the entry and never sent."
+    public static let continueToConfirm = "Continue to Confirm"
     public static let leave = "Leave without saving"
     public static let photoAccessibilityLabel = "Cropped label photo, as it will be sent"
 

@@ -365,6 +365,8 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
     final class Switch {
         var stored = false
         var writes: [Bool] = []
+        /// The Name and Brand each Japan Confirm was built with.
+        var japanDetails: [PastedLabelDetails] = []
     }
 
     func screen(_ script: Base.Script, switch store: Switch, japanSource: LabelPhotoSourceModel? = nil) throws -> LabelPhotoScreenModel {
@@ -383,7 +385,7 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
             },
             status: { script.status }, keyState: { script.key }, isOnline: { script.online }, consentOn: { script.consented },
             makeConfirm: { _, _, _ in taiwan },
-            makeJapanConfirm: { _, _, _ in try japanSource ?? self.source() },
+            makeJapanConfirm: { _, _, details in store.japanDetails.append(details); return try japanSource ?? self.source() },
             japaneseLabel: { store.stored }, setJapaneseLabel: { store.stored = $0; store.writes.append($0) }))
     }
 
@@ -409,6 +411,28 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         model.readTapped()
         try await waitUntil { !model.isBusy && script.reads == 1 }
         XCTAssertEqual(script.formats, [.taiwan])
+    }
+
+    /// Read first, name later, for a Japanese reading: it is held with no name and Continue opens
+    /// the Japan Confirm with the Name and Brand entered then.
+    func testAJapanReadingWithNoNameWaitsAndContinueOpensTheJapanConfirm() async throws {
+        let script = Base.Script(); script.consented = true
+        let japan = try source()
+        script.outcome = .japanReview(try review())
+        let store = Switch(); store.stored = true
+        let model = try screen(script, switch: store, japanSource: japan)
+        model.choose(Data([1])); model.useCrop(.whole)
+        await model.refresh()
+        model.readTapped()
+        try await waitUntil { !model.isBusy && script.reads == 1 }
+        XCTAssertEqual(model.phase, .needsName)
+        XCTAssertNil(model.confirmSource)
+        XCTAssertTrue(store.japanDetails.isEmpty, "no Confirm is built without a name")
+        model.name = "Synthetic rice crackers"; model.brand = "Synthetic brand"
+        model.continueToConfirm()
+        XCTAssertTrue(model.confirmSource === japan)
+        XCTAssertEqual(store.japanDetails, [PastedLabelDetails(name: "Synthetic rice crackers", brand: "Synthetic brand")])
+        XCTAssertEqual(script.formats, [.japan])
     }
 
     func testTheSwitchIsRememberedAndSelectsTheJapanRead() async throws {

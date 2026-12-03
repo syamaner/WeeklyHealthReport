@@ -57,6 +57,15 @@ public final class LabelPhotoScreenModel: ObservableObject {
         /// The reasons shown with the photo kept, and Paste nutrition label and Search foods.
         case declined([String])
         case failed(String)
+        /// A usable reading is held while the person enters the Name it is saved under; Confirm opens
+        /// only from their Continue tap. The name is never sent, so it is not needed to read.
+        case needsName
+    }
+
+    /// A usable reading waiting for a name, with the image it was read from.
+    private enum PendingReading {
+        case taiwan(LabelPhotoReview)
+        case japan(LabelPhotoJapanReview)
     }
 
     /// Everything the screen reaches, injected by the composition root.
@@ -119,6 +128,8 @@ public final class LabelPhotoScreenModel: ObservableObject {
     /// Retake or a new photo on the visit's shared model) cannot change the screen or open Confirm
     /// with the earlier photo's reading (Qodo review of #454).
     private var photoGeneration = 0
+    /// The usable reading held in `needsName`, with its image; dropped with the photo.
+    private var pending: (reading: PendingReading, image: PreparedLabelImage)?
     /// The tap whose first-use key check is pending (K1.2), or nil. Cancel clears it at once, so the
     /// shared check may still finish in the background but its answer never starts a read.
     private var keyCheckTap: Int?
@@ -157,10 +168,15 @@ public final class LabelPhotoScreenModel: ObservableObject {
         }
     }
 
-    /// Read label with AI: disabled with no photo, no name, a blocking state, or a read in flight.
+    /// Read label with AI: disabled with no photo, a blocking state, a read in flight, or a reading
+    /// already waiting for its name. A name is not needed to read: it is never sent, and Confirm asks
+    /// for it before it opens.
     public var canRead: Bool {
-        prepared != nil && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && status != nil && blocker == nil && !isBusy
+        prepared != nil && status != nil && blocker == nil && !isBusy && phase != .needsName
     }
+
+    /// The Name, trimmed, is not empty: Continue to Confirm is enabled.
+    public var hasName: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     public var progressText: String? {
         switch phase {
@@ -199,6 +215,8 @@ public final class LabelPhotoScreenModel: ObservableObject {
         guard let photo else { return }
         crop = rect
         cropping = false
+        // A reading held for its name was for the earlier crop: it is dropped (Adjust crop).
+        pending = nil
         switch environment.prepare(photo, rect) {
         case let .success(image): prepared = image; preparationFailure = nil
         case let .failure(error): prepared = nil; preparationFailure = LabelPhotoText.preparation(error)
@@ -229,8 +247,15 @@ public final class LabelPhotoScreenModel: ObservableObject {
         environment.setJapaneseLabel(on)
         switch phase {
         case .declined, .failed: phase = .editing
+        case .needsName: pending = nil; phase = .editing
         default: break
         }
+    }
+
+    /// Continue to Confirm with the reading held for a name, under the Name and Brand entered now.
+    public func continueToConfirm() {
+        guard phase == .needsName, hasName, let pending else { return }
+        openConfirm(pending.reading, image: pending.image)
     }
 
     /// Read label with AI. There is no first-use sheet: Settings › OpenRouter is the consent (O1.4).
@@ -263,14 +288,46 @@ public final class LabelPhotoScreenModel: ObservableObject {
         readTask?.cancel()
         readTask = nil
         keyCheckTap = nil
+        pending = nil
+        if phase == .needsName { phase = .editing }
         photoGeneration += 1
+    }
+
+    /// The details Confirm is built with: the Name and Brand as entered when it opens.
+    private var currentDetails: PastedLabelDetails {
+        PastedLabelDetails(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                           brand: brand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : brand)
+    }
+
+    /// A usable reading: Confirm opens now when a name is entered, or the reading is held for one.
+    private func hold(_ reading: PendingReading, image: PreparedLabelImage) {
+        if hasName {
+            openConfirm(reading, image: image)
+        } else {
+            pending = (reading, image)
+            phase = .needsName
+        }
+    }
+
+    private func openConfirm(_ reading: PendingReading, image: PreparedLabelImage) {
+        pending = nil
+        do {
+            switch reading {
+            case let .taiwan(review):
+                confirmSource = try environment.makeConfirm(review, image, currentDetails)
+            case let .japan(review):
+                guard let make = environment.makeJapanConfirm else { throw LabelPhotoConfirmationError.notVerified }
+                confirmSource = try make(review, image, currentDetails)
+            }
+            phase = .editing
+        } catch {
+            phase = .failed(LabelPhotoText.failedUnusable)
+        }
     }
 
     private func startRead() {
         guard let image = prepared, canRead else { return }
         phase = .reading
-        let details = PastedLabelDetails(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         brand: brand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : brand)
         let read = environment.read, ensureKey = environment.ensureKey, format = format
         readFormat = format
         let needsKeyCheck = environment.keyState() == .notValidated
@@ -293,7 +350,7 @@ public final class LabelPhotoScreenModel: ObservableObject {
                 guard let self, self.keyCheckTap == tap, self.photoGeneration == generation, !Task.isCancelled else { return }
                 self.keyCheckTap = nil
                 if let stop = Self.keyCheckStop(readiness) {
-                    await self.finish(.failed(stop), image: image, details: details, generation: generation)
+                    await self.finish(.failed(stop), image: image, generation: generation)
                     return
                 }
                 if readiness == .notValidated {
@@ -304,13 +361,13 @@ public final class LabelPhotoScreenModel: ObservableObject {
                 }
             }
             let outcome = await read(image, format, progress)
-            await self?.finish(outcome, image: image, details: details, generation: generation)
+            await self?.finish(outcome, image: image, generation: generation)
         }
     }
 
     /// A read's outcome. `generation` is the photo it was started for; a stale one only refreshes
     /// today's count, which the send may have changed.
-    func finish(_ outcome: LabelPhotoReadFlow.Outcome, image: PreparedLabelImage, details: PastedLabelDetails,
+    func finish(_ outcome: LabelPhotoReadFlow.Outcome, image: PreparedLabelImage,
                 generation: Int? = nil) async {
         let current = { generation == nil || generation == self.photoGeneration }
         if current() { readTask = nil }
@@ -318,20 +375,9 @@ public final class LabelPhotoScreenModel: ObservableObject {
         guard current() else { return }
         switch outcome {
         case let .review(review):
-            do {
-                confirmSource = try environment.makeConfirm(review, image, details)
-                phase = .editing
-            } catch {
-                phase = .failed(LabelPhotoText.failedUnusable)
-            }
+            hold(.taiwan(review), image: image)
         case let .japanReview(review):
-            do {
-                guard let make = environment.makeJapanConfirm else { throw LabelPhotoConfirmationError.notVerified }
-                confirmSource = try make(review, image, details)
-                phase = .editing
-            } catch {
-                phase = .failed(LabelPhotoText.failedUnusable)
-            }
+            hold(.japan(review), image: image)
         case let .declined(codes):
             phase = .declined(LabelPhotoText.declines(codes, japaneseLabel: readFormat == .japan))
         case .failed(.notPermitted) where isOpenRouterBlocked, .failed(.keyMissing) where isOpenRouterBlocked:

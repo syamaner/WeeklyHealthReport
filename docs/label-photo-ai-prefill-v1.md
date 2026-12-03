@@ -2,6 +2,8 @@
 
 Status: **design spec, egress amendment and architecture gate, 25 October 2026. Documents only; no production code.** The owner approved the route and the egress in principle on 25 October 2026, then **approved every egress term E1 to E16 as written (25 October 2026; section 10)**. Q1 to Q3 were decided as recommended under the owner's delegated autonomy the same day (section 3.1). The architecture gate returned **PASS WITH CHANGES**; every required change is applied here (section 17) and must hold before any L1 code. The approved changes to [privacy and egress](privacy-and-egress.md) and the [privacy policy](privacy-policy.txt) are in section 11; they take effect in the PR that wires the live transport (E16), so the bundled policy is unchanged until then and the current app sends no label photo.
 
+**Amendment note (read first, name later, 3 December 2026, owner-approved):** Read label with AI no longer waits for a Name, since the name is never sent. A usable reading made with no name is held on the Label photo screen, which asks for the name ("Label read. Enter a name above to continue; it is saved with the entry and never sent.") and opens Confirm only from Continue to Confirm once a name is entered; Confirm is built with the Name and Brand entered then. A held reading is not read again, and it is dropped with the photo (Retake, a new photo, Adjust crop, Leave without saving) or when the Japanese label switch changes. Nothing sent, stored or verified changes. Sections 4.1 and 9 and the checklist below are amended to match.
+
 **Amendment note (#593, 2 December 2026):** the [Japan contract](label-photo-ai-japan-v1.md) section 7 records that the migration `v8_label_photo` and the contract-8 rule for `label-photo-ai-v1` named in sections 8.3 and 17.7 were never built (migration 8 is `v8_label_estimate`, and `minimumContractVersion` has no photo rule); that text is superseded by the code. Japanese label photo evidence (`label-photo-ai-japan-v1`) raises the food contract to 15 through the metadata-only migration `v15_label_photo_japan`. Invariant 9 is amended to "Taiwan, and Japan when the person chooses it; everything else declines", and invariant 6 is amended for Japan reads only (the Japan gate replaces gate v2; the other frozen rules are still called, not copied). Taiwan reads, their sent bytes and their stored records are unchanged.
 
 It adds a new entry route. It does **not** amend [reader v3](pasted-nutrition-label-reader-v3.md) or any file pinned by `ReaderV3FreezeTests` (section 12.6). It reuses the pasted route's Confirm rules from [pasted label Confirm v1](pasted-label-confirm-v1.md) and [food confirmation v5](food-confirmation-contract-v5.md), and extends them only where a photo differs (section 4).
@@ -99,7 +101,7 @@ Add food ─ Photo of nutrition label ─ Source (camera / library) ─ Crop ─
 - **Photo** (the crop, as it will be sent), with **Retake** / **Choose another** and **Adjust crop**.
 - **Name** (required) and **Brand** (optional), as on the pasted route. They are stored with the entry and never sent.
 - ~~The **egress statement** (7.1) directly above the button, every time.~~ Struck by [O1](openrouter-single-consent-v1-amendment.md) (O1.4).
-- **Read label with AI**, disabled while Name is empty, no photo is chosen, or a blocking state of section 9 holds.
+- **Read label with AI**, disabled while no photo is chosen or a blocking state of section 9 holds (no longer while Name is empty: read first, name later, 3 December 2026). A reading made with no name waits on this screen for the name, with Continue to Confirm.
 - **Leave without saving** discards the photo from memory.
 
 ### 4.2 Confirm (order)
@@ -285,8 +287,9 @@ At save (`invalidLabelPhotoSource`, before policy) and at reopen (`integrityFail
 | Empty | Route opened | Take photo, Choose from library | n/a |
 | Camera denied | Camera permission off | 7.2 copy, library still offered | n/a |
 | Cropping | Photo chosen | Crop screen | n/a |
-| Ready | Crop set, Name entered, OpenRouter turned on, key validated, online, under limits | Photo, fields, button enabled (no egress statement, [O1](openrouter-single-consent-v1-amendment.md)) | Read enabled |
+| Ready | Crop set, OpenRouter turned on, key validated, online, under limits | Photo, fields, button enabled (no egress statement, [O1](openrouter-single-consent-v1-amendment.md)) | Read enabled |
 | No key / offline / daily limit / route unavailable | As named | 7.2 copy, one-tap way out | Read disabled |
+| Read, waiting for a name | A usable reading with Name empty | "Label read. Enter a name above to continue…", Continue to Confirm enabled once a name is entered | Read hidden |
 | Key not validated this session | A saved key, not yet validated ([K1](openrouter-key-first-use-v1-amendment.md)) | As Ready; the tap validates the key, then reads | Read enabled |
 | Reading | After the tap | Progress, Cancel | n/a |
 | Retrying | Retryable failure within the deadline | 7.2 retrying copy, Cancel | n/a |
@@ -470,7 +473,7 @@ Section 17.8 adds eleven contract tests from the architecture gate (tests 15 to 
 - [ ] Take photo asks for camera permission only when chosen; denied shows the 7.2 copy with the library offered.
 - [ ] Choose from library opens the system picker with no library permission prompt.
 - [ ] Crop screen: corners drag, pinch and pan work, Rotate turns 90°, a tiny crop is refused with the 7.2 copy.
-- [ ] Label photo screen shows the crop, Name, Brand, the egress statement and Read label with AI; the button is disabled with no name.
+- [ ] Label photo screen shows the crop, Name, Brand, the egress statement and Read label with AI; the button is enabled with no name, and a reading made with no name waits for one before Confirm opens.
 - [ ] No key, offline and daily limit each show their copy and disable the button; a saved key not yet validated is validated on the tap, then read ([K1](openrouter-key-first-use-v1-amendment.md)).
 - [ ] First read shows the one-time sheet; Not now sends nothing; later reads do not show it.
 - [ ] Reading shows progress and Cancel; a fake busy reply shows Retrying with the attempt count.
@@ -1176,7 +1179,7 @@ Before the route is enabled, L5 also confirms the ZDR listing's live field names
 
 - The Add food row and its subtitle appear.
 - The synthetic label opens on the crop screen; a corner drags, and Use crop prepares the crop.
-- With the name empty, Read label with AI is disabled under the egress statement, which reads "Today: n of 30 reads".
+- With the name empty, Read label with AI is disabled under the egress statement (superseded on 3 December 2026: Read no longer waits for a name), which reads "Today: n of 30 reads".
 - The first read shows the one-time sheet; Send photo reads.
 - On Confirm:
   - Fortification is asked as on the pasted route.

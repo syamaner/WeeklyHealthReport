@@ -192,6 +192,10 @@ final class LabelPhotoPresentationTests: XCTestCase {
         var holdKeyCheck = false
         /// The format each read was made for (the Japanese label switch, J3).
         var formats: [LabelPhotoFormat] = []
+        /// The Name and Brand each Confirm was built with.
+        var confirmed: [PastedLabelDetails] = []
+        /// While true a read waits before answering, so the screen can change during it.
+        var gate = false
     }
 
     func screen(_ script: Script, prepare: LabelImagePreparationError? = nil) throws -> LabelPhotoScreenModel {
@@ -208,6 +212,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
                     defer { script.finishedReads += 1 }
                     return .failed(.cancelled)
                 }
+                while script.gate { await Task.yield() }
                 return script.outcome
             },
             status: { script.status },
@@ -224,7 +229,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
                 }
                 return script.readiness
             },
-            makeConfirm: { _, _, _ in source }))
+            makeConfirm: { _, _, details in script.confirmed.append(details); return source }))
     }
 
     func ready(_ model: LabelPhotoScreenModel) async {
@@ -239,12 +244,10 @@ final class LabelPhotoPresentationTests: XCTestCase {
         let model = try screen(script)
         XCTAssertFalse(model.canRead, "no photo")
         model.choose(Data([1])); model.useCrop(.whole)
-        XCTAssertFalse(model.canRead, "no name")
-        model.name = "  "
-        XCTAssertFalse(model.canRead)
-        model.name = "Synthetic crackers"
         XCTAssertFalse(model.canRead, "nothing is known about today's allowance yet")
         await model.refresh()
+        XCTAssertTrue(model.canRead, "a name is not needed to read: it is never sent")
+        model.name = "Synthetic crackers"
         XCTAssertTrue(model.canRead)
         script.key = .missing
         XCTAssertEqual(model.blocker, .openRouter(.noKey)); XCTAssertFalse(model.canRead)
@@ -421,6 +424,80 @@ final class LabelPhotoPresentationTests: XCTestCase {
         model.readTapped()
         try await waitUntil { model.confirmSource != nil }
         XCTAssertEqual(script.reads, 3)
+    }
+
+    /// Read first, name later: a usable reading with no name is held, and Confirm opens only from
+    /// Continue once a name is entered, built with the Name and Brand entered then.
+    func testAReadingWithNoNameWaitsForTheNameBeforeConfirm() async throws {
+        let script = Script(); script.outcome = .review(try review())
+        let model = try screen(script)
+        model.choose(Data([1])); model.useCrop(.whole)
+        await model.refresh()
+        model.readTapped()
+        try await waitUntil { !model.isBusy && script.reads == 1 }
+        XCTAssertEqual(model.phase, .needsName)
+        XCTAssertNil(model.confirmSource, "Confirm never opens without a name")
+        XCTAssertFalse(model.canRead, "the held reading is not read again")
+        model.continueToConfirm()
+        XCTAssertNil(model.confirmSource, "Continue does nothing with no name")
+        model.name = "   "
+        XCTAssertFalse(model.hasName)
+        model.continueToConfirm()
+        XCTAssertNil(model.confirmSource)
+        model.name = " Synthetic crackers "; model.brand = "Synthetic brand"
+        XCTAssertTrue(model.hasName)
+        model.continueToConfirm()
+        XCTAssertNotNil(model.confirmSource)
+        XCTAssertEqual(model.phase, .editing)
+        XCTAssertEqual(script.confirmed, [PastedLabelDetails(name: "Synthetic crackers", brand: "Synthetic brand")])
+        XCTAssertEqual(script.reads, 1, "nothing more is sent")
+    }
+
+    /// A reading held for its name is dropped with the photo or the format it was read for.
+    func testAHeldReadingIsDroppedByRetakeAndTheSwitch() async throws {
+        let script = Script(); script.outcome = .review(try review())
+        let model = try screen(script)
+        model.choose(Data([1])); model.useCrop(.whole)
+        await model.refresh()
+        model.readTapped()
+        try await waitUntil { model.phase == .needsName }
+        model.setJapaneseLabel(true)
+        XCTAssertEqual(model.phase, .editing)
+        model.name = "Synthetic crackers"
+        model.continueToConfirm()
+        XCTAssertNil(model.confirmSource, "the reading was for the other format")
+        model.name = ""
+        model.readTapped()
+        try await waitUntil { model.phase == .needsName && script.reads == 2 }
+        model.cropping = true; model.useCrop(.whole)
+        XCTAssertEqual(model.phase, .editing, "Adjust crop drops the reading: it was for the earlier crop")
+        model.name = "Synthetic crackers"
+        model.continueToConfirm()
+        XCTAssertNil(model.confirmSource)
+        model.name = ""
+        model.readTapped()
+        try await waitUntil { model.phase == .needsName && script.reads == 3 }
+        model.retake()
+        XCTAssertEqual(model.phase, .editing)
+        model.name = "Synthetic crackers"
+        model.continueToConfirm()
+        XCTAssertNil(model.confirmSource, "the reading left with its photo")
+        XCTAssertTrue(script.confirmed.isEmpty)
+    }
+
+    /// With a name entered when the reading arrives, Confirm opens straight away with the Name as
+    /// entered then (it may change while the read is under way).
+    func testANameEnteredDuringTheReadIsTheOneConfirmUses() async throws {
+        let script = Script(); script.outcome = .review(try review())
+        let model = try screen(script)
+        await ready(model)
+        script.gate = true
+        model.readTapped()
+        try await waitUntil { model.isBusy && script.reads == 1 }
+        model.name = "Synthetic oat crackers"; model.brand = "Synthetic brand"
+        script.gate = false
+        try await waitUntil { model.confirmSource != nil }
+        XCTAssertEqual(script.confirmed, [PastedLabelDetails(name: "Synthetic oat crackers", brand: "Synthetic brand")])
     }
 
     func testRetryingShowsTheAttemptAndCancelStopsWithItsCopy() async throws {
