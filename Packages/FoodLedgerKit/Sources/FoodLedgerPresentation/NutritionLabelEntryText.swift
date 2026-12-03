@@ -3,11 +3,11 @@
 public enum NutritionLabelEntryText {
     public static let addFoodRow = "Nutrition label"
     public static let title = "Nutrition label"
-    public static let addFoodRowSubtitlePhotos = "Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), read by AI; you check every value."
+    public static let addFoodRowSubtitlePhotos = "Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch, read by AI; you check every value."
     public static let addFoodRowSubtitleTextOnly = "Paste or type the label text. Read on this device."
     public static let photoSectionTitle = "Photo or screenshot"
     /// O1.4: the sentence on what is sent moves to the privacy policy's OpenRouter section.
-    public static let photoFooter = "Taiwan labels only."
+    public static let photoFooter = "Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch on the photo screen."
     public static let pasteSectionTitle = "Paste"
     public static let pasteFooterPhotos = "Paste a screenshot of a label, or its text. Text is read on this device."
     public static let pasteFooterTextOnly = "Paste the label text. Reading label photos is not available in this version."

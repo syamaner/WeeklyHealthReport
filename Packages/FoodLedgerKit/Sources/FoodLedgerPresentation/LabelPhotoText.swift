@@ -166,6 +166,20 @@ public enum LabelPhotoText {
     }
     /// Shown in Correct for 食塩相当量 when sodium is calculated from it: the value entered is sodium.
     public static let sodiumFromSalt = "Sodium, calculated from salt equivalent"
+    /// What a conversion source row's correction is a value of, named from the conversion's target:
+    /// "Sodium, calculated from salt equivalent", "Energy (kcal), calculated from energy (kJ)". Also the
+    /// row's title once corrected, so the corrected value is never shown under the source's name.
+    public static func calculated(target: String, source: String) -> String {
+        let names = ["salt": "salt equivalent", "energy_kj": "energy (kJ)"]
+        let printed = LabelPhotoSourceModel.title(source, printed: source)
+        let sourceName = names[source] ?? (printed.prefix(1).lowercased() + printed.dropFirst())
+        return "\(LabelPhotoSourceModel.title(target, printed: target)), calculated from \(sourceName)"
+    }
+    /// "Matches the photo" on a printed but unread value: there is no read value to match, so the
+    /// person says they have seen it; it resolves as checked and stays unknown.
+    public static let seenOnPhoto = "Seen on the photo"
+    /// J8 for named rows none of which can be named (kept to the rows scope, never the whole table).
+    public static let estimateSomeRows = "The label says some of these values are estimates."
     public static let japaneseLayout = "Japanese label"
 
     // MARK: 7.3 Confirm
@@ -326,9 +340,13 @@ public enum LabelPhotoSavedEntryText {
         var nutrients: [String: String] = [:]
         for cell in manifest.candidate.cells {
             let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
-            titles[item] = LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel) + ", "
-                + LabelPhotoText.column(columns[cell.headerID] ?? cell.basis)
-            nutrients[item] = cell.nutrient
+            // A corrected conversion source holds the calculated nutrient (sodium from 食塩相当量): named as such.
+            let converted = manifest.correctionItems.firstIndex(of: item).map { manifest.corrections[$0] }
+                .flatMap { $0.rowID == cell.rowID && $0.nutrient != cell.nutrient ? $0.nutrient : nil }
+            let name = converted.map { LabelPhotoText.calculated(target: $0, source: cell.nutrient) }
+                ?? LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel)
+            titles[item] = name + ", " + LabelPhotoText.column(columns[cell.headerID] ?? cell.basis)
+            nutrients[item] = converted ?? cell.nutrient
         }
         for unread in manifest.readDetails.unreadCells where titles[unread.item] == nil {
             titles[unread.item] = LabelPhotoSourceModel.title(unread.nutrient, printed: unread.printedLabel) + ", "
@@ -342,22 +360,28 @@ public enum LabelPhotoSavedEntryText {
             return title + ": " + state(record.resolution, estimated: isEstimated)
         }
         if !manifest.printedZeroCells.isEmpty { lines.append(LabelPhotoText.japaneseZeroNote) }
-        if let note = LabelPhotoText.estimateNote(manifest.estimateStatement, candidate: manifest.candidate) { lines.append(note) }
+        if let note = LabelPhotoText.estimateNote(manifest.estimateStatement, candidate: manifest.candidate,
+                                                  details: manifest.readDetails) { lines.append(note) }
         return lines
     }
 }
 
 extension LabelPhotoText {
-    /// The J8 note for an estimate statement, naming the rows by their titles; nil for none.
-    static func estimateNote(_ statement: LabelPhotoJapanManifest.EstimateStatement, candidate: PastedLabelManifest.Candidate) -> String? {
+    /// The J8 note for an estimate statement, naming the rows by their titles, read or printed but
+    /// unread (J7); nil for none. Named rows stay named rows: never the whole-table wording.
+    public static func estimateNote(_ statement: LabelPhotoJapanManifest.EstimateStatement, candidate: PastedLabelManifest.Candidate,
+                                    details: LabelPhotoJapanManifest.ReadDetails = .empty) -> String? {
         switch statement.scope {
         case .none: return nil
         case .wholeTable: return estimateWholeTable
         case .rows:
-            let names = statement.rowIDs.compactMap { row in
-                candidate.cells.first { $0.rowID == row }.map { LabelPhotoSourceModel.title($0.nutrient, printed: $0.printedLabel) }
+            let names = statement.rowIDs.compactMap { row -> String? in
+                if let cell = candidate.cells.first(where: { $0.rowID == row }) {
+                    return LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel)
+                }
+                return details.unreadCells.first { $0.rowID == row }.map { LabelPhotoSourceModel.title($0.nutrient, printed: $0.printedLabel) }
             }
-            return estimateRows(names)
+            return names.isEmpty ? estimateSomeRows : estimateRows(names)
         }
     }
 }

@@ -39,7 +39,8 @@ final class OpenRouterJourneyCopyTests: XCTestCase {
             "Validate your OpenRouter key in Settings.",
         ])
         XCTAssertEqual(OpenRouterBlockedText.link, "OpenRouter settings")
-        XCTAssertEqual(NutritionLabelEntryText.photoFooter, "Taiwan labels only.")
+        XCTAssertEqual(NutritionLabelEntryText.photoFooter,
+                       "Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch on the photo screen.")
         XCTAssertEqual(OpenRouterFoodKeyView.keychainLine, "Your key stays in this device's Keychain.")
         XCTAssertEqual(OpenRouterFoodKeyView.howTheAppUsesOpenRouter, "How the app uses OpenRouter")
     }

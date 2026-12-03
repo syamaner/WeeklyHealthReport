@@ -11,10 +11,17 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
     typealias J = LabelPhotoJapanManifest
     typealias Base = LabelPhotoPresentationTests
 
-    /// Accepts exactly the fixture's `salt_to_sodium_v1` record (0.6 g salt, 240.0 mg sodium).
+    /// Accepts exactly the fixtures' records: `salt_to_sodium_v1` (0.6 g salt, 240.0 mg sodium) and
+    /// `kj_to_kcal_v1` (1550 kJ, 370.5 kcal, as pinned in the pasted presentation fixtures).
     struct FixtureConversions: PastedLabelConversionChecking {
-        func storedTextMatches(_ record: PastedLabelManifest.Conversion) -> Bool { record == LabelPhotoJapanPresentationTests.sodium }
+        func storedTextMatches(_ record: PastedLabelManifest.Conversion) -> Bool {
+            [LabelPhotoJapanPresentationTests.sodium, LabelPhotoJapanPresentationTests.kcal].contains(record)
+        }
     }
+
+    nonisolated static let kcal = PastedLabelManifest.Conversion(nutrient: "energy_kcal", rule: "kj_to_kcal_v1", ruleVersion: "pasted-label-conversions-v1",
+        sourceHeaderID: "h1", sourceRowID: "energy_kj", operandText: "1550", operandUnit: "kJ", factorText: "4.184",
+        intermediateText: "370.458891", storedText: "370.5")
 
     nonisolated static let sodium = PastedLabelManifest.Conversion(nutrient: "sodium", rule: "salt_to_sodium_v1", ruleVersion: "pasted-label-conversions-v1",
         sourceHeaderID: "h1", sourceRowID: "salt", operandText: "0.6", operandUnit: "g_salt", factorText: "2.5",
@@ -28,30 +35,45 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
 
     /// One 100g当たり column: the five mandatory rows, 脂質 printed 0 (J6), 糖質 read but not stored (J5),
     /// salt only, so sodium converts under `salt_to_sodium_v1` (J1).
-    static func candidate() -> PastedLabelManifest.Candidate {
-        let cells = [
+    static let baseCells = [
             cell("energy_kcal", "energy_kcal", "熱量", "250kcal", "250", "kcal"), cell("protein", "protein", "たんぱく質", "5.2g", "5.2", "g"),
             cell("fat", "fat", "脂質", "0g", "0", "g"), cell("carbohydrate", "carbohydrate", "炭水化物", "34.6g", "34.6", "g"),
             cell("row_5", "unrecognised", "糖質", "30.1g", "30.1", "g", parent: "carbohydrate"), cell("salt", "salt", "食塩相当量", "0.6g", "0.6", "g"),
         ]
+
+    /// The same table with energy printed per 100 g in kJ only, so kcal is calculated from it there;
+    /// kcal is printed only in a second, per-serving column (1袋(45g)当たり).
+    static var kilojouleCells: [PastedLabelManifest.Candidate.Cell] {
+        [cell("energy_kj", "energy_kj", "エネルギー", "1550kJ", "1550", "kJ")] + baseCells.filter { $0.nutrient != "energy_kcal" }
+            + [.init(rowID: "energy_kcal", parentRowID: nil, nutrient: "energy_kcal", printedLabel: "熱量", headerID: "h2", basis: "per_serving",
+                     printedText: "167kcal", comparator: "=", decimalText: "167", unit: "kcal", canonicalUnit: "kcal", servingConversion: "45g")]
+    }
+
+    static func candidate(cells: [PastedLabelManifest.Candidate.Cell] = baseCells) -> PastedLabelManifest.Candidate {
+        var headers: [PastedLabelManifest.Candidate.Header] = [.init(headerID: "h1", printedText: "100g当たり", basis: "per_100g", servingConversion: nil)]
+        if cells.contains(where: { $0.headerID == "h2" }) {
+            headers.append(.init(headerID: "h2", printedText: "1袋(45g)当たり", basis: "per_serving", servingConversion: "45g"))
+        }
         return PastedLabelManifest.Candidate(route: "C", inputSHA256: Base.image.sha256, declined: false, declineReasons: [], wouldMarkReady: true,
             language: "ja", servingSize: nil, servingsPerPack: nil,
-            headers: [.init(headerID: "h1", printedText: "100g当たり", basis: "per_100g", servingConversion: nil)],
+            headers: headers,
             cells: cells, warnings: ["not_stored_row: row_5"])
     }
 
-    static func reading(estimate: J.EstimateStatement = .wholeTable, checks: [LabelReading.Check] = []) -> LabelPhotoReading {
-        LabelPhotoReading(imageSHA256: Base.image.sha256, candidate: candidate(), inferredFormat: LabelPhotoFormat.japan.rawValue,
+    static func reading(estimate: J.EstimateStatement = .wholeTable, checks: [LabelReading.Check] = [],
+                        cells: [PastedLabelManifest.Candidate.Cell] = baseCells, conversions: [PastedLabelManifest.Conversion] = [sodium],
+                        details: J.ReadDetails = .empty) -> LabelPhotoReading {
+        LabelPhotoReading(imageSHA256: Base.image.sha256, candidate: candidate(cells: cells), inferredFormat: LabelPhotoFormat.japan.rawValue,
             gate: .init(format: LabelPhotoFormat.japan.rawValue, skipped: nil, hardDeclines: [], flags: []), checks: checks,
-            conversions: [sodium], storedHeaderID: "h1",
+            conversions: conversions, storedHeaderID: "h1",
             versions: .init(mapping: J.mappingVersion, gate: J.gateVersion, arithmetic: J.arithmeticVersion, conversion: J.conversionVersion),
-            format: .japan, estimateStatement: estimate, japanDetails: .empty)
+            format: .japan, estimateStatement: estimate, japanDetails: details)
     }
 
-    static func locations() -> LabelPhotoManifest.Locations {
+    static func locations(cells: [PastedLabelManifest.Candidate.Cell] = baseCells) -> LabelPhotoManifest.Locations {
         let region = LabelPhotoManifest.Region(x: "0.4", y: "0.3", w: "0.1", h: "0.05")
         return .init(locatorVersion: "label-photo-vision-locate-v3", visionRevision: 3, languages: ["ja-JP", "en-US"],
-                     records: candidate().cells.map { .init(item: LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID),
+                     records: candidate(cells: cells).cells.map { .init(item: LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID),
                                                              status: .found, region: region) })
     }
 
@@ -76,9 +98,11 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         LabelPhotoJapanConfirmation(clock: clock, encoder: FoundationCanonicalJSONEncoder(), digester: Base.digester, conversions: FixtureConversions())
     }
 
-    func review(estimate: J.EstimateStatement = .wholeTable, checks: [LabelReading.Check] = []) throws -> LabelPhotoJapanReview {
-        try builder.review(reading: Self.reading(estimate: estimate, checks: checks), image: Base.image, reply: Self.reply(), request: Self.request(),
-                           locations: Self.locations())
+    func review(estimate: J.EstimateStatement = .wholeTable, checks: [LabelReading.Check] = [],
+                cells: [PastedLabelManifest.Candidate.Cell] = baseCells, conversions: [PastedLabelManifest.Conversion] = [sodium],
+                details: J.ReadDetails = .empty) throws -> LabelPhotoJapanReview {
+        try builder.review(reading: Self.reading(estimate: estimate, checks: checks, cells: cells, conversions: conversions, details: details),
+                           image: Base.image, reply: Self.reply(), request: Self.request(), locations: Self.locations(cells: cells))
     }
 
     func source(_ review: LabelPhotoJapanReview? = nil) throws -> LabelPhotoSourceModel {
@@ -134,11 +158,80 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         XCTAssertEqual(salt.unit, "mg", "the correction is of the sodium calculated from it")
         XCTAssertEqual(salt.correctionTitle, LabelPhotoText.sodiumFromSalt)
         XCTAssertEqual(model.rows.first { $0.id == "protein@h1" }?.correctionTitle, "Protein")
+        XCTAssertEqual(salt.title, "Salt", "named as printed until corrected")
         XCTAssertNil(model.correct("salt@h1", text: "236"))
         let corrected = try XCTUnwrap(model.rows.first { $0.id == "salt@h1" })
         XCTAssertEqual(corrected.state, .corrected)
         XCTAssertEqual(corrected.value, "236 mg")
+        XCTAssertEqual(corrected.title, "Sodium, calculated from salt equivalent", "the corrected value is sodium, and says so")
+        XCTAssertEqual(corrected.accessibilityLabel, "Sodium, calculated from salt equivalent, per 100 g, 236 mg, Corrected by you")
         XCTAssertEqual(model.unresolvedCount, 4)
+        // The saved entry names it the same way.
+        var review = try XCTUnwrap(model.japanReview)
+        for item in review.unresolved { review = try builder.check(item, in: review) }
+        let manifest = try builder.manifest(review, details: PastedLabelDetails(name: "Synthetic rice crackers", brand: nil, fortification: .no))
+        XCTAssertTrue(LabelPhotoSavedEntryText.japanStateLines(manifest).contains("Sodium, calculated from salt equivalent, per 100 g: Corrected by you"))
+        XCTAssertFalse(LabelPhotoSavedEntryText.japanStateLines(manifest).contains { $0.hasPrefix("Salt,") })
+    }
+
+    /// A kJ source in the stored column (kcal not printed there): the correction is energy in kcal,
+    /// named from the conversion's target, never sodium.
+    func testAKilojouleSourceRowCorrectsEnergyInKilocalories() throws {
+        let cells = Self.kilojouleCells
+        let model = try source(review(cells: cells, conversions: [Self.kcal, Self.sodium]))
+        let kj = try XCTUnwrap(model.rows.first { $0.id == "energy_kj@h1" })
+        XCTAssertTrue(kj.isAttentionItem, "a conversion source is an item")
+        XCTAssertEqual(kj.unit, "kcal")
+        XCTAssertEqual(kj.correctionTitle, "Energy (kcal), calculated from energy (kJ)")
+        XCTAssertFalse(kj.correctionTitle.contains("Sodium"))
+        XCTAssertEqual(model.rows.first { $0.id == "salt@h1" }?.correctionTitle, LabelPhotoText.sodiumFromSalt)
+        XCTAssertNil(model.correct("energy_kj@h1", text: "371"))
+        let corrected = try XCTUnwrap(model.rows.first { $0.id == "energy_kj@h1" })
+        XCTAssertEqual(corrected.value, "371 kcal")
+        XCTAssertEqual(corrected.title, "Energy (kcal), calculated from energy (kJ)")
+        XCTAssertEqual(LabelPhotoText.calculated(target: "sodium", source: "salt"), LabelPhotoText.sodiumFromSalt)
+    }
+
+    /// J7 and J8: a named estimate row whose value was not read is still named, on Confirm and on the
+    /// reopened entry; with every named row unread the note stays a rows note, never the whole table.
+    func testNamedEstimateRowsIncludeUnreadRowsAndAnUnreadRowIsSeenNotMatched() throws {
+        let fibre = J.UnreadCell(rowID: "row_7", headerID: "h1", nutrient: "fibre", printedLabel: "食物繊維", printedValue: "1.0～2.0g")
+        let details = J.ReadDetails(unreadCells: [fibre], unreadServingsPerPack: nil, servingSizeFromHeader: nil)
+        let both = try XCTUnwrap(J.EstimateStatement.rows(["protein", "row_7"]))
+        let onlyUnread = try XCTUnwrap(J.EstimateStatement.rows(["row_7"]))
+        let candidate = Self.candidate()
+        XCTAssertEqual(LabelPhotoText.estimateNote(both, candidate: candidate, details: details),
+                       "The label says these values are estimates: Protein, Fibre.")
+        XCTAssertEqual(LabelPhotoText.estimateNote(onlyUnread, candidate: candidate, details: details),
+                       "The label says these values are estimates: Fibre.")
+        XCTAssertNotEqual(LabelPhotoText.estimateNote(onlyUnread, candidate: candidate), LabelPhotoText.estimateWholeTable,
+                          "rows that cannot be named stay a rows note")
+        XCTAssertEqual(LabelPhotoText.estimateNote(onlyUnread, candidate: candidate), LabelPhotoText.estimateSomeRows)
+
+        let review = try review(estimate: onlyUnread, details: details)
+        XCTAssertTrue(review.findings.items.map(\.id).contains("row_7@h1"), "an unread ledger value is an item")
+        // Confirm.
+        let model = try source(review)
+        XCTAssertEqual(model.notes.last, "The label says these values are estimates: Fibre.")
+        let unread = try XCTUnwrap(model.rows.first { $0.id == "row_7@h1" })
+        XCTAssertEqual(unread.value, "Not read: 1.0～2.0g")
+        XCTAssertEqual(unread.matchesTitle, "Seen on the photo", "no read value to match")
+        XCTAssertEqual(model.rows.first { $0.id == "protein@h1" }?.matchesTitle, "Matches the photo")
+        model.matches("row_7@h1")
+        XCTAssertNil(model.actionFailure)
+        XCTAssertEqual(model.japanReview?.resolutions["row_7@h1"]?.resolution, .checked)
+        XCTAssertEqual(model.rows.first { $0.id == "row_7@h1" }?.state, .checked)
+        // Still unknown: checking an unread value stores no number.
+        if case .measured? = model.input.candidates[0].candidate.nutrients.entries.first(where: { $0.key == .fiber })?.value {
+            XCTFail("a checked unread value stays unknown")
+        }
+        // The reopened entry.
+        var resolved = try XCTUnwrap(model.japanReview)
+        for item in resolved.unresolved { resolved = try builder.check(item, in: resolved) }
+        let manifest = try builder.manifest(resolved, details: PastedLabelDetails(name: "Synthetic rice crackers", brand: nil, fortification: .no))
+        let lines = LabelPhotoSavedEntryText.japanStateLines(manifest)
+        XCTAssertEqual(lines.last, "The label says these values are estimates: Fibre.")
+        XCTAssertTrue(lines.contains("Fibre, per 100 g: Checked by you"))
     }
 
     func testLogIsDisabledUntilTheLastRowIsResolvedOneAtATime() throws {

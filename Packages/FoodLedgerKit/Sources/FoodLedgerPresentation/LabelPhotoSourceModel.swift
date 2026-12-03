@@ -58,6 +58,9 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         public var correctsAs: String? = nil
         /// The title the Correct alert names: the row, or what its correction is a value of.
         public var correctionTitle: String { correctsAs ?? title }
+        /// The wording of the `.matches` action: "Matches the photo", or for a printed but unread
+        /// value, which has no read value to match, "Seen on the photo" (resolved as checked, still unknown).
+        public var matchesTitle: String = LabelPhotoText.matchesPhoto
 
         public var accessibilityLabel: String {
             [title, column.isEmpty ? nil : column, value, state.text].compactMap { $0 }.joined(separator: ", ")
@@ -196,7 +199,8 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         guard case let .japan(review, _) = backing else { return [] }
         var notes: [String] = []
         if !review.printedZeroCells.isEmpty { notes.append(LabelPhotoText.japaneseZeroNote) }
-        if let estimate = LabelPhotoText.estimateNote(review.estimateStatement, candidate: review.reading.candidate) { notes.append(estimate) }
+        if let estimate = LabelPhotoText.estimateNote(review.estimateStatement, candidate: review.reading.candidate,
+                                                      details: review.details) { notes.append(estimate) }
         return notes
     }
 
@@ -310,11 +314,15 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 var actions: [Action] = [.matches]
                 if cell.headerID == review.storedHeaderID { actions.append(.correct) }
                 actions.append(.leaveUnknown)
-                // A source cell's correction is of the calculated nutrient, in its ledger unit (sodium, mg).
+                // A source cell's correction is of the calculated nutrient, in its ledger unit (sodium in mg from
+                // 食塩相当量; kcal from kJ), named from the conversion's target. Once corrected, the row holds that
+                // nutrient's value, so it is named as the calculated nutrient, never under the source's name.
                 let unit = conversion.flatMap { PastedLabelSource.ledgerKeys[$0.nutrient]?.canonicalUnit.rawValue } ?? cell.canonicalUnit
-                rows.append(Row(id: item, title: title, column: column, value: correction.map { Self.text($0.corrected) } ?? cell.printedText,
+                let correctsAs = conversion.map { LabelPhotoText.calculated(target: $0.nutrient, source: cell.nutrient) }
+                let shownTitle = correction != nil ? (correctsAs ?? title) : title
+                rows.append(Row(id: item, title: shownTitle, column: column, value: correction.map { Self.text($0.corrected) } ?? cell.printedText,
                                 state: japanState(item, in: review), isAttentionItem: true, actions: actions, unit: unit,
-                                correctsAs: conversion == nil ? nil : LabelPhotoText.sodiumFromSalt))
+                                correctsAs: correctsAs))
             }
             for unread in review.details.unreadCells where unread.headerID == header.headerID {
                 let column = LabelPhotoText.column(columns[unread.headerID] ?? "")
@@ -333,7 +341,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let value = review.enteredConversions[unread.item].map { "\($0.operandText) g" }
                     ?? correction.map { Self.text($0.corrected) } ?? LabelPhotoText.notRead(printed: unread.printedValue)
                 rows.append(Row(id: unread.item, title: title, column: column, value: value, state: japanState(unread.item, in: review),
-                                isAttentionItem: true, actions: actions, unit: unit))
+                                isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.seenOnPhoto))
             }
         }
         return rows
