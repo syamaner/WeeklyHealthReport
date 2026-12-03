@@ -132,7 +132,21 @@ final class OpenRouterLabelPhotoJapanRouteTests: XCTestCase {
         XCTAssertEqual(try request.body(image), body, "reproducible bytes")
     }
 
-    static let goldenJapanBodySHA256 = "5c8d14a7d1d95fb44facb89bebb19a635a8cadcfc88ce3d5311372dadf8df1ea"
+    /// The Japan body on the current route (v3, google-vertex/global, #597).
+    static let goldenJapanBodySHA256 = "4e590aa8eb3d8562e439bb5d75d6d1800fd6d882284c162824fb67df981f9427"
+    /// The same Japan body on route v2 (google-vertex/us), pinned before #597 moved the route.
+    static let routeV2GoldenJapanBodySHA256 = "5c8d14a7d1d95fb44facb89bebb19a635a8cadcfc88ce3d5311372dadf8df1ea"
+
+    /// Route v3 changes only the provider block's pinned tag in the Japan body too (17.23).
+    func testRouteV3ChangesOnlyThePinnedEndpointOfTheJapanBody() throws {
+        let v2 = try OpenRouterLabelPhotoRequest(route: LabelPhotoRoute.v2US, format: .japan).body(image)
+        let v3 = try OpenRouterLabelPhotoRequest(route: LabelPhotoRoute.v3Global, format: .japan).body(image)
+        XCTAssertEqual(try SHA256Digester().sha256(v2).value, Self.routeV2GoldenJapanBodySHA256)
+        XCTAssertEqual(try SHA256Digester().sha256(v3).value, Self.goldenJapanBodySHA256)
+        let v2Text = String(decoding: v2, as: UTF8.self), v3Text = String(decoding: v3, as: UTF8.self)
+        XCTAssertEqual(v2Text.components(separatedBy: "google-vertex/us").count - 1, 2, "only and order")
+        XCTAssertEqual(v2Text.replacingOccurrences(of: "\"google-vertex/us\"", with: "\"google-vertex/global\""), v3Text)
+    }
 
     func testTheJapanManifestRequestRecordsWhatWasSent() throws {
         let check = LabelPhotoManifest.CatalogueCheck(at: 1, slug: "google/gemini-4-argon", endpoint: "google-vertex/us", inputModalities: ["image"],
