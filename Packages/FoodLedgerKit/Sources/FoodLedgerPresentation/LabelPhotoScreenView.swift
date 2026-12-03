@@ -232,6 +232,7 @@ public struct LabelPhotoSourceSections: View {
                 if dynamicTypeSize.isAccessibilitySize {
                     // At accessibility sizes the actions stack, each the full width, so no label is cut short.
                     VStack(alignment: .leading, spacing: 8) { actionButtons(row) }
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     ViewThatFits {
                         HStack { actionButtons(row) }
@@ -285,14 +286,14 @@ public struct LabelPhotoSourceSections: View {
 
     @ViewBuilder private func actionButtons(_ row: LabelPhotoSourceModel.Row) -> some View {
         if row.actions.contains(.matches) {
-            Button { model.matches(row.id) } label: { actionLabel(row.matchesTitle) }.frame(minHeight: 44).buttonStyle(.bordered)
+            Button { model.matches(row.id) } label: { actionLabel(row.matchesTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.matches.\(row.id)")
         }
         if row.actions.contains(.correct) {
-            Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }.frame(minHeight: 44).buttonStyle(.bordered)
+            Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
         }
         if row.actions.contains(.leaveUnknown) {
-            Button { model.leaveUnknown(row.id) } label: { actionLabel(LabelPhotoText.leaveUnknown) }.frame(minHeight: 44).buttonStyle(.bordered)
+            Button { model.leaveUnknown(row.id) } label: { actionLabel(LabelPhotoText.leaveUnknown) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.leaveUnknown.\(row.id)")
         }
     }
