@@ -103,7 +103,7 @@ public struct LabelPhotoScreenView: View {
                     Text(progress).accessibilityIdentifier("labelPhoto.progress")
                 }
                 Button(LabelPhotoText.cancel) { model.cancel() }.frame(minHeight: 44).accessibilityIdentifier("labelPhoto.cancel")
-            } else {
+            } else if model.phase != .needsName {
                 Button { model.readTapped() } label: {
                     Text(LabelPhotoText.readButton).frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -116,6 +116,16 @@ public struct LabelPhotoScreenView: View {
 
     @ViewBuilder private var outcomeSection: some View {
         switch model.phase {
+        case .needsName:
+            Section {
+                Text(LabelPhotoText.nameNeeded).accessibilityIdentifier("labelPhoto.nameNeeded")
+                Button { model.continueToConfirm() } label: {
+                    Text(LabelPhotoText.continueToConfirm).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.hasName)
+                .accessibilityIdentifier("labelPhoto.continue")
+            }
         case let .declined(messages):
             Section {
                 ForEach(messages, id: \.self) { Text($0) }
@@ -234,8 +244,15 @@ public struct LabelPhotoSourceSections: View {
                     VStack(alignment: .leading, spacing: 8) { actionButtons(row) }
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    ViewThatFits {
+                    // All the actions on one line when they fit; otherwise the first on its own line and
+                    // the others side by side under it, so they never stack in a ragged column at the
+                    // default text size.
+                    ViewThatFits(in: .horizontal) {
                         HStack { actionButtons(row) }
+                        VStack(alignment: .leading, spacing: 8) {
+                            firstActionButton(row)
+                            HStack { otherActionButtons(row) }
+                        }
                         VStack(alignment: .leading) { actionButtons(row) }
                     }
                 }
@@ -284,15 +301,31 @@ public struct LabelPhotoSourceSections: View {
         }
     }
 
+    /// The row's actions in their fixed order: Matches (or Seen), Correct, Leave unknown.
+    private func orderedActions(_ row: LabelPhotoSourceModel.Row) -> [LabelPhotoSourceModel.Action] {
+        [.matches, .correct, .leaveUnknown].filter { row.actions.contains($0) }
+    }
+
     @ViewBuilder private func actionButtons(_ row: LabelPhotoSourceModel.Row) -> some View {
-        if row.actions.contains(.matches) {
+        ForEach(orderedActions(row), id: \.self) { actionButton($0, row) }
+    }
+
+    @ViewBuilder private func firstActionButton(_ row: LabelPhotoSourceModel.Row) -> some View {
+        if let first = orderedActions(row).first { actionButton(first, row) }
+    }
+
+    @ViewBuilder private func otherActionButtons(_ row: LabelPhotoSourceModel.Row) -> some View {
+        ForEach(Array(orderedActions(row).dropFirst()), id: \.self) { actionButton($0, row) }
+    }
+
+    @ViewBuilder private func actionButton(_ action: LabelPhotoSourceModel.Action, _ row: LabelPhotoSourceModel.Row) -> some View {
+        switch action {
+        case .matches:
             Button { model.matches(row.id) } label: { actionLabel(row.matchesTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.matches.\(row.id)")
-        }
-        if row.actions.contains(.correct) {
+        case .correct:
             Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
-        }
-        if row.actions.contains(.leaveUnknown) {
+        case .leaveUnknown:
             Button { model.leaveUnknown(row.id) } label: { actionLabel(LabelPhotoText.leaveUnknown) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.leaveUnknown.\(row.id)")
         }

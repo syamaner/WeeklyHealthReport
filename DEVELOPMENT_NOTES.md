@@ -5762,3 +5762,20 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-03T0
 Excluded: the Codex reviews (separate subscription), the merge of PR 600 before the boundary, hosted checks and any merge of this phase.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 3 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-LP-2026-12-03-READ-RULE: Claude Code label photo read first, name later, and Confirm action layout
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) delivered two J3 follow-ups on the Label photo route:
+- read first, name later (owner-approved amendment to `docs/label-photo-ai-prefill-v1.md`): Read label with AI no longer waits for a Name, which is never sent; a usable reading made with no name is held until a name is entered and Continue to Confirm is tapped, and is dropped with the photo, the crop or the Japanese label switch;
+- Confirm row actions at the default text size: one line when they fit, otherwise the first action on its own line and the others side by side under it;
+- folds from a blind invariant review (Adjust crop keeping a held reading, a superseded walk-record line) and a Codex (`gpt-6-astra`) defect review (two tests strengthened, one Japan held-reading test added); one simulator journey pass.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Read rule, action layout, reviews, journey and folds | 21,043,541 (20,617,746) | 425,551 | 59,929 | 21,103,470 | **$7.71** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-03T20:49:37Z --until 2026-12-03T21:37:51Z` (exact USD 7.7136152). The cache-write tokens are part of the input figure. Work after 21:37:51Z (this row, the commit, the push and the pull request) is not measured.
+
+Excluded: the Codex review (separate subscription), the build 52 upload and the #598 closure before the boundary, hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 3 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
