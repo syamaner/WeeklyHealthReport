@@ -4,6 +4,7 @@ Status: **design spec and architecture gate, revision 3, 10 November 2026; imple
 - Q1 to Q3 were decided by the owner on 10 November 2026 (section 9).
 - The architecture gate returned PASS WITH CHANGES on revision 1 (12 changes) and on revision 2 (N1 to N6). All are applied here, with their sections listed in section 11.
 - **The gate passed revision 3 on 10 November 2026.** Its one optional note, the DEBUG seam's loading event and gate, is applied in 6.2 test 10.
+- **Copy update (3 December 2026, #593 J3):** the row subtitle and the photo section footer in 3.1, 3.2 and section 7 now name Japanese labels, read with the Japanese label switch ([label-photo-ai-japan-v1.md](label-photo-ai-japan-v1.md)), matching `NutritionLabelEntryText`. The footer no longer repeats what is sent; [privacy-and-egress.md](privacy-and-egress.md) is the record.
 
 ## 1. Purpose
 
@@ -31,7 +32,7 @@ Pasting an image becomes a first-class input. UK label photos are out of scope h
 ### 3.1 Add food
 
 One row, **Nutrition label** (identifier `addFood.nutritionLabel`), replaces both label rows. Its subtitle depends only on the photo route's mode (`labelPhotoMode != .off`), never on its blockers, which are only known asynchronously:
-- **Mode not off:** "Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), read by AI; you check every value."
+- **Mode not off:** "Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch, read by AI; you check every value."
 - **Mode off (every Release build today):** "Paste or type the label text. Read on this device."
 
 The row is always shown, because text entry is always available. The unavailable row in `Favourites.swift` ("Photo of nutrition label") is renamed "Nutrition label" so the two lists agree.
@@ -42,7 +43,7 @@ A native grouped list with up to two sections.
 
 1. **Photo or screenshot.** Shown only when the mode is not off.
    - The existing `LabelPhotoSourceButtons`, unchanged. Their labels stay "Take photo" and "Choose from library". Screenshots arrive through the library, as P2 already says. Take photo is absent where there is no camera.
-   - Footer: "Taiwan labels only. The part you crop is sent to OpenRouter to be read. Nothing else is sent."
+   - Footer: "Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch on the photo screen."
 2. **Paste.**
    - **Paste:** the system paste control (3.3).
    - **Type or paste text:** a plain row, always enabled. It opens the pasted-label screen empty, exactly as "Paste nutrition label" did, and reads nothing from the clipboard.
@@ -207,7 +208,7 @@ In the same PR, `docs/privacy-policy.txt` says the label photo may be one you to
 2. **Entry model:**
    - off and not-off give their sections, footers and subtitle;
    - off requests `.plainText` only;
-   - the Taiwan scope appears in the not-off copy.
+   - the Taiwan and Japanese label scope appears in the not-off copy.
 3. **Paste states:**
    - loading disables Paste and Type or paste text;
    - a failed image load shows its copy and calls neither route;
@@ -260,9 +261,9 @@ In the same PR, `docs/privacy-policy.txt` says the label photo may be one you to
 | Place | Copy |
 |---|---|
 | Add food row | Nutrition label |
-| Row subtitle, mode not off | Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), read by AI; you check every value. |
+| Row subtitle, mode not off | Photo, screenshot or pasted text. Photos: Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch, read by AI; you check every value. |
 | Row subtitle, mode off | Paste or type the label text. Read on this device. |
-| Photo section footer | Taiwan labels only. The part you crop is sent to OpenRouter to be read. Nothing else is sent. |
+| Photo section footer | Taiwan labels (營養標示), or Japanese labels (栄養成分表示) with the Japanese label switch on the photo screen. |
 | Paste section footer, mode not off | Paste a screenshot of a label, or its text. Text is read on this device. |
 | Paste section footer, mode off | Paste the label text. Reading label photos is not available in this version. |
 | Empty text row | Type or paste text |

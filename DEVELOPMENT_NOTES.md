@@ -5779,3 +5779,17 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-03T2
 Excluded: the Codex review (separate subscription), the build 52 upload and the #598 closure before the boundary, hosted checks and any merge of this change.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 3 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-DOC-2026-12-03-ENTRY-COPY: Claude Code nutrition label entry copy table after J3
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) brought the copy in `docs/nutrition-label-entry-v1.md` (3.1, 3.2, 6.2 and section 7) in line with the strings J3 shipped in `NutritionLabelEntryText`, which name Japanese labels and the Japanese label switch. It also looked at the Dependabot alerts on the pasted-text evaluation tool's lockfile and left the lockfile unchanged, because `FreezePinTests` pins it under D35.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Entry copy table and alert check | 2,497,117 (2,485,802) | 11,295 | 4,930 | 2,502,047 | **$0.69** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-03T23:05:06Z --until 2026-12-03T23:06:05Z` (exact USD 0.6862004). The cache-write tokens are part of the input figure. Work after the boundary (this row, the commit, the push and the pull request) is not measured.
+
+Excluded: hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 3 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
