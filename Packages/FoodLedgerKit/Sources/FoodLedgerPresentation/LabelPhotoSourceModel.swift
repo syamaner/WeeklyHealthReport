@@ -360,6 +360,8 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             let correction = review.correction(for: id)
             guard printed != nil || correction != nil else { return nil }
             let attention = items.contains(id)
+            let unread = id == PastedLabelManifest.Correction.servingsPerPack && candidate.servingsPerPack == nil
+                && review.details.unreadServingsPerPack != nil && correction == nil
             let editable = id == PastedLabelManifest.Correction.servingSize ? review.servingSizeEditable
                 : candidate.servingsPerPack == nil
             var actions: [Action] = attention ? [.matches] : []
@@ -367,7 +369,8 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             if attention { actions.append(.leaveUnknown) }
             return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected) } ?? printed ?? "",
                        state: attention ? japanState(id, in: review) : (correction == nil ? .found : .entered), isAttentionItem: attention,
-                       actions: actions, unit: unit)
+                       actions: actions, unit: unit,
+                       matchesTitle: unread ? LabelPhotoText.seenOnPhoto : LabelPhotoText.matchesPhoto)
         }
     }
 

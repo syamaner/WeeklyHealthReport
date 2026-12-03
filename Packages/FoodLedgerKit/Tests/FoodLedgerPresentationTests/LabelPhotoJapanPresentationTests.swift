@@ -234,6 +234,20 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         XCTAssertTrue(lines.contains("Fibre, per 100 g: Checked by you"))
     }
 
+    /// An unread servings-per-pack line (a printed range) is seen, not matched, like an unread value.
+    func testAnUnreadServingsPerPackLineIsSeenNotMatched() throws {
+        let details = J.ReadDetails(unreadCells: [], unreadServingsPerPack: "2～3", servingSizeFromHeader: nil)
+        let reading = Self.reading(details: details)
+        let locations = LabelPhotoJapanSource.locationsWithUnreadLines(Self.locations(), candidate: reading.candidate, details: details)
+        let review = try builder.review(reading: reading, image: Base.image, reply: Self.reply(), request: Self.request(), locations: locations)
+        let model = try source(review)
+        let line = try XCTUnwrap(model.servingRows.first { $0.id == PastedLabelManifest.Correction.servingsPerPack })
+        XCTAssertTrue(line.isAttentionItem)
+        XCTAssertEqual(line.value, "Not read: 2～3")
+        XCTAssertEqual(line.matchesTitle, "Seen on the photo")
+        XCTAssertEqual(model.rows.first { $0.id == "protein@h1" }?.matchesTitle, "Matches the photo")
+    }
+
     func testLogIsDisabledUntilTheLastRowIsResolvedOneAtATime() throws {
         let model = try source()
         var blockers: [String?] = []
