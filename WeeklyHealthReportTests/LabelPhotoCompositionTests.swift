@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 import UniformTypeIdentifiers
 import FoodLedgerApplication
+import FoodLedgerDomain
 import FoodLedgerPresentation
 @testable import WeeklyHealthReport
 
@@ -508,7 +509,17 @@ final class LabelPhotoCompositionTests: XCTestCase {
         XCTAssertTrue(LabelPhotoSavedEntryText.stateLines(detail).contains(LabelPhotoText.japaneseZeroNote))
         // Reopen verifies the stored evidence under the Japan verifier.
         let reopened = try XCTUnwrap(root.model(reopening: saved.logItem.logItemID))
-        XCTAssertEqual(reopened.state.selectedCandidate.candidate.nutrients, source.input.candidates[0].candidate.nutrients)
+        // Values and units, not provenance: Confirm's preview and the saved record carry different
+        // capture times, so whole-set equality depends on the clock.
+        func values(_ set: NutrientSet) -> [String] {
+            set.entries.map { entry in
+                switch entry.value {
+                case let .measured(value): "\(entry.key) measured \(value.amount) \(value.unit)"
+                default: "\(entry.key) \(entry.value)"
+                }
+            }
+        }
+        XCTAssertEqual(values(reopened.state.selectedCandidate.candidate.nutrients), values(source.input.candidates[0].candidate.nutrients))
     }
 }
 

@@ -5745,3 +5745,20 @@ Method: `phase_usage.py --format claude`: `--include-subagents --since 2026-12-0
 Excluded: the Codex reviews (separate subscription), the OpenRouter spend of the J4 run (USD 0.447 charged, reported above, not an API-equivalent figure), hosted checks and the merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 2 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-593-2026-12-03-J3: Claude Code Japanese label switch, wiring and Confirm (#593)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) delivered J3 of `docs/label-photo-ai-japan-v1.md` through a read-only planning agent and one implementation agent, resumed once to fold the reviews:
+- the per-device "Japanese label" switch, the composition-root wiring of the Japan attempt, reader, Vision languages (ja-JP, en-US) and confirmation, a scripted Japanese fixture and an app-hosted journey test;
+- Confirm with one resolution per value, the zero, estimate and not-stored notes, and Japan branches in the saved entry;
+- folds from a blind invariant review, two Codex (`gpt-6-astra`) passes and three simulator journey passes: correction titles and units from the conversion target, a corrected salt row named as sodium, estimate notes including unread rows, "Seen on the photo" for unread rows, Confirm layout at accessibility text sizes, and the entry copy.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| J3 build, reviews, journey and folds | 87,865,566 (84,788,690) | 3,076,110 | 241,181 | 88,106,747 | **$37.41** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-03T07:19:15Z --until 2026-12-03T08:40:15Z` (exact USD 37.405452). The planning agent started before the boundary; only its messages after it are counted. The cache-write tokens are part of the input figure. Work after 08:40:15Z (the final gates, this row, the push and the pull request) is not measured.
+
+Excluded: the Codex reviews (separate subscription), the merge of PR 600 before the boundary, hosted checks and any merge of this phase.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 3 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
