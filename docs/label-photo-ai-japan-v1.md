@@ -1,6 +1,6 @@
 # Label photo AI pre-fill: Japan v1 (#593)
 
-Status: **contract, egress amendment and architecture gate, 2 December 2026. Documents only; no production code.** **Decided by the owner on 2 December 2026:** J1 (2.5), J2, J3 (switch), J5 to J8 as recommended, and the E2 and E13 amendments in section 8. The photo download and the J4 run each still need the owner's yes. It extends the [label photo AI pre-fill v1](label-photo-ai-prefill-v1.md) route (#316) to Japanese nutrition labels (栄養成分表示). The architecture gate returned FAIL, then PASS WITH CHANGES on re-check (2 December 2026); every required change is applied here (section 12). The owner's decisions and egress approval are recorded below; J1 code may start. Nothing here changes the Taiwan route's sent bytes, its stored records or any frozen file.
+Status: **contract, egress amendment and architecture gate, 2 December 2026; implemented in J1 to J3 (section 12).** **Decided by the owner on 2 December 2026:** J1 (2.5), J2, J3 (switch), J5 to J8 as recommended, and the E2 and E13 amendments in section 8. The photo download and the J4 run each still need the owner's yes. It extends the [label photo AI pre-fill v1](label-photo-ai-prefill-v1.md) route (#316) to Japanese nutrition labels (栄養成分表示). The architecture gate returned FAIL, then PASS WITH CHANGES on re-check (2 December 2026); every required change is applied here (section 12). The owner's decisions and egress approval are recorded below; J1 code may start. Nothing here changes the Taiwan route's sent bytes, its stored records or any frozen file.
 
 ## 1. Problem
 
@@ -90,7 +90,7 @@ No new destination and no new kind of data. E1, E3 to E12 and E14 to E16 hold un
 
 - **E2 payload:** still one prepared image, a fixed instruction and a fixed schema. When the Japanese label switch is on, the instruction and schema are the Japan versions (fixed text, pinned by SHA-256). Taiwan requests are byte-identical to today.
 - **E13 qualification:** for Japan, the J4 development check replaces the pass bars, because J2 makes every value a person's check.
-- [privacy-and-egress.md](privacy-and-egress.md): the label photo row adds "Japanese nutrition labels (label-photo-ai-japan-v1), on the person's choice". The owner makes this edit.
+- [privacy-and-egress.md](privacy-and-egress.md): the label photo row adds "Japanese nutrition labels (label-photo-ai-japan-v1), on the person's choice". The owner makes this edit. Made on 3 December 2026 by the agent at the owner's instruction, in the owner's final wording, "(the Japanese nutrition label versions, label-photo-ai-japan-v1, only when the person turns on the Japanese label switch)", with a link to this contract, pinned by `testTheLabelPhotoPrivacyRecordsAreInForceVerbatim`.
 
 ## 9. Invariants
 
