@@ -144,8 +144,8 @@ final class OpenRouterConsentTests: XCTestCase {
         let amendment = try String(contentsOf: docs.appendingPathComponent("openrouter-single-consent-v1-amendment.md"), encoding: .utf8)
 
         let section = try XCTUnwrap(PrivacyPolicySections.split(policy).sections.first { $0.heading == "OpenRouter" })
-        // The approved text of section 3.5, as amended by CE1 PR 5 (section 3.5a), word for word.
-        let amended = try XCTUnwrap(amendment.range(of: "### 3.5a Privacy policy as amended by CE1 PR 5"))
+        // The approved text of section 3.5, as amended by CE1 PR 5 (3.5a) and #597 (3.5b), word for word.
+        let amended = try XCTUnwrap(amendment.range(of: "### 3.5b Privacy policy as amended by #597"))
         let start = try XCTUnwrap(amendment.range(of: "```text\nOpenRouter\n\n", range: amended.upperBound..<amendment.endIndex))
         let end = try XCTUnwrap(amendment.range(of: "\n```", range: start.upperBound..<amendment.endIndex))
         XCTAssertEqual(section.body, String(amendment[start.upperBound..<end.lowerBound]))
@@ -155,7 +155,7 @@ final class OpenRouterConsentTests: XCTestCase {
             "The app uses OpenRouter only if you turn on Use OpenRouter for food lookups, label reading and Confirm suggestions in Settings › OpenRouter. It is off by default. While it is off, the app sends nothing to OpenRouter: no lookup, no label photo, no key validation and no model check.",
             "While it is on, the app uses OpenRouter only in these ways, each only when you start it or turn it on:",
             "Other uses are added to this list only in the release that starts them, after their own approval.",
-            "For every use: model requests require endpoints classified by OpenRouter for zero data retention and no data collection, with no provider fallback.",
+            "For every use: model requests require endpoints classified by OpenRouter for zero data retention and no data collection, with no provider fallback; the one exception is label photo reading, whose Google endpoint is on Google Safety Retention as described above.",
         ]
         for opening in framing {
             XCTAssertEqual(paragraphs.filter { $0.hasPrefix(opening) }.count, 1, "framing paragraph pinned: \(opening)")

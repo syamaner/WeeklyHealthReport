@@ -85,7 +85,8 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
         let route = LabelPhotoRoute.current
         if request.url == OpenRouterLabelRouteChecker.zeroDataRetentionURL {
             let tag = scenario == .routeUnavailable ? "another-endpoint" : route.endpoint
-            return Self.reply(["data": [["model_id": route.model, "tag": tag]]])
+            // As the live listing of 2 December 2026 (17.23): the route's tag carries Safety Retention.
+            return Self.reply(["data": [["model_id": route.model, "tag": tag, "safety_retention": route.acceptsGoogleSafetyRetention]]])
         }
         return Self.reply(["data": ["id": route.model, "architecture": ["input_modalities": ["text", "image"]],
                                     "endpoints": [["tag": route.endpoint, "provider_name": route.providerName,

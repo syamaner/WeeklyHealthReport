@@ -80,7 +80,8 @@ public struct OpenRouterLabelRouteChecker: LabelPhotoRouteChecking {
         -> LabelPhotoManifest.CatalogueCheck {
         guard LabelPhotoRoute.admitted.contains(route) else { throw CheckError.malformed }
         return try parseListings(listing: listing, zeroDataRetention: zeroDataRetention, model: route.model, endpoint: route.endpoint, at: at,
-                                 reasoningBilledSeparately: reasoningBilledSeparately)
+                                 reasoningBilledSeparately: reasoningBilledSeparately,
+                                 acceptsGoogleSafetyRetention: route.acceptsGoogleSafetyRetention)
     }
 
     /// The listing and pricing rules for one model and endpoint, shared with the text route
@@ -90,8 +91,15 @@ public struct OpenRouterLabelRouteChecker: LabelPhotoRouteChecking {
     /// tier starts above that prompt-token ceiling (so no bounded request can reach one), cache
     /// writes are accepted at any price, and the returned prompt price is the highest listed input
     /// price (prompt, cache read or cache write), so a spend bound priced from it stays a true bound.
+    ///
+    /// The retention tier (17.23): the ZDR listing's `safety_retention` for the model and endpoint
+    /// must be a Boolean when present. A route that does not accept Google Safety Retention fails
+    /// closed when any matching entry says true; a route that does accept it fails closed when the
+    /// endpoint is not in the ZDR listing at all. Both throw `.unavailable`, so nothing is sent. The
+    /// observed flag is not stored: the catalogue check record lives in a frozen file.
     static func parseListings(listing: Data, zeroDataRetention: Data, model routeModel: String, endpoint routeEndpoint: String, at: Int64,
-                              reasoningBilledSeparately: Bool, textPromptCeiling: Int? = nil) throws -> LabelPhotoManifest.CatalogueCheck {
+                              reasoningBilledSeparately: Bool, textPromptCeiling: Int? = nil,
+                              acceptsGoogleSafetyRetention: Bool = false) throws -> LabelPhotoManifest.CatalogueCheck {
         guard let root = (try? JSONSerialization.jsonObject(with: listing)) as? [String: Any],
               let model = root["data"] as? [String: Any], let slug = model["id"] as? String,
               let endpoints = model["endpoints"] as? [[String: Any]] else { throw CheckError.malformed }
@@ -117,9 +125,18 @@ public struct OpenRouterLabelRouteChecker: LabelPhotoRouteChecking {
         }
         guard let zdrRoot = (try? JSONSerialization.jsonObject(with: zeroDataRetention)) as? [String: Any],
               let zdrEntries = zdrRoot["data"] as? [[String: Any]] else { throw CheckError.malformed }
-        let listed = zdrEntries.contains { entry in
+        let matching = zdrEntries.filter { entry in
             entry["model_id"] as? String == routeModel && entry["tag"] as? String == routeEndpoint
         }
+        let listed = !matching.isEmpty
+        var safetyRetention = false
+        for entry in matching {
+            guard let value = entry["safety_retention"] else { continue }
+            guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw CheckError.malformed }
+            safetyRetention = safetyRetention || flag.boolValue
+        }
+        if safetyRetention && !acceptsGoogleSafetyRetention { throw CheckError.unavailable }
+        if acceptsGoogleSafetyRetention && !listed { throw CheckError.unavailable }
         return LabelPhotoManifest.CatalogueCheck(at: at, slug: slug, endpoint: routeEndpoint, inputModalities: modalities,
                                                  zeroDataRetention: listed, promptPrice: promptPrice, completionPrice: completion)
     }

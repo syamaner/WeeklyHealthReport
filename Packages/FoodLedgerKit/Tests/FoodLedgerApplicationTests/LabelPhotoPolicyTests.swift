@@ -108,22 +108,38 @@ final class LabelPhotoSpendPolicyTests: XCTestCase {
         let v2 = S.Prices(promptPerToken: gemini.promptPerToken, completionPerToken: gemini.completionPerToken,
                           reasoningBilledSeparately: true, maxOutputTokens: LabelPhotoRoute.v2US.maxOutputTokens)
         XCTAssertEqual(S.worstCase(v2), Decimal(string: "0.041"))
+        // Route v3 at the live global prices of 2 December 2026 (17.23): $4 and $20 per million.
+        XCTAssertEqual(S.worstCase(v3), Decimal(string: "0.082"), "6,000 x 4e-6 + (2,400 + 500) x 2e-5")
+        XCTAssertLessThanOrEqual(S.worstCase(v3), S.perTapLimit)
+    }
+
+    /// Route v3's live prices (17.23), reasoning billed separately.
+    let v3 = S.Prices(promptPerToken: Decimal(string: "0.000004")!, completionPerToken: Decimal(string: "0.00002")!,
+                      reasoningBilledSeparately: true, maxOutputTokens: LabelPhotoRoute.v3Global.maxOutputTokens)
+
+    func testTheCapsAreTheRouteV3Figures() {
+        // E9 and E10 as amended by 17.23 (owner, 2 December 2026); 30 reads unchanged.
+        XCTAssertEqual(S.perTapLimit, Decimal(string: "0.10"))
+        XCTAssertEqual(S.dailyCostLimit, Decimal(string: "1.00"))
+        XCTAssertEqual(S.dailyReadLimit, 30)
     }
 
     func testPerTapBudgetCountsReportedUnreportedAndCancelledAttempts() {
+        let unreported = S.Attempt(reportedCost: nil, promptTokens: nil)
         XCTAssertTrue(S.mayStartAttempt(after: [], prices: gemini))
-        // An unreported failure is charged W ($0.024): one more W still fits in $0.05.
-        XCTAssertTrue(S.mayStartAttempt(after: [.init(reportedCost: nil, promptTokens: nil)], prices: gemini))
-        // Two unreported attempts ($0.048) leave no room for a third.
-        XCTAssertFalse(S.mayStartAttempt(after: [.init(reportedCost: nil, promptTokens: nil), .init(reportedCost: nil, promptTokens: nil)],
-                                         prices: gemini))
+        // An unreported failure is charged W ($0.024): three of them ($0.072) still leave room for one more W in $0.10.
+        XCTAssertTrue(S.mayStartAttempt(after: [unreported, unreported, unreported], prices: gemini))
+        // Four unreported attempts ($0.096) leave no room for a fifth.
+        XCTAssertFalse(S.mayStartAttempt(after: [unreported, unreported, unreported, unreported], prices: gemini))
         // Rejected requests reported at zero leave the whole budget.
         XCTAssertTrue(S.mayStartAttempt(after: [.init(reportedCost: 0, promptTokens: nil), .init(reportedCost: 0, promptTokens: nil)],
-                                        prices: gemini))
-        // Billed separately, W is $0.029: after an unreported failure no retry fits.
-        let separate = S.Prices(promptPerToken: gemini.promptPerToken, completionPerToken: gemini.completionPerToken,
-                                reasoningBilledSeparately: true, maxOutputTokens: LabelPhotoRoute.v1.maxOutputTokens)
-        XCTAssertFalse(S.mayStartAttempt(after: [.init(reportedCost: nil, promptTokens: nil)], prices: separate))
+                                        prices: v3))
+        // Route v3, W $0.082: after an unreported failure no retry fits ($0.164); after a reported
+        // $0.018 exactly one more W fits, and after $0.0181 it does not.
+        XCTAssertTrue(S.mayStartAttempt(after: [], prices: v3))
+        XCTAssertFalse(S.mayStartAttempt(after: [unreported], prices: v3))
+        XCTAssertTrue(S.mayStartAttempt(after: [.init(reportedCost: Decimal(string: "0.018"), promptTokens: nil)], prices: v3))
+        XCTAssertFalse(S.mayStartAttempt(after: [.init(reportedCost: Decimal(string: "0.0181"), promptTokens: nil)], prices: v3))
     }
 
     func record(_ attempts: [S.Attempt], _ today: String, _ stored: S.Day?) -> S.Day {
@@ -138,39 +154,44 @@ final class LabelPhotoSpendPolicyTests: XCTestCase {
         day = record([.init(reportedCost: Decimal(string: "0.01"), promptTokens: 2_000)], today, day)
         XCTAssertEqual(day.reads, 30)
         XCTAssertEqual(S.admission(today: today, stored: .day(day)), .limitReached)
-        // E10 and test 10: a read with no reported cost counts $0.05; with reported costs as well it
-        // counts the larger of $0.05 and those costs plus W ($0.024) per unreported attempt.
-        XCTAssertEqual(record([.init(reportedCost: nil, promptTokens: nil)], today, nil).cost, Decimal(string: "0.05"))
+        // E10 and test 10: a read with no reported cost counts $0.10; with reported costs as well it
+        // counts the larger of $0.10 and those costs plus W ($0.024) per unreported attempt.
+        XCTAssertEqual(record([.init(reportedCost: nil, promptTokens: nil)], today, nil).cost, Decimal(string: "0.10"))
         let mixed = record([.init(reportedCost: Decimal(string: "0.01"), promptTokens: 2_000), .init(reportedCost: nil, promptTokens: nil)],
                            today, nil)
-        XCTAssertEqual(mixed.cost, Decimal(string: "0.05"), "max(0.05, 0.034)")
-        let costly = record([.init(reportedCost: Decimal(string: "0.03"), promptTokens: 2_000), .init(reportedCost: nil, promptTokens: nil)],
+        XCTAssertEqual(mixed.cost, Decimal(string: "0.10"), "max(0.10, 0.034)")
+        let costly = record([.init(reportedCost: Decimal(string: "0.09"), promptTokens: 2_000), .init(reportedCost: nil, promptTokens: nil)],
                             today, nil)
-        XCTAssertEqual(costly.cost, Decimal(string: "0.054"), "max(0.05, 0.054)")
+        XCTAssertEqual(costly.cost, Decimal(string: "0.114"), "max(0.10, 0.114)")
         XCTAssertEqual(record([.init(reportedCost: Decimal(string: "0.01"), promptTokens: 2_000)], today, nil).cost, Decimal(string: "0.01"))
-        // Ten reads with no reported cost reach $0.50.
+        // Ten reads with no reported cost reach $1.00.
         var tenUnknown = S.Day.empty(today)
         for _ in 0..<10 { tenUnknown = record([.init(reportedCost: nil, promptTokens: nil)], today, tenUnknown) }
-        XCTAssertEqual(tenUnknown.cost, Decimal(string: "0.50"))
+        XCTAssertEqual(tenUnknown.cost, Decimal(string: "1.00"))
         XCTAssertEqual(S.admission(today: today, stored: .day(tenUnknown)), .limitReached)
-        // E10: a tap is admitted only while the day plus a whole tap's $0.05 stays within $0.50,
+        // E10: a tap is admitted only while the day plus a whole tap's $0.10 stays within $1.00,
         // so the day can never exceed it.
-        XCTAssertEqual(S.admission(today: today, stored: .day(S.Day(day: today, reads: 5, cost: Decimal(string: "0.45")!, paused: false))),
+        XCTAssertEqual(S.admission(today: today, stored: .day(S.Day(day: today, reads: 5, cost: Decimal(string: "0.90")!, paused: false))),
                        .allowed)
-        XCTAssertEqual(S.admission(today: today, stored: .day(S.Day(day: today, reads: 5, cost: Decimal(string: "0.4501")!, paused: false))),
+        XCTAssertEqual(S.admission(today: today, stored: .day(S.Day(day: today, reads: 5, cost: Decimal(string: "0.9001")!, paused: false))),
                        .limitReached)
         var unknown = S.Day.empty(today)
         while S.admission(today: today, stored: .day(unknown)) == .allowed {
             unknown = record([.init(reportedCost: nil, promptTokens: nil), .init(reportedCost: nil, promptTokens: nil)], today, unknown)
         }
         XCTAssertLessThanOrEqual(unknown.cost, S.dailyCostLimit)
-        XCTAssertEqual(unknown.reads, 10, "ten taps of two unreported attempts ($0.05 each) fit; the eleventh would not")
+        XCTAssertEqual(unknown.reads, 10, "ten taps of two unreported attempts ($0.10 each) fit; the eleventh would not")
     }
 
     func testOverCapCostAndInputCeilingPauseTheDay() {
         let today = "2026-10-25"
-        let over = record([.init(reportedCost: Decimal(string: "0.051"), promptTokens: 2_000)], today, nil)
+        // The pause threshold is the per-tap cap, $0.10 since 17.23: $0.101 pauses, $0.10 does not.
+        let over = record([.init(reportedCost: Decimal(string: "0.101"), promptTokens: 2_000)], today, nil)
         XCTAssertEqual(S.admission(today: today, stored: .day(over)), .paused)
+        let atCap = record([.init(reportedCost: Decimal(string: "0.10"), promptTokens: 2_000)], today, nil)
+        XCTAssertEqual(S.admission(today: today, stored: .day(atCap)), .allowed)
+        let formerCeiling = record([.init(reportedCost: Decimal(string: "0.051"), promptTokens: 2_000)], today, nil)
+        XCTAssertFalse(formerCeiling.paused, "the old $0.05 ceiling no longer pauses")
         // Test 26: 6,001 prompt tokens pause the day; 6,000 do not.
         let input = record([.init(reportedCost: Decimal(string: "0.01"), promptTokens: 6_001)], today, nil)
         XCTAssertEqual(S.admission(today: today, stored: .day(input)), .paused)
@@ -180,6 +201,22 @@ final class LabelPhotoSpendPolicyTests: XCTestCase {
         let reloaded = try! JSONDecoder().decode(S.Day.self, from: JSONEncoder().encode(input))
         XCTAssertEqual(S.admission(today: today, stored: .day(reloaded)), .paused)
         XCTAssertEqual(S.admission(today: "2026-10-26", stored: .day(reloaded)), .allowed)
+    }
+
+    func testDayRecordsWrittenUnderTheOldCapsDecodeUnchanged() throws {
+        // 17.23: the record holds counts, never caps, so `label-ai-spend-day-v1` and unversioned
+        // records written at the $0.50 cap decode as before and are judged against $1.00.
+        let today = "2026-12-02"
+        let versioned = #"{"cost":0.5,"day":"2026-12-02","openTaps":[],"paused":false,"reads":10,"#
+            + #""text":{"cost":0,"openTaps":[],"paused":false,"reads":0},"version":"label-ai-spend-day-v1"}"#
+        let unversioned = #"{"cost":0.5,"day":"2026-12-02","paused":false,"reads":10}"#
+        for json in [versioned, unversioned] {
+            let day = try JSONDecoder().decode(S.Day.self, from: Data(json.utf8))
+            XCTAssertEqual(day, S.Day(day: today, reads: 10, cost: Decimal(string: "0.5")!, paused: false))
+            XCTAssertEqual(S.admission(today: today, stored: .day(day)), .allowed, "under the old $0.50 this day was full")
+            XCTAssertEqual(try JSONDecoder().decode(S.Day.self, from: JSONEncoder().encode(day)), day)
+        }
+        XCTAssertEqual(S.Day.recordVersion, "label-ai-spend-day-v1")
     }
 
     func testUnreadableLedgerFailsClosedAbsentIsAFreshDayAndNoAttemptRecordsNothing() {

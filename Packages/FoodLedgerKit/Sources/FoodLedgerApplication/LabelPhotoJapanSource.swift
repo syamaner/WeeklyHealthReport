@@ -11,8 +11,9 @@ import FoodLedgerDomain
 /// v1 verifier rejects this route's.
 public enum LabelPhotoJapanSource {
     public static let sourceID = LabelPhotoSource.sourceID
-    /// The routes a Japan manifest may name: only the route sent when Japan shipped (append-only).
-    public static let admittedRoutes: [LabelPhotoRoute.Route] = [LabelPhotoRoute.v2US]
+    /// The routes a Japan manifest may name (append-only): the route sent when Japan shipped, and
+    /// route v3 after OpenRouter delisted the model on `google-vertex/us` (label-photo-ai-prefill-v1.md 17.23).
+    public static let admittedRoutes: [LabelPhotoRoute.Route] = [LabelPhotoRoute.v2US, LabelPhotoRoute.v3Global]
 
     /// `<route>:<model>@<endpoint>:<instruction>:<mapping>:<gate>:<arithmetic>:<jurisdiction>:<consistency>:<conversion>:<serving>:<locator>:<attention>`.
     public static func pipeline(_ manifest: LabelPhotoJapanManifest) -> String {

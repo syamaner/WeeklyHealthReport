@@ -18,10 +18,16 @@ public enum LabelPhotoRoute {
         public let providerName: String
         /// The request's `max_tokens`. On this endpoint it includes the reasoning tokens (E13, 17.21).
         public let maxOutputTokens: Int
+        /// Whether the owner accepted Google's Safety Retention tier for this route (17.23): the ZDR
+        /// listing's `safety_retention: true` for the endpoint. Only route v3 does; a route that does not
+        /// fails closed when the listing says true, and one that does fails closed when the endpoint is
+        /// not in the ZDR listing at all.
+        public let acceptsGoogleSafetyRetention: Bool
 
-        public init(version: String, model: String, endpoint: String, providerName: String, maxOutputTokens: Int) {
+        public init(version: String, model: String, endpoint: String, providerName: String, maxOutputTokens: Int,
+                    acceptsGoogleSafetyRetention: Bool = false) {
             self.version = version; self.model = model; self.endpoint = endpoint; self.providerName = providerName
-            self.maxOutputTokens = maxOutputTokens
+            self.maxOutputTokens = maxOutputTokens; self.acceptsGoogleSafetyRetention = acceptsGoogleSafetyRetention
         }
     }
 
@@ -35,12 +41,21 @@ public enum LabelPhotoRoute {
                                    providerName: "Google", maxOutputTokens: 1_200)
     /// Route version 2 (17.21, decided 27 October 2026): the same model and endpoint with
     /// `max_tokens` 2,400, because E13 truncated two answers at 1,200 with reasoning counted inside.
+    /// No longer sent: OpenRouter delisted the model on this endpoint (17.23); it stays admitted so its
+    /// records still verify.
     public static let v2US = Route(version: "label-photo-ai-route-v2", model: "google/gemini-4-argon", endpoint: "google-vertex/us",
                                    providerName: "Google", maxOutputTokens: 2_400)
+    /// Route version 3 (17.23, owner decision 2 December 2026): OpenRouter delisted the model on
+    /// `google-vertex/us`, so the same model, `max_tokens` and reasoning limit move to Google Vertex's
+    /// global endpoint, zero-data-retention listed with status 0 that day. OpenRouter names its
+    /// provider "Google", as it did for `/us`; the endpoint tag in `only` and `order` stays the binding control.
+    /// The owner accepted Google's Safety Retention tier for this route on 2 December 2026 (17.23).
+    public static let v3Global = Route(version: "label-photo-ai-route-v3", model: "google/gemini-4-argon", endpoint: "google-vertex/global",
+                                       providerName: "Google", maxOutputTokens: 2_400, acceptsGoogleSafetyRetention: true)
     /// The one route that is sent.
-    public static let current = v2US
+    public static let current = v3Global
     /// Closed and append-only: the routes a stored manifest may name.
-    public static let admitted: [Route] = [v1, v1US, v2US]
+    public static let admitted: [Route] = [v1, v1US, v2US, v3Global]
 
     /// The admitted route a manifest request was sent under: the same model, endpoint and
     /// `max_tokens`. Route v1 and its US entry share a version, so the newest admitted match wins

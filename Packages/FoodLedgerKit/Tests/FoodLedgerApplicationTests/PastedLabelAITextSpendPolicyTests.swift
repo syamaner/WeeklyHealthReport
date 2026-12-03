@@ -101,7 +101,7 @@ final class PastedLabelAITextSpendPolicyTests: XCTestCase {
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(day)
         XCTAssertEqual(String(decoding: data, as: UTF8.self),
-                       #"{"cost":0.1,"day":"2026-11-07","openTaps":["p1"],"paused":false,"reads":2,"#
+                       #"{"cost":0.15,"day":"2026-11-07","openTaps":["p1"],"paused":false,"reads":2,"#
                            + #""text":{"cost":0.05,"openTaps":["t1"],"paused":false,"reads":1},"version":"label-ai-spend-day-v1"}"#)
         XCTAssertEqual(try JSONDecoder().decode(Photo.Day.self, from: data), day)
     }
@@ -169,9 +169,13 @@ final class PastedLabelAITextSpendPolicyTests: XCTestCase {
     }
 
     func testTheCostCapCountsTheTextCapBeforeAdmitting() {
-        let nearly = Photo.Day(day: today, reads: 3, cost: Decimal(string: "0.45")!, paused: false)
+        // The shared cap is $1.00 since label-photo-ai-prefill-v1.md 17.23; the text route's own
+        // per-read cap is unchanged by it.
+        XCTAssertEqual(Photo.dailyCostLimit, Decimal(string: "1.00"))
+        XCTAssertEqual(Text.perTapLimit, Decimal(string: "0.05"))
+        let nearly = Photo.Day(day: today, reads: 3, cost: Decimal(string: "0.95")!, paused: false)
         XCTAssertEqual(Text.admission(today: today, stored: .day(nearly)), .allowed)
-        let over = Photo.Day(day: today, reads: 3, cost: Decimal(string: "0.4501")!, paused: false)
+        let over = Photo.Day(day: today, reads: 3, cost: Decimal(string: "0.9501")!, paused: false)
         XCTAssertEqual(Text.admission(today: today, stored: .day(over)), .limitReached)
     }
 
