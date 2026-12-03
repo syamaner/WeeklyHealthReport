@@ -485,7 +485,7 @@ public enum PastedLabelSavedEntryText {
     /// The Source section's decision rows. A pasted label's fortification decision is already
     /// shown as "Fortification on the label" (#306), so it is not repeated as "Not sure".
     public static func sourceDecisions(_ detail: SavedFoodEntryDetail) -> [FoodLogFacetDecision] {
-        sourceDecisions(detail.decisions, isLabel: detail.pastedLabel != nil || detail.labelPhoto != nil)
+        sourceDecisions(detail.decisions, isLabel: detail.pastedLabel != nil || LabelPhotoSavedEntryText.isLabelPhoto(detail))
     }
 
     /// A label entry (pasted or photo) shows its fortification once, in its own section, so the

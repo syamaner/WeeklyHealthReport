@@ -6,6 +6,8 @@ import Foundation
 /// the frozen-rule reader behind the application's port.
 public enum LabelPhotoComponents {
     public static func interpreter() -> any LabelPhotoInterpreting { LabelPhotoReader() }
+    /// The frozen `salt_to_sodium_v1` behind the Japan Confirm builder's port (Japan contract J7).
+    public static func japanSaltConverter() -> any LabelSaltToSodiumConverting { LabelPhotoJapanSaltConversion() }
 }
 
 /// Waits between attempts with `Task.sleep`, throwing at once on cancellation.

@@ -133,6 +133,36 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
     }
 }
 
+// MARK: Read-only accessors for Confirm's presentation (J3)
+
+extension LabelPhotoJapanReview {
+    /// The read cell behind an item, or nil.
+    public func readCell(_ item: String) -> PastedLabelManifest.Candidate.Cell? { cell(item) }
+
+    /// The printed but unread cell behind an item (J7), or nil.
+    public func unreadCellItem(_ item: String) -> LabelPhotoJapanManifest.UnreadCell? { unreadCell(item) }
+
+    /// The person's correction or entry bound to an item, or nil.
+    public func correction(for item: String) -> PastedLabelManifest.Correction? {
+        correctionItems.firstIndex(of: item).map { corrections[$0] }
+    }
+
+    /// The conversion a read cell is the source of (食塩相当量 feeding sodium), or nil.
+    public func conversion(fromSource item: String) -> PastedLabelManifest.Conversion? {
+        guard let cell = cell(item) else { return nil }
+        return reading.conversions.first { $0.sourceRowID == cell.rowID && $0.sourceHeaderID == cell.headerID }
+    }
+
+    /// Whether the label prints this serving line not at all (neither read nor unread).
+    public func isUnprintedServingLine(_ item: String) -> Bool { isUnprintedLine(item) }
+
+    /// The 糖質 rows' items (J5), each shown as "Read, not stored".
+    public var readNotStoredItems: [String] {
+        let rows = Set(readNotStoredRows)
+        return reading.candidate.cells.filter { rows.contains($0.rowID) }.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+    }
+}
+
 /// The Japanese label photo Confirm builder (docs/label-photo-ai-japan-v1.md sections 6 and 7):
 /// as `LabelPhotoConfirmation`, with the Japan attention set and manifest, and no bulk action: each
 /// item is checked, corrected, entered or left unknown on its own. It never saves.

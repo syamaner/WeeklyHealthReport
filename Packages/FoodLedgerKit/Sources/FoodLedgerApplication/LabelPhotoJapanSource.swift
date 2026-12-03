@@ -112,6 +112,20 @@ public enum LabelPhotoJapanSource {
         return Set(read + unread)
     }
 
+    /// The locator's records with one `not_found` record for a printed but unread servings-per-pack
+    /// line (J7), which has no value for the locator to look for. The attention rule expects exactly
+    /// one record per printed line, so without it the read could not be confirmed. Records the
+    /// locator already made are kept unchanged; nothing is added when the line was read.
+    public static func locationsWithUnreadLines(_ locations: LabelPhotoManifest.Locations, candidate: PastedLabelManifest.Candidate,
+                                                details: LabelPhotoJapanManifest.ReadDetails) -> LabelPhotoManifest.Locations {
+        let line = PastedLabelManifest.Correction.servingsPerPack
+        guard details.unreadServingsPerPack != nil, candidate.servingsPerPack == nil,
+              !locations.records.contains(where: { $0.item == line }) else { return locations }
+        return LabelPhotoManifest.Locations(locatorVersion: locations.locatorVersion, visionRevision: locations.visionRevision,
+                                            languages: locations.languages,
+                                            records: locations.records + [.init(item: line, status: .notFound, region: nil)])
+    }
+
     // MARK: Attention
 
     /// The attention set the stored locations, flags and failed checks yield under

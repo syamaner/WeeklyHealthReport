@@ -1,4 +1,5 @@
 import FoodLedgerApplication
+import FoodLedgerDomain
 import SwiftUI
 
 /// Every string of the label photo route (docs/label-photo-ai-prefill-v1.md section 7). British
@@ -87,9 +88,13 @@ public enum LabelPhotoText {
 
     /// The sentences for a decline: one per distinct copy, in code order (7.2). The language,
     /// layout and basis-state sentences are the pasted route's; the table sentences name the photo.
-    public static func declines(_ codes: [String]) -> [String] {
+    /// `japaneseLabel` is the switch the read was made with (Japan contract J3): the Japan gate and
+    /// mapping codes have their own sentences, checked before the shared classification, and with the
+    /// switch on the language sentence names the Japanese label too.
+    public static func declines(_ codes: [String], japaneseLabel: Bool = false) -> [String] {
         var seen: Set<String> = []
         let messages = codes.map { code -> String in
+            if let japan = japanDecline(code, japaneseLabel: japaneseLabel) { return japan }
             let classification = PastedLabelCodes.classify(code)
             guard classification.kind == .hardDecline else { return failedUnusable }
             switch classification.copy {
@@ -106,12 +111,72 @@ public enum LabelPhotoText {
         return (messages.isEmpty ? [failedUnusable] : messages).filter { seen.insert($0).inserted }
     }
 
+    // MARK: Japanese label (docs/label-photo-ai-japan-v1.md J3, section 6 and invariant 2)
+
+    public static let japaneseLabelToggle = "Japanese label"
+    public static let japaneseLabelHint = "Reads the photo as a Japanese nutrition label."
+    public static let japaneseLabelFooter = "Turn this on for a Japanese nutrition label (栄養成分表示). The photo is then read with instructions for Japanese labels, and you check every value against the photo before you can log."
+    public static let declinedJapaneseSigns = "This looks like a Japanese label. Turn on Japanese label, then read again."
+    public static let declinedJapaneseScript = "This label has characters the app does not read on a Japanese label, such as Simplified Chinese or Korean."
+    public static let declinedJapaneseRowMissing = "A row every Japanese label prints was not found: energy, protein, fat, carbohydrate or salt equivalent (食塩相当量). Crop to the whole table and try again."
+    public static let declinedNotJapanese = "This does not look like a Japanese label. Turn off Japanese label for other labels, then read again."
+    public static let declinedJapaneseLanguage = "This label is in a language the app cannot read yet. With Japanese label on, it reads Japanese labels; turn it off for Traditional Chinese (Taiwan layout) labels."
+    public static let declinedDuplicateValues = "A row in this photo has two values in one column. Crop to one nutrition table, then try again."
+    public static let declinedUndeclaredColumn = "A value in this photo could not be matched to a column. Crop to one nutrition table with its headings, then try again."
+    public static let declinedMultiplePanels = "This photo has more than one nutrition table (for example two flavours). Crop to the one you ate, then read again."
+    public static let declinedUnboundTable = "The app could not read the table in this photo. Crop to one nutrition table, then try again."
+    public static let declinedRowWithoutColumn = "The columns of this table could not be found. Crop to the table with its headings, then try again."
+
+    /// The Japan-specific sentence for a decline code, or nil for the shared classification. The
+    /// Taiwan branch's Japan-signs decline (invariant 2) always suggests the switch; the Japan gate
+    /// and mapping codes have their own sentences only for a read made with the switch on.
+    static func japanDecline(_ code: String, japaneseLabel: Bool) -> String? {
+        if code == "japanese_label_signs" { return declinedJapaneseSigns }
+        guard japaneseLabel else { return nil }
+        switch code {
+        case "unsupported_script": return declinedJapaneseScript
+        case "not_a_food_nutrition_panel": return declinedSupplement
+        case "japanese_required_row_missing": return declinedJapaneseRowMissing
+        case "japanese_script_missing": return declinedNotJapanese
+        case "unsupported_language": return declinedJapaneseLanguage
+        case "duplicate_values": return declinedDuplicateValues
+        case "value_for_undeclared_column": return declinedUndeclaredColumn
+        case "row_without_column": return declinedRowWithoutColumn
+        // The model's own decline reasons named by the Japan instruction.
+        case "not_japanese": return declinedNotJapanese
+        case "no_nutrition_table": return declinedNoTable
+        case "multiple_panels": return declinedMultiplePanels
+        case "unrecognised_basis", "values_not_bound": return declinedUnboundTable
+        default: return nil
+        }
+    }
+
+    public static let japaneseSummary = "Japanese label: check every value against the photo."
+    public static let toCheck = "Check it against the photo"
+    public static let readNotStored = "Read, not stored"
+    public static let notRead = "Not read"
+    /// The value cell of a printed but unread value (J7): what was printed, never a number taken from it.
+    public static func notRead(printed: String) -> String { printed.isEmpty ? notRead : "\(notRead): \(printed)" }
+    /// J6, the thresholds of 別表第9 column 5 of the Food Labelling Standards.
+    public static let japaneseZeroNote = "On Japanese labels 0 may mean less than a small amount per 100 g or 100 ml (energy 5 kcal; protein, fat, carbohydrate, sugars and fibre 0.5 g; saturated fat 0.1 g; sodium 5 mg)."
+    /// J8, the label's own statement (推定値, 「この表示値は、目安です。」).
+    public static let estimateWholeTable = "The label says these values are estimates."
+    public static func estimateRows(_ rows: [String]) -> String {
+        rows.isEmpty ? estimateWholeTable : "The label says these values are estimates: \(rows.joined(separator: ", "))."
+    }
+    /// Shown in Correct for 食塩相当量 when sodium is calculated from it: the value entered is sodium.
+    public static let sodiumFromSalt = "Sodium, calculated from salt equivalent"
+    public static let japaneseLayout = "Japanese label"
+
     // MARK: 7.3 Confirm
 
     public static let photoSectionTitle = "Label photo"
     public static let valuesSectionTitle = "Nutrition from the photo"
     public static func sourceLine(basis: String) -> String {
         "From a label photo, read by AI · \(basis) · Traditional Chinese, Taiwan layout"
+    }
+    public static func sourceLine(basis: String, japanese: Bool) -> String {
+        japanese ? "From a label photo, read by AI · \(basis) · \(japaneseLayout)" : sourceLine(basis: basis)
     }
     public static let honestyNote = "Read by AI from your photo. AI can misread numbers, so check each value against the photo before you log."
     public static func attentionSummary(_ count: Int) -> String {
@@ -171,6 +236,9 @@ public enum LabelPhotoText {
     public static func savedSourceRow(basis: String) -> String {
         "From a label photo · \(basis) · Traditional Chinese, Taiwan layout"
     }
+    public static func savedSourceRow(basis: String, japanese: Bool) -> String {
+        japanese ? "From a label photo · \(basis) · \(japaneseLayout)" : savedSourceRow(basis: basis)
+    }
     public static let rereadConfirmation = "Reading again replaces your corrections"
 
     /// The check group's sentence.
@@ -200,14 +268,23 @@ public enum LabelPhotoSavedEntryText {
 
     /// "Read by Gemini 4 Argon on Google Vertex through OpenRouter, 26 Oct 2026; checked by you".
     public static func sourceLine(_ detail: SavedFoodEntryDetail, locale: Locale = Locale(identifier: "en_GB")) -> String? {
-        guard let manifest = detail.labelPhoto else { return nil }
+        let response: LabelPhotoManifest.Response, endpoint: String
+        if let manifest = detail.labelPhoto {
+            response = manifest.response; endpoint = manifest.request.endpoint
+        } else if let manifest = detail.labelPhotoJapan {
+            response = manifest.response; endpoint = manifest.request.endpoint
+        } else {
+            return nil
+        }
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.setLocalizedDateFormatFromTemplate("d MMM yyyy")
-        let date = Date(timeIntervalSince1970: TimeInterval(manifest.response.completedAt) / 1_000)
-        return LabelPhotoText.savedSource(model: manifest.response.model, provider: manifest.request.endpoint,
-                                          date: formatter.string(from: date))
+        let date = Date(timeIntervalSince1970: TimeInterval(response.completedAt) / 1_000)
+        return LabelPhotoText.savedSource(model: response.model, provider: endpoint, date: formatter.string(from: date))
     }
+
+    /// Whether the saved entry is a label photo of either format.
+    public static func isLabelPhoto(_ detail: SavedFoodEntryDetail) -> Bool { detail.labelPhoto != nil || detail.labelPhotoJapan != nil }
 
     /// A resolution in words. A value left unknown on the label that a label estimate filled
     /// reads as the estimate, never as both "Left unknown" and "Estimated" (#383).
@@ -222,6 +299,7 @@ public enum LabelPhotoSavedEntryText {
 
     /// One line per value the user resolved: "Protein, per 100 g: Checked by you".
     public static func stateLines(_ detail: SavedFoodEntryDetail) -> [String] {
+        if let japan = detail.labelPhotoJapan { return japanStateLines(japan, estimatedKeys: detail.labelEstimate?.estimatedKeys ?? []) }
         guard let manifest = detail.labelPhoto else { return [] }
         let columns = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
         let titles = Dictionary(manifest.candidate.cells.map { cell in
@@ -237,6 +315,49 @@ public enum LabelPhotoSavedEntryText {
             let state = Self.state(record.resolution, estimated: isEstimated)
             let title = titles[record.item] ?? (record.item == "serving_size" ? "Serving size" : "Servings per pack")
             return title + ": " + state
+        }
+    }
+
+    /// A Japanese label photo's lines (J3): each resolved value, read or printed but unread, then the
+    /// label's own notes (J6 zero, J8 estimate) where they apply.
+    public static func japanStateLines(_ manifest: LabelPhotoJapanManifest, estimatedKeys: [NutrientKey] = []) -> [String] {
+        let columns = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
+        var titles: [String: String] = [:]
+        var nutrients: [String: String] = [:]
+        for cell in manifest.candidate.cells {
+            let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
+            titles[item] = LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel) + ", "
+                + LabelPhotoText.column(columns[cell.headerID] ?? cell.basis)
+            nutrients[item] = cell.nutrient
+        }
+        for unread in manifest.readDetails.unreadCells where titles[unread.item] == nil {
+            titles[unread.item] = LabelPhotoSourceModel.title(unread.nutrient, printed: unread.printedLabel) + ", "
+                + LabelPhotoText.column(columns[unread.headerID] ?? "")
+            nutrients[unread.item] = unread.nutrient
+        }
+        let estimated = Set(estimatedKeys)
+        var lines = manifest.attention.map { record in
+            let isEstimated = nutrients[record.item].flatMap { PastedLabelSource.ledgerKeys[$0] }.map(estimated.contains) ?? false
+            let title = titles[record.item] ?? (record.item == "serving_size" ? "Serving size" : "Servings per pack")
+            return title + ": " + state(record.resolution, estimated: isEstimated)
+        }
+        if !manifest.printedZeroCells.isEmpty { lines.append(LabelPhotoText.japaneseZeroNote) }
+        if let note = LabelPhotoText.estimateNote(manifest.estimateStatement, candidate: manifest.candidate) { lines.append(note) }
+        return lines
+    }
+}
+
+extension LabelPhotoText {
+    /// The J8 note for an estimate statement, naming the rows by their titles; nil for none.
+    static func estimateNote(_ statement: LabelPhotoJapanManifest.EstimateStatement, candidate: PastedLabelManifest.Candidate) -> String? {
+        switch statement.scope {
+        case .none: return nil
+        case .wholeTable: return estimateWholeTable
+        case .rows:
+            let names = statement.rowIDs.compactMap { row in
+                candidate.cells.first { $0.rowID == row }.map { LabelPhotoSourceModel.title($0.nutrient, printed: $0.printedLabel) }
+            }
+            return estimateRows(names)
         }
     }
 }

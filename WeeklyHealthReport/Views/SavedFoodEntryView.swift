@@ -129,7 +129,7 @@ struct SavedFoodEntryView: View {
                 }
             }
             if detail.pastedLabel != nil { pastedLabel(detail) }
-            if detail.labelPhoto != nil { labelPhoto(detail) }
+            if LabelPhotoSavedEntryText.isLabelPhoto(detail) { labelPhoto(detail) }
             if let estimate = detail.labelEstimate { labelEstimate(estimate) }
             if let saving = favourites.model, !detail.isPlainWater {
                 FavouriteSaveSection(model: saving, logItemVersionID: detail.logItemVersionID)

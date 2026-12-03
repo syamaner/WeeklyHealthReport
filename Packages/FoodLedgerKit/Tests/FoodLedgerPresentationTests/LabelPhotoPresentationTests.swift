@@ -190,14 +190,17 @@ final class LabelPhotoPresentationTests: XCTestCase {
         var keyChecks = 0
         /// While true the first-use key check stays pending, as a slow `v1/key` request does.
         var holdKeyCheck = false
+        /// The format each read was made for (the Japanese label switch, J3).
+        var formats: [LabelPhotoFormat] = []
     }
 
     func screen(_ script: Script, prepare: LabelImagePreparationError? = nil) throws -> LabelPhotoScreenModel {
         let source = try self.source()
         return LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in prepare.map { .failure($0) } ?? .success(Self.image) },
-            read: { _, progress in
+            read: { _, format, progress in
                 script.reads += 1
+                script.formats.append(format)
                 progress(1)
                 if script.hold {
                     progress(2)
@@ -458,7 +461,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
         let source = try self.source()
         let model = LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Self.image) },
-            read: { _, progress in
+            read: { _, _, progress in
                 script.reads += 1
                 if script.reads == 1 { stale = progress; return .failed(.timedOut) }
                 while !Task.isCancelled { await Task.yield() }
@@ -488,7 +491,7 @@ final class LabelPhotoPresentationTests: XCTestCase {
         let source = try self.source()
         let model = LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Self.image) },
-            read: { _, _ in .failed(.timedOut) },
+            read: { _, _, _ in .failed(.timedOut) },
             status: {
                 calls += 1
                 if calls == 1 {

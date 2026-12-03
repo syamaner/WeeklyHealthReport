@@ -243,7 +243,7 @@ final class NutritionLabelEntryPresentationTests: XCTestCase {
     func screen(_ script: Script) -> LabelPhotoScreenModel {
         LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Self.prepared) },
-            read: { _, _ in script.reads += 1; return .failed(.timedOut) },
+            read: { _, _, _ in script.reads += 1; return .failed(.timedOut) },
             status: { script.status }, keyState: { script.key }, isOnline: { script.online },
             consentOn: { script.consented },
             makeConfirm: { _, _, _ in throw CancellationError() }))

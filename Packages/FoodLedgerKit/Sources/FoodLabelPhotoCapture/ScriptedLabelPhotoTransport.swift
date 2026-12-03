@@ -36,9 +36,48 @@ public enum LabelPhotoSyntheticLabel {
         #"{"declined":true,"decline_reasons":["unsupported_language"],"language":"unknown","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[],"rows":[]}"#
 }
 
+/// The synthetic Japanese label the fake route reads with the Japanese label switch on
+/// (docs/label-photo-ai-japan-v1.md J3, contract test 11). Rendered on device by the UI target
+/// from `lines`; never a real photo. One 1食(80g)当たり column with the five mandatory rows, a
+/// printed 0 (脂質, J6), a 糖質 row (read, not stored, J5), 食塩相当量 only (sodium converted under
+/// `salt_to_sodium_v1`, J1) and the label's estimate statement (J8, whole table). The scripted
+/// answer reads every value as printed.
+public enum LabelPhotoSyntheticJapaneseLabel {
+    /// The printed table, one line per row: label, then the column's value.
+    public static let lines: [[String]] = [
+        ["栄養成分表示"],
+        ["", "1食(80g)当たり"],
+        ["熱量", "120kcal"],
+        ["たんぱく質", "3.0g"],
+        ["脂質", "0g"],
+        ["炭水化物", "27.0g"],
+        ["糖質", "25.0g"],
+        ["食塩相当量", "0.5g"],
+        ["この表示値は、目安です。"],
+    ]
+
+    static func row(_ label: String, _ nutrient: String, _ value: String, parent: String = "none") -> String {
+        #"{"printed_label":"\#(label)","nutrient":"\#(nutrient)","parent_nutrient":"\#(parent)","values":[{"header_id":"h1","printed_text":"\#(value)"}]}"#
+    }
+
+    /// The wire answer, under `label-photo-wire-schema-japan-v1`, the scripted model gives for the label.
+    public static let wireText: String = {
+        let rows = [row("熱量", "energy_kcal", "120kcal"), row("たんぱく質", "protein", "3.0g"), row("脂質", "fat", "0g"),
+                    row("炭水化物", "carbohydrate", "27.0g"), row("糖質", "unrecognised", "25.0g", parent: "carbohydrate"),
+                    row("食塩相当量", "salt", "0.5g")]
+        return #"{"declined":false,"decline_reasons":[],"language":"ja","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[{"header_id":"h1","printed_text":"1食(80g)当たり","basis":"per_serving"}],"rows":["# + rows.joined(separator: ",") + #"],"estimate_statement":{"scope":"whole_table","rows":[]}}"#
+    }()
+
+    /// A model decline for a label in another language, under the Japan schema.
+    public static let languageDeclineWireText =
+        #"{"declined":true,"decline_reasons":["unsupported_language"],"language":"unknown","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[],"rows":[],"estimate_statement":{"scope":"none","rows":[]}}"#
+}
+
 /// A transport that never touches the network (L4: the route stays off until L5). It answers the
 /// catalogue check and each image request from a script, for the simulator journeys selected by a
-/// launch argument. It records nothing it is sent beyond a count.
+/// launch argument. It records nothing it is sent beyond a count. Every scenario serves both
+/// formats: a request whose schema is the Japan one (`label_image_extraction_japan_v1`) is
+/// answered with the Japanese label's wire text; every other request with the Taiwan bytes, unchanged.
 public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unchecked Sendable {
     public enum Scenario: String, CaseIterable, Sendable {
         /// Two values not found on the photo.
@@ -64,21 +103,32 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
     public func send(_ request: LabelPhotoHTTPRequest, timeout: TimeInterval, maximumBodyBytes: Int) async throws -> LabelPhotoHTTPResponse {
         if request.method == "GET" { return try catalogue(request) }
         let attempt: Int = lock.withLock { imageRequests += 1; return imageRequests }
+        let japan = Self.isJapan(request)
+        let wireText = japan ? LabelPhotoSyntheticJapaneseLabel.wireText : LabelPhotoSyntheticLabel.wireText
         switch scenario {
-        case .answer: return Self.reply(Self.answer(LabelPhotoSyntheticLabel.wireText))
+        case .answer: return Self.reply(Self.answer(wireText))
         case .busyThenAnswer:
             if attempt == 1 { return Self.reply(status: 503, ["error": ["code": 503, "message": "busy"]], headers: ["Retry-After": "1"]) }
-            return Self.reply(Self.answer(LabelPhotoSyntheticLabel.wireText))
-        case .declineLanguage: return Self.reply(Self.answer(LabelPhotoSyntheticLabel.languageDeclineWireText))
+            return Self.reply(Self.answer(wireText))
+        case .declineLanguage:
+            return Self.reply(Self.answer(japan ? LabelPhotoSyntheticJapaneseLabel.languageDeclineWireText
+                                                : LabelPhotoSyntheticLabel.languageDeclineWireText))
         case .timeout: throw LabelPhotoTransportError.timedOut
         case .keyRejected: return Self.reply(status: 401, ["error": ["code": 401, "message": "no"]])
         case .quota: return Self.reply(status: 429, ["error": ["code": 429, "message": "quota"]])
         case .unusable: return Self.reply(Self.answer(#"{"not":"the schema"}"#))
-        case .routeUnavailable: return Self.reply(Self.answer(LabelPhotoSyntheticLabel.wireText))
+        case .routeUnavailable: return Self.reply(Self.answer(wireText))
         case .slow:
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { throw LabelPhotoTransportError.cancelled }
-            return Self.reply(Self.answer(LabelPhotoSyntheticLabel.wireText))
+            return Self.reply(Self.answer(wireText))
         }
+    }
+
+    /// Whether the request asks for the Japan schema, read from its body's schema name.
+    static func isJapan(_ request: LabelPhotoHTTPRequest) -> Bool {
+        guard let body = request.body, let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let format = object["response_format"] as? [String: Any], let schema = format["json_schema"] as? [String: Any] else { return false }
+        return schema["name"] as? String == OpenRouterLabelPhotoRequest.japanSchemaName
     }
 
     func catalogue(_ request: LabelPhotoHTTPRequest) throws -> LabelPhotoHTTPResponse {

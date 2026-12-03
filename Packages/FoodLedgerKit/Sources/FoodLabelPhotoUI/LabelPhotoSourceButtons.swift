@@ -94,19 +94,22 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// The synthetic Taiwan label the fake route reads, drawn on device from its lines (17.19). Never
-/// a real photo.
+/// The synthetic label the fake route reads, drawn on device from its lines (17.19). Never a real
+/// photo. Taiwan labels are drawn in PingFang TC; the Japanese label (docs/label-photo-ai-japan-v1.md
+/// J3) in Hiragino Sans, so kana and Japanese kanji forms are drawn as printed in Japan.
 public enum LabelPhotoSyntheticRenderer {
-    public static func jpeg(lines: [[String]]) -> Data {
+    public static let taiwanFont = "PingFangTC-Regular"
+    public static let japaneseFont = "HiraginoSans-W3"
+
+    public static func jpeg(lines: [[String]], fontName: String = taiwanFont) -> Data {
         let size = CGSize(width: 900, height: 120 + CGFloat(lines.count) * 90)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            // Traditional Chinese glyphs, as printed on Taiwan labels (the system font's fallback
-            // may pick another CJK face).
-            let font = UIFont(name: "PingFangTC-Regular", size: 44) ?? UIFont.systemFont(ofSize: 44)
+            // The label's own CJK face (the system font's fallback may pick another one).
+            let font = UIFont(name: fontName, size: 44) ?? UIFont.systemFont(ofSize: 44)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
             let columns: [CGFloat] = [60, 400, 650]
             for (index, line) in lines.enumerated() {

@@ -27,6 +27,7 @@ public struct LabelPhotoScreenView: View {
                     .accessibilityIdentifier("labelPhoto.name")
                 TextField("Brand (optional)", text: $model.brand).frame(minHeight: 44)
             } footer: { Text("Name and brand are saved with the entry and never sent.") }
+            japaneseLabelSection
             readSection
             outcomeSection
             Section {
@@ -71,6 +72,20 @@ public struct LabelPhotoScreenView: View {
                 }
                 views.sourceButtons(photo: { model.choose($0) }, cameraDenied: { model.cameraWasDenied() })
             }
+        }
+    }
+
+    /// The Japanese label switch (docs/label-photo-ai-japan-v1.md J3): off by default, remembered on
+    /// this device, and fixed while a read is under way.
+    @ViewBuilder private var japaneseLabelSection: some View {
+        Section {
+            Toggle(LabelPhotoText.japaneseLabelToggle, isOn: Binding(get: { model.japaneseLabel }, set: { model.setJapaneseLabel($0) }))
+                .frame(minHeight: 44)
+                .disabled(model.isBusy)
+                .accessibilityHint(LabelPhotoText.japaneseLabelHint)
+                .accessibilityIdentifier("labelPhoto.japaneseLabel")
+        } footer: {
+            Text(LabelPhotoText.japaneseLabelFooter)
         }
     }
 
@@ -165,11 +180,14 @@ public struct LabelPhotoSourceSections: View {
                 Text(summary).font(.subheadline.weight(.semibold)).accessibilityIdentifier("labelPhoto.attentionSummary")
             }
             Text(model.sourceLine).font(.footnote).foregroundStyle(.secondary)
+            ForEach(model.notes, id: \.self) { note in
+                Text(note).font(.footnote).accessibilityIdentifier("labelPhoto.note")
+            }
             ForEach(model.checkItems) { item in
                 VStack(alignment: .leading, spacing: 8) {
                     Label(item.text, systemImage: "exclamationmark.triangle")
                     Text(item.values).font(.footnote).foregroundStyle(.secondary)
-                    if !item.resolved {
+                    if !item.resolved && item.offersGroupAction {
                         Button(LabelPhotoText.checkedThem) { model.checkGroup(item.id) }.frame(minHeight: 44)
                     }
                 }
@@ -190,7 +208,7 @@ public struct LabelPhotoSourceSections: View {
             }
             Button(LabelPhotoText.cancel, role: .cancel) { correcting = nil }
         } message: {
-            if let row = correcting { Text("\(row.title), \(row.column.isEmpty ? row.unit : row.column), in \(row.unit)") }
+            if let row = correcting { Text("\(row.correctionTitle), \(row.column.isEmpty ? row.unit : row.column), in \(row.unit)") }
         }
         .onChange(of: model.focus) { _, focus in
             if let announcement = model.focusAnnouncement, focus != nil {
@@ -205,7 +223,8 @@ public struct LabelPhotoSourceSections: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.column.isEmpty ? row.title : "\(row.title), \(row.column)")
-                        Label(row.state.text, systemImage: row.state.needsCheck ? "exclamationmark.circle.fill" : "checkmark.circle")
+                        Label(row.state.text, systemImage: row.state.needsCheck ? "exclamationmark.circle.fill"
+                                : row.state == .notStored ? "minus.circle" : "checkmark.circle")
                             .font(.footnote)
                             .foregroundStyle(row.state.needsCheck ? Color.orange : Color.secondary)
                     }
