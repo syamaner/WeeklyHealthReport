@@ -45,6 +45,9 @@ CODE_READ_DOCS = {
     # Cited by the Japan food catalogue adapter, regional order policy, enrichment policy,
     # composition root and their tests (#590).
     "docs/japan-food-catalogue-v1.md",
+    # Cited by the Japanese label photo wire, mapping, gate, records, request, attempt, the E13
+    # tool, the OFF Japan acquisition and report scripts and their tests (#593).
+    "docs/label-photo-ai-japan-v1.md",
     # Metric semantics cited by model and presentation doc comments (#402).
     "docs/app-reference.md",
     "docs/food-healthkit-write-plan.md",

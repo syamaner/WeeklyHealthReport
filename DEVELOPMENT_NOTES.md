@@ -5725,4 +5725,23 @@ Method: `phase_usage.py --format claude`, `--include-subagents --since 2026-12-0
 
 Excluded: the Codex review (separate subscription), the J4 run's OpenRouter spend (recorded on #593), hosted checks and the merge.
 
+## WHR-593-2026-12-02-J2: Claude Code Japanese label photo request path, J4 development run and tooling (#593)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) delivered J2 of `docs/label-photo-ai-japan-v1.md` through one implementation agent, resumed for each fold:
+- the Japan instruction and wire schema, a format-selected request with pinned digests, format-specific response decoding, and a Japan mode for `Tools/LabelPhotoE13`;
+- `acquire_off_japan.py` (adapted twice to Search-a-licious changes found live) and the owner-approved download of 20 Open Food Facts Japan photos (3.7 MB, kept outside the repository);
+- the J4 development run, after #597 moved the route to `google-vertex/global`: 18 of 20 usable, 1 declined, 1 timed out, USD 0.447 charged on OpenRouter;
+- two whitelist widenings the run found (当り and 当; more serving units), and five rounds of Codex (`gpt-6-astra`) findings on the evaluation tooling, which now fails closed on spend, output location and records.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| J2 build, download and run preparation | 39,299,228 (38,146,390) | 1,152,550 | 94,867 | 39,394,095 | $15.43 |
+| J2 agent: whitelist and first tooling folds | 15,434,386 (14,489,775) | 944,501 | 37,342 | 15,471,728 | $8.37 |
+| J4 report, tooling folds, gates and delivery | 46,890,216 (46,424,253) | 465,729 | 87,460 | 46,977,676 | $13.57 |
+| **Total** | 101,623,830 (99,060,418) | 2,562,780 | 219,669 | 101,843,499 | **$37.37** |
+
+Method: `phase_usage.py --format claude`: `--include-subagents --since 2026-12-02T18:45:47Z --until 2026-12-02T20:14:47Z` (exact USD 15.434016); the J2 agent's share of 21:30:00Z to 22:40:02Z, derived as that window with subagents (USD 13.497098) minus the main session alone (USD 5.129358, already in WHR-597-2026-12-02); and `--include-subagents --since 2026-12-02T22:40:02Z --until 2026-12-02T23:30:31Z` (exact USD 13.5692786). The window 20:14:47Z to 21:30:00Z is in WHR-597-2026-12-02. The last window also holds main-session work watching PR 599's checks, which cannot be separated by time. The cache-write tokens are part of the input figure.
+
+Excluded: the Codex reviews (separate subscription), the OpenRouter spend of the J4 run (USD 0.447 charged, reported above, not an API-equivalent figure), hosted checks and the merge.
+
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 2 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

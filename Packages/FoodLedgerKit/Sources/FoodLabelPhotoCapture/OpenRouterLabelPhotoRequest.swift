@@ -8,6 +8,11 @@ import Foundation
 /// no streaming and the usage report. Nothing else: no name, brand, notes, food log, health data,
 /// location, device or account identifier. The key travels only in the Authorization header, and
 /// a body that contains it is refused.
+///
+/// The format is an explicit input (docs/label-photo-ai-japan-v1.md J3 and E2 as amended in
+/// section 8): Taiwan sends the v1 instruction and schema, byte for byte as before; Japan sends
+/// `label-photo-instruction-japan-v1` and `label-photo-wire-schema-japan-v1`, pinned by SHA-256
+/// the same way, with the same model, routing, provider block, `max_tokens` and reasoning limit.
 public struct OpenRouterLabelPhotoRequest: Sendable {
     public static let endpointURL = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
     public static let schemaName = "label_image_extraction_v1"
@@ -17,28 +22,67 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
     public static let wireSchemaResource = "label-photo-wire-schema-v1.json"
     public static let instructionSHA256 = "1839bc16b275f6f92e9d1a9af1a50d3c4a03185dd06425d5f267286b5fffc3e2"
     public static let wireSchemaSHA256 = "7e9f9cf9d3f67dbbf1cac9b70d6163e7609e7da82447e67291291a37cbad0007"
+    /// The Japan resources and pins (J2). Only the switch the person sets (J3) selects them.
+    public static let japanSchemaName = "label_image_extraction_japan_v1"
+    public static let japanInstructionResource = "label-photo-instruction-japan-v1.txt"
+    public static let japanWireSchemaResource = "label-photo-wire-schema-japan-v1.json"
+    public static let japanInstructionSHA256 = "b45e7c69b205e347562e2fa6cd503abe93b8a41a2adf9d17ef9551f7d2e7f9cb"
+    public static let japanWireSchemaSHA256 = "c1370e85018df18a5face2b1d50c5389cc71bacfe8d4cfe960e33e562b50ef8a"
+
+    /// What a format sends and records: its resources, their pinned digests and versions, and the
+    /// schema name. Closed: one entry per format.
+    public struct Pins: Equatable, Sendable {
+        public let schemaName: String
+        public let instructionResource: String
+        public let wireSchemaResource: String
+        public let instructionSHA256: String
+        public let wireSchemaSHA256: String
+        public let instructionVersion: String
+        public let wireSchemaVersion: String
+
+        public static func of(_ format: LabelPhotoFormat) -> Pins {
+            typealias R = OpenRouterLabelPhotoRequest
+            return switch format {
+            case .taiwan:
+                Pins(schemaName: R.schemaName, instructionResource: R.instructionResource, wireSchemaResource: R.wireSchemaResource,
+                     instructionSHA256: R.instructionSHA256, wireSchemaSHA256: R.wireSchemaSHA256,
+                     instructionVersion: LabelPhotoManifest.instructionVersion, wireSchemaVersion: LabelPhotoSource.wireSchemaVersion)
+            case .japan:
+                Pins(schemaName: R.japanSchemaName, instructionResource: R.japanInstructionResource, wireSchemaResource: R.japanWireSchemaResource,
+                     instructionSHA256: R.japanInstructionSHA256, wireSchemaSHA256: R.japanWireSchemaSHA256,
+                     instructionVersion: LabelPhotoJapanManifest.instructionVersion, wireSchemaVersion: LabelPhotoJapanManifest.wireSchemaVersion)
+            }
+        }
+    }
 
     public enum BuildError: Error, Equatable, Sendable {
         case resourceMissing, resourceChanged, keyInBody
     }
 
     public let route: LabelPhotoRoute.Route
+    /// The label format this request reads; it selects the instruction, schema and answer validation.
+    public let format: LabelPhotoFormat
+    public var pins: Pins { Pins.of(format) }
     let instruction: String
     /// The schema without `$comment`, as JSON bytes (kept as bytes so the type stays Sendable).
     let wireSchema: Data
 
-    /// Loads the bundled instruction and schema, refusing either if its bytes are not the pinned ones.
-    public init(route: LabelPhotoRoute.Route = LabelPhotoRoute.current, digester: any Digesting = SHA256Digester()) throws {
-        guard let instructionData = Self.resource(Self.instructionResource), let schemaData = Self.resource(Self.wireSchemaResource) else {
+    /// Loads the format's bundled instruction and schema, refusing either if its bytes are not the
+    /// pinned ones. Taiwan is the default, so every existing caller sends exactly what it sent before.
+    public init(route: LabelPhotoRoute.Route = LabelPhotoRoute.current, format: LabelPhotoFormat = .taiwan,
+                digester: any Digesting = SHA256Digester()) throws {
+        let pins = Pins.of(format)
+        guard let instructionData = Self.resource(pins.instructionResource), let schemaData = Self.resource(pins.wireSchemaResource) else {
             throw BuildError.resourceMissing
         }
-        guard try digester.sha256(instructionData).value == Self.instructionSHA256,
-              try digester.sha256(schemaData).value == Self.wireSchemaSHA256,
+        guard try digester.sha256(instructionData).value == pins.instructionSHA256,
+              try digester.sha256(schemaData).value == pins.wireSchemaSHA256,
               let instruction = String(data: instructionData, encoding: .utf8),
               let schema = try? JSONSerialization.jsonObject(with: schemaData) else {
             throw BuildError.resourceChanged
         }
         self.route = route
+        self.format = format
         self.instruction = instruction
         // `$comment` is documentation only and some providers reject it (the evaluation strips it too).
         self.wireSchema = try JSONSerialization.data(withJSONObject: Self.withoutComments(schema), options: [.sortedKeys])
@@ -77,7 +121,7 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
             ]],
             "response_format": [
                 "type": "json_schema",
-                "json_schema": ["name": Self.schemaName, "description": Self.schemaDescription, "strict": true, "schema": schema],
+                "json_schema": ["name": pins.schemaName, "description": Self.schemaDescription, "strict": true, "schema": schema],
             ],
             "provider": providerBlock,
             "max_tokens": route.maxOutputTokens,
@@ -96,11 +140,12 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
                                      headers: ["Authorization": "Bearer " + key, "Content-Type": "application/json"], body: body)
     }
 
-    /// The manifest's request record for this route and the session's catalogue check.
+    /// The manifest's request record for this route, format and the session's catalogue check.
     public func manifestRequest(catalogue: LabelPhotoManifest.CatalogueCheck) -> LabelPhotoManifest.Request {
-        LabelPhotoManifest.Request(model: route.model, endpoint: route.endpoint, reasoningLimit: LabelPhotoSpendPolicy.reasoningLimit,
-                                   maxOutputTokens: route.maxOutputTokens, instructionVersion: LabelPhotoManifest.instructionVersion,
-                                   instructionSHA256: Self.instructionSHA256, wireSchemaVersion: LabelPhotoSource.wireSchemaVersion,
-                                   wireSchemaSHA256: Self.wireSchemaSHA256, catalogueCheck: catalogue)
+        let pins = pins
+        return LabelPhotoManifest.Request(model: route.model, endpoint: route.endpoint, reasoningLimit: LabelPhotoSpendPolicy.reasoningLimit,
+                                          maxOutputTokens: route.maxOutputTokens, instructionVersion: pins.instructionVersion,
+                                          instructionSHA256: pins.instructionSHA256, wireSchemaVersion: pins.wireSchemaVersion,
+                                          wireSchemaSHA256: pins.wireSchemaSHA256, catalogueCheck: catalogue)
     }
 }

@@ -81,7 +81,10 @@ let package = Package(
                         // Pasted label AI text route (#416 A2): prompt-v1 and the text wire schema, pinned by SHA-256.
                         .copy("Resources/pasted-label-ai-text-instruction-v1.txt"), .copy("Resources/pasted-label-ai-text-wire-schema-v1.json"),
                         // #416 A3 (revision 11): prompt-v2, selectable by the evaluation tool only; the app sends prompt-v1.
-                        .copy("Resources/pasted-label-ai-text-instruction-v2.txt")]
+                        .copy("Resources/pasted-label-ai-text-instruction-v2.txt"),
+                        // Japanese label photo J2 (#593, docs/label-photo-ai-japan-v1.md E2 as amended): the Japan
+                        // instruction and schema, pinned by SHA-256 and sent only when the person chooses Japan.
+                        .copy("Resources/label-photo-instruction-japan-v1.txt"), .copy("Resources/label-photo-wire-schema-japan-v1.json")]
         ),
         // Pasted label AI text reader (#416 A2, docs/pasted-label-ai-text-v1.md 11.1): pure (Foundation,
         // the application and domain, and the frozen parser rules): the text wire schema, the text

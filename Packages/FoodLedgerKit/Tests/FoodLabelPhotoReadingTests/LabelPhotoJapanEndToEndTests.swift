@@ -333,6 +333,38 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         }
     }
 
+    /// J4 whitelist gaps (J2): the short per suffixes 当り and 当, and serving units beyond 1袋 and 1個
+    /// (1セット(610g)当たり, a real label), read through the reader, the builder, save and reopen. A unit
+    /// the whitelist does not know (1皿) still gives per 1 count, as 1個当たり does.
+    func testWiderBasisSpellingsReadSaveAndReopen() throws {
+        let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
+        let cases: [(String, PositiveQuantity)] = [("1セット(610g)当たり", try PositiveQuantity(value: 610, unit: .grams)),
+                                   ("1袋(45g)当り", try PositiveQuantity(value: 45, unit: .grams)),
+                                   ("1カップ(200ml)当", try PositiveQuantity(value: 200, unit: .millilitres)),
+                                   ("1皿(200g)当たり", try PositiveQuantity(value: 1, unit: .count))]
+        for (header, expected) in cases {
+            let text = wire().replacingOccurrences(of: "1袋(45g)当たり", with: header)
+            let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: text, imageSHA256: image.sha256, format: .japan))
+            XCTAssertTrue(reading.isUsable, "\(header): \(reading.hardDeclines)")
+            let input = try confirm(reading, image: image, wireText: text)
+            let basis = ResolutionBasis.perServing(expected)
+            XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, basis, header)
+            let (service, saved) = try save(input, amount: 1, unit: .count)
+            XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.identity.servingBasis,
+                           basis, header)
+        }
+        // 100g当り, the J4 label that was declined as row_without_column.
+        let per100 = wire().replacingOccurrences(of: "1袋(45g)当たり", with: "100g当り")
+            .replacingOccurrences(of: #""basis":"per_serving""#, with: #""basis":"per_100g""#)
+        let reading = try XCTUnwrap(LabelPhotoReader().reading(wireText: per100, imageSHA256: image.sha256, format: .japan))
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.candidate.headers.map(\.basis), ["per_100g"])
+        let input = try confirm(reading, image: image, wireText: per100)
+        let (service, saved) = try save(input, amount: 100, unit: .grams)
+        XCTAssertEqual(try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID)).input.candidates[0].candidate.nutrients,
+                       input.candidates[0].candidate.nutrients)
+    }
+
     /// A percentage printed in an amount column (食物繊維 10%) is an unread cell: the person enters grams.
     func testAPercentageInAnAmountColumnIsEnteredInGrams() throws {
         let fibre = row("食物繊維", "fibre", "10%", parent: "carbohydrate")
