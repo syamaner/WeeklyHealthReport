@@ -328,6 +328,11 @@ final class FoodLogAppTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let defaults = isolatedDefaults()
         let root = try FoodLedgerCompositionRoot(fileManager: IntakeRenderFileManager(directory: directory), userDefaults: defaults)
+        // Fail rather than skip: the helper skips when a search finds nothing, which would hide this test.
+        let oilSearch = try root.genericFoodSearchModel(locale: Locale(identifier: "en_GB"))
+        oilSearch.query = "olive oil"
+        oilSearch.search()
+        guard case .results = oilSearch.phase else { return XCTFail("Expected offline olive oil candidates") }
         let oil = try XCTUnwrap(try savedClementineModel(root, query: "olive oil", name: "Synthetic olive oil").savedResult)
         let date = oil.logItemVersion.reportingDate.value
         let oilOnly = try XCTUnwrap(try root.foodLogService.day(reportingDate: date).fatDetails)
