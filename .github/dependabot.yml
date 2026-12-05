@@ -1,0 +1,17 @@
+# Dependabot configuration.
+#
+# Tools/PastedLabelAITextEval/promptfoo holds a frozen, SHA-pinned evaluation
+# lockfile (docs/pasted-label-ai-text-v1.md, D35; pinned by FreezePinTests).
+# The route it evaluated is closed (D38) and the tool is dev-only and never
+# shipped in the app, so the owner chose on 4 December 2026 to dismiss its
+# alerts rather than change the pin. Ignore every dependency there so neither
+# version nor security update pull requests are opened against the pin.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/Tools/PastedLabelAITextEval/promptfoo"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
