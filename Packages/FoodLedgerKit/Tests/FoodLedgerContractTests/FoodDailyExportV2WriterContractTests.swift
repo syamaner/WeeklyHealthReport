@@ -398,14 +398,15 @@ final class FoodDailyExportV2WriterContractTests: XCTestCase {
         XCTAssertEqual(document.entries.filter { $0.quantity.amountMethod?.isEstimate == true }.map(\.displayName),
                        ["Synthetic potatoes", "Synthetic boiled eggs", "Synthetic whole milk"])
 
-        // The v6 quirk, pinned so a later change is deliberate (Q4, #344): an estimated-quantity
-        // entry whose water value is unknown still sets `includes_estimates` on a water total
-        // that knows nothing. The entry-level flag now shows which entry set it.
+        // The v6 quirk (Q4) is fixed by summary v8 (#344): an estimated-quantity entry whose water
+        // value is unknown adds nothing known, so the water total that knows nothing does not include
+        // estimates. The entry-level flag still says the amount was estimated.
         let eggs = try Self.export([Item("Synthetic boiled eggs", try Self.grams(132), conversion: try Self.guide(3))])
+        XCTAssertEqual(eggs.summaryVersion, FoodIntakeSummary.version)
         let water = try XCTUnwrap(eggs.summary.first { $0.key == NutrientKey.water.rawValue })
         XCTAssertEqual(water.state, "none_known")
         XCTAssertNil(water.knownAmount)
-        XCTAssertTrue(water.includesEstimates)
+        XCTAssertFalse(water.includesEstimates)
         XCTAssertEqual(eggs.entries.first?.quantity.amountMethod?.isEstimate, true)
         // The same entry weighed sets nothing.
         let weighed = try Self.export([Item("Synthetic boiled eggs", try Self.grams(132), declaration: try Self.declared(.measured, 132))])

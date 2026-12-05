@@ -892,8 +892,8 @@ extension FoodLedgerCompositionRoot: DailyFoodLedgerSnapshotReading {
 /// Maps `FoodLogReadingService.day(reportingDate:)` to the Health report's plain day facts
 /// (docs/health-food-and-water-v1.md, section 6). Plain water is `PlainWaterDayTotal` (plain water
 /// entries only, never water in foods). Energy, and fibre (contract v1.2, #288), is the day's total under
-/// `food-intake-summary-v6` over its food entries (v6, #307: a typical-weight or whole-milk volume
-/// estimate marks the day as including estimates): plain water entries are identified by the saved
+/// `food-intake-summary-v8` over its food entries (v6, #307: a typical-weight or whole-milk volume
+/// estimate marks the day as including estimates; v8, #344: only where it adds a known amount): plain water entries are identified by the saved
 /// entry's food item rule (`FoodLogReadingService.countsAsFoodItem`, D14) and do not make a logged food day
 /// (contract v1.1). Under v5 (contract v1.3, #304) the day totals already leave plain water out of
 /// energy and fibre, scaled or not, so it neither adds a known 0 nor an incomplete contribution.

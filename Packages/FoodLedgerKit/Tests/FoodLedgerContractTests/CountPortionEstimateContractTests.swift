@@ -303,8 +303,9 @@ final class CountPortionEstimateContractTests: XCTestCase {
         XCTAssertFalse(FoodQuantityEstimate.isEstimate(declaration: nil, conversion: nil))
     }
 
+    /// v6 rule, kept by v8 (#344) for a guide entry whose values are known.
     func testAGuideDayIncludesEstimatesUnderSummaryV6() throws {
-        XCTAssertEqual(FoodIntakeSummary.version, "food-intake-summary-v6")
+        XCTAssertEqual(FoodIntakeSummary.version, "food-intake-summary-v8")
         let guides = try USDACountPortionGuides()
         try forEachStore(guides: guides) { harness, service in
             let saved = try saveBoiled(service: service, guides: guides, code: Self.boiledMedium, operation: 760)

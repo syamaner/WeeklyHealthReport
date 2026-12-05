@@ -5,8 +5,9 @@ import XCTest
 /// Food daily export contract v2 (#312), PR 2: readers accept schema 2 while the app still writes
 /// schema 1. Contract tests 7 (shape rule, one rejection per rule), 8 (frozen v1 goldens) and 12
 /// (explicit nulls); test 11 (Drive policy) is in the app target's `DailyFoodDriveExportTests`.
-/// The v2 files under `docs/fixtures/food-daily-v2/` are hand-built from the frozen v1 goldens of
-/// the same synthetic days; nothing here writes a fixture.
+/// The v2 files under `docs/fixtures/food-daily-v2/` were hand-built from the frozen v1 goldens of
+/// the same synthetic days; since summary v8 (#344) those four are frozen as `-summary-v6.json`
+/// copies, which these tests read. Nothing here writes a fixture.
 final class FoodDailyExportV2ReaderContractTests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("../../../../docs/fixtures").standardizedFileURL
@@ -18,8 +19,9 @@ final class FoodDailyExportV2ReaderContractTests: XCTestCase {
         try Data(contentsOf: fixtures.appendingPathComponent("food-daily-v1/\(file)"))
     }
 
+    /// The frozen hand-built v2 file (summary v6) of a synthetic day.
     private static func v2(_ name: String) throws -> Data {
-        try Data(contentsOf: fixtures.appendingPathComponent("food-daily-v2/food-daily-\(name).json"))
+        try Data(contentsOf: fixtures.appendingPathComponent("food-daily-v2/food-daily-\(name)-summary-v6.json"))
     }
 
     /// A fixture as a JSON tree, changed by `edit` and decoded again. The shape rule reads the
@@ -241,11 +243,12 @@ final class FoodDailyExportV2ReaderContractTests: XCTestCase {
     func testThePerSchemaSummaryMap() {
         XCTAssertEqual(FoodDailyExportShape.acceptedSummaryVersions, [
             1: ["food-intake-summary-v4", "food-intake-summary-v5", "food-intake-summary-v6"],
-            2: ["food-intake-summary-v6"],
-            3: ["food-intake-summary-v6"],  // estimates on catalogue v2: schema 2's shape plus the estimate fields
-            5: ["food-intake-summary-v6"],  // label photo estimates: schema 3's shape plus the photo token
-            7: ["food-intake-summary-v6"],  // Confirm enrichment: schema 5's shape plus the OpenRouter estimate fields
-            8: ["food-intake-summary-v7"]   // recipes v1: schema 7's shape plus recipe entries, and only with v7
+            // Summary v8 (#344) changes no shape, so each schema the app writes admits it as well.
+            2: ["food-intake-summary-v6", "food-intake-summary-v8"],
+            3: ["food-intake-summary-v6", "food-intake-summary-v8"],  // estimates on catalogue v2: schema 2's shape plus the estimate fields
+            5: ["food-intake-summary-v6", "food-intake-summary-v8"],  // label photo estimates: schema 3's shape plus the photo token
+            7: ["food-intake-summary-v6", "food-intake-summary-v8"],  // Confirm enrichment: schema 5's shape plus the OpenRouter estimate fields
+            8: ["food-intake-summary-v7", "food-intake-summary-v8"]   // recipes v1: schema 7's shape plus recipe entries
         ])
     }
 

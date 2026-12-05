@@ -67,21 +67,22 @@ final class DailyFoodDriveExportTests: XCTestCase {
         }
     }
 
-    /// #304, #307: v4 and v5 files already on Drive still validate (reconcile and recovery read
-    /// them); the policy emits the current version (v6) only, derived from `FoodIntakeSummary`
-    /// (gate G1), and an unpublished summary version is rejected.
+    /// #304, #307, #344: v4, v5, v6 and v7 files already on Drive still validate (reconcile and
+    /// recovery read them); the policy emits the current version (v8) only, derived from
+    /// `FoodIntakeSummary` (gate G1), and an unpublished summary version is rejected.
     func testPolicyAcceptsEveryPublishedSummaryVersion() throws {
         let policy = DailyFoodExportIdentityPolicy()
-        XCTAssertEqual(DailyFoodExportIdentityPolicy.summaryVersion, "food-intake-summary-v6")
+        XCTAssertEqual(DailyFoodExportIdentityPolicy.summaryVersion, "food-intake-summary-v8")
         XCTAssertEqual(DailyFoodExportIdentityPolicy.summaryVersion, FoodIntakeSummary.version)
         // #312 (F8): the per-schema map in the shared shape rule replaces the policy's flat set.
         XCTAssertEqual(FoodDailyExportShape.acceptedSummaryVersions, [
             1: ["food-intake-summary-v4", "food-intake-summary-v5", "food-intake-summary-v6"],
-            2: ["food-intake-summary-v6"],
-            3: ["food-intake-summary-v6"],  // estimates on catalogue v2: schema 2's shape plus the estimate fields
-            5: ["food-intake-summary-v6"],  // label photo estimates (#518): schema 3's shape plus the photo token
-            7: ["food-intake-summary-v6"],  // Confirm enrichment (#549): schema 5's shape plus the OpenRouter estimate fields
-            8: ["food-intake-summary-v7"]   // Recipes v1 phase 4 (#572): schema 7's shape plus recipe entries
+            // Summary v8 (#344) changes no shape, so each schema the app writes admits it as well.
+            2: ["food-intake-summary-v6", "food-intake-summary-v8"],
+            3: ["food-intake-summary-v6", "food-intake-summary-v8"],  // estimates on catalogue v2: schema 2's shape plus the estimate fields
+            5: ["food-intake-summary-v6", "food-intake-summary-v8"],  // label photo estimates (#518): schema 3's shape plus the photo token
+            7: ["food-intake-summary-v6", "food-intake-summary-v8"],  // Confirm enrichment (#549): schema 5's shape plus the OpenRouter estimate fields
+            8: ["food-intake-summary-v7", "food-intake-summary-v8"]   // Recipes v1 phase 4 (#572): schema 7's shape plus recipe entries
         ])
         XCTAssertEqual(FoodDailyExportShape.acceptedSummaryVersions[FoodDailyExportDocument.schemaVersion]?
             .contains(DailyFoodExportIdentityPolicy.summaryVersion), true, "what this build writes is accepted")
@@ -108,6 +109,20 @@ final class DailyFoodDriveExportTests: XCTestCase {
         let v5 = try Data(contentsOf: directory.appendingPathComponent("food-daily-plain-water-only-summary-v5.json"))
         XCTAssertEqual(try FoodDailyExportSerializer.decode(v5).summaryVersion, "food-intake-summary-v5")
         XCTAssertNoThrow(try policy.validate(payload: v5, reportDate: "2023-11-14"))
+        // The v6 and v7 goldens frozen when v8 arrived (#344), and the current v8 goldens.
+        let fixtures = directory.deletingLastPathComponent()
+        for (path, version) in [("food-daily-v2/food-daily-typical-weight-day-summary-v6.json", "food-intake-summary-v6"),
+                                ("food-daily-v2/food-daily-typical-weight-day.json", "food-intake-summary-v8")] {
+            let payload = try Data(contentsOf: fixtures.appendingPathComponent(path))
+            XCTAssertEqual(try FoodDailyExportSerializer.decode(payload).summaryVersion, version, path)
+            XCTAssertNoThrow(try policy.validate(payload: payload, reportDate: "2023-11-14"), path)
+        }
+        for (path, version) in [("food-daily-v8/food-daily-unknown-nutrient-summary-v7.json", "food-intake-summary-v7"),
+                                ("food-daily-v8/food-daily-unknown-nutrient.json", "food-intake-summary-v8")] {
+            let payload = try Data(contentsOf: fixtures.appendingPathComponent(path))
+            XCTAssertEqual(try FoodDailyExportSerializer.decode(payload).summaryVersion, version, path)
+            XCTAssertNoThrow(try policy.validate(payload: payload, reportDate: Self.v8Day), path)
+        }
     }
 
     // MARK: Schema 2 readers (#312, PR 2; contract test 11)
@@ -116,12 +131,14 @@ final class DailyFoodDriveExportTests: XCTestCase {
     static let quantityEstimatesNote = "quantity.amount_method.is_estimate marks an amount that was estimated (a typical weight, the whole-milk volume rule or an estimate by eye). Every nutrient value in that entry is scaled from the estimated amount, including values whose state is measured. is_estimate false means no estimate rule was recorded for the amount, not that the amount was measured. The code recorded means the method is not described."
 
     /// The builder's empty-day schema-2 payload as the schema-1 file of the same instants, as
-    /// builds before #312 PR 3 wrote it: the schema number, and no `quantity_estimates` sentence
-    /// (an empty day has no entry to carry `amount_method`).
+    /// builds before #312 PR 3 wrote it: the schema number, no `quantity_estimates` sentence
+    /// (an empty day has no entry to carry `amount_method`) and summary v6, the last version schema 1
+    /// was written with (summary v8, #344, is written only in later schemas).
     static func schemaOne(fromEmptyDay payload: Data) throws -> Data {
         var text = String(decoding: payload, as: UTF8.self)
         for (old, new) in [(#""food_daily_schema_version":2,"#, #""food_daily_schema_version":1,"#),
-                           (#","quantity_estimates":"\#(quantityEstimatesNote)""#, "")] {
+                           (#","quantity_estimates":"\#(quantityEstimatesNote)""#, ""),
+                           (#""summary_version":"\#(FoodIntakeSummary.version)""#, #""summary_version":"\#(FoodIntakeSummary.v6)""#)] {
             guard text.components(separatedBy: old).count == 2 else { throw DailyDriveExportFailure.invalidPayload }
             text = text.replacingOccurrences(of: old, with: new)
         }
@@ -164,11 +181,11 @@ final class DailyFoodDriveExportTests: XCTestCase {
         XCTAssertThrowsError(try policy.validate(payload: v2, reportDate: "2026-09-05"), "another day's schema-2 file")
     }
 
-    /// F8: schema 2 accepts summary v6 only; schema 1 keeps v4, v5 and v6.
+    /// F8: schema 2 accepts summary v6 and (#344) v8 only; schema 1 keeps v4, v5 and v6.
     func testPolicyAppliesThePerSchemaSummaryMap() throws {
         let v2 = String(decoding: try foodBytes(), as: UTF8.self)
-        for earlier in ["food-intake-summary-v4", "food-intake-summary-v5", "food-intake-summary-v9"] {
-            let payload = Data(v2.replacingOccurrences(of: "food-intake-summary-v6", with: earlier).utf8)
+        for earlier in ["food-intake-summary-v4", "food-intake-summary-v5", "food-intake-summary-v7", "food-intake-summary-v9"] {
+            let payload = Data(v2.replacingOccurrences(of: FoodIntakeSummary.version, with: earlier).utf8)
             XCTAssertEqual(try FoodDailyExportSerializer.encode(FoodDailyExportSerializer.decode(payload)), payload, "canonical bytes")
             assertInvalid(payload, "schema 2 with \(earlier)")
         }
@@ -247,7 +264,8 @@ final class DailyFoodDriveExportTests: XCTestCase {
                 counts[folder, default: 0] += 1
             }
         }
-        XCTAssertEqual(counts, ["food-daily-v1": 8, "food-daily-v2": 6])
+        // food-daily-v2 holds six current goldens and their six frozen summary v6 copies (#344).
+        XCTAssertEqual(counts, ["food-daily-v1": 8, "food-daily-v2": 12])
     }
 
     /// Daily export version 3 (estimates on catalogue v2): admitted through the same shape rule, under
@@ -328,7 +346,8 @@ final class DailyFoodDriveExportTests: XCTestCase {
             XCTAssertTrue(identity.orderingToken.hasPrefix("food-v1|"), file)
             count += 1
         }
-        XCTAssertEqual(count, 7)
+        // Seven current goldens and one frozen summary v7 copy (#344).
+        XCTAssertEqual(count, 8)
     }
 
     /// Ingredient nutrients out of catalogue order, and a recipe total that fails the parity check, are

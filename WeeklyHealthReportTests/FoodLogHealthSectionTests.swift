@@ -607,7 +607,7 @@ final class FoodLogHealthSectionTests: XCTestCase {
 
     /// #307 (cross-surface, gate F7 and G2): a typical-weight egg logged through the real root
     /// pre-fills Large, and the Health report period facts and Copy all mark the day as including
-    /// estimates under `food-intake-summary-v6`.
+    /// estimates under `food-intake-summary-v6` (and v8, #344: the egg's energy is known).
     func testATypicalWeightEggDayIncludesEstimatesInTheHealthReport() async throws {
         let ledger = try makeLedger()
         let root = ledger.root

@@ -84,7 +84,7 @@ public struct FoodLogDayContent: Sendable {
     /// Plain water logged on this day in mL (#198, Q8), the same figure as Home. Nil when none is
     /// logged (No data, never 0 mL); a known minimum when an entry cannot be scaled.
     public let plainWater: FoodIntakeTotal?
-    /// Current entries that are not plain water (`food-intake-summary-v6`, #304). With entries but
+    /// Current entries that are not plain water (`food-intake-summary-v5` and later, #304). With entries but
     /// none of them food, the strip shows the no-food copy instead of its nutrient totals.
     public let foodEntryCount: Int
     /// Whether the strip shows nutrient totals: some current entry is food.
@@ -112,6 +112,10 @@ public struct FoodLogDayContent: Sendable {
                          energyKcal: known[.energyConsumed] ?? nil,
                          isEstimate: estimates.contains(row.logItemID) || row.totals.contains { $0.includesEstimates }
                             || row.quantityMethod.isEstimate
+                            // A recipe row is labelled by its components' estimated amounts directly,
+                            // as a product row is by its own (summary v8, #344, flags totals only from
+                            // known amounts; the entry label is unchanged).
+                            || row.recipe?.components.contains { $0.quantityMethod.isEstimate } == true
                             || row.energyUpperBound?.isCalculated == true,
                          unknownKeys: Self.entryFlagKeys.filter { (known[$0] ?? nil) == nil },
                          energyUpperBound: row.energyUpperBound,
