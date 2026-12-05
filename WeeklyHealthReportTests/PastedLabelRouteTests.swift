@@ -81,6 +81,55 @@ final class PastedLabelRouteTests: XCTestCase {
         XCTAssertEqual(relog.state.input.evidence.map(\.byteHash), saved.evidence.map(\.byteHash))
     }
 
+    /// #272 through the composition root: a label logged as Not stated, answered Unfortified
+    /// through Add food details on a Recent re-log, then re-logged again. The second re-log starts
+    /// with the person's answer, says so, asks no Fortification question, and logs with the last
+    /// amount; nothing is saved before Log.
+    func testAFoodDetailsAnswerOnARelogCarriesIntoTheNextRecentRelog() throws {
+        let root = try makeRoot()
+        let model = root.pastedLabelTextModel(locale: Locale(identifier: "en_GB"))
+        model.name = "Synthetic oat crackers"
+        model.text = Self.base
+        let source = try XCTUnwrap(model.readLabel(), "\(model.declineMessages)")
+        let confirm = root.model(for: try XCTUnwrap(source.input), prefillSourceQuantity: false)
+        answer(confirm, source, .notStated)
+        confirm.send(.setQuantity(40, .grams))
+        confirm.log()
+        let notStated = try XCTUnwrap(confirm.savedResult, confirm.blockedReason ?? "\(confirm.state.phase)")
+
+        let answering = try XCTUnwrap(try root.model(relogging: notStated.logItem.logItemID))
+        XCTAssertTrue(answering.asksLabelFortification, "Not stated is never carried")
+        XCTAssertEqual(answering.foodDetailsActionTitle, FoodConfirmationViewModel.addFoodDetailsTitle)
+        var draft = FoodDetailsDraft(model: answering)
+        draft.fortification = FortificationState.unfortified.rawValue
+        draft.reason = "Synthetic: the ingredients show no added vitamins."
+        XCTAssertTrue(answering.applyFoodDetails(draft))
+        XCTAssertNil(answering.savedResult, "Apply is not a save")
+        XCTAssertTrue(answering.canLog, answering.blockedReason ?? "")
+        answering.log()
+        let corrected = try XCTUnwrap(answering.savedResult, answering.blockedReason ?? "\(answering.state.phase)")
+        XCTAssertEqual(corrected.productVersion.identity.fortification, .unfortified)
+
+        let before = try XCTUnwrap(try root.foodLogService.savedEntry(corrected.logItem.logItemID))
+        let relog = try XCTUnwrap(try root.model(relogging: corrected.logItem.logItemID))
+        XCTAssertEqual(relog.foodDetailsSummary, "Food details from your last entry: packaged, as sold, not fortified.")
+        XCTAssertFalse(relog.asksLabelFortification, "not asked again")
+        XCTAssertEqual(relog.foodDetailsActionTitle, FoodConfirmationViewModel.correctFoodDetailsTitle)
+        XCTAssertEqual(relog.state.quantity.value, 40, "the last amount")
+        XCTAssertNil(relog.savedResult)
+        XCTAssertTrue(relog.canLog, relog.blockedReason ?? "")
+        render(NavigationStack { FoodConfirmationView(model: relog) {} }, "Pasted label - re-log with carried food details")
+        relog.log()
+        let again = try XCTUnwrap(relog.savedResult, relog.blockedReason ?? "\(relog.state.phase)")
+        XCTAssertNotEqual(again.logItem.logItemID, corrected.logItem.logItemID, "a new entry")
+        XCTAssertEqual(again.productVersion.identity, corrected.productVersion.identity)
+        XCTAssertEqual(again.evidence.map(\.evidenceID), corrected.evidence.map(\.evidenceID), "the same evidence")
+        // Append-only: the earlier entry still reads at its own version.
+        let after = try XCTUnwrap(try root.foodLogService.savedEntry(corrected.logItem.logItemID))
+        XCTAssertEqual(after.logItemVersionID, before.logItemVersionID, "the earlier entry is unchanged")
+        XCTAssertEqual(after.edibleQuantity, before.edibleQuantity)
+    }
+
     /// pasted-label-serving-v2 (owner, 19 October 2026), now v3 for a parser-v3 reading (reader v3
     /// section 5.6): the per 100 g label prints a 40 g
     /// serving size and exactly 2 servings per pack, so Confirm offers servings and whole pack.
