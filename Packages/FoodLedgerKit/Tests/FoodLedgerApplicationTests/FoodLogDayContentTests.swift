@@ -58,9 +58,36 @@ final class FoodLogDayContentTests: XCTestCase {
         XCTAssertEqual(unknown.incompleteContributions, 1)
     }
 
+    /// #373 (F12): parts of fat are their own day totals with the strip's rules; none is derived
+    /// from fat or from another part, and the strip itself keeps its five columns.
+    func testFatDetailsAreStatedTotalsWithKnownMinimumAndUnknown() throws {
+        XCTAssertEqual(FoodLogDayContent.fatDetailKeys, [.fatSaturated, .fatMonounsaturated, .fatPolyunsaturated])
+        XCTAssertFalse(FoodLogDayContent.stripKeys.contains { FoodLogDayContent.fatDetailKeys.contains($0) })
+
+        let complete = try content([F.log(800, version: 801, product: 13, resolution: 15)])
+        let details = try XCTUnwrap(complete.fatDetails)
+        XCTAssertEqual(details.map(\.key), FoodLogDayContent.fatDetailKeys)
+        XCTAssertEqual(details[0].knownAmount, 3)
+        XCTAssertEqual(details[0].incompleteContributions, 0)
+        XCTAssertEqual(details[1].knownAmount, 2.25)
+        XCTAssertNil(details[2].knownAmount, "polyunsaturated fat not stated: unknown, never 0 g and never fat minus the rest")
+        XCTAssertEqual(details[2].incompleteContributions, 1)
+
+        let partial = try XCTUnwrap(try content([
+            F.log(800, version: 801, product: 13, resolution: 15, occurredAt: F.date),
+            F.log(810, version: 811, occurredAt: F.date.addingTimeInterval(60))
+        ]).fatDetails)
+        XCTAssertEqual(partial[0].knownAmount, 3)
+        XCTAssertEqual(partial[0].incompleteContributions, 1, "a known minimum")
+
+        let unknown = try XCTUnwrap(try content([F.log(810, version: 811)]).fatDetails)
+        XCTAssertTrue(unknown.allSatisfy { $0.knownAmount == nil }, "unknown, never zero")
+    }
+
     func testEmptyDayHasNoTotals() throws {
         let day = try content([])
         XCTAssertNil(day.totals)
+        XCTAssertNil(day.fatDetails)
         XCTAssertTrue(day.entries.isEmpty)
         XCTAssertTrue(day.removed.isEmpty)
     }

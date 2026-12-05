@@ -5801,3 +5801,17 @@ Claude Code (`claude-opus-5-5`, a subagent of session `a8edc589`) checked #272 a
 Unmeasured: the work ran as a subagent whose usage shares the parent session's transcript, so it cannot be separated from the other work in that session. Wall-clock boundary 2026-12-05T15:29:32Z to 2026-12-05T15:56:19Z (before the final gates, commit and pull request). No token figure is recorded rather than an estimate.
 
 Excluded: the Codex review (separate subscription), hosted checks and any merge of this change.
+
+## WHR-373-2026-12-05: Claude Code fat parts in the Food Log day summary (#373)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `a0f1d02a1424db37f`) delivered #373 on `feat/373-saturated-fat-strip`: saturated, monounsaturated and polyunsaturated fat as their own rows under the Food Log totals strip (phase 4 decision F12), each the day's stated total with the strip's known-minimum and unknown rules and no derived unsaturated figure. It also ran the validation gates, one blind invariant review (folded: a stronger test assertion, and the phase 4 spec's row order and strip note) and a Codex (`gpt-6-astra`) defect review (its one finding, asserting the rows from the hosted accessibility tree, was tried and dropped because the hosted SwiftUI tree exposed no labels without an accessibility client; the attached renders remain the visual evidence).
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Design, code, tests, gates, reviews and folds | 20,805,085 (20,513,932) | 290,873 | 69,583 | 20,874,668 | **$6.95** |
+
+Method: `phase_usage.py --format claude --since 2026-12-05T15:29:33Z --until 2026-12-05T16:05:34Z` on the delivery agent's transcript (exact USD 6.3188974) and on the invariant reviewer's transcript (exact USD 0.631034), summed (USD 6.9499314). The cache-write tokens are part of the input figure. Work after 16:05:34Z (this row, the commit, the push and the pull request) is not measured.
+
+Excluded: the Codex reviews (separate subscription), the orchestrating session's own messages, hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 5 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
