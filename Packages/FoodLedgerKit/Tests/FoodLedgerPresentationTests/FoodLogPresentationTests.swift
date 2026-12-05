@@ -32,6 +32,8 @@ final class FoodLogPresentationTests: XCTestCase {
         XCTAssertEqual(FoodLogText.total(fat, locale: locale), "Unknown")
         let energy = try XCTUnwrap(day.totals?.first { $0.key == .energyConsumed })
         XCTAssertEqual(FoodLogText.total(energy, locale: locale), "300 kcal")
+        XCTAssertEqual(day.fatDetails.map(\.key), FoodLogDayContent.fatDetailKeys, "F12 (#373): parts of fat reach the view")
+        XCTAssertTrue(day.fatDetails.allSatisfy { FoodLogText.total($0, locale: locale) == "Unknown" }, "never 0 g")
     }
 
     func testEmptyDayHasNoTotalsAndDayNavigationReloads() async throws {
@@ -569,6 +571,23 @@ final class FoodLogPresentationTests: XCTestCase {
                        FoodLogText.totalsFootnote)
         XCTAssertEqual(FoodLogText.totalsFootnote(complete, plainWater: total(.water, 250, incomplete: 1)), FoodLogText.totalsFootnote,
                        "plain water as a known minimum shows +")
+    }
+
+    /// #373 (F12): parts of fat read like the strip totals, on screen and spoken, and a known
+    /// minimum among them brings the "+" footnote.
+    func testFatDetailRowsUseStripCopyAndFootnote() {
+        let saturated = FoodIntakeSummaryProbe.total(key: .fatSaturated, amount: 3, incomplete: 1)
+        XCTAssertEqual(FoodLogText.label(.fatSaturated), "Saturated fat")
+        XCTAssertEqual(FoodLogText.label(.fatMonounsaturated), "Monounsaturated fat")
+        XCTAssertEqual(FoodLogText.label(.fatPolyunsaturated), "Polyunsaturated fat")
+        XCTAssertEqual(FoodLogText.total(saturated, locale: locale), "3 g+")
+        XCTAssertEqual(FoodLogText.totalAccessibility(saturated, locale: locale), "Saturated fat, at least 3 grams")
+        let unknown = FoodIntakeSummaryProbe.total(key: .fatPolyunsaturated, amount: nil, incomplete: 1)
+        XCTAssertEqual(FoodLogText.total(unknown, locale: locale), "Unknown", "never 0 g")
+        XCTAssertEqual(FoodLogText.totalAccessibility(unknown, locale: locale), "Polyunsaturated fat, unknown")
+        let strip = [FoodIntakeSummaryProbe.total(key: .fatTotal, amount: 5, incomplete: 0)]
+        XCTAssertNil(FoodLogText.totalsFootnote(strip, fatDetails: [unknown], plainWater: nil))
+        XCTAssertEqual(FoodLogText.totalsFootnote(strip, fatDetails: [saturated], plainWater: nil), FoodLogText.totalsFootnote)
     }
 
     /// #308: Source details say why a value is unknown in plain words, never the raw identifier.

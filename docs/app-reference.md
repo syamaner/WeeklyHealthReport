@@ -117,7 +117,9 @@ Food Log), **Add food**, quick-add chips, a provisional **Health · today so far
 Export one tap further) and today's notes. The Food Log
 ([phase 4 plan](ux-revamp-phase-4-food-log.md)) has previous and next day buttons
 and a date picker; a totals strip for energy, protein, carbohydrates, fat and fibre, where "+"
-marks a known minimum, a nutrient no entry has reads "Unknown" (never 0) and an empty day shows no totals; entries by time with an
+marks a known minimum, a nutrient no entry has reads "Unknown" (never 0) and an empty day shows no totals; under the strip,
+saturated, monounsaturated and polyunsaturated fat as their own rows (phase 4 F12, #373), each the day's stated total
+with the same "+" and "Unknown" rules, never derived from fat or from another part; entries by time with an
 estimate label and per-entry unknown flags; swipe to remove, with a collapsed Removed
 section and Restore; and a read-only saved entry with nutrition for the amount, source,
 history, Edit (which saves a new version and keeps the original as history) and Remove

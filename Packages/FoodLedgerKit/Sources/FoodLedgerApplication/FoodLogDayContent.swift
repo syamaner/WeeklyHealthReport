@@ -8,6 +8,10 @@ public struct FoodLogDayContent: Sendable {
     /// Water is not a strip nutrient: the strip shows plain water logged separately (#198, Q8).
     public static let stripKeys: [NutrientKey] = [.energyConsumed, .protein, .carbohydrates, .fatTotal, .fiber]
 
+    /// Parts of fat shown under the strip as their own rows (F12, #373): each is the day's stated
+    /// total for that key, never derived from another (unsaturated is never fat minus saturated).
+    public static let fatDetailKeys: [NutrientKey] = [.fatSaturated, .fatMonounsaturated, .fatPolyunsaturated]
+
     /// The only nutrients flagged per entry and the saved entry's main nutrition rows (F3). Fibre is
     /// a strip total but not a per-entry flag; in the saved entry it stays under "All nutrients".
     public static let entryFlagKeys: [NutrientKey] = [.energyConsumed, .protein, .carbohydrates, .fatTotal]
@@ -72,6 +76,9 @@ public struct FoodLogDayContent: Sendable {
     public let reportingDate: String
     /// Strip totals in strip order; nil when the day has no current entries (empty is not zero).
     public let totals: [FoodIntakeTotal]?
+    /// The day's fat detail totals in `fatDetailKeys` order, with the same known-minimum and
+    /// unknown rules as `totals`; nil exactly when `totals` is nil.
+    public let fatDetails: [FoodIntakeTotal]?
     public let entries: [Entry]
     public let removed: [RemovedEntry]
     /// Plain water logged on this day in mL (#198, Q8), the same figure as Home. Nil when none is
@@ -93,6 +100,9 @@ public struct FoodLogDayContent: Sendable {
         self.plainWater = plainWater
         foodEntryCount = projection.summary.foodItemCount
         totals = projection.rows.isEmpty ? nil : Self.stripKeys.compactMap { key in
+            projection.summary.totals.first { $0.key == key }
+        }
+        fatDetails = projection.rows.isEmpty ? nil : Self.fatDetailKeys.compactMap { key in
             projection.summary.totals.first { $0.key == key }
         }
         entries = projection.rows.map { row in

@@ -25,6 +25,12 @@ public enum FoodLogText {
         (totals + [plainWater].compactMap { $0 }).contains(where: showsPlus) ? totalsFootnote : nil
     }
 
+    /// The same footnote when a fat detail row (F12, #373) shows "+" as well as a strip figure.
+    public static func totalsFootnote(_ totals: [FoodIntakeTotal], fatDetails: [FoodIntakeTotal],
+                                      plainWater: FoodIntakeTotal?) -> String? {
+        totalsFootnote(totals + fatDetails, plainWater: plainWater)
+    }
+
     /// Whether a strip figure carries "+": a known part with at least one unknown contribution.
     public static func showsPlus(_ total: FoodIntakeTotal) -> Bool {
         total.knownAmount != nil && total.incompleteContributions > 0

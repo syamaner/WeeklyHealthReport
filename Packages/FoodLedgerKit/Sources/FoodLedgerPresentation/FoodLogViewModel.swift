@@ -198,6 +198,8 @@ public final class FoodLogViewModel: ObservableObject {
 public struct FoodLogDayContentSnapshot: Equatable {
     public let reportingDate: String
     public let totals: [FoodIntakeTotal]?
+    /// `FoodLogDayContent.fatDetails` (F12, #373): parts of fat shown under the strip.
+    public let fatDetails: [FoodIntakeTotal]
     public let entries: [FoodLogDayContent.Entry]
     public let removed: [FoodLogDayContent.RemovedEntry]
     public let plainWater: FoodIntakeTotal?
@@ -207,6 +209,7 @@ public struct FoodLogDayContentSnapshot: Equatable {
     public init(_ content: FoodLogDayContent) {
         reportingDate = content.reportingDate
         totals = content.totals
+        fatDetails = content.fatDetails ?? []
         showsFoodTotals = content.showsFoodTotals
         entries = content.entries
         removed = content.removed

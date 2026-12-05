@@ -319,6 +319,51 @@ final class FoodLogAppTests: XCTestCase {
         }
     }
 
+    /// #373 (F12): the Food Log shows saturated, monounsaturated and polyunsaturated fat as their own
+    /// rows under the five-column strip, each the day's stated total: known for a food that states
+    /// them (olive oil), a known minimum with a food that does not (clementine), never 0 g. Renders
+    /// at default and accessibility sizes in the simulator (attached).
+    func testFoodLogShowsFatDetailRowsAtEverySize() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let defaults = isolatedDefaults()
+        let root = try FoodLedgerCompositionRoot(fileManager: IntakeRenderFileManager(directory: directory), userDefaults: defaults)
+        let oil = try XCTUnwrap(try savedClementineModel(root, query: "olive oil", name: "Synthetic olive oil").savedResult)
+        let date = oil.logItemVersion.reportingDate.value
+        let oilOnly = try XCTUnwrap(try root.foodLogService.day(reportingDate: date).fatDetails)
+        XCTAssertEqual(oilOnly.map(\.key), FoodLogDayContent.fatDetailKeys)
+        for total in oilOnly {
+            XCTAssertNotNil(total.knownAmount, "\(total.key) is stated by the food")
+            XCTAssertEqual(total.incompleteContributions, 0)
+        }
+
+        _ = try saveClementine(root)
+        let day = try root.foodLogService.day(reportingDate: date)
+        XCTAssertEqual(day.totals?.map(\.key), FoodLogDayContent.stripKeys, "the strip keeps its five columns")
+        let details = try XCTUnwrap(day.fatDetails)
+        XCTAssertTrue(details.contains { $0.incompleteContributions > 0 }, "the clementine leaves a part of fat unknown")
+        for (both, alone) in zip(details, oilOnly) where both.incompleteContributions > 0 {
+            XCTAssertEqual(both.knownAmount, alone.knownAmount, "\(both.key): a known minimum, never fat minus another part")
+            XCTAssertTrue(FoodLogText.total(both, locale: .autoupdatingCurrent).hasSuffix("+"))
+        }
+
+        let navigation = AppNavigationCoordinator(defaults: defaults)
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let view = NavigationStack { FoodLogView(root: root, navigation: navigation) }.environment(\.dynamicTypeSize, size)
+            // Tall enough to show the fat rows below the stacked strip at accessibility sizes.
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: size.isAccessibilitySize ? 2_600 : 844))
+            window.rootViewController = UIHostingController(rootView: view)
+            window.isHidden = false
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { window.layer.render(in: $0.cgContext) }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Food Log - fat details - \(size)"; attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertEqual(image.size.width, 390)
+            window.isHidden = true
+        }
+    }
+
     /// #406: Today's off-main read gives the card and quick add exactly what the main-thread
     /// reads gave, for food plus plain water.
     func testHomeOffMainReadMatchesTheDirectReads() async throws {
@@ -995,9 +1040,10 @@ final class FoodLogAppTests: XCTestCase {
         window.isHidden = true
     }
 
-    private func savedClementineModel(_ root: FoodLedgerCompositionRoot, entryDay: String? = nil) throws -> FoodConfirmationViewModel {
+    private func savedClementineModel(_ root: FoodLedgerCompositionRoot, entryDay: String? = nil, query: String = "clementine",
+                                      name: String = "Synthetic clementine flesh") throws -> FoodConfirmationViewModel {
         let search = try root.genericFoodSearchModel(locale: Locale(identifier: "en_GB"))
-        search.query = "clementine"
+        search.query = query
         search.search()
         guard case let .results(route) = search.phase else { throw XCTSkip("Expected offline fruit candidates") }
         let candidate = try XCTUnwrap(route.confirmation.candidates.first)
@@ -1007,7 +1053,7 @@ final class FoodLogAppTests: XCTestCase {
         let identity = try DecisiveIdentity(preparation: PreparationState(kind: .raw), bone: .notApplicable, skin: .skinless,
             drained: .notApplicable, packingMedium: .named(LedgerText("none — synthetic fixture")), fortification: .unfortified,
             servingBasis: candidate.candidate.identity.servingBasis)
-        confirmation.send(.applyCorrection(FoodCorrection(name: try LedgerText("Synthetic clementine flesh"), brand: nil, variant: nil,
+        confirmation.send(.applyCorrection(FoodCorrection(name: try LedgerText(name), brand: nil, variant: nil,
             identity: identity, nutrients: candidate.candidate.nutrients,
             reason: try LedgerText("Explicit identity assertions for an isolated fixture"))))
         confirmation.send(.setQuantity(100, .grams))

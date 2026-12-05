@@ -49,7 +49,7 @@ struct FoodLogView: View {
             case let .loaded(day):
                 if let totals = day.totals {
                     if day.showsFoodTotals {
-                        totalsSection(totals, plainWater: day.plainWater)
+                        totalsSection(totals, fatDetails: day.fatDetails, plainWater: day.plainWater)
                     } else {
                         noFoodSection(plainWater: day.plainWater)
                     }
@@ -148,7 +148,8 @@ struct FoodLogView: View {
 
     // MARK: Totals
 
-    private func totalsSection(_ totals: [FoodIntakeTotal], plainWater: FoodIntakeTotal?) -> some View {
+    private func totalsSection(_ totals: [FoodIntakeTotal], fatDetails: [FoodIntakeTotal],
+                               plainWater: FoodIntakeTotal?) -> some View {
         Section {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading),
                                      count: dynamicTypeSize.isAccessibilitySize ? 1 : max(totals.count, 1)), alignment: .leading, spacing: 8) {
@@ -171,6 +172,9 @@ struct FoodLogView: View {
                 }
             }
             .padding(.vertical, 4)
+            // F12 (#373): parts of fat as full-width rows under the strip, so the five columns keep
+            // their width; each is the day's stated total, never fat minus another part.
+            FoodLogFatDetailRows(totals: fatDetails)
             // F1 resolved by #198 (Q8): plain water logged, the same figure as Home.
             LabeledContent(FoodLogText.plainWaterLabel, value: FoodLogText.plainWater(plainWater))
                 .monospacedDigit()
@@ -178,7 +182,9 @@ struct FoodLogView: View {
                 .accessibilityLabel(FoodLogText.plainWaterAccessibility(plainWater))
         } footer: {
             // Only when a figure shows "+", as on Home (#308).
-            if let footnote = FoodLogText.totalsFootnote(totals, plainWater: plainWater) { Text(footnote) }
+            if let footnote = FoodLogText.totalsFootnote(totals, fatDetails: fatDetails, plainWater: plainWater) {
+                Text(footnote)
+            }
         }
     }
 
@@ -335,5 +341,31 @@ struct FoodLogAddFoodLabel: View {
             Text("Add food").multilineTextAlignment(.center)
         }
         .font(.headline)
+    }
+}
+
+/// F12 (#373): one full-width row per part of fat under the totals strip, read and spoken like a
+/// strip total ("Saturated fat, at least 3 grams"); "Unknown" when no entry states it, never 0 g.
+private struct FoodLogFatDetailRows: View {
+    let totals: [FoodIntakeTotal]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        ForEach(totals, id: \.key.rawValue) { total in
+            LabeledContent {
+                // Accessibility sizes stack label and value, so the value lines up under the label.
+                VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                    Text(FoodLogText.total(total)).monospacedDigit()
+                    if let caption = FoodLogText.totalCaption(total) {
+                        Text(caption).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            } label: {
+                Text(FoodLogText.label(total.key))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(FoodLogText.totalAccessibility(total))
+            .accessibilityIdentifier("foodLog.fatDetail.\(total.key.rawValue)")
+        }
     }
 }
