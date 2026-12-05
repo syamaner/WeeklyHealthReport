@@ -5793,3 +5793,11 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-03T2
 Excluded: hosted checks and any merge of this change.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 3 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-272-2026-12-05: Claude Code re-log carries food details answers (#272)
+
+Claude Code (`claude-opus-5-5`, a subagent of session `a8edc589`) checked #272 at `origin/main` 293cead6 and found the requested behaviour already shipped with the Confirm rules review (#470 rule 3). Recent foods, Favourites and recipe ingredient lines re-log a fill-only food details answer (for example Unfortified on a pasted label) as "Food details from your last entry", with no Fortification question. The change adds regression tests only: a contract suite replaying the issue's journey over every store harness, through `relogState`, the Favourites service and `ingredientState`, and an app-level route test through the composition root. A defensive guard in `carriedFill` was considered and dropped after the architecture gate, because no route reaches it and it would have changed quick add eligibility.
+
+Unmeasured: the work ran as a subagent whose usage shares the parent session's transcript, so it cannot be separated from the other work in that session. Wall-clock boundary 2026-12-05T15:29:32Z to 2026-12-05T15:56:19Z (before the final gates, commit and pull request). No token figure is recorded rather than an estimate.
+
+Excluded: the Codex review (separate subscription), hosted checks and any merge of this change.

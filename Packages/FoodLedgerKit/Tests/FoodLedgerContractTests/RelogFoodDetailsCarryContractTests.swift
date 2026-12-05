@@ -32,7 +32,7 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
             brand: source.brand, variant: source.variant,
             identity: try PastedLabelIdentity.identity(fortification: .no, servingBasis: source.candidate.identity.servingBasis),
             itemClass: source.itemClass, nutrients: source.candidate.nutrients,
-            reason: try LedgerText("Synthetic: the ingredients list no added vitamins."))))
+            reason: try LedgerText("Synthetic: the ingredients show no added vitamins."))))
     }
 
     private func eligibility(_ saved: StoredFoodConfirmation, service: FoodConfirmationService) throws -> QuickAddEligibility {
@@ -47,8 +47,9 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
 
     /// Asserts the Recent re-log of `saved` starts with the person's Unfortified answer carried
     /// and visible, asks nothing, and logs as a new exact entry over the same evidence.
-    private func assertCarriedRelog(_ saved: StoredFoodConfirmation, service: FoodConfirmationService, operation: Int,
-                                    _ label: String, line: UInt = #line) throws -> StoredFoodConfirmation {
+    private func assertCarriedRelog(_ saved: StoredFoodConfirmation, service: FoodConfirmationService, harness: TestHarness,
+                                    operation: Int, _ label: String, line: UInt = #line) throws -> StoredFoodConfirmation {
+        let countsBefore = try harness.reader.counts()
         var relog = try XCTUnwrap(service.relogState(logItemID: saved.logItem.logItemID), label, line: line)
         XCTAssertEqual(relog.correctionOrigin, .carried, "visibly the person's (\(label))", line: line)
         XCTAssertEqual(relog.correction?.identity.fortification, .unfortified, label, line: line)
@@ -63,11 +64,14 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
         XCTAssertEqual(requirements(relog), [], "nothing is asked again (\(label))", line: line)
         FoodConfirmationReducer.reduce(state: &relog, action: .accept)
         XCTAssertFalse(FoodLogPolicy.savesEstimate(relog), label, line: line)
+        XCTAssertEqual(try harness.reader.counts(), countsBefore, "nothing is written before Log (\(label))", line: line)
         let again = try service.save(relog, operationID: LedgerFixtures.operationID(operation))
         XCTAssertNotEqual(again.logItem.logItemID, saved.logItem.logItemID, "a new entry (\(label))", line: line)
         XCTAssertEqual(again.productVersion.identity.fortification, .unfortified, label, line: line)
         XCTAssertEqual(again.evidence.map(\.evidenceID), saved.evidence.map(\.evidenceID), "no new evidence (\(label))", line: line)
         XCTAssertEqual(again.resolutionVersion.nutrients, saved.resolutionVersion.nutrients, label, line: line)
+        XCTAssertEqual(again.assertions.map(\.reason.value), [FoodDetailsFillPolicy.carriedReason],
+                       "the stored reason is the fixed carried one (\(label))", line: line)
         return again
     }
 
@@ -87,15 +91,27 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
             XCTAssertTrue(FoodDetailsFillPolicy.isStoredFill(saved), "a typed reason does not stop a fill (\(harness.name))")
             let storedBytes = try LedgerFixtures.encoder.encode(try XCTUnwrap(harness.reader.foodConfirmation(logItemID: saved.logItem.logItemID)))
 
-            let relogged = try assertCarriedRelog(saved, service: service, operation: 40_101, "Recent (\(harness.name))")
+            let relogged = try assertCarriedRelog(saved, service: service, harness: harness, operation: 40_101, "Recent (\(harness.name))")
             XCTAssertEqual(relogged.productVersion.identity, saved.productVersion.identity, harness.name)
             XCTAssertEqual(try eligibility(saved, service: service), .sheet, "Favourites log it with an amount only (\(harness.name))")
-            var favourite = FoodConfirmationState(input: try service.favouriteInput(saved), prefillSourceQuantity: false)
-            FoodConfirmationService.applyCarriedFill(from: saved, to: &favourite)
-            XCTAssertEqual(favourite.correctionOrigin, .carried, harness.name)
-            FoodConfirmationReducer.reduce(state: &favourite, action: .setQuantity(40, .grams))
-            FoodConfirmationReducer.reduce(state: &favourite, action: .accept)
-            XCTAssertEqual(requirements(favourite), [], harness.name)
+            // Through the Favourites service itself: save the favourite, prepare it, log it.
+            let favourites = try FavouritesService(ledger: LedgerFixtures.service(harness.committer),
+                reader: try XCTUnwrap(harness.committer as? any FavouriteReading), confirmations: service,
+                clock: LedgerFixtures.clock, ids: RandomLedgerIDGenerator(), digester: LedgerFixtures.digester, calendar: .current)
+            let favourite = try favourites.saveFavourite(logItemVersionID: saved.logItemVersion.logItemVersionID)
+            let countsBefore = try harness.reader.counts()
+            let preparation = try favourites.prepare(.favourite(favourite))
+            XCTAssertEqual(preparation.eligibility, .sheet, "quick add (\(harness.name))")
+            XCTAssertEqual(preparation.state.correctionOrigin, .carried, harness.name)
+            XCTAssertEqual(try harness.reader.counts(), countsBefore, "preparing writes nothing (\(harness.name))")
+            var quick = preparation.state
+            FoodConfirmationReducer.reduce(state: &quick, action: .accept)
+            XCTAssertEqual(requirements(quick), [], harness.name)
+            let fromFavourite = try service.save(quick, operationID: LedgerFixtures.operationID(40_102))
+            XCTAssertNotEqual(fromFavourite.logItem.logItemID, saved.logItem.logItemID, harness.name)
+            XCTAssertEqual(fromFavourite.productVersion.identity, saved.productVersion.identity, harness.name)
+            XCTAssertEqual(fromFavourite.evidence.map(\.evidenceID), saved.evidence.map(\.evidenceID), harness.name)
+            XCTAssertEqual(fromFavourite.assertions.map(\.reason.value), [FoodDetailsFillPolicy.carriedReason], harness.name)
             // A recipe ingredient line over the same records carries the answer too (ingredientState).
             let records = RecipeIngredientRecords(evidence: saved.evidence, sourceReleases: saved.sourceReleases,
                 product: saved.product, productVersion: saved.productVersion, resolution: saved.resolution,
@@ -106,7 +122,7 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
             XCTAssertEqual(ingredient.correction?.identity.fortification, .unfortified, harness.name)
             XCTAssertFalse(PastedLabelFortificationPolicy.applies(ingredient), harness.name)
 
-            // Append-only: the earlier entry reads back byte for byte after both re-logs.
+            // Append-only: the earlier entry reads back byte for byte after the re-log and the favourite log.
             XCTAssertEqual(try LedgerFixtures.encoder.encode(try XCTUnwrap(harness.reader.foodConfirmation(logItemID: saved.logItem.logItemID))),
                            storedBytes, harness.name)
         }
@@ -131,8 +147,8 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
             XCTAssertEqual(requirements(answered), [], harness.name)
             let corrected = try service.save(answered, operationID: LedgerFixtures.operationID(40_201))
 
-            let carried = try assertCarriedRelog(corrected, service: service, operation: 40_202, "first re-log (\(harness.name))")
-            _ = try assertCarriedRelog(carried, service: service, operation: 40_203, "re-log of the re-log (\(harness.name))")
+            let carried = try assertCarriedRelog(corrected, service: service, harness: harness, operation: 40_202, "first re-log (\(harness.name))")
+            _ = try assertCarriedRelog(carried, service: service, harness: harness, operation: 40_203, "re-log of the re-log (\(harness.name))")
             XCTAssertEqual(try eligibility(corrected, service: service), .sheet, harness.name)
             XCTAssertEqual(try eligibility(carried, service: service), .sheet, harness.name)
         }
@@ -140,8 +156,8 @@ final class RelogFoodDetailsCarryContractTests: XCTestCase {
 
     // MARK: What is not carried
 
-    /// Policy level (no route rebuilds a stored label with another answer): the carried answer
-    /// only fills what the source left unknown, so a source stating Yes keeps its own answer.
+    /// Policy level only (no route rebuilds a stored label with another answer, so this pins the
+    /// fill-only rule, not evidence binding): a source stating Yes keeps its own answer.
     /// Route level: a Fortified answer is not carried (rule 3.2) and the question is asked again.
     func testTheAnswerNeverOverridesASourceThatStatesFortificationAndFortifiedIsNotCarried() throws {
         for harness in try LedgerFixtures.harnesses() {

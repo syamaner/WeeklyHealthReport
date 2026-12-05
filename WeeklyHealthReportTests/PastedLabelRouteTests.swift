@@ -102,7 +102,7 @@ final class PastedLabelRouteTests: XCTestCase {
         XCTAssertEqual(answering.foodDetailsActionTitle, FoodConfirmationViewModel.addFoodDetailsTitle)
         var draft = FoodDetailsDraft(model: answering)
         draft.fortification = FortificationState.unfortified.rawValue
-        draft.reason = "Synthetic: the ingredients list no added vitamins."
+        draft.reason = "Synthetic: the ingredients show no added vitamins."
         XCTAssertTrue(answering.applyFoodDetails(draft))
         XCTAssertNil(answering.savedResult, "Apply is not a save")
         XCTAssertTrue(answering.canLog, answering.blockedReason ?? "")
