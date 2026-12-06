@@ -46,6 +46,8 @@ public struct AddFoodRecentRowText: Equatable, Sendable {
 /// routes, favourites (#198) and recent foods. Nothing is logged here.
 public struct AddFoodView: View {
     @State private var text = ""
+    /// Route rows ignore taps briefly after the screen appears (#379).
+    @State private var routeTapGuard = AddFoodRouteTapGuard()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let recents: [FoodRecentRelogItem]
     /// Recent foods are still being read (#399): shown as loading, never as "No recent foods".
@@ -83,6 +85,8 @@ public struct AddFoodView: View {
     private let recipes: (() -> Void)?
     /// Add ingredient (ingredient mode): the same routes ending on Confirm in ingredient mode.
     private let ingredientMode: Bool
+    /// The route-row tap guard's monotonic clock, injectable for tests (#379).
+    private let routeTapClock: () -> TimeInterval
 
     public init(recents: [FoodRecentRelogItem], recentsLoading: Bool = false, recentsFailed: Bool = false, now: Date = Date(), calendar: Calendar = .current,
                 initialText: String = "",
@@ -97,9 +101,11 @@ public struct AddFoodView: View {
                 listImportNote: String? = nil,
                 recipes: (() -> Void)? = nil,
                 ingredientMode: Bool = false,
+                routeTapClock: @escaping () -> TimeInterval = AddFoodRouteTapGuard.systemUptime,
                 relog: @escaping (FoodRecentRelogItem) -> Void) {
         self.listImportNote = listImportNote
         self.recipes = recipes; self.ingredientMode = ingredientMode
+        self.routeTapClock = routeTapClock
         self.recents = recents; self.recentsLoading = recentsLoading; self.recentsFailed = recentsFailed
         self.favouritesLoading = favouritesLoading
         self.now = now; self.calendar = calendar
@@ -139,7 +145,7 @@ public struct AddFoodView: View {
                 if let scanBarcode { routeRow("Scan barcode", systemImage: "barcode.viewfinder", action: scanBarcode) }
                 if let pasteOrDictate { routeRow("Paste or dictate a list", systemImage: "list.bullet", action: pasteOrDictate) }
                 if let nutritionLabel {
-                    Button(action: nutritionLabel) {
+                    Button(action: guardedRoute(nutritionLabel)) {
                         HStack {
                             RouteRowLabel(NutritionLabelEntryText.addFoodRow, systemImage: "doc.text.viewfinder",
                                           subtitle: NutritionLabelEntryText.addFoodRowSubtitle(photosEnabled: nutritionLabelPhotos))
@@ -212,6 +218,13 @@ public struct AddFoodView: View {
             }
         }
         .navigationTitle(ingredientMode ? "Add ingredient" : "Add food")
+        .onAppear { routeTapGuard.appeared(at: routeTapClock()) }
+    }
+
+    /// A route row's action behind the tap guard (#379): a tap carried over from the previous
+    /// screen, inside the window after Add food appears, opens nothing.
+    private func guardedRoute(_ action: @escaping () -> Void) -> () -> Void {
+        { _ = routeTapGuard.handleRouteTap(at: routeTapClock(), action) }
     }
 
     /// The Recent section while recent foods are read (#399).
@@ -305,7 +318,7 @@ public struct AddFoodView: View {
     }
 
     private func routeRow(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: guardedRoute(action)) {
             HStack {
                 RouteRowLabel(title, systemImage: systemImage).foregroundStyle(.primary)
                 Spacer(minLength: 0)
