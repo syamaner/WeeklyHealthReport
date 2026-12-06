@@ -7,7 +7,7 @@ Wireframe: [`designs/confirm-column-choice-v1/Confirm-read-from.html`](designs/c
 It amends:
 
 - [Pasted label Confirm v1](pasted-label-confirm-v1.md), C8 (servings by default): the default unit now follows the column (decision 2). This amendment is accepted with this document, so a dated note is added to that contract now; the behaviour changes with P1.
-- [Pasted nutrition label v1](pasted-nutrition-label-v1.md), section 6.3 ("Which column is stored": the fixed rule becomes the starting column, and the person may switch to another printed amount column), and [Label photo AI pre-fill v1](label-photo-ai-prefill-v1.md) and [Japan v1](label-photo-ai-japan-v1.md), which take the stored column by the pasted rule. These are accepted too, but nothing they describe changes until the switch ships, so their dated notes are added with P2 (pasted) and P3 (photo).
+- [Pasted nutrition label v1](pasted-nutrition-label-v1.md), section 6.3 ("Which column is stored": the fixed rule becomes the starting column, and the person may switch to another printed amount column), and [Label photo AI pre-fill v1](label-photo-ai-prefill-v1.md) and [Japan v1](label-photo-ai-japan-v1.md), which take the stored column by the pasted rule. These are accepted too. The photo contracts also take their servings default from C8 (label photo v1 section 4.2 item 3 and section 17.20), so the C8 part of their notes lands with P1; the stored-column part of every note lands when the switch ships, with P2 (pasted) and P3 (photo).
 
 It does **not** amend [reader v3](pasted-nutrition-label-reader-v3.md), the photo reading wire or prompts, the serving policies (`pasted-label-serving-v1` to `-v3` and the photo route's own), the conversions, the decline gates or the basis sheet for unheaded tables. Where reader v3 counts rows in "the column that would be stored (v1 section 6.3)", that now means the starting column, the fixed rule's, so its scoring and declines are unchanged.
 
@@ -76,12 +76,12 @@ Non-goals:
 
 ### 5.2 Several amount columns
 
-The starting column is the fixed rule's (per 100 g or mL when printed), so the values read by default do not change (Q2). The other amount columns are listed beside it in printed order. Each option shows its basis label and, for a per-serving column, its declared weight: "Per serving, 30 g". When the printed header text adds something the basis label does not (for example 1個当たり), it is shown as the option's subtitle in the list form and in the VoiceOver hint, never parsed into a new meaning.
+The starting column is the fixed rule's (per 100 g or mL when printed), so the values read by default do not change (decision 2). The other amount columns are listed beside it in printed order. Each option shows its basis label and, for a per-serving column, its declared weight: "Per serving, 30 g". When the printed header text adds something the basis label does not (for example 1個当たり), it is shown as the option's subtitle in the list form and in the VoiceOver hint, never parsed into a new meaning.
 
-**Per-column weight rule (outside Japan).** Today the per-serving basis takes the label-wide serving size and never a header's bracketed weight (`PastedLabelSource.storedBasis`, `PastedLabelSource.swift:273`). This proposal keeps that and attributes the weight conservatively:
+**Per-column weight rule (outside Japan).** Today the per-serving basis takes the label-wide serving size and never a header's bracketed weight (`PastedLabelSource.storedBasis`, `PastedLabelSource.swift:273`). This document keeps that and attributes the weight conservatively:
 
 - when the label has **exactly one** per-serving column, that column takes the label's serving size, exactly as today;
-- when it has **two or more** per-serving columns (for example per piece and per pack), the serving size cannot be attributed to one of them, so **each is "weight not stated"** (5.3), shown with its printed header text to tell them apart. A rule that reads each header's bracketed weight would be a new, separately approved rule and a change to pasted v1 section 6.3; it is not proposed here.
+- when it has **two or more** per-serving columns (for example per piece and per pack), the serving size cannot be attributed to one of them, so **each is "weight not stated"** (5.3), shown with its printed header text to tell them apart. A rule that reads each header's bracketed weight would be a new, separately approved rule and a change to pasted v1 section 6.3; it is not adopted here (decision 5).
 
 The Japan route keeps its own rule (the header's own exact weight only). The plausibility of a column is never ranked or hinted: the switch must not imply that one answer is likely.
 
@@ -122,7 +122,7 @@ The same row, options, copy and rules on both routes. Differences come only from
 
 ### 5.7 Re-log and reopen
 
-- **Re-log** (Recent foods, a favourite, a recipe line): a new entry rebuilt from the stored manifest keeps the column it was saved with and shows "Read from" with the other columns listed, read only, in v1 (Q3). Pasted v1 section 6.4 says a re-log writes no new evidence; a switch would need new evidence, so v1 keeps that rule closed. The unit picker still offers servings wherever the serving policies allow.
+- **Re-log** (Recent foods, a favourite, a recipe line): a new entry rebuilt from the stored manifest keeps the column it was saved with and shows "Read from" with the other columns listed, read only, in v1 (decision 3). Pasted v1 section 6.4 says a re-log writes no new evidence; a switch would need new evidence, so v1 keeps that rule closed. The unit picker still offers servings wherever the serving policies allow.
 - **Reopening a saved entry** shows "Read from" read only. A different column means different nutrients, so it is a new entry, not an edit.
 
 ### 5.8 Blocked and failed states
@@ -183,7 +183,7 @@ Presentation calls application; application reads domain types. No new dependenc
 7. **The serving method follows the stored column and is never chosen separately** (pasted v1 section 6.3): v1 for a per-serving column, v2 or v3 for a per-100 column, the photo routes' own policies likewise.
 8. **No medical meaning.** "Read from" is provenance, not advice.
 
-### 8.4 What would change in stored records and exports
+### 8.4 What changes in stored records and exports
 
 Preference was for no persisted change. That is not possible for a truthful switch, because the verifiers require the stored column to equal the fixed rule (section 2). **Decided by the owner, 6 December 2026: option A (decision 1).** The three options considered:
 
@@ -191,7 +191,7 @@ Preference was for no persisted change. That is not possible for a truthful swit
 - **B. Relax the existing versions' verification** to accept any amount column. No new version string, but it changes what closed versions admit, loses the explicit record that the person chose, and a record written this way would fail integrity in any older build. Not chosen.
 - **C. No persisted change: switch the unit only.** Values would still come from the fixed column and the "per serving" option would only change the amount unit. Confirm could then not truthfully say "Read from: per serving". Not chosen.
 
-**Exports (Q4).** The Daily JSON export already carries each entry's `basis` (for example `{"kind": "per_100_g"}` or a per-serving portion), so a switched column is visible there with no change. `basis` is the shape of the current export contract ([food daily export v2](food-daily-export-contract-v2.md), the example near line 136). `basis_origin` keeps its meaning (`chosen_by_you` only for the unheaded-table basis choice, [food daily export v1](food-daily-export-contract-v1.md) lines 92 and 170): `PastedLabelEvidenceManifest.basisOrigin` must read "chosen" only when `basis_choices` is present, never from the manifest version, so a v3 headed switch never emits `chosen_by_you` and a v3 unheaded record still does. An export golden for a switched entry pins this. Decided: no export change (decision 4). Health report, Copy all and the intake summaries read the logged nutrients and are unaffected.
+**Exports (decision 4).** The Daily JSON export already carries each entry's `basis` (for example `{"kind": "per_100_g"}` or a per-serving portion), so a switched column is visible there with no change. `basis` is the shape of the current export contract ([food daily export v2](food-daily-export-contract-v2.md), the example near line 136). `basis_origin` keeps its meaning (`chosen_by_you` only for the unheaded-table basis choice, [food daily export v1](food-daily-export-contract-v1.md) lines 92 and 170): `PastedLabelEvidenceManifest.basisOrigin` must read "chosen" only when `basis_choices` is present, never from the manifest version, so a v3 headed switch never emits `chosen_by_you` and a v3 unheaded record still does. An export golden for a switched entry pins this. Decided: no export change (decision 4). Health report, Copy all and the intake summaries read the logged nutrients and are unaffected.
 
 ### 8.5 Extension axes
 
@@ -210,7 +210,8 @@ Preference was for no persisted change. That is not possible for a truthful swit
 7. View model: switch with no edits applies at once; with corrections or an estimate asks first and Cancel keeps all; name, brand and the Fortified? answer survive; the amount rule of 5.5 (empty, kept, cleared) with the footer text.
 8. Re-log and reopen: Read from shown read only with the saved column; no switch offered.
 9. Cross-surface: one switched entry renders the same column label on Confirm, the saved entry, the misread report and Developer tools.
-10. UI test on the simulator: paste a synthetic two-column label, switch, check the amount unit and the Nutrition header, Log, reopen.
+10. Opening unit (replaces pasted label Confirm tests 9 and 20 at P1): on pasted text, photo Taiwan and photo Japan, a per 100 g label with an exact serving opens on g with the amount empty, a per 100 mL label opens on mL, a per-serving stored column opens on servings, and a reopened entry or a query amount keeps its unit.
+11. UI test on the simulator: paste a synthetic two-column label, switch, check the amount unit and the Nutrition header, Log, reopen.
 
 ## 9. Wireframe
 
@@ -227,7 +228,7 @@ All names and values are invented placeholders. Like every wireframe in `docs/de
 | Phase | Content | Persisted change |
 |---|---|---|
 | P0 | This document, owner decisions, architecture gate | None |
-| P1 | `LabelColumnOptions` and the column label formatter; Read from row on every label route, read only (the starting column and the list of other columns), with the amount unit following the column (Q2) | None |
+| P1 | `LabelColumnOptions` and the column label formatter; Read from row on every label route, read only (the starting column and the list of other columns), with the amount unit following the column (decision 2) | None |
 | P2 | The switch on pasted text: `LabelColumnChoice`, builder and verifier for `pasted-nutrition-label-v3`, the ask-first dialog and the amount rule; contract tests 3 to 7 | New manifest version, written only on a switch (Q1 option A) |
 | P3 | The switch on the photo routes: `label-photo-ai-v2` and `label-photo-ai-japan-v2`; photo check resets | Same |
 | P4 | Journey QA on the simulator against the wireframe, device check by the owner on real labels | None |
@@ -242,7 +243,7 @@ P1 is useful on its own: it answers the confusing part (which column) before any
 
 ## 12. Owner decisions (6 December 2026)
 
-The owner took the recommendation on each question (recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)). References to Q1 to Q5 elsewhere in this document point here.
+The owner took the recommendation on each question (recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)). References to decisions 1 to 5 elsewhere in this document point here.
 
 1. **How to record a switch (8.4). Decided: option A.** A new manifest version per route, holding the chosen column and written only when the person switches, so existing records and today's saves keep their bytes; no database or export schema change.
 2. **Starting column and default unit. Decided: the fixed rule's column** (per 100 g or mL when printed), with the amount in grams (mL). This replaces C8's servings default in the pasted label Confirm contract (amendment note added there); servings stay in the unit picker where the serving policies allow them.
@@ -252,4 +253,4 @@ The owner took the recommendation on each question (recorded on [PR 613](https:/
 
 ## 13. Self-check
 
-Each `file:line` citation in section 2 was reopened at `22f39e1d` on 6 December 2026. A blind invariant review ran at `a648caba` (PASS WITH CHANGES, one High, four Medium, four Low, one Info). Folded: the per-column weight rule (5.2, 5.3, 5.6, test 2, Q5); the pasted v3 shape for headed and unheaded tables and the dispatcher (8.4); `basis_origin` derived from `basis_choices`, not the version, with the export v2 citation (8.4); the photo projection carrying the choice (8.4, test 4); the reader v3 citation and per-route threshold (5.8); the reader v3 starting-column note (header); the rebuild method names (5.5); the serving method wording (8.3); P1 depending on Q2 (section 10). Not traced: that Health report, Copy all and the intake summaries are unaffected (they read logged nutrients in the existing shape).
+Each `file:line` citation in section 2 was reopened at `22f39e1d` on 6 December 2026. A blind invariant review ran at `a648caba` (PASS WITH CHANGES, one High, four Medium, four Low, one Info). Folded: the per-column weight rule (5.2, 5.3, 5.6, test 2, Q5); the pasted v3 shape for headed and unheaded tables and the dispatcher (8.4); `basis_origin` derived from `basis_choices`, not the version, with the export v2 citation (8.4); the photo projection carrying the choice (8.4, test 4); the reader v3 citation and per-route threshold (5.8); the reader v3 starting-column note (header); the rebuild method names (5.5); the serving method wording (8.3); P1 depending on Q2 (section 10; dependency removed once decision 2 was taken). Not traced: that Health report, Copy all and the intake summaries are unaffected (they read logged nutrients in the existing shape). At `2075edc6` the owner's decisions were folded (status, section 12, 8.4, the C8 amendment note in the pasted label Confirm contract); a second blind invariant review there returned PASS WITH CHANGES (three Medium, four Low, one Info), all folded: the photo contracts' C8 note lands with P1, the C8 note names the superseded items and keeps the empty amount, an opening-unit contract test (test 10), wording updated for an accepted document, and Q pointers renamed to decisions.
