@@ -200,6 +200,19 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
         XCTAssertEqual(small.data.count, 5); XCTAssertEqual(small.retryAfter, "3")
     }
 
+    /// The key-only check classifies a 401 or 403 by its status even when the error body is not UTF-8 or
+    /// echoes the key, so the Add flow blocks the save rather than offering an unverified one.
+    func testTheKeyCheckClassifiesAnErrorStatusWhateverItsBody() async throws {
+        let bodies = [Data([0xFF, 0xFE, 0xFD]), Data("{\"error\":\"\(key)\"}".utf8)]
+        for (status, expected) in [(401, FoodWebDiscoveryError.credentialRejected), (403, .permissionDenied)] {
+            for body in bodies {
+                let provider = OpenRouterFoodProvider(egress: PermittingOpenRouterEgress()) { _ in .init(status: status, data: body) }
+                do { try await provider.validate(key: key); XCTFail("Expected \(expected)") }
+                catch { XCTAssertEqual(error as? FoodWebDiscoveryError, expected, "\(status)") }
+            }
+        }
+    }
+
     func testTheSaveDecisionTable() {
         func decision(_ outcomes: [OpenRouterKeyCheckOutcome]) -> OpenRouterKeyVerification.SaveDecision {
             OpenRouterKeyVerification(results: outcomes.map { .init(step: .searchModel, outcome: $0) }).saveDecision

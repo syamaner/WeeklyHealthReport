@@ -252,12 +252,14 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   A 200 reply counts as working only when its model and provider match the
   route. Otherwise, or if it is unreadable, too large or echoes the key, the
   call is "not verified". An error object inside a 200 reply is classified by
-  its code. Reply text is never shown. The live transport keeps a non-200
-  status even when that reply's body is too large or its read fails; the body
-  is dropped. A definite 401 or 403 therefore never reads as unreachable or
-  unreadable. This also applies to web lookup calls, which are now classified
-  by that status rather than as an unreadable reply. Nothing more is sent, and
-  no retry rule changes.
+  its code. Reply text is never shown. Every non-200 status is classified by
+  the status alone, before any body check. The live transport keeps a non-200
+  status even when that reply's body is too large or its read fails, and drops
+  the body. A definite 401 or 403 therefore never reads as unreachable or
+  unreadable, whether the error body is oversized, not UTF-8 or echoes the
+  key. This also applies to the key-only check and to web lookup calls, which
+  are now classified by that status rather than as an unreadable reply.
+  Nothing more is sent, and no retry rule changes.
 * **Saving.** A new or replacement key is saved only when every call works. On
   401 or 403 from any step, the key is not saved, the typed key stays in the
   field so it can be corrected, and no unverified save is offered. When the

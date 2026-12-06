@@ -476,15 +476,14 @@ public struct OpenRouterFoodProvider: FoodWebDiscovering, FoodProposalExtracting
         // A retryable status is classified before the body is looked at, so an unreadable,
         // oversized or key-echoing error page still counts as transient. The body is never
         // read, surfaced or kept on this path.
-        if reply.status != 200, FoodWebModelCallRetryPolicy.retryableStatuses.contains(reply.status) {
+        // Every non-200 status is classified by its status alone (#610), so an error body that is unreadable,
+        // oversized or echoes the key can never turn a definite 401 or 403 into an unreadable reply.
+        if reply.status != 200 {
             return .failure(.init(error: classify(reply.status), outcome: .httpStatus(reply.status, retryAfter: reply.retryAfter)))
         }
         // Never expose provider error bodies or echoed credentials in UI/logs.
         guard reply.data.count <= 200_000, let text = String(data: reply.data, encoding: .utf8), !text.contains(key) else {
             return .failure(.init(error: .invalidResponse, outcome: .notRetryable))
-        }
-        guard reply.status == 200 else {
-            return .failure(.init(error: classify(reply.status), outcome: .httpStatus(reply.status, retryAfter: reply.retryAfter)))
         }
         // OpenRouter can carry an upstream failure inside an HTTP-200
         // envelope. Classify its numeric code without exposing its body;
