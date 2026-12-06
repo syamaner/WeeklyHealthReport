@@ -35,7 +35,8 @@ final class FoodIntakeSummaryV8ExportContractTests: XCTestCase {
         "food-daily-v2/food-daily-empty-day-summary-v6.json", "food-daily-v2/food-daily-every-code-day-summary-v6.json",
         "food-daily-v2/food-daily-mixed-day-summary-v6.json", "food-daily-v2/food-daily-plain-water-only-summary-v6.json",
         "food-daily-v2/food-daily-typical-weight-day-summary-v6.json", "food-daily-v2/food-daily-whole-milk-day-summary-v6.json",
-        "food-daily-v8/food-daily-unknown-nutrient-summary-v7.json",
+        "food-daily-v3/food-daily-estimates-day-summary-v6.json",
+        "food-daily-v8/food-daily-unknown-nutrient-summary-v7.json", "food-daily-v8/food-daily-whole-batch-summary-v7.json",
         "confirm-enrichment-v1/daily-export-schema7-mixed-day-summary-v6.json"
     ]
 

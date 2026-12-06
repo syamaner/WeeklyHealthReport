@@ -346,8 +346,8 @@ final class DailyFoodDriveExportTests: XCTestCase {
             XCTAssertTrue(identity.orderingToken.hasPrefix("food-v1|"), file)
             count += 1
         }
-        // Seven current goldens and one frozen summary v7 copy (#344).
-        XCTAssertEqual(count, 8)
+        // Seven current goldens and two frozen summary v7 copies (#344).
+        XCTAssertEqual(count, 9)
     }
 
     /// Ingredient nutrients out of catalogue order, and a recipe total that fails the parity check, are
