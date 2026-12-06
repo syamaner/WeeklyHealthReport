@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Add food's route-row tap guard (#379, owner decision 6 December 2026).
 ///
