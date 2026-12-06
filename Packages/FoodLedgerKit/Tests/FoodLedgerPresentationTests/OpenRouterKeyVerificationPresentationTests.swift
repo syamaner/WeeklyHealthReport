@@ -381,6 +381,8 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         screen.reject(credential)
         await verifier.release()
         await run.value
+        let cancelled = await verifier.sawCancellation
+        XCTAssertTrue(cancelled, "the model calls are cancelled, so no further call is sent with the rejected key")
         XCTAssertNil(try keys.load())
         XCTAssertNotEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
         XCTAssertNotEqual(screen.verification?.saveDecision, .save)
@@ -395,6 +397,19 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertNil(try keys.load())
         XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.savedKeyRejectedAndRemoved)
         XCTAssertEqual(screen.verification?.results.map(\.outcome), [.keyRejected, .notRun, .notRun])
+    }
+
+    /// A verified replacement the Keychain refuses to save leaves the saved key validated.
+    func testAVerifiedReplacementTheKeychainRefusesKeepsTheSavedKeyValidated() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, verifier: ScriptedVerifier(.working, .working))
+        await screen.revalidateSavedKey()
+        keys.failSaves = true
+        screen.keyEntry = new
+        await screen.validateAndSaveKey()
+        XCTAssertEqual(try keys.load(), old)
+        XCTAssertTrue(screen.keyIsUsable)
+        XCTAssertEqual(try screen.credentialForRequest().key, old)
     }
 
     func testFirstUseAndRecheckNeverSendAModelCall() async {
@@ -435,13 +450,14 @@ private actor ScriptedVerifier: OpenRouterKeyVerifying {
     private let suspended: Bool
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var calls = 0
+    private(set) var sawCancellation = false
     init(_ search: OpenRouterKeyCheckOutcome, _ extraction: OpenRouterKeyCheckOutcome, suspended: Bool = false) {
         outcomes = [search, extraction]; self.suspended = suspended
     }
     func set(_ outcomes: [OpenRouterKeyCheckOutcome]) { self.outcomes = outcomes }
     func verifyModels(key: String) async throws -> [OpenRouterKeyCheckResult] {
         calls += 1
-        if suspended { await withCheckedContinuation { continuation = $0 } }
+        if suspended { await withCheckedContinuation { continuation = $0 }; sawCancellation = Task.isCancelled }
         return zip(modelSteps, outcomes).map { OpenRouterKeyCheckResult(step: $0, outcome: $1) }
     }
     func waitUntilPending() async {

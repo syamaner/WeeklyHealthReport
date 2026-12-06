@@ -33,7 +33,9 @@ final class OpenRouterKeyVerificationRenderTests: XCTestCase {
             let screen = texts.joined(separator: " ").lowercased()
             // Read back from the rendered pixels, so each fragment is on the actual screen. Short fragments
             // keep the check independent of where a line wraps.
+            // The refusal's whole guidance, to its last words, is on screen: nothing is cut off.
             for expected in ["Key: working", "Search model: working", "Extraction model: refused by OpenRouter",
+                             "allowed models and providers", "its guardrails", "workspace and privacy settings",
                              OpenRouterKeyVerificationCopy.verifyTitle, "It does not test web search",
                              OpenRouterKeyVerificationCopy.savedKeyNotVerified, OpenRouterKeyVerificationSection.title] {
                 XCTAssertTrue(screen.contains(expected.lowercased()), "\(size) screen shows \(expected); it shows: \(screen)")

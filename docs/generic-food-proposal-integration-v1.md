@@ -232,7 +232,9 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
     in the session (K1: the key-only check, only if not already done), then
     sends the model calls. It never saves or replaces the key, and its model
     calls never remove it. Only that K1 key-only check removes a key OpenRouter
-    rejects with 401 (K1.5), exactly as on first use.
+    rejects with 401 (K1.5), exactly as on first use. If another request has
+    the key rejected while the model calls run, the remaining calls are not
+    sent and no result is shown for the removed key.
 
   With Settings › OpenRouter off, nothing is sent. Save key then stores the key
   unvalidated, as O1-D2 describes; this is unchanged.

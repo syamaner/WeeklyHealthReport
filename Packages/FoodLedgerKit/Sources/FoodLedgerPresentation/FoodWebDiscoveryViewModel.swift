@@ -355,6 +355,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             if saveNewKey {
                 do { try keys.save(key) }
                 catch {
+                    // The saved key, unchanged, keeps its session validation (#610).
+                    if let priorKey, (try? keys.load()) == priorKey { validatedKey = priorKey; keyIsUsable = priorUsable }
                     keyMessage = "Validation succeeded, but the device Keychain could not save the key."
                     isValidating = false
                     validation = nil
@@ -643,6 +645,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         invalidateUsability()
         // An earlier unverified-save offer for this key is withdrawn: a rejected key is never saved (#610).
         if unverifiedCandidate == expectedKey { unverifiedCandidate = nil; unverifiedKeyPassedKeyCheck = false }
+        // Verify's model calls for this key stop: nothing more is sent with a rejected key (#610).
+        if verifyTask != nil { cancelVerification() }
         let current: String?
         do { current = try loadKey() } catch {
             // Unreadable, so not deleted: the rejected key is treated as retained (K1.5).
