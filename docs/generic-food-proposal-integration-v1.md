@@ -266,8 +266,9 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   unreadable, whether the error body is oversized, not UTF-8 or echoes the
   key. This also applies to the key-only check and to web lookup calls, which
   are now classified by that status rather than as an unreadable reply. For
-  the key-only check, a 401 whose body is not UTF-8 or echoes the key now leads
-  to the existing K1.5 removal, where it used to end as an unreadable reply.
+  the key-only check and for web lookup, a 401 whose body is not UTF-8, is too
+  large or echoes the key now leads to the existing K1.5 removal, where it used
+  to end as an unreadable reply.
   Nothing more is sent, and no retry rule changes.
 * **Saving.** A new or replacement key is saved only when every call works. On
   401 or 403 from any step, the key is not saved, the typed key stays in the
@@ -277,9 +278,14 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   "Save without verifying", only while the field still holds the key that was
   checked. A key saved that way counts as validated in the session only if its
   key-only check passed. A failed replacement leaves the saved key and its
-  session validation untouched. This includes re-entering the saved key itself
-  and having a model call refused, and closing the editor while a replacement
-  is checked. A first-use check that was queued but had not started when the
+  session validation untouched. This includes a replacement refused for its
+  format before anything is sent, re-entering the saved key itself and having a
+  model call refused, and closing the editor while a replacement is checked. The
+  one exception is K1.5: when the re-entered saved key is rejected with 401 by
+  the key-only check, it is removed as on first use, and the screen says so. If
+  Settings › OpenRouter is turned off after the tap but before the key-only
+  check is sent, nothing is sent or saved, as for a refused model step; the O1-D2
+  unvalidated save applies only when the switch is off at the tap. A first-use check that was queued but had not started when the
   editor closed sends nothing and changes no key state.
 * **Key screen.** With the switch on, Save and validate key (O1.1 and K1)
   becomes "Verify and save key", which reads "Verifying…" while it runs.

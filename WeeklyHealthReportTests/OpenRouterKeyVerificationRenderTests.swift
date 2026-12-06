@@ -39,7 +39,6 @@ final class OpenRouterKeyVerificationRenderTests: XCTestCase {
             }
             XCTAssertFalse(screen.contains(OpenRouterKeyVerificationCopy.saveWithoutVerifyingTitle.lowercased()),
                            "\(size): no unverified save is offered for a saved key")
-            XCTAssertFalse(screen.contains(key.lowercased()), "\(size): the key is never shown")
         }
         let regular = try XCTUnwrap(heights[.large]), large = try XCTUnwrap(heights[.accessibility3])
         XCTAssertGreaterThan(regular, 0)

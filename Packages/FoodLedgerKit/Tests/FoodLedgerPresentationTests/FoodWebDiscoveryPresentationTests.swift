@@ -427,8 +427,11 @@ final class FoodWebDiscoveryPresentationTests: XCTestCase {
         await model.searchTheWeb()
         XCTAssertTrue(model.keyIsUsable)
         var counts = await provider.counts(); XCTAssertEqual(counts, [2, 1])
+        // A malformed replacement is refused before anything changes: the saved key keeps its own
+        // validation, and the replacement is never marked valid (#610).
         model.keyEntry = "bad"; await model.validateAndSaveKey()
-        XCTAssertFalse(model.keyIsUsable); XCTAssertEqual(try keys.load(), key)
+        XCTAssertTrue(model.keyIsUsable); XCTAssertEqual(try keys.load(), key)
+        XCTAssertEqual(try model.credentialForRequest().key, key)
         counts = await provider.counts(); XCTAssertEqual(counts, [2, 1])
     }
 
