@@ -382,7 +382,7 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         await verifier.release()
         await run.value
         let cancelled = await verifier.sawCancellation
-        XCTAssertTrue(cancelled, "the model calls are cancelled, so no further call is sent with the rejected key")
+        XCTAssertTrue(cancelled, "the model calls are cancelled; the provider then sends no further call (provider test)")
         XCTAssertNil(try keys.load())
         XCTAssertNotEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
         XCTAssertNotEqual(screen.verification?.saveDecision, .save)
@@ -410,6 +410,18 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertEqual(try keys.load(), old)
         XCTAssertTrue(screen.keyIsUsable)
         XCTAssertEqual(try screen.credentialForRequest().key, old)
+    }
+
+    /// A completed Verify pass is withdrawn when a later request has the key rejected and removed.
+    func testACompletedVerifyPassIsWithdrawnWhenTheKeyIsRejected() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, verifier: ScriptedVerifier(.working, .working))
+        await screen.verifySavedKey()
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
+        screen.reject(try screen.credentialForRequest())
+        XCTAssertNil(try keys.load())
+        XCTAssertNil(screen.verification)
+        XCTAssertNotEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
     }
 
     func testFirstUseAndRecheckNeverSendAModelCall() async {

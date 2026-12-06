@@ -142,6 +142,24 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
         catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    /// Cancelling during the first model call sends no further call: the next model is never asked.
+    func testCancellingDuringTheFirstCallSendsNoFurtherCall() async throws {
+        let sent = Recorder()
+        let gate = TransportGate()
+        let provider = OpenRouterFoodProvider(egress: PermittingOpenRouterEgress(), extractionRoute: .grok, selectionRoute: .applicability) { request in
+            sent.add(request)
+            await gate.wait()
+            return .init(status: 200, data: Self.reply(model: "openai/gpt-6-luna", provider: "Azure"))
+        }
+        let key = self.key
+        let run = Task { [provider] in try await provider.verifyModels(key: key) }
+        await gate.waitUntilPending()
+        run.cancel()
+        await gate.release()
+        do { _ = try await run.value; XCTFail("Expected cancellation") } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(sent.requests.count, 1, "the extraction model is never asked")
+    }
+
     func testAGateRefusalSendsNothingAndAMidwayRefusalStopsTheRest() async throws {
         let refused = Recorder()
         let egress = RecordingOpenRouterEgress(permits: false)
@@ -230,4 +248,17 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
         XCTAssertEqual(decision([]), .offerUnverifiedSave)
         XCTAssertTrue(OpenRouterKeyVerification(results: [.init(step: .searchModel, outcome: .notPermitted)]).wasNotPermitted)
     }
+}
+
+private actor TransportGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    func wait() async { await withCheckedContinuation { continuation = $0 } }
+    func waitUntilPending() async {
+        for _ in 0..<10_000 {
+            if continuation != nil { return }
+            await Task.yield()
+        }
+        XCTFail("The first call did not start")
+    }
+    func release() { continuation?.resume(); continuation = nil }
 }
