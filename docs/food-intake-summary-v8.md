@@ -78,7 +78,7 @@ Following the #307 precedent (`-summary-v5.json` files frozen next to the re-rec
 4. Recipes: a component with an estimated amount and an unknown value does not flag the recipe's part; one with a known value does; a recipe's part with nothing known never flags the day total.
 5. Overflow never includes estimates.
 6. `summaryVersion` is v8 with and without a recipe entry.
-7. Shape rule: schemas 2, 3, 5 and 7 admit v6 and v8, schema 8 admits v7 and v8, schema 1 still rejects v8; a v8 file with `includes_estimates: true` on a `none_known` or `unavailable` row is rejected, on a `known_minimum` or `complete` row admitted; a v6 or v7 file with that row (the issue's example) is still admitted; a validator holding the earlier map rejects a v8 file (downgrade fails closed).
+7. Shape rule: schemas 2, 3, 5 and 7 admit v6 and v8, schema 8 admits v7 and v8, schema 1 still rejects v8; a v8 file with `includes_estimates: true` on a `none_known` or `unavailable` row is rejected, on a `known_minimum` or `complete` row admitted; a v6 or v7 file with that row (the issue's example) is still admitted; a copy of the earlier admission map rejects a v8 file (a documentary pin that downgrade fails closed: an older build's real validator is not in this repository to run).
 8. Recipe parity: a frozen v7 file passes under the v7 rule; a v8 file passes under R3; the v8 file with a v7-style flag fails.
 9. Every frozen golden decodes, re-encodes byte for byte and passes the shape rule and the Drive policy; every re-recorded golden equals the builder's output.
 

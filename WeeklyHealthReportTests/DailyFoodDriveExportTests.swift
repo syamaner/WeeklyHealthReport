@@ -374,6 +374,21 @@ final class DailyFoodDriveExportTests: XCTestCase {
         assertInvalid(altered.bytes, reportDate: Self.v8Day, "a recipe total that does not follow from its ingredients")
     }
 
+    /// The frozen summary v6 copies of the schema 3 and schema 7 goldens (#344) are reconciled as ours
+    /// and re-encode byte for byte, as every other frozen golden is (food-intake-summary-v8 section 4.4).
+    func testPolicyAcceptsTheFrozenSchemaThreeAndSevenSummaryV6Goldens() throws {
+        for (path, schema) in [("food-daily-v3/food-daily-estimates-day-summary-v6.json", 3),
+                               ("confirm-enrichment-v1/daily-export-schema7-mixed-day-summary-v6.json", 7)] {
+            let payload = try fixture(path)
+            let document = try FoodDailyExportSerializer.decode(payload)
+            XCTAssertEqual(document.foodDailySchemaVersion, schema, path)
+            XCTAssertEqual(document.summaryVersion, FoodIntakeSummary.v6, path)
+            XCTAssertEqual(try FoodDailyExportSerializer.encode(document), payload, "\(path) re-encodes byte for byte")
+            let identity = try DailyFoodExportIdentityPolicy().validate(payload: payload, reportDate: document.reportDate)
+            XCTAssertTrue(identity.orderingToken.hasPrefix("food-v1|"), path)
+        }
+    }
+
     /// `"recipe": null` on a schema 7 entry decodes, but the exact-byte re-encode leaves it out, so the
     /// file is rejected.
     func testPolicyRejectsANullRecipeOnSchemaSeven() throws {
