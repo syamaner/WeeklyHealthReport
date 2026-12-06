@@ -1,6 +1,6 @@
-# OpenRouter route canary v1 (proposal)
+# OpenRouter route canary v1
 
-Status: **proposed, pending owner approval** (#611, 6 December 2026). Nothing in this document is in force. No workflow, script, key or secret exists yet, and none is added until the owner approves the egress terms in section 5 (RC1 to RC8), the credit limit in section 9 and the key setup in section 10, and then asks for the implementation.
+Status: **accepted by the owner on 6 December 2026, not yet in force** (#611; decisions D1 to D6 in section 11, recorded on PR 614). The owner approved egress terms RC1 to RC8 (section 5), the $3 monthly credit limit (section 9), the probe design (section 4), a cap of 5 manual dispatches a day and leaving the privacy policy unchanged for now. Nothing sends yet: the terms take effect only when the implementation lands and the owner has created the key, the environment and the secret (section 10, D3, outstanding). No workflow, script, key or secret exists yet.
 
 ## 1. Purpose
 
@@ -99,20 +99,20 @@ Why not an XCTest target: tests run in every PR gate, where a networked test wou
 - *Extension axis.* A new composed route is added by giving its adapter a probe function; the parity test fails until it exists.
 - *No change* to any app request, egress gate, `OpenRouterUse`, persisted format or user-visible copy.
 
-## 5. Egress terms proposed for approval (RC1 to RC8)
+## 5. Egress terms (RC1 to RC8, approved 6 December 2026, not yet in force)
 
-These terms are mirrored, marked as proposed, in [`privacy-and-egress.md`](privacy-and-egress.md). They describe developer tooling that runs on GitHub's hosted runners, not in the app; it is not app egress, and it adds nothing to the app's allowed egress table.
+These terms are mirrored, marked as approved and not yet in force, in [`privacy-and-egress.md`](privacy-and-egress.md). They describe developer tooling that runs on GitHub's hosted runners, not in the app; it is not app egress, and it adds nothing to the app's allowed egress table.
 
 - **RC1, sender and trigger.** A GitHub Actions workflow in this repository sends, only on its daily schedule and on manual dispatch from `main`. It has no `pull_request`, `pull_request_target` or `push` trigger. GitHub lets a dispatch name any branch, so the control is the `route-canary` environment, whose deployment branches are limited to `main`: a run from any other branch gets no secret and sends nothing.
 - **RC2, payload.** Each model call carries only the fixed text of section 3, with the fixed reply schema or fixed choice question where the route needs one. Never food terms, page text, typed text, photos, Health data, owner data, catalogue data or identifiers.
 - **RC3, destinations.** `https://openrouter.ai/api/v1/chat/completions` and `https://openrouter.ai/api/v1/systemone` (the paths of today's composed routes), pinned to the composed routes of section 2 with the app's provider block (ZDR, data collection denied, no fallbacks), and so on to Azure, xAI, TypeSafe and Google Vertex global as the routes name them. Also to Exa through the W1 web plugin: Exa receives only a search query that OpenRouter builds from the fixed text, and nothing from any user; Exa's handling is not governed by the provider block, which pins model endpoints only. Plus keyless GETs of OpenRouter's endpoint and ZDR listings. Nothing else.
-- **RC4, volume.** One call per route per run (six today), each retried at most once (section 7); at most one scheduled run a day plus manual dispatches.
+- **RC4, volume.** One call per route per run (six today), each retried at most once (section 7); at most one scheduled run a day plus at most 5 manual dispatches a day, a cap the workflow enforces (D5).
 - **RC5, key.** A dedicated OpenRouter key used for nothing else, created by the owner with the credit limit of section 9 and stored by the owner as an Actions environment secret (section 10). It is passed only to the canary step, read into memory, sent only in the Authorization header and never printed, logged or written to an issue or artefact.
 - **RC6, what is kept (and public).** The repository is public, so Actions logs, the job summary and the issue are public; that is why this list is closed. They hold route identifiers, feature names, model and endpoint tags, outcome classes, HTTP status codes, attempt counts, reply sizes, citation counts, the reported cost and the run link. Never a reply body, a citation address, a response header or the key.
 - **RC7, spend.** Bounded by the key's credit limit; a limit reached shows as HTTP 402 and is reported like any other failure.
 - **RC8, change control.** A route the app newly composes joins the canary through its probe (section 4) without a new approval only when it uses one of the RC3 paths and providers already approved for the app. A route on any other path (for example `alpha/decisions`, if web lookup were recomposed to rank with Jev), a route that adds a different plugin or any third party beyond Exa, a change to the fixed text, a new trigger or sending anything other than RC2 needs a new approval and an update to this document and the egress record.
 
-The privacy policy is unchanged by this proposal: it describes what happens to the user's data, and the canary handles none. If the owner prefers a public note, the approved wording can go under the policy's "Private evaluation tooling outside the app" heading in the implementation PR; this proposal does not add text to the policy now, because the policy ships inside the app and should not carry proposed wording.
+The privacy policy is unchanged for now (D6): it describes what happens to the user's data, and the canary handles none. The implementation PR adds the approved wording under the policy's "Private evaluation tooling outside the app" heading, so the policy, which ships inside the app, never describes tooling that does not exist yet.
 
 ## 6. What is checked
 
@@ -195,13 +195,15 @@ If the key leaks or the canary misbehaves, the owner deletes the key in OpenRout
 
 ## 11. Owner decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| D1 | Approve egress terms RC1 to RC8 (section 5) and the proposed note in `privacy-and-egress.md` | Approve |
-| D2 | Credit limit on the dedicated key | $3 per month (monthly reset if offered) |
-| D3 | Create the key `whr-route-canary` and the environment secret `OPENROUTER_ROUTE_CANARY_KEY` in environment `route-canary` (section 10) | Create after D1 and D2, before the implementation PR merges |
-| D4 | Probe design: a Swift executable with adapter-owned probe definitions and parity tests (section 4), rather than a script | Executable |
-| D5 | Whether RC4 caps manual dispatches per day, or the credit limit is the only bound | A cap of 5 manual dispatches a day, enforced by the workflow |
-| D6 | Whether the privacy policy stays unchanged now, because this is developer tooling and not app egress (section 5) | Yes; add the approved wording under "Private evaluation tooling outside the app" in the implementation PR |
+The owner took the recommendation on every decision on 6 December 2026 (recorded on PR 614).
 
-After approval, the implementation PR adds the composition constant, the probe definitions and their tests, the executable, the boundaries changes and the workflow, turns the proposed egress note into an in-force entry, and records the approval date here.
+| # | Decision | Recommendation | Owner decision (6 December 2026) |
+|---|---|---|---|
+| D1 | Approve egress terms RC1 to RC8 (section 5) and the note in `privacy-and-egress.md` | Approve | Approved, to take effect when the implementation lands |
+| D2 | Credit limit on the dedicated key | $3 per month (monthly reset if offered) | $3 a month, monthly reset if OpenRouter offers one |
+| D3 | Create the key `whr-route-canary` and the environment secret `OPENROUTER_ROUTE_CANARY_KEY` in environment `route-canary` (section 10) | Create after D1 and D2, before the implementation PR merges | Owner action, outstanding; no agent touches the key |
+| D4 | Probe design: a Swift executable with adapter-owned probe definitions and parity tests (section 4), rather than a script | Executable | Executable |
+| D5 | Whether RC4 caps manual dispatches per day, or the credit limit is the only bound | A cap of 5 manual dispatches a day, enforced by the workflow | Cap of 5 a day, enforced by the workflow |
+| D6 | Whether the privacy policy stays unchanged now, because this is developer tooling and not app egress (section 5) | Yes; add the approved wording under "Private evaluation tooling outside the app" in the implementation PR | Yes; the wording is added in the implementation PR |
+
+The implementation PR adds the composition constant, the probe definitions and their tests, the executable, the boundaries changes and the workflow, adds the approved privacy policy wording, turns the approved egress note into an in-force entry once D3 is done, and records here the date the canary came into force.
