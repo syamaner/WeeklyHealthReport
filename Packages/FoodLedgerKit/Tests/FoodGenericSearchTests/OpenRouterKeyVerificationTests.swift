@@ -252,7 +252,13 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
 
 private actor TransportGate {
     private var continuation: CheckedContinuation<Void, Never>?
-    func wait() async { await withCheckedContinuation { continuation = $0 } }
+    private var held = false
+    /// Holds only the first call; a later call returns at once, so an unwanted second send is counted, not hung.
+    func wait() async {
+        guard !held else { return }
+        held = true
+        await withCheckedContinuation { continuation = $0 }
+    }
     func waitUntilPending() async {
         for _ in 0..<10_000 {
             if continuation != nil { return }

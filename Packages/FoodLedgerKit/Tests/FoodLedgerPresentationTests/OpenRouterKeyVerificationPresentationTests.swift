@@ -424,6 +424,43 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertNotEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
     }
 
+    /// The pass message is withdrawn by a later rejection even after the editor closed, and after Verify and save.
+    func testAPassMessageIsWithdrawnByALaterRejectionAfterTheEditorCloses() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, verifier: ScriptedVerifier(.working, .working))
+        await screen.verifySavedKey()
+        screen.closeCredentialEditor()
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
+        screen.reject(try screen.credentialForRequest())
+        XCTAssertNil(try keys.load())
+        XCTAssertNil(screen.keyMessage)
+
+        let fresh = CountingKeys()
+        let adding = model(keys: fresh, verifier: ScriptedVerifier(.working, .working))
+        adding.keyEntry = new
+        await adding.validateAndSaveKey()
+        XCTAssertEqual(adding.keyMessage, OpenRouterKeyVerificationCopy.verifiedAndSaved)
+        adding.reject(try adding.credentialForRequest())
+        XCTAssertNil(try fresh.load())
+        XCTAssertNil(adding.keyMessage)
+        XCTAssertNil(adding.verification)
+    }
+
+    /// Rejecting the saved key leaves a different key's pending unverified-save offer and its result alone.
+    func testRejectingTheSavedKeyKeepsAnotherKeysOffer() async throws {
+        let keys = CountingKeys(key: old)
+        let provider = KeyOnlyProvider()
+        let screen = model(keys: keys, provider: provider, verifier: ScriptedVerifier(.working, .unreachable))
+        screen.keyEntry = new
+        await screen.validateAndSaveKey()
+        XCTAssertTrue(screen.canSaveWithoutVerifying)
+        await provider.fail(with: .credentialRejected)
+        await screen.revalidateSavedKey()
+        XCTAssertNil(try keys.load(), "the rejected saved key is removed (K1.5)")
+        XCTAssertTrue(screen.canSaveWithoutVerifying, "the replacement's offer stays")
+        XCTAssertNotNil(screen.verification)
+    }
+
     func testFirstUseAndRecheckNeverSendAModelCall() async {
         let verifier = ScriptedVerifier(.working, .working)
         let screen = model(keys: CountingKeys(key: old), verifier: verifier)
