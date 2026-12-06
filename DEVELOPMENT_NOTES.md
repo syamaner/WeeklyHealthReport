@@ -5869,3 +5869,17 @@ Method: `phase_usage.py --format claude --since 2026-12-06T10:22:45Z --until 202
 Excluded: the Codex review (separate subscription), the orchestrating session's own messages, hosted checks and any merge of this change.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). These rates were not rechecked on 6 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+## WHR-502-2026-12-06: Claude Code Confirm column choice proposal (#502)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `a911565a40cbd79f8`) wrote the docs-only UX proposal for #502 on `docs/502-confirm-column-choice`: `docs/confirm-column-choice-v1.md` (problem, what the readers already extract, states, copy, accessibility, architecture gate, record and export effects, phases and five owner questions) and a wireframe at default and accessibility text sizes. It ran one blind invariant review (PASS WITH CHANGES; every finding folded). No production code.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Research, proposal, wireframe, review and fold | 5,139,586 (4,895,772) | 243,702 | 54,137 | 5,193,723 | **$3.28** |
+
+Method: `phase_usage.py --format claude --since 2026-12-06T10:22:45Z`, run separately on two transcripts and summed (USD 3.2808524): the proposal agent (exact USD 2.421166, measured at 10:33:39Z) and the invariant reviewer (USD 0.8596864). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: work after 10:33:39Z, which covers this row, the commit, the push and the pull request.
+
+Excluded: the orchestrating session's own messages, hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 6 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.

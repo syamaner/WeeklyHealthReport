@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Confirm: Read from and column switch (#502 proposal)</title>
+<!--
+  Wireframe for docs/confirm-column-choice-v1.md. Standalone page in the visual language of
+  docs/designs/ux-revamp-v1/Confirm.dc.html; open it directly in a browser.
+  All names and values are invented placeholders. Design input only; authorises no capability.
+-->
+<style>
+body{margin:0;padding:24px;background:#d8d8de;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.frames{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+.cap{font-size:14px;line-height:19px;color:#333;margin:0 0 8px;max-width:390px}
+a{color:#007aff}
+.s{width:390px;height:1180px;box-sizing:border-box;background:#f2f2f7;color:#000;font-size:17px;line-height:22px;letter-spacing:-0.41px;display:flex;flex-direction:column;overflow:hidden;position:relative;border-radius:24px}
+.nb{min-height:44px;padding:8px 8px 0 4px;display:flex;align-items:center;justify-content:space-between}
+.back{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;text-decoration:none}
+.sh{font-size:13px;line-height:18px;color:#6b6b70;text-transform:uppercase;letter-spacing:.06em;padding:0 20px 7px 36px;margin-top:22px}
+.g{background:#fff;border-radius:10px;margin:0 20px;overflow:hidden}
+.r{min-height:44px;box-sizing:border-box;padding:11px 16px;display:flex;align-items:center;gap:12px}
+.r+.r,.bt{border-top:.5px solid rgba(60,60,67,.29)}
+.v{color:#6b6b70;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+.vb{color:#000;font-weight:600}
+.sub{font-size:13px;line-height:18px;color:#6b6b70}
+.ft{font-size:13px;line-height:18px;color:#6b6b70;padding:8px 36px 0}
+.sc{overflow-y:auto;flex:1;padding-bottom:20px}
+.seg{display:grid;gap:2px;background:#e3e3e8;border-radius:9px;padding:2px}
+.sb{min-height:44px;border:0;border-radius:7px;background:transparent;font:inherit;font-size:15px;color:#000}
+.sbOn{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+.amt{width:110px;font:inherit;font-size:28px;line-height:34px;font-weight:600;border:0;border-bottom:1px solid #c6c6c8;padding:2px 0;font-variant-numeric:tabular-nums;background:transparent}
+.unit{font-size:17px;color:#000;padding-bottom:6px}
+.bar{padding:12px 20px 30px;background:rgba(249,249,249,.94);border-top:.5px solid rgba(60,60,67,.29)}
+.btn{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:12px;background:#007aff;color:#fff;font-weight:600}
+.note{background:#eef4ff;border-radius:8px;padding:8px 12px;margin:8px 16px 12px;font-size:13px;line-height:18px;color:#1d3a66}
+/* Accessibility size frame (about AX3) */
+.ax{font-size:28px;line-height:34px}
+.ax .sh{font-size:22px;line-height:28px;text-transform:none;letter-spacing:0;padding-left:28px}
+.ax .sub,.ax .ft{font-size:22px;line-height:28px}
+.ax .g{margin:0 12px}
+.ax .r{padding:14px 16px;align-items:flex-start}
+.ax .stack{display:block}
+.ax .stack .v{display:block;text-align:left;margin:4px 0 0}
+.opt{min-height:44px;width:100%;box-sizing:border-box;border:0;background:#fff;font:inherit;text-align:left;padding:14px 16px;display:flex;gap:12px;align-items:flex-start}
+.opt+.opt{border-top:.5px solid rgba(60,60,67,.29)}
+.tick{width:28px;flex:none;color:#007aff;font-weight:700}
+.ax .amt{width:150px;font-size:40px;line-height:48px}
+.ax .btn{min-height:64px}
+</style>
+</head>
+<body>
+<div class="frames">
+
+<!-- Frame 1: default text size, starting column per 100 g -->
+<section aria-label="Frame 1: default text size">
+<p class="cap"><strong>1. Default size.</strong> Starts on the fixed rule's column (per 100 g). The amount unit follows the column: grams.</p>
+<div class="s">
+  <div class="nb"><a class="back" href="#">Cancel</a><span style="font-weight:600">Confirm food</span><span style="width:64px"></span></div>
+  <div class="sc">
+    <div class="g" style="margin-top:8px">
+      <div style="padding:14px 16px">
+        <div style="font-size:20px;line-height:25px;font-weight:600">Oat crackers</div>
+        <div class="sub" style="margin-top:2px">Read from a label photo · Traditional Chinese, Taiwan layout</div>
+      </div>
+    </div>
+
+    <div class="sh">Amount eaten</div>
+    <div class="g">
+      <div class="r"><span>Read from</span><span class="v vb">Per 100 g</span></div>
+      <div class="bt" style="padding:8px 16px 10px">
+        <div class="seg" role="radiogroup" aria-label="Label column" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <button type="button" class="sb sbOn" role="radio" aria-checked="true" aria-label="Per 100 grams">Per 100 g</button>
+          <button type="button" class="sb" role="radio" aria-checked="false" aria-label="Per serving, 30 grams">Per serving, 30 g</button>
+        </div>
+      </div>
+      <div class="bt" style="padding:12px 16px;display:flex;align-items:flex-end;gap:10px">
+        <input class="amt" value="45" inputmode="decimal" aria-label="Amount eaten, grams"><span class="unit">g</span>
+      </div>
+      <div class="r"><span>When</span><span class="v">Today, 15:10</span></div>
+    </div>
+    <div class="ft">Values come from this column of the label. Tap another column to use its values instead.</div>
+
+    <div class="sh">Nutrition for 45 g</div>
+    <div class="g">
+      <div class="r"><span>Energy</span><span class="v vb">203 kcal</span></div>
+      <div class="r"><span>Protein</span><span class="v">4.4 g</span></div>
+      <div class="r"><span>Carbohydrates</span><span class="v">29.7 g</span></div>
+      <div class="r"><span>Fat</span><span class="v">7.3 g</span></div>
+      <div class="r"><span>Fibre</span><span class="v">2.7 g</span></div>
+      <div class="r" style="color:#007aff">More nutrients</div>
+    </div>
+
+    <div class="sh">Source</div>
+    <div class="g">
+      <div class="r"><span>Label values, per 100 g</span><span class="v">Details</span></div>
+      <div class="r"><span>Other column: per serving (每份)</span><span class="v">Evidence only</span></div>
+    </div>
+  </div>
+  <div class="bar"><div class="btn">Log 203 kcal</div></div>
+</div>
+</section>
+
+<!-- Frame 2: after switching to per serving -->
+<section aria-label="Frame 2: after switching to per serving">
+<p class="cap"><strong>2. After one tap on "Per serving, 30 g".</strong> Values now come from the per serving column. The typed 45 g would have been kept (grams are accepted here); this frame shows the amount entered in servings. Fibre is not printed in this column, so it is unknown.</p>
+<div class="s">
+  <div class="nb"><a class="back" href="#">Cancel</a><span style="font-weight:600">Confirm food</span><span style="width:64px"></span></div>
+  <div class="sc">
+    <div class="g" style="margin-top:8px">
+      <div style="padding:14px 16px">
+        <div style="font-size:20px;line-height:25px;font-weight:600">Oat crackers</div>
+        <div class="sub" style="margin-top:2px">Read from a label photo · Traditional Chinese, Taiwan layout</div>
+      </div>
+    </div>
+
+    <div class="sh">Amount eaten</div>
+    <div class="g">
+      <div class="r"><span>Read from</span><span class="v vb">Per serving, 30 g</span></div>
+      <div class="bt" style="padding:8px 16px 10px">
+        <div class="seg" role="radiogroup" aria-label="Label column" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <button type="button" class="sb" role="radio" aria-checked="false" aria-label="Per 100 grams">Per 100 g</button>
+          <button type="button" class="sb sbOn" role="radio" aria-checked="true" aria-label="Per serving, 30 grams">Per serving, 30 g</button>
+        </div>
+      </div>
+      <div class="bt" style="padding:12px 16px 4px;display:flex;align-items:flex-end;gap:10px">
+        <input class="amt" value="1.5" inputmode="decimal" aria-label="Amount eaten, servings"><span class="unit">servings</span>
+      </div>
+      <div class="sub" style="padding:0 16px 10px">1 serving = 30 g</div>
+      <div class="r"><span>When</span><span class="v">Today, 15:10</span></div>
+    </div>
+    <div class="ft">Values come from this column of the label. Tap another column to use its values instead.</div>
+
+    <div class="sh">Nutrition for 1.5 servings (45 g)</div>
+    <div class="g">
+      <div class="r"><span>Energy</span><span class="v vb">204 kcal</span></div>
+      <div class="r"><span>Protein</span><span class="v">4.4 g</span></div>
+      <div class="r"><span>Carbohydrates</span><span class="v">29.7 g</span></div>
+      <div class="r"><span>Fat</span><span class="v">7.4 g</span></div>
+      <div class="r"><span>Fibre</span><span class="v">Unknown</span></div>
+      <div class="note">Fibre is printed only in the per 100 g column, so it is unknown here.</div>
+      <div class="r bt" style="color:#007aff">More nutrients</div>
+    </div>
+
+    <div class="sh">Source</div>
+    <div class="g">
+      <div class="r"><span>Label values, per serving</span><span class="v">Details</span></div>
+      <div class="r"><span>Other column: per 100 g (每100公克)</span><span class="v">Evidence only</span></div>
+    </div>
+    <div class="ft">If you had corrected a value, the switch would first ask: "Use the per serving column? Your corrections to the per 100 g values will be removed." with Use per serving and Cancel.</div>
+  </div>
+  <div class="bar"><div class="btn">Log 204 kcal</div></div>
+</div>
+</section>
+
+<!-- Frame 3: accessibility text size -->
+<section aria-label="Frame 3: accessibility text size">
+<p class="cap"><strong>3. Accessibility size (about AX3).</strong> The options become full-width rows with a tick; titles wrap, nothing is cut, every target is at least 44 pt. Selection is shown by the tick and the words in Read from, not by colour.</p>
+<div class="s ax">
+  <div class="nb"><a class="back" href="#">Cancel</a><span style="width:64px"></span></div>
+  <div class="sc">
+    <div style="font-weight:700;padding:0 20px 8px">Confirm food</div>
+    <div class="g">
+      <div style="padding:14px 16px">
+        <div style="font-weight:600">Oat crackers</div>
+      </div>
+    </div>
+
+    <div class="sh">Amount eaten</div>
+    <div class="g">
+      <div class="r stack"><span>Read from</span><span class="v vb">Per 100 g</span></div>
+      <div class="bt" role="radiogroup" aria-label="Label column">
+        <button type="button" class="opt" role="radio" aria-checked="true" aria-label="Per 100 grams"><span class="tick" aria-hidden="true">&#10003;</span><span>Per 100 g</span></button>
+        <button type="button" class="opt" role="radio" aria-checked="false" aria-label="Per serving, 30 grams"><span class="tick" aria-hidden="true"></span><span>Per serving, 30 g<br><span class="sub">Printed: 每份</span></span></button>
+      </div>
+      <div class="bt" style="padding:14px 16px">
+        <input class="amt" value="45" inputmode="decimal" aria-label="Amount eaten, grams"> <span>g</span>
+      </div>
+      <div class="r stack bt"><span>When</span><span class="v">Today, 15:10</span></div>
+    </div>
+    <div class="ft">Values come from this column of the label. Tap another column to use its values instead.</div>
+
+    <div class="sh">Nutrition for 45 g</div>
+    <div class="g">
+      <div class="r stack"><span>Energy</span><span class="v vb">203 kcal</span></div>
+      <div class="r stack"><span>Protein</span><span class="v">4.4 g</span></div>
+    </div>
+  </div>
+  <div class="bar"><div class="btn">Log 203 kcal</div></div>
+</div>
+</section>
+
+</div>
+</body>
+</html>
