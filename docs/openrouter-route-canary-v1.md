@@ -75,7 +75,7 @@ Catalogue checks are keyless GETs with no body: one endpoint listing per distinc
 
 ## 4. How routes stay in step with the app
 
-**Recommendation: a Swift executable target in FoodLedgerKit, `OpenRouterRouteCanary` (under `Packages/FoodLedgerKit/Tools/OpenRouterRouteCanary`, next to `FoodProposalProbe`), built on a macOS runner in a step that has no secret, then run as the built binary in a separate step that alone holds the secret.** Each route owner exposes a pure probe definition built from the same constants and helpers its real request uses; the executable owns transport, retry, classification and output.
+**Design (D4, approved 6 December 2026): a Swift executable target in FoodLedgerKit, `OpenRouterRouteCanary` (under `Packages/FoodLedgerKit/Tools/OpenRouterRouteCanary`, next to `FoodProposalProbe`), built on a macOS runner in a step that has no secret, then run as the built binary in a separate step that alone holds the secret.** Each route owner exposes a pure probe definition built from the same constants and helpers its real request uses; the executable owns transport, retry, classification and output.
 
 1. **One composition constant.** Move the web lookup composition (`.grok`, `.applicability`) into a public package constant, for example `OpenRouterFoodProvider.Composition.app`, and make the composition root construct the provider from it. The canary reads the same constant, so changing the app's composition changes the probe set in the same commit. A test in the app target asserts the root uses it.
 2. **Probe definitions next to the request builders.** A Foundation-only value type `OpenRouterRouteProbe` (path, body bytes, accepted reply models, expected reply provider, catalogue model and endpoint tag, whether Safety Retention is accepted) lives in `FoodLedgerApplication`. Each adapter adds one pure static function that returns its probes from its own constants: `OpenRouterFoodProvider` (W1 to W3, from `routing`, `extractionModel`, `searchEndpoint` and the composed extraction route), the Confirm enrichment routes (C1 and C2, from `ConfirmEnrichmentRoutes` and `ConfirmEnrichmentPolicy.ProviderBlock`) and `OpenRouterLabelPhotoRequest` (L1, from `LabelPhotoRoute.current`, `providerBlock` and `LabelPhotoSpendPolicy.reasoningLimit`). The functions build bodies only; they send nothing and take no key.
@@ -171,11 +171,11 @@ Token assumptions: about 40 input tokens for the fixed text and request overhead
 | L1 (Gemini) | $0.0119 | $0.0871 |
 | **Per run** | **about $0.03** | **$0.17** ($0.34 if every call is retried) |
 
-Per month: 31 scheduled runs at the typical figure is about **$0.86**, or about **$1.15** with ten manual dispatches. The theoretical worst case (every call at every cap, every call retried, every day) is about $10.40, which the credit limit stops well before.
+Per month: 31 scheduled runs at the typical figure is about **$0.86**, or about **$1.15** with ten manual dispatches. The theoretical worst case for the scheduled runs alone (every call at every cap, every call retried, every day) is about $10.40; with the 5 manual dispatches a day that D5 allows also used every day, it is about $63 (6 runs a day at $0.34). The $3 credit limit stops spending well before either.
 
 GitHub Actions minutes cost nothing here: this is a public repository on GitHub-hosted runners. The macOS runner is needed because `FoodLabelPhotoCapture` links Apple frameworks.
 
-**Recommended credit limit: $3 per month on the dedicated key**, with a monthly reset if the key settings offer one (otherwise $3, reviewed and topped up by the owner). That is about 2.5 times the typical month with dispatches. Reaching it surfaces as `limited` (402) in the issue, so a wrong estimate announces itself rather than spending further.
+**Credit limit (D2, approved 6 December 2026): $3 per month on the dedicated key**, with a monthly reset if the key settings offer one (otherwise $3, reviewed and topped up by the owner). That is about 2.5 times the typical month with dispatches. Reaching it surfaces as `limited` (402) in the issue, so a wrong estimate announces itself rather than spending further.
 
 ## 10. Key and secret setup (owner steps)
 
