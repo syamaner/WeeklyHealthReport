@@ -5855,3 +5855,19 @@ Feature cost and rework: the whole feature is this one window (USD 18.77 API-equ
 - **Docs:** 4 files (+132).
 
 The seam was easy to add because `OpenRouterFoodProvider` already held the routes and the gate. The friction was the use inferred from the path and a status-losing error classification, both repaired here. Nothing persisted changed.
+
+## WHR-611-2026-12-06: Claude Code OpenRouter route canary proposal (#611)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `aa413869cc174c9ea`) wrote the #611 decision documents on `docs/611-route-canary-proposal`, documents only. They cover the routes the app composes, read from source; the fixed probe text; adapter-owned probe definitions run by a Swift executable, with parity tests; egress terms RC1 to RC8, mirrored as a proposed note in the egress record; a cost estimate with prices checked on the day; a recommended credit limit; and the owner's key and secret steps. It ran one blind invariant review (NEEDS-WORK, three Medium and five Low wording findings, all folded).
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source reading, price check, documents, review and folds | 6,587,518 (6,326,845) | 260,543 | 54,054 | 6,641,572 | **$3.65** |
+
+Method: `phase_usage.py --format claude --since 2026-12-06T10:22:45Z`, read at 10:33:44Z, run separately on two transcripts and summed (USD 3.6496840): the delivery agent (USD 2.6863874) and the invariant reviewer (USD 0.9632966). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: work after 10:33:44Z, which covers this row, the push and the pull request.
+
+Excluded: the orchestrating session's own messages, the web page fetches' own model use, and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 0.20/M cache read, 20/M output). These rates were not rechecked on 6 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: this is the design window only; the implementation is not started. The change is 4 documentation files and no code.
