@@ -223,7 +223,7 @@ public final class GenericFoodProposalReviewViewModel: ObservableObject {
         switch error as? FoodWebDiscoveryError {
         case .credentialRejected: return "OpenRouter rejected the API key. Replace or revalidate it in Settings."
         case .notPermitted: return OpenRouterBlockedText.switchOff
-        case .permissionDenied: return "OpenRouter refused access. Check the key's permissions."
+        case .permissionDenied: return "OpenRouter refused access. Use Verify saved key in Settings › OpenRouter to check each model web lookup uses; it does not test web search."
         case .quotaExceeded: return "OpenRouter reported a rate or credit limit. Check your account before retrying."
         case .requestRejected: return "OpenRouter could not accept the request or model configuration. Your key has not been marked invalid."
         case .timedOut: return "The provider request timed out. You can try again."
@@ -506,13 +506,25 @@ public struct OpenRouterFoodKeyView: View {
                     .textInputAutocapitalization(.never)
                     #endif
                 Button(model.saveButtonTitle) { Task { await model.validateAndSaveKey() } }
-                    .disabled(model.isValidating || model.keyEntry.isEmpty)
+                    .disabled(model.isValidating || model.isVerifying || model.keyEntry.isEmpty)
+                if model.canSaveWithoutVerifying {
+                    Button(OpenRouterKeyVerificationCopy.saveWithoutVerifyingTitle) { model.saveWithoutVerifying() }
+                        .accessibilityHint("Saves the key unverified")
+                }
                 if model.hasSavedKey && !model.keyIsUsable {
-                    Button("Revalidate saved key") { Task { await model.revalidateSavedKey() } }.disabled(model.isValidating)
+                    Button("Revalidate saved key") { Task { await model.revalidateSavedKey() } }
+                        .disabled(model.isValidating || model.isVerifying)
+                }
+                if model.hasSavedKey {
+                    Button(model.isVerifying ? OpenRouterKeyVerificationCopy.verifyingTitle : OpenRouterKeyVerificationCopy.verifyTitle) {
+                        Task { await model.verifySavedKey() }
+                    }
+                    .disabled(!model.canVerify)
                 }
                 Button("Remove key", role: .destructive) { model.removeKey() }
                 if let message = model.keyMessage { Text(message) }
             }
+            OpenRouterKeyVerificationSection(verification: model.verification)
         }
         .navigationTitle("OpenRouter API key")
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in

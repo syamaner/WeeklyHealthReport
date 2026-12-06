@@ -153,7 +153,7 @@ final class FoodLedgerCompositionRoot {
         let clock = SystemLedgerClock()
         // Transient model-call failures are resent unchanged under the #500 retry amendment.
         let openRouter = OpenRouterFoodProvider(egress: consent, extractionRoute: .grok, selectionRoute: .applicability, retry: .live)
-        let discovery = FoodWebDiscoveryViewModel(egress: consent, provider: openRouter, keys: openRouterKeys,
+        let discovery = FoodWebDiscoveryViewModel(egress: consent, provider: openRouter, keys: openRouterKeys, verifier: openRouter,
             providerName: "OpenRouter", operatorName: "OpenRouter", keyManagementName: "OpenRouter settings")
         webDiscovery = discovery
         proposalReviewer = GenericFoodProposalReviewer(egress: consent, discovery: openRouter, capture: PublicFoodSourceCapture(),

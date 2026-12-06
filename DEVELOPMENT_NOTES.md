@@ -5831,3 +5831,27 @@ Excluded: the Codex review (separate subscription), the orchestrating session's 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 5 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
 
 Feature cost and rework: the whole feature is this one window (USD 14.50 API-equivalent, measured as above). Rework cannot be measured with `Tools/CoreRework/core_rework.py` until the pull request merges; at the pull request head the change against `main` is 63 files, +766 / -152: production 10 files (+119 / -67, mostly the summary rule, the shape rule and recipe parity, plus comment edits), tests 17 files (+494 / -61, two new suites) and docs and fixtures 35 files (+151 / -24, with ten frozen goldens added byte for byte). No settled domain rule other than the estimate flag was changed, and nothing persisted changed.
+
+
+## WHR-610-2026-12-06: Claude Code OpenRouter key verification (#610)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `aa89ac9f6f0c0512a`) delivered #610 on `feat/610-openrouter-key-verify`. Adding or replacing the web lookup key now sends one fixed-text call to each model endpoint the composed lookup uses, and the key is saved only when every call works. The change also adds Verify saved key, a new OpenRouter use `keyVerification`, its egress row, policy entry and contract amendment, and the owner's scope change to verify before saving. The agent ran the read-only architecture gate (CONCERNS, five findings folded before code), implemented and tested the change, ran a blind invariant review (PASS, two Low findings folded) and two Codex (`gpt-6-astra`) defect reviews (four findings, then one, all folded), and ran the validation gates.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Design, gate, code, tests, gates, reviews and folds | 37,821,482 (36,046,230) | 1,774,886 | 134,219 | 37,955,701 | **$18.77** |
+
+Method: `phase_usage.py --format claude --since 2026-12-06T01:35:00Z --until 2026-12-06T02:58:00Z`, run separately on three transcripts and summed (USD 18.7695200): the delivery agent (exact USD 17.6495946), the architecture gate (USD 0.4903530) and the invariant reviewer (USD 0.6295724). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: work after 02:58:00Z, which covers this row, the last app test gate, the push and the pull request.
+
+Excluded: the two Codex reviews (separate subscription), the orchestrating session's own messages, including relaying the owner's two decisions, hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). These rates were not rechecked on 6 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: the whole feature is this one window (USD 18.77 API-equivalent, measured as above). `Tools/CoreRework/core_rework.py` cannot measure rework until the pull request merges. At the code head the change against `main` is 21 files, +1,322 / -58:
+
+- **Production:** 9 files (+552 / -50). Three are new files: the pure verification types and port, the provider extension, and the copy and result section. The view model gains the verify-before-save and Verify flows. The provider's `request()` now takes its use explicitly. One shared request builder serves both the lookup and the check. The transport and attempt classify every non-200 status before any body check.
+- **Tests:** 7 files (+632 / -8), with three new suites.
+- **Configuration and boundary script:** 2 files (+6).
+- **Docs:** 4 files (+132).
+
+The seam was easy to add because `OpenRouterFoodProvider` already held the routes and the gate. The friction was the use inferred from the path and a status-losing error classification, both repaired here. Nothing persisted changed.

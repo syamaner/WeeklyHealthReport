@@ -112,10 +112,11 @@ final class OpenRouterFoodRetryTests: XCTestCase {
             let count = await script.requests.count
             XCTAssertEqual(count, 3)
         }
-        // A non-retryable status with an echoed key still fails closed and is never retried.
+        // A non-retryable status with an echoed key still fails closed and is never retried; since #610 it is
+        // classified by its status alone (400 is a rejected request), and its body is never read or surfaced.
         let echoed = Script([.statusBody(400, Data(key.utf8)), .ok(try success())])
         do { _ = try await provider(echoed).chooseSource(foodTerms: "synthetic food", leads: leads, key: key); XCTFail("Expected failure") }
-        catch { XCTAssertEqual(error as? FoodWebDiscoveryError, .invalidResponse) }
+        catch { XCTAssertEqual(error as? FoodWebDiscoveryError, .requestRejected) }
         let echoedCount = await echoed.requests.count
         XCTAssertEqual(echoedCount, 1)
     }
