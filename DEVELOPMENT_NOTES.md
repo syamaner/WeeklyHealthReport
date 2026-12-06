@@ -5856,6 +5856,20 @@ Feature cost and rework: the whole feature is this one window (USD 18.77 API-equ
 
 The seam was easy to add because `OpenRouterFoodProvider` already held the routes and the gate. The friction was the use inferred from the path and a status-losing error classification, both repaired here. Nothing persisted changed.
 
+## WHR-379-2026-12-06: Claude Code Add food route tap guard (#379)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `a6562b44f6e6d0e9e`) delivered #379 on `fix/379-add-food-tap-guard`. Following the owner's decision of 6 December 2026, Add food's route rows ignore taps for half a second after the screen appears, so a second tap carried over from Home's Add food row cannot open Paste food list. The guard is a pure presentation type with one named window constant and an injectable monotonic clock; the layout is unchanged. The agent ran the validation gates, a blind invariant review (PASS, one Low test-coverage finding answered with a simulator check) and a Codex (`gpt-6-astra`) defect review (no confirmed defects, the same Low finding), and checked the two-tap repro in the simulator.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Code, tests, gates, reviews and simulator check | 6,532,281 (6,111,240) | 420,899 | 27,709 | 6,559,990 | **$3.88** |
+
+Method: `phase_usage.py --format claude --since 2026-12-06T10:22:45Z --until 2026-12-06T11:08:22Z`, run on the delivery agent's transcript (exact USD 3.6217288) and on the invariant reviewer's (USD 0.2597622), summed (USD 3.8814910). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: work after 11:08:22Z, which covers this row, the push and the pull request.
+
+Excluded: the Codex review (separate subscription), the orchestrating session's own messages, hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). These rates were not rechecked on 6 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
 ## WHR-502-2026-12-06: Claude Code Confirm column choice proposal (#502)
 
 A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `a911565a40cbd79f8`) wrote the docs-only UX proposal for #502 on `docs/502-confirm-column-choice`: `docs/confirm-column-choice-v1.md` (problem, what the readers already extract, states, copy, accessibility, architecture gate, record and export effects, phases and five owner questions) and a wireframe at default and accessibility text sizes. It ran one blind invariant review (PASS WITH CHANGES; every finding folded). No production code.
