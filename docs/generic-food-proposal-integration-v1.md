@@ -230,7 +230,9 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
     a passed key-only check and come before any save.
   * "Verify saved key" for a saved key. It first makes sure the key is validated
     in the session (K1: the key-only check, only if not already done), then
-    sends the model calls. It never saves, replaces or removes the key.
+    sends the model calls. It never saves or replaces the key, and its model
+    calls never remove it. Only that K1 key-only check removes a key OpenRouter
+    rejects with 401 (K1.5), exactly as on first use.
 
   With Settings › OpenRouter off, nothing is sent. Save key then stores the key
   unvalidated, as O1-D2 describes; this is unchanged.
@@ -250,7 +252,12 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   A 200 reply counts as working only when its model and provider match the
   route. Otherwise, or if it is unreadable, too large or echoes the key, the
   call is "not verified". An error object inside a 200 reply is classified by
-  its code. Reply text is never shown.
+  its code. Reply text is never shown. The live transport keeps a non-200
+  status even when that reply's body is too large or its read fails; the body
+  is dropped. A definite 401 or 403 therefore never reads as unreachable or
+  unreadable. This also applies to web lookup calls, which are now classified
+  by that status rather than as an unreadable reply. Nothing more is sent, and
+  no retry rule changes.
 * **Saving.** A new or replacement key is saved only when every call works. On
   401 or 403 from any step, the key is not saved, the typed key stays in the
   field so it can be corrected, and no unverified save is offered. When the
@@ -260,6 +267,12 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   checked. A key saved that way counts as validated in the session only if its
   key-only check passed. A failed replacement leaves the saved key and its
   session validation untouched.
+* **Key screen.** With the switch on, Save and validate key (O1.1 and K1)
+  becomes "Verify and save key", which reads "Verifying…" while it runs.
+  "Verify saved key" is added for a saved key, and "Save without verifying"
+  appears only when it is offered. A "Key check" section says what verifying
+  sends, says that it does not test web search, and lists the last check's
+  lines. Revalidate saved key and Remove key are unchanged.
 * **Lookup copy.** The web lookup's 403 message points to Verify saved key in
   Settings › OpenRouter, to see which model refused.
 

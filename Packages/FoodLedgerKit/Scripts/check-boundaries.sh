@@ -451,6 +451,8 @@ self_test_clipboard
 # passes by naming the protocol); the contract tests prove what each site asks. Prints each violation.
 openrouter_request_sites=(
   "FoodGenericSearch/OpenRouterFoodProvider.swift"
+  # Key verification (#610): its model calls send through the provider's transport, gated as keyVerification.
+  "FoodGenericSearch/OpenRouterKeyVerification.swift"
   "FoodLedgerApplication/GenericFoodProposalReview.swift"
   "FoodLabelPhotoCapture/OpenRouterLabelPhotoAttempt.swift"
   "FoodLabelPhotoCapture/OpenRouterLabelRouteChecker.swift"

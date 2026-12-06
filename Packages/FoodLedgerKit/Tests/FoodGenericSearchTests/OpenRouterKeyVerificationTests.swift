@@ -177,6 +177,29 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
         XCTAssertFalse(text.contains("sk-or"))
     }
 
+    /// A definite non-200 status is kept even when its body is oversized or its read fails, so a 401 or 403
+    /// never becomes an unreadable or unreachable reply (and never offers an unverified save).
+    func testANon200StatusSurvivesAnOversizedOrInterruptedBody() async throws {
+        func stream(_ count: Int, failing: Bool) -> AsyncThrowingStream<UInt8, Error> {
+            AsyncThrowingStream { continuation in
+                for _ in 0..<count { continuation.yield(0x20) }
+                continuation.finish(throwing: failing ? URLError(.networkConnectionLost) : nil)
+            }
+        }
+        for status in [401, 403] {
+            let oversized = try await OpenRouterFoodProvider.collectReply(status: status, retryAfter: nil, bytes: stream(200_001, failing: false))
+            XCTAssertEqual(oversized.status, status); XCTAssertTrue(oversized.data.isEmpty)
+            let interrupted = try await OpenRouterFoodProvider.collectReply(status: status, retryAfter: nil, bytes: stream(10, failing: true))
+            XCTAssertEqual(interrupted.status, status); XCTAssertTrue(interrupted.data.isEmpty)
+        }
+        do { _ = try await OpenRouterFoodProvider.collectReply(status: 200, retryAfter: nil, bytes: stream(200_001, failing: false)); XCTFail() }
+        catch { XCTAssertEqual(error as? FoodWebDiscoveryError, .invalidResponse, "an oversized 200 stays unreadable") }
+        do { _ = try await OpenRouterFoodProvider.collectReply(status: 200, retryAfter: nil, bytes: stream(10, failing: true)); XCTFail() }
+        catch { XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost) }
+        let small = try await OpenRouterFoodProvider.collectReply(status: 200, retryAfter: "3", bytes: stream(5, failing: false))
+        XCTAssertEqual(small.data.count, 5); XCTAssertEqual(small.retryAfter, "3")
+    }
+
     func testTheSaveDecisionTable() {
         func decision(_ outcomes: [OpenRouterKeyCheckOutcome]) -> OpenRouterKeyVerification.SaveDecision {
             OpenRouterKeyVerification(results: outcomes.map { .init(step: .searchModel, outcome: $0) }).saveDecision

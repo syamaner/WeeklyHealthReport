@@ -54,8 +54,9 @@ extension OpenRouterFoodProvider: OpenRouterKeyVerifying {
         return calls
     }
 
-    /// Sends each call once, never retried. The gate is asked as `.keyVerification` immediately before each
-    /// send; a refusal stops the check there (that step `notPermitted`, the rest `notRun`).
+    /// Sends each call once, never retried. The provider's `OpenRouterEgressPermitting` gate is asked as
+    /// `.keyVerification` immediately before each send; a refusal stops the check there (that step
+    /// `notPermitted`, the rest `notRun`).
     public func verifyModels(key: String) async throws -> [OpenRouterKeyCheckResult] {
         let calls = Self.keyVerificationCalls(extractionRoute: extractionRoute, selectionRoute: selectionRoute)
         var results: [OpenRouterKeyCheckResult] = []

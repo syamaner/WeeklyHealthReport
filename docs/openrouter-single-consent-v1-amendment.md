@@ -576,7 +576,7 @@ Exa privacy: https://exa.ai/privacy-policy
 
 ### 3.5c Privacy policy as amended by #610 (dated note, 6 December 2026)
 
-Key verification ([generic-food-proposal-integration-v1.md](generic-food-proposal-integration-v1.md), key verification amendment, #610) adds one use entry, Key verification, after Key validation. The owner approved it on 6 December 2026. Every other paragraph is unchanged. The OpenRouter section now reads, word for word:
+Key verification ([generic-food-proposal-integration-v1.md](generic-food-proposal-integration-v1.md), key verification amendment, #610) adds one use entry, Key verification, after Key validation. The owner approved it on 6 December 2026. It also extends O1.2 and section 6. A further in-force use, `keyVerification`, has its own egress row, mapped as `generic-food-proposal-integration-v1.md#OpenRouter and the model endpoints web lookup uses`; with it, `keyValidation` and `webLookup` now map to that contract's `#OpenRouter and its configured providers` row. There is also one more request site, the `OpenRouterKeyVerification.swift` extension of `OpenRouterFoodProvider`, which asks the gate as `keyVerification` before each of its fixed-text calls. `OpenRouterFoodProvider.request` now takes its use from the caller instead of the path. Every other paragraph is unchanged. The OpenRouter section now reads, word for word:
 
 ```text
 OpenRouter

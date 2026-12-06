@@ -28,6 +28,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     private var unverifiedCandidate: String?
     private var unverifiedKeyPassedKeyCheck = false
     private var verifyTask: Task<[OpenRouterKeyCheckResult], Error>?
+    /// The identity of the Verify run in progress; moved on by every cancellation.
+    private var verifyOperation = 0
     private let keys: any FoodWebKeyStoring
     /// The Settings › OpenRouter gate (docs/openrouter-single-consent-v1-amendment.md O1.2, O1-D2):
     /// asked before validation, so Revalidate with the switch off keeps the session's validation.
@@ -150,7 +152,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
 
     /// Only the explicit save action calls validation. No food terms are sent.
     public func validateAndSaveKey() async {
-        guard !isValidating else { return }
+        guard !isValidating, !isVerifying else { return }
         let key = keyEntry.trimmingCharacters(in: .whitespacesAndNewlines)
         unverifiedCandidate = nil
         verification = nil
@@ -183,13 +185,19 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
 
     /// Verify (#610) for the saved key, only on the person's tap. It makes sure the key is validated in the
     /// session first (K1: the key-only check, only if not done yet), then sends one fixed-text call per model
-    /// web lookup uses. It never saves, replaces or removes the key.
+    /// web lookup uses. It never saves or replaces the key, and its model calls never remove it; only the K1
+    /// key-only check removes a key OpenRouter rejects with 401 (K1.5), as on first use.
     public func verifySavedKey() async {
         guard canVerify, let verifier else { return }
+        // One identity for the whole operation, taken before any wait: closing the editor, removing the key
+        // or cancelling moves it on, so a resumed run publishes nothing and sends no model call.
+        verifyOperation += 1
+        let operation = verifyOperation
         isVerifying = true
         verification = nil
         unverifiedCandidate = nil
         let readiness = await ensureValidatedKey()
+        guard operation == verifyOperation else { return }
         let notRun = verifier.modelSteps.map { OpenRouterKeyCheckResult(step: $0, outcome: .notRun) }
         guard readiness == .ready, let key = validatedKey, (try? loadKey()) == key else {
             let keyOutcome: OpenRouterKeyCheckOutcome = switch readiness {
@@ -203,15 +211,14 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             isVerifying = false
             return
         }
-        let current = generation
         let task = Task { try await verifier.verifyModels(key: key) }
         verifyTask = task
         let results: [OpenRouterKeyCheckResult]
         do { results = try await task.value } catch {
-            if generation == current { isVerifying = false; verifyTask = nil }
+            if operation == verifyOperation { isVerifying = false; verifyTask = nil }
             return
         }
-        guard generation == current else { return }
+        guard operation == verifyOperation else { return }
         verifyTask = nil
         let check = OpenRouterKeyVerification(results: [.init(step: .key, outcome: .working)] + results)
         verification = check
@@ -638,6 +645,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     }
 
     private func cancelVerification() {
+        verifyOperation += 1
         verifyTask?.cancel(); verifyTask = nil
         isVerifying = false
         unverifiedCandidate = nil

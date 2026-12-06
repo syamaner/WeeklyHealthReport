@@ -191,6 +191,36 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertEqual(screen.verification?.saveDecision, .save)
     }
 
+    func testClosingTheEditorDuringTheKeyCheckStopsVerify() async throws {
+        let keys = CountingKeys(key: old)
+        let provider = KeyOnlyProvider(suspended: true)
+        let verifier = ScriptedVerifier(.working, .working)
+        let screen = model(keys: keys, provider: provider, verifier: verifier)
+        let run = Task { await screen.verifySavedKey() }
+        await provider.waitUntilPending()
+        XCTAssertTrue(screen.isVerifying)
+        screen.closeCredentialEditor()
+        await provider.release()
+        await run.value
+        XCTAssertFalse(screen.isVerifying)
+        XCTAssertNil(screen.verification, "a cancelled run publishes nothing")
+        let calls = await verifier.calls
+        XCTAssertEqual(calls, 0, "and sends no model call")
+        XCTAssertEqual(try keys.load(), old)
+    }
+
+    func testVerifyOnAKeyRejectedByTheFirstUseCheckFollowsK1() async throws {
+        let keys = CountingKeys(key: old)
+        let verifier = ScriptedVerifier(.working, .working)
+        let screen = model(keys: keys, provider: KeyOnlyProvider(error: .credentialRejected), verifier: verifier)
+        await screen.verifySavedKey()
+        XCTAssertEqual(screen.verification?.results.map(\.outcome), [.keyRejected, .notRun, .notRun])
+        XCTAssertNil(try keys.load(), "K1.5 removes a key rejected by the key-only check, as on first use")
+        XCTAssertEqual(keys.saves, 0)
+        let calls = await verifier.calls
+        XCTAssertEqual(calls, 0)
+    }
+
     func testFirstUseAndRecheckNeverSendAModelCall() async {
         let verifier = ScriptedVerifier(.working, .working)
         let screen = model(keys: CountingKeys(key: old), verifier: verifier)
@@ -249,12 +279,23 @@ private actor ScriptedVerifier: OpenRouterKeyVerifying {
 
 private actor KeyOnlyProvider: FoodWebDiscovering {
     let error: FoodWebDiscoveryError?
+    let suspended: Bool
+    private var continuation: CheckedContinuation<Void, Never>?
     private(set) var validations = 0
-    init(error: FoodWebDiscoveryError? = nil) { self.error = error }
+    init(error: FoodWebDiscoveryError? = nil, suspended: Bool = false) { self.error = error; self.suspended = suspended }
     func validate(key: String) async throws {
         validations += 1
+        if suspended { await withCheckedContinuation { continuation = $0 } }
         if let error { throw error }
     }
+    func waitUntilPending() async {
+        for _ in 0..<10_000 {
+            if continuation != nil { return }
+            await Task.yield()
+        }
+        XCTFail("Key check did not start")
+    }
+    func release() { continuation?.resume(); continuation = nil }
     func discover(foodTerms: String, key: String) async throws -> FoodWebDiscoveryResult {
         XCTFail("Key verification never searches"); throw FoodWebDiscoveryError.serviceUnavailable
     }

@@ -526,14 +526,30 @@ public struct OpenRouterFoodProvider: FoodWebDiscovering, FoodProposalExtracting
         if FoodWebModelCallRetryPolicy.retryableStatuses.contains(response.statusCode) {
             return OpenRouterFoodHTTPReply(status: response.statusCode, data: Data(), retryAfter: retryAfter)
         }
+        return try await collectReply(status: response.statusCode, retryAfter: retryAfter, bytes: bytes)
+    }
+
+    /// Reads a reply body up to 200,000 bytes. A non-200 status is kept even when its body is oversized or
+    /// its read fails (#610), so a definite 401 or 403 is never reported as an unreadable or unreachable
+    /// reply; its body is then dropped, and it is never surfaced anyway. Cancellation is always thrown.
+    static func collectReply<Bytes: AsyncSequence>(status: Int, retryAfter: String?, bytes: Bytes) async throws
+        -> OpenRouterFoodHTTPReply where Bytes.Element == UInt8 {
         var data = Data()
-        for try await byte in bytes {
-            try Task.checkCancellation()
-            guard data.count < 200_000 else { throw FoodWebDiscoveryError.invalidResponse }
-            data.append(byte)
+        do {
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                guard data.count < 200_000 else { throw FoodWebDiscoveryError.invalidResponse }
+                data.append(byte)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw error
+        } catch {
+            guard status != 200 else { throw error }
+            return OpenRouterFoodHTTPReply(status: status, data: Data(), retryAfter: retryAfter)
         }
-        return OpenRouterFoodHTTPReply(status: response.statusCode, data: data,
-                                       retryAfter: retryAfter)
+        return OpenRouterFoodHTTPReply(status: status, data: data, retryAfter: retryAfter)
     }
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
