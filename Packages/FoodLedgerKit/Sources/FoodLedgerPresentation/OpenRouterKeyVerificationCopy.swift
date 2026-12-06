@@ -32,6 +32,7 @@ public enum OpenRouterKeyVerificationCopy {
         case .refused: "refused by OpenRouter (403). Check the key's allowed models and providers, its guardrails, and its workspace and privacy settings."
         case let .limited(status): "OpenRouter reports a credit or rate limit (\(status.map(String.init) ?? "402 or 429")). Check your credits and limits."
         case .unexpectedReply: "not verified. The reply did not come from the expected model and provider."
+        case .unreadableReply: "not verified. The reply could not be confirmed."
         case let .failed(status): status.map { "did not complete (HTTP \($0))." } ?? "did not complete."
         case .unreachable: "could not reach OpenRouter. Check your connection."
         case .notPermitted: "not sent. OpenRouter is turned off in Settings."

@@ -221,6 +221,68 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertEqual(calls, 0)
     }
 
+    /// An unreadable key-only reply names no model or provider, and offers only the explicit unverified save.
+    func testAnUnreadableKeyCheckReplyIsReportedNeutrally() async throws {
+        let keys = CountingKeys()
+        let verifier = ScriptedVerifier(.working, .working)
+        let screen = model(keys: keys, provider: KeyOnlyProvider(error: .invalidResponse), verifier: verifier)
+        screen.keyEntry = new
+        await screen.validateAndSaveKey()
+        XCTAssertEqual(screen.verification?.results.map(OpenRouterKeyVerificationCopy.line),
+                       ["Key: not verified. The reply could not be confirmed.", "Search model: not checked.", "Extraction model: not checked."])
+        XCTAssertNil(try keys.load())
+        XCTAssertTrue(screen.canSaveWithoutVerifying)
+        let calls = await verifier.calls
+        XCTAssertEqual(calls, 0)
+    }
+
+    /// Re-entering the saved key and getting a 403 from a model leaves the saved key's session validation.
+    func testReenteringTheSavedKeyKeepsItsValidationWhenAModelRefuses() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, verifier: ScriptedVerifier(.working, .refused))
+        await screen.revalidateSavedKey()
+        XCTAssertTrue(screen.keyIsUsable)
+        screen.keyEntry = old
+        await screen.validateAndSaveKey()
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.notSaved)
+        XCTAssertTrue(screen.keyIsUsable)
+        XCTAssertNoThrow(try screen.credentialForRequest())
+        XCTAssertEqual(keys.saves, 0)
+    }
+
+    /// Closing the editor while a replacement is checked restores the saved key's session validation.
+    func testClosingTheEditorDuringAReplacementCheckKeepsTheSavedKeyValidated() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, provider: KeyOnlyProvider(), verifier: ScriptedVerifier(.working, .working, suspended: true))
+        await screen.revalidateSavedKey()
+        XCTAssertTrue(screen.keyIsUsable)
+        screen.keyEntry = new
+        let run = Task { await screen.validateAndSaveKey() }
+        for _ in 0..<10_000 where !screen.isValidating { await Task.yield() }
+        XCTAssertTrue(screen.isValidating)
+        screen.closeCredentialEditor()
+        XCTAssertTrue(screen.keyIsUsable, "the saved key was never replaced")
+        run.cancel()
+        XCTAssertEqual(try keys.load(), old)
+    }
+
+    /// A first-use check queued but not yet started when the editor closes sends nothing and removes nothing.
+    func testAQueuedFirstUseCheckDoesNotRunAfterTheEditorCloses() async throws {
+        let keys = CountingKeys(key: old)
+        let provider = KeyOnlyProvider(error: .credentialRejected)
+        let screen = model(keys: keys, provider: provider, verifier: ScriptedVerifier(.working, .working))
+        // Both jobs are queued on the main actor in order: the first queues the first-use check, and the
+        // editor closes before that queued check starts.
+        let pending = Task { @MainActor in await screen.ensureValidatedKey() }
+        let closing = Task { @MainActor in screen.closeCredentialEditor() }
+        await closing.value
+        let readiness = await pending.value
+        XCTAssertEqual(readiness, .notValidated)
+        let validations = await provider.validations
+        XCTAssertEqual(validations, 0)
+        XCTAssertEqual(try keys.load(), old, "a key is never removed by a check that did not run")
+    }
+
     func testFirstUseAndRecheckNeverSendAModelCall() async {
         let verifier = ScriptedVerifier(.working, .working)
         let screen = model(keys: CountingKeys(key: old), verifier: verifier)
@@ -233,7 +295,7 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
 
     func testTheCopyNamesOnlyTheStatus() {
         let lines = [OpenRouterKeyCheckOutcome.working, .keyRejected, .refused, .limited(status: 402), .limited(status: nil),
-                     .unexpectedReply, .failed(status: 500), .failed(status: nil), .unreachable, .notPermitted, .notRun]
+                     .unexpectedReply, .unreadableReply, .failed(status: 500), .failed(status: nil), .unreachable, .notPermitted, .notRun]
             .map { OpenRouterKeyVerificationCopy.line(.init(step: .sourceSelection, outcome: $0)) }
         XCTAssertEqual(lines, [
             "Source selection: working",
@@ -242,6 +304,7 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
             "Source selection: OpenRouter reports a credit or rate limit (402). Check your credits and limits.",
             "Source selection: OpenRouter reports a credit or rate limit (402 or 429). Check your credits and limits.",
             "Source selection: not verified. The reply did not come from the expected model and provider.",
+            "Source selection: not verified. The reply could not be confirmed.",
             "Source selection: did not complete (HTTP 500).",
             "Source selection: did not complete.",
             "Source selection: could not reach OpenRouter. Check your connection.",

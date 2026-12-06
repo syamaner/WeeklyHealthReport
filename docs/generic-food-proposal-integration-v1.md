@@ -246,29 +246,41 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
     guardrails, workspace and privacy settings, and no claim that any one of
     them is the cause;
   * 402 or 429: credit or rate limit;
-  * any other status, with its number: did not complete;
+  * any other status: did not complete, with its number on a model call;
   * no connection or a timeout: unreachable.
 
+  The key-only step reuses the existing key check's classification, so a status
+  other than 401, 403, 402 or 429 shows there as "did not complete" without a
+  number.
+
   A 200 reply counts as working only when its model and provider match the
-  route. Otherwise, or if it is unreadable, too large or echoes the key, the
-  call is "not verified". An error object inside a 200 reply is classified by
+  route. A readable reply naming another model or provider is "not verified"
+  because it did not come from the expected model and provider. A reply that is
+  unreadable, too large, echoes the key or lacks a model or provider is "not
+  verified" because it could not be confirmed; that line names no model or
+  provider. An error object inside a 200 reply is classified by
   its code. Reply text is never shown. Every non-200 status is classified by
   the status alone, before any body check. The live transport keeps a non-200
   status even when that reply's body is too large or its read fails, and drops
   the body. A definite 401 or 403 therefore never reads as unreachable or
   unreadable, whether the error body is oversized, not UTF-8 or echoes the
   key. This also applies to the key-only check and to web lookup calls, which
-  are now classified by that status rather than as an unreadable reply.
+  are now classified by that status rather than as an unreadable reply. For
+  the key-only check, a 401 whose body is not UTF-8 or echoes the key now leads
+  to the existing K1.5 removal, where it used to end as an unreadable reply.
   Nothing more is sent, and no retry rule changes.
 * **Saving.** A new or replacement key is saved only when every call works. On
   401 or 403 from any step, the key is not saved, the typed key stays in the
   field so it can be corrected, and no unverified save is offered. When the
-  check could not finish (unreachable, 402 or 429, another status, or an
-  unexpected reply), nothing is saved silently. The screen offers an explicit
+  check could not finish (unreachable, 402 or 429, another status, or a reply
+  that was not verified), nothing is saved silently. The screen offers an explicit
   "Save without verifying", only while the field still holds the key that was
   checked. A key saved that way counts as validated in the session only if its
   key-only check passed. A failed replacement leaves the saved key and its
-  session validation untouched.
+  session validation untouched. This includes re-entering the saved key itself
+  and having a model call refused, and closing the editor while a replacement
+  is checked. A first-use check that was queued but had not started when the
+  editor closed sends nothing and changes no key state.
 * **Key screen.** With the switch on, Save and validate key (O1.1 and K1)
   becomes "Verify and save key", which reads "Verifying…" while it runs.
   "Verify saved key" is added for a saved key, and "Save without verifying"
@@ -276,7 +288,8 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   sends, says that it does not test web search, and lists the last check's
   lines. Revalidate saved key and Remove key are unchanged.
 * **Lookup copy.** The web lookup's 403 message points to Verify saved key in
-  Settings › OpenRouter, to see which model refused.
+  Settings › OpenRouter to check each model web lookup uses, and says that
+  this does not test web search.
 
 ### Public HTML size gate (05:45 London)
 

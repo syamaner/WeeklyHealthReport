@@ -223,7 +223,7 @@ public final class GenericFoodProposalReviewViewModel: ObservableObject {
         switch error as? FoodWebDiscoveryError {
         case .credentialRejected: return "OpenRouter rejected the API key. Replace or revalidate it in Settings."
         case .notPermitted: return OpenRouterBlockedText.switchOff
-        case .permissionDenied: return "OpenRouter refused access. Use Verify saved key in Settings › OpenRouter to see which model refused."
+        case .permissionDenied: return "OpenRouter refused access. Use Verify saved key in Settings › OpenRouter to check each model web lookup uses; it does not test web search."
         case .quotaExceeded: return "OpenRouter reported a rate or credit limit. Check your account before retrying."
         case .requestRejected: return "OpenRouter could not accept the request or model configuration. Your key has not been marked invalid."
         case .timedOut: return "The provider request timed out. You can try again."

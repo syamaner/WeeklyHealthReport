@@ -93,7 +93,7 @@ extension OpenRouterFoodProvider: OpenRouterKeyVerifying {
             if error.code == .cancelled { throw CancellationError() }
             return .unreachable
         } catch is FoodWebDiscoveryError {
-            return .unexpectedReply
+            return .unreadableReply
         } catch {
             return .failed(status: nil)
         }
@@ -105,14 +105,14 @@ extension OpenRouterFoodProvider: OpenRouterKeyVerifying {
     static func keyVerificationOutcome(status: Int, data: Data, key: String, call: KeyVerificationCall) -> OpenRouterKeyCheckOutcome {
         guard status == 200 else { return outcome(forStatus: status) }
         guard data.count <= 200_000, let text = String(data: data, encoding: .utf8), !text.contains(key),
-              let object = try? StrictFoodProposalJSON.object(data) else { return .unexpectedReply }
+              let object = try? StrictFoodProposalJSON.object(data) else { return .unreadableReply }
         // OpenRouter can carry an upstream failure inside an HTTP-200 envelope.
         if let error = object["error"] as? [String: Any] {
             guard let code = error["code"] as? Int, code != 200 else { return .failed(status: nil) }
             return outcome(forStatus: code)
         }
-        guard let provider = object["provider"] as? String, call.replyProviders.contains(provider),
-              let model = object["model"] as? String, call.replyModels.contains(model) else { return .unexpectedReply }
+        guard let provider = object["provider"] as? String, let model = object["model"] as? String else { return .unreadableReply }
+        guard call.replyProviders.contains(provider), call.replyModels.contains(model) else { return .unexpectedReply }
         return .working
     }
 

@@ -114,8 +114,10 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
             (200, Data(#"{"error":{"code":429}}"#.utf8), .limited(status: 429)),
             (200, Self.reply(model: "openai/gpt-6-luna", provider: "OpenAI"), .unexpectedReply),
             (200, Self.reply(model: "openai/gpt-5", provider: "Azure"), .unexpectedReply),
-            (200, Data("not json".utf8), .unexpectedReply),
-            (200, Data(#"{"model":"openai/gpt-6-luna","provider":"Azure","echo":"synthetic-test-key-never-real-12345"}"#.utf8), .unexpectedReply),
+            (200, Data("not json".utf8), .unreadableReply),
+            (200, Data([0xFF, 0xFE]), .unreadableReply),
+            (200, Data(#"{"choices":[]}"#.utf8), .unreadableReply),
+            (200, Data(#"{"model":"openai/gpt-6-luna","provider":"Azure","echo":"synthetic-test-key-never-real-12345"}"#.utf8), .unreadableReply),
             (200, Self.reply(model: "openai/gpt-6-luna", provider: "Azure"), .working),
         ]
         for (status, data, expected) in cases {
@@ -222,7 +224,7 @@ final class OpenRouterKeyVerificationTests: XCTestCase {
         XCTAssertEqual(decision([.working, .working, .keyRejected]), .blocked)
         XCTAssertEqual(decision([.working, .refused, .unreachable]), .blocked, "a definite refusal wins")
         for unfinished: OpenRouterKeyCheckOutcome in [.unreachable, .limited(status: 402), .limited(status: 429),
-                                                      .failed(status: 503), .failed(status: nil), .unexpectedReply, .notRun] {
+                                                      .failed(status: 503), .failed(status: nil), .unexpectedReply, .unreadableReply, .notRun] {
             XCTAssertEqual(decision([.working, unfinished]), .offerUnverifiedSave, "\(unfinished)")
         }
         XCTAssertEqual(decision([]), .offerUnverifiedSave)

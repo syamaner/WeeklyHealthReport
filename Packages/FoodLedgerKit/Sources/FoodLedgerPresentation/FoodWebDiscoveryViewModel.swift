@@ -30,6 +30,9 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     private var verifyTask: Task<[OpenRouterKeyCheckResult], Error>?
     /// The identity of the Verify run in progress; moved on by every cancellation.
     private var verifyOperation = 0
+    /// The saved key's session validation when an Add or replace check started, restored if the editor
+    /// closes before that check ends (#610): the saved key is untouched by a check that never finished.
+    private var replacementPrior: (key: String, usable: Bool)?
     private let keys: any FoodWebKeyStoring
     /// The Settings › OpenRouter gate (docs/openrouter-single-consent-v1-amendment.md O1.2, O1-D2):
     /// asked before validation, so Revalidate with the switch off keeps the session's validation.
@@ -235,7 +238,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         case .permissionDenied: .refused
         case .quotaExceeded: .limited(status: nil)
         case .timedOut, .connectionFailed: .unreachable
-        case .invalidResponse: .unexpectedReply
+        case .invalidResponse: .unreadableReply
         case .notPermitted: .notPermitted
         case .requestRejected, .invalidQuery, .serviceUnavailable: .failed(status: nil)
         }
@@ -272,8 +275,12 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         guard hasSavedKey, !removalFailed else { return .noKey }
         // An explicit validation from Settings is running: this send does not wait for or repeat it.
         guard !isValidating else { return .notValidated }
+        let askedUnder = generation
         let task = Task { @MainActor [weak self] () -> OpenRouterKeyReadiness in
             guard let self else { return .notValidated }
+            // Closing the editor or cancelling before this queued check starts moves the generation on:
+            // nothing is sent and no key state changes (#610).
+            guard self.generation == askedUnder else { self.firstUseValidation = nil; return .notValidated }
             self.lastValidationFailure = nil
             await self.revalidateSavedKey()
             let outcome = self.readinessAfterValidation()
@@ -306,6 +313,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         // Kept so a refusal that races this validation (the switch turned off after the check above,
         // refused by the provider's own gate) restores the session's earlier validation (O1.2).
         let priorKey = validatedKey, priorUsable = keyIsUsable
+        replacementPrior = saveNewKey ? priorKey.map { ($0, priorUsable) } : nil
         invalidateUsability()
         guard FoodWebKeySyntax.isValid(key) else {
             keyMessage = "Enter a valid API key without spaces or line breaks. Web search remains unavailable."
@@ -409,7 +417,8 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// Settings › OpenRouter.
     private func endUnsavedCheck(_ check: OpenRouterKeyVerification, key: String, keyCheckPassed: Bool,
                                  priorKey: String?, priorUsable: Bool) {
-        if let priorKey, priorKey != key, (try? keys.load()) == priorKey {
+        // Re-entering the saved key counts too, unless the key-only check itself rejected it (K1.5).
+        if let priorKey, (try? keys.load()) == priorKey, !(priorKey == key && check.keyOutcome == .keyRejected) {
             validatedKey = priorKey
             keyIsUsable = priorUsable
         }
@@ -556,8 +565,14 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// Leaving normal key settings keeps completed validation for this in-memory search session.
     /// Unfinished validation/discovery is cancelled and earlier request grants become stale.
     public func closeCredentialEditor() {
+        let interruptedReplacement = isValidating ? replacementPrior : nil
+        replacementPrior = nil
         generation += 1
         validation?.cancel(); validation = nil; isValidating = false
+        if let interruptedReplacement, (try? keys.load()) == interruptedReplacement.key {
+            validatedKey = interruptedReplacement.key
+            keyIsUsable = interruptedReplacement.usable
+        }
         cancelVerification()
         keyEntry = ""
         cancelSearch()

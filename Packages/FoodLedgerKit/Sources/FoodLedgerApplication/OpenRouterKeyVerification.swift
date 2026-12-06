@@ -24,8 +24,11 @@ public enum OpenRouterKeyCheckOutcome: Equatable, Sendable {
     case refused
     /// 402 or 429: a credit or rate limit.
     case limited(status: Int?)
-    /// A 200 whose reply did not come from the expected model and provider, or that could not be read.
+    /// A readable 200 whose model or provider is not the one the route expects.
     case unexpectedReply
+    /// A reply that could not be read or confirmed (unreadable, oversized, echoing the key, or not the
+    /// expected shape). It names no model or provider.
+    case unreadableReply
     /// Any other failure, with its HTTP status when there was one.
     case failed(status: Int?)
     /// No connection or a timeout.
