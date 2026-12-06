@@ -70,9 +70,9 @@ final class FoodIntakeSummaryTests: XCTestCase {
             quantity: try PositiveQuantity(value: 100, unit: .grams), basis: .per100Grams, nutrients: try nutrients(8))
         let protein = try XCTUnwrap(FoodIntakeSummary(contributions: [small, large]).totals.first { $0.key == .protein })
         XCTAssertEqual(protein, FoodIntakeTotal(key: .protein, knownAmount: nil, incompleteContributions: 2,
-                                                includesEstimates: true, overflowed: true),
-                       "the fixture's protein is augmented, so the v3 estimate flag stays set")
-        XCTAssertEqual(FoodIntakeSummary.version, "food-intake-summary-v6")
+                                                includesEstimates: false, overflowed: true),
+                       "v8 (#344): an overflowed total adds no known amount, so it never includes estimates")
+        XCTAssertEqual(FoodIntakeSummary.version, "food-intake-summary-v8")
     }
 
     func testNothingKnownIsNotAnOverflow() throws {

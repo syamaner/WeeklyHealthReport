@@ -5815,3 +5815,19 @@ Method: `phase_usage.py --format claude --since 2026-12-05T15:29:33Z --until 202
 Excluded: the Codex reviews (separate subscription), the orchestrating session's own messages, hosted checks and any merge of this change.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 5 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-344-2026-12-05: Claude Code food intake summary v8 (#344)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `ad35c15c04267352c`) delivered #344 on `feat/344-food-summary-v7`: `food-intake-summary-v8`, in which only a contribution that adds a known amount marks a day total as including estimates (owner decision of 5 December 2026; v8 because recipes v1 had already published v7). It wrote the contract and architecture gate (`docs/food-intake-summary-v8.md`), ran the read-only architecture gate (PASS WITH CHANGES, nine findings folded), implemented the rule, the per-schema admission, the version-aware recipe parity and the frozen goldens, ran the validation gates, a blind invariant review (PASS, two findings folded) and a Codex (`gpt-6-astra`) defect review (one test gap folded).
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Design, gate, code, tests, gates, reviews and folds | 38,831,481 (38,029,128) | 801,939 | 144,078 | 38,975,559 | **$14.50** |
+
+Method: `phase_usage.py --format claude --since 2026-12-05T23:16:00Z --until 2026-12-06T00:06:32Z` on the delivery agent's transcript (exact USD 11.9939836), the architecture gate's (USD 1.3808714) and the invariant reviewer's (USD 1.1238816), summed (USD 14.4987366). The cache-write tokens are part of the input figure. Work after 00:06:32Z (this row, the final gate rerun, the push and the pull request) is not measured.
+
+Excluded: the Codex review (separate subscription), the orchestrating session's own messages, hosted checks and any merge of this change.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 5 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+Feature cost and rework: the whole feature is this one window (USD 14.50 API-equivalent, measured as above). Rework cannot be measured with `Tools/CoreRework/core_rework.py` until the pull request merges; at the pull request head the change against `main` is 63 files, +766 / -152: production 10 files (+119 / -67, mostly the summary rule, the shape rule and recipe parity, plus comment edits), tests 17 files (+494 / -61, two new suites) and docs and fixtures 35 files (+151 / -24, with ten frozen goldens added byte for byte). No settled domain rule other than the estimate flag was changed, and nothing persisted changed.

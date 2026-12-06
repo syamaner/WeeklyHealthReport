@@ -259,7 +259,7 @@ final class RecipeDomainTests: XCTestCase {
                                              nutrients: try nutrients(protein: 5))
         let recipe = FoodIntakeContribution.recipe(components: [known, unknown], share: share)
         let summary = FoodIntakeSummary(contributions: [recipe])
-        XCTAssertEqual(summary.summaryVersion, "food-intake-summary-v7")
+        XCTAssertEqual(summary.summaryVersion, "food-intake-summary-v8", "v7 rules plus #344's estimate rule")
         XCTAssertEqual(summary.itemCount, 1)
         let protein = try XCTUnwrap(summary.totals.first { $0.key == .protein })
         XCTAssertEqual(protein.knownAmount, 10, "200 g at 10 g per 100 g, half eaten")
@@ -268,9 +268,9 @@ final class RecipeDomainTests: XCTestCase {
         let fat = try XCTUnwrap(summary.totals.first { $0.key == .fatTotal })
         XCTAssertNil(fat.knownAmount)
         XCTAssertEqual(fat.incompleteContributions, 1)
-        // A day without a recipe keeps v6.
-        XCTAssertEqual(FoodIntakeSummary(contributions: [known]).summaryVersion, "food-intake-summary-v6")
-        XCTAssertEqual(FoodIntakeSummary.version, "food-intake-summary-v6")
+        // A day without a recipe has the same version (v8 for every day, #344).
+        XCTAssertEqual(FoodIntakeSummary(contributions: [known]).summaryVersion, "food-intake-summary-v8")
+        XCTAssertEqual(FoodIntakeSummary.version, "food-intake-summary-v8")
     }
 
     // MARK: Fixtures

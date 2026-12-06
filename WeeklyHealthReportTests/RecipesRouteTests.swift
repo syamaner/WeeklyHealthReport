@@ -330,7 +330,7 @@ extension RecipesRouteTests {
                                           dataAsOf: now.addingTimeInterval(60), exportedAt: now.addingTimeInterval(120))
         guard case let .prepared(preview) = preparation else { return XCTFail("\(preparation)") }
         XCTAssertEqual(preview.document.foodDailySchemaVersion, FoodDailyExportDocument.recipesSchemaVersion)
-        XCTAssertEqual(preview.document.summaryVersion, FoodIntakeSummary.recipeVersion)
+        XCTAssertEqual(preview.document.summaryVersion, FoodIntakeSummary.version)
         XCTAssertEqual(preview.document.entries.count, 1)
         let entry = try XCTUnwrap(preview.document.entries.first)
         XCTAssertEqual(entry.displayName, "Synthetic export bowl")

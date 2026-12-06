@@ -10,7 +10,7 @@ public struct FoodIntakeContribution: Sendable {
     /// known or zero, and it is not a food entry. Its water and its unknown values (minerals,
     /// vitamins, caffeine) count as before. A single entry's own totals do not set this flag.
     public let isPlainWater: Bool
-    /// A logged recipe (`food-intake-summary-v7`, recipes v1 section 5): its components, each at
+    /// A logged recipe (`food-intake-summary-v7` and later, recipes v1 section 5): its components, each at
     /// its batch amount, and the share eaten. Nil for every other contribution.
     public let recipe: FoodIntakeRecipeContribution?
     public init(quantity: PositiveQuantity, basis: ResolutionBasis, nutrients: NutrientSet?, quantityIsEstimate: Bool = false,
@@ -80,6 +80,17 @@ public struct FoodIntakeTotal: Equatable, Sendable {
     }
 }
 
+/// `food-intake-summary-v8` (docs/food-intake-summary-v8.md, #344, owner decision 5 December 2026) is v7
+/// with one rule changed: a contribution sets `includesEstimates` on a total only when it adds a known
+/// amount to that total (a known, scalable value whose sum stays finite). A bounded, unknown, absent or
+/// unscalable value is incomplete as before and never sets the flag, whatever the quantity; inside a
+/// recipe the same holds per component, and an overflowed total never includes estimates. So in v8
+/// `includesEstimates` implies `knownAmount != nil`. Complete totals are unchanged from v6 and v7. v8 is
+/// written for every summary, with or without a recipe entry.
+/// `food-intake-summary-v7` (recipes v1 section 5) is v6 plus recipe entries: each contributes the
+/// interval-preserving sum of its components scaled by the share, once, and a component never
+/// contributes on its own. A component value that is unknown or unscalable keeps the recipe's
+/// contribution to that nutrient an accounted subtotal flagged incomplete, never complete or zero.
 /// `food-intake-summary-v6`: v5 plus one rule (#307, count-portion-estimate-v1, C6 and C13): a contribution
 /// whose quantity is a source-backed estimate (a count portion guide size or the whole-milk volume
 /// rule, `FoodQuantityEstimate`) sets `includesEstimates`, as an estimated weight already did.
@@ -90,15 +101,14 @@ public struct FoodIntakeTotal: Equatable, Sendable {
 /// v3 is v2 plus one rule: a contribution whose value is calculated (`NutrientDerivation.isCalculated`,
 /// pasted-label conversions) sets `includesEstimates`. Values the user corrected or entered
 /// (`manual_declaration`) do not (owner decision 13).
-/// `food-intake-summary-v7` (recipes v1 section 5) is v6 plus recipe entries: each contributes the
-/// interval-preserving sum of its components scaled by the share, once, and a component never
-/// contributes on its own. A component value that is unknown or unscalable keeps the recipe's
-/// contribution to that nutrient an accounted subtotal flagged incomplete, never complete or zero.
-/// The version is selected by content: only a summary holding a recipe entry reports v7.
+/// Only v8 is computed; v6 and v7 stay named for the validators and frozen goldens.
 public struct FoodIntakeSummary: Equatable, Sendable {
-    public static let version = "food-intake-summary-v6"
-    public static let recipeVersion = "food-intake-summary-v7"
-    /// `version` for every summary without a recipe entry, `recipeVersion` otherwise.
+    /// The current version, written for every summary.
+    public static let version = "food-intake-summary-v8"
+    /// Published earlier versions, kept for validators and frozen goldens; never computed.
+    public static let v6 = "food-intake-summary-v6"
+    public static let v7 = "food-intake-summary-v7"
+    /// Always `version` (v8 is no longer selected by content).
     public let summaryVersion: String
     /// Every current entry, plain water included.
     public let itemCount: Int
@@ -109,24 +119,21 @@ public struct FoodIntakeSummary: Equatable, Sendable {
     public init(contributions: [FoodIntakeContribution]) {
         itemCount = contributions.count
         foodItemCount = contributions.filter(\.countsAsFoodItem).count
-        summaryVersion = contributions.contains { $0.recipe != nil } ? Self.recipeVersion : Self.version
+        summaryVersion = Self.version
         totals = NutrientKey.allCases.map { key in
             var sum = 0.0, known = 0, missing = 0
             var estimated = false
             for contribution in contributions {
                 if let recipe = contribution.recipe {
                     guard let part = Self.recipePart(key, recipe) else {
-                        return FoodIntakeTotal(key: key, knownAmount: nil, incompleteContributions: contributions.count,
-                                               includesEstimates: estimated, overflowed: true)
+                        return Self.overflowed(key, contributions.count)
                     }
-                    estimated = estimated || part.estimated
                     if part.incomplete { missing += 1 }
                     guard let amount = part.known else { continue }
-                    guard (sum + amount).isFinite else {
-                        return FoodIntakeTotal(key: key, knownAmount: nil, incompleteContributions: contributions.count, includesEstimates: estimated,
-                                               overflowed: true)
-                    }
+                    guard (sum + amount).isFinite else { return Self.overflowed(key, contributions.count) }
+                    // v8: the part's estimate counts only because it adds a known amount.
                     sum += amount; known += 1
+                    estimated = estimated || part.estimated
                     continue
                 }
                 if contribution.isPlainWater, key != .water, Self.isKnown(key, in: contribution) { continue }
@@ -134,22 +141,13 @@ public struct FoodIntakeSummary: Equatable, Sendable {
                       let entry = contribution.nutrients?.entries.first(where: { $0.key == key }) else {
                     missing += 1; continue
                 }
-                estimated = estimated || contribution.quantityIsEstimate
-                let amount: Double
-                switch entry.value {
-                case let .measured(value):
-                    amount = value.amount
-                    estimated = estimated || NutrientDerivation.isCalculated(entry.value)
-                case let .augmented(value): amount = value.amount; estimated = true
-                case .bounded, .unknown: missing += 1; continue
-                }
+                guard let (amount, valueIsEstimate) = Self.knownAmount(entry.value) else { missing += 1; continue }
                 let scaled = amount * scale
-                guard scaled.isFinite, (sum + scaled).isFinite else {
-                    // An overflow invalidates the subtotal, not just one contribution.
-                    return FoodIntakeTotal(key: key, knownAmount: nil, incompleteContributions: contributions.count, includesEstimates: estimated,
-                                           overflowed: true)
-                }
+                // An overflow invalidates the subtotal, not just one contribution.
+                guard scaled.isFinite, (sum + scaled).isFinite else { return Self.overflowed(key, contributions.count) }
+                // v8 (#344): only a contribution that adds a known amount marks the total.
                 sum += scaled; known += 1
+                estimated = estimated || contribution.quantityIsEstimate || valueIsEstimate
             }
             return FoodIntakeTotal(key: key, knownAmount: known == 0 ? nil : sum,
                                    incompleteContributions: missing, includesEstimates: estimated)
@@ -168,20 +166,29 @@ public struct FoodIntakeSummary: Equatable, Sendable {
                   let entry = component.nutrients?.entries.first(where: { $0.key == key }) else {
                 incomplete = true; continue
             }
-            estimated = estimated || component.quantityIsEstimate
-            let amount: Double
-            switch entry.value {
-            case let .measured(value):
-                amount = value.amount
-                estimated = estimated || NutrientDerivation.isCalculated(entry.value)
-            case let .augmented(value): amount = value.amount; estimated = true
-            case .bounded, .unknown: incomplete = true; continue
-            }
+            guard let (amount, valueIsEstimate) = knownAmount(entry.value) else { incomplete = true; continue }
             let scaled = amount * scale * recipe.share
             guard scaled.isFinite, (sum + scaled).isFinite else { return nil }
+            // v8 (#344): only a component that adds a known amount marks the recipe's part.
             sum += scaled; known = true
+            estimated = estimated || component.quantityIsEstimate || valueIsEstimate
         }
         return (known ? sum : nil, incomplete, estimated)
+    }
+
+    /// A known value's unscaled amount and whether the value itself is an estimate (augmented, or
+    /// calculated, v3); nil for a bounded or unknown value.
+    private static func knownAmount(_ value: NutrientValue) -> (amount: Double, isEstimate: Bool)? {
+        switch value {
+        case let .measured(measured): (measured.amount, NutrientDerivation.isCalculated(value))
+        case let .augmented(augmented): (augmented.amount, true)
+        case .bounded, .unknown: nil
+        }
+    }
+
+    /// An overflowed total (v4): nothing known, every contribution incomplete, and (v8) no estimate.
+    private static func overflowed(_ key: NutrientKey, _ count: Int) -> FoodIntakeTotal {
+        FoodIntakeTotal(key: key, knownAmount: nil, incompleteContributions: count, includesEstimates: false, overflowed: true)
     }
 
     /// Whether the contribution states a known amount for the key, scaled or not.

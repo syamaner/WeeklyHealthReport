@@ -4,6 +4,8 @@ Synthetic files for `food_daily_schema_version: 3`: [food daily export contract 
 
 Version 3 is written only for a document that holds at least one `approved_estimate` value. Any other document is written as version 2, byte for byte as before, so [`../food-daily-v2/`](../food-daily-v2/) is unchanged.
 
+From #344 ([food intake summary v8](../../food-intake-summary-v8.md)) the golden carries `summary_version` `food-intake-summary-v8`, its only change; `food-daily-estimates-day-summary-v6.json` is the frozen copy written before it, byte for byte, read and never written.
+
 `ApprovedEstimateExportContractTests` holds the file here to the builder's output byte for byte; `RECORD_FOOD_DAILY_V3_GOLDENS=1` rewrites only this folder.
 
 | File | Entries |

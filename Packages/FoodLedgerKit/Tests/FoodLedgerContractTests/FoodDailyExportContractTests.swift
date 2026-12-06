@@ -536,11 +536,11 @@ final class FoodDailyExportContractTests: XCTestCase {
         }
     }
 
-    /// #307 (C13): a typical-weight day sets `includes_estimates` under v6; the entry's
-    /// `weight_basis` stays "unknown" (no weight declaration; entry fields are #312).
+    /// #307 (C13): a typical-weight day sets `includes_estimates` (v6, and v8 where the entry adds a
+    /// known amount); the entry's `weight_basis` stays "unknown" (no weight declaration; entry fields are #312).
     func testATypicalWeightDayIncludesEstimatesAndKeepsEntryFields() throws {
         let document = try FoodDailyExportBuilder.make(Self.request(try Self.typicalWeightDay(try Self.memoryHarness())))
-        XCTAssertEqual(document.summaryVersion, "food-intake-summary-v6")
+        XCTAssertEqual(document.summaryVersion, FoodIntakeSummary.version)
         let entry = try XCTUnwrap(document.entries.first)
         XCTAssertEqual(entry.quantity.amount, 132)
         XCTAssertEqual(entry.quantity.unit, "g")

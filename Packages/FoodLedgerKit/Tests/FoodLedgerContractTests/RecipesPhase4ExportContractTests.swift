@@ -43,7 +43,8 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
     }
 
     /// The document equals its golden byte for byte, re-encodes unchanged, passes the shape rule and
-    /// the parity check, and is schema 8 with summary v7.
+    /// the parity check, and is schema 8 with summary v8 (#344; the v7 goldens are frozen as
+    /// `food-daily-*-summary-v7.json`).
     static func assertGolden(_ name: String, _ document: FoodDailyExportDocument, first: Bool, store: String,
                              file: StaticString = #filePath, line: UInt = #line) throws {
         let bytes = try FoodDailyExportSerializer.encode(document)
@@ -60,7 +61,7 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
         XCTAssertNoThrow(try FoodDailyExportShape.validate(decoded), name, file: file, line: line)
         XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(decoded), name, file: file, line: line)
         XCTAssertEqual(decoded.foodDailySchemaVersion, 8, name, file: file, line: line)
-        XCTAssertEqual(decoded.summaryVersion, FoodIntakeSummary.recipeVersion, name, file: file, line: line)
+        XCTAssertEqual(decoded.summaryVersion, FoodIntakeSummary.version, name, file: file, line: line)
         XCTAssertEqual(decoded.notes.recipeIngredients, FoodDailyExportNotes.recipeIngredientsSentence, name, file: file, line: line)
         let text = String(decoding: golden, as: UTF8.self)
         XCTAssertFalse(text.contains("\n"), "one line", file: file, line: line)
@@ -301,8 +302,9 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
         }
     }
 
-    func testAnEstimatedQuantityWithAnUnknownValueStillMarksTheEntryEstimated() throws {
-        let document = try Self.edited("unknown-nutrient") { root in
+    /// Summary v7 (frozen golden): an estimated amount marks the value even where its own value is unknown.
+    func testAnEstimatedQuantityWithAnUnknownValueStillMarksTheEntryEstimatedUnderV7() throws {
+        let document = try Self.edited("unknown-nutrient-summary-v7") { root in
             try Self.editRecipeEntry(&root) { entry in
                 try Self.editIngredient(&entry, 1) { ingredient in
                     var quantity = ingredient["batch_quantity"] as! [String: Any]
@@ -315,9 +317,99 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
         }
         let entry = try Self.recipeEntry(document)
         XCTAssertEqual(try Self.ingredientValue(entry, 1, .energyConsumed).state, "unknown")
-        let expected = FoodDailyExportRecipeParity.expected(try XCTUnwrap(entry.recipe), key: NutrientKey.energyConsumed.rawValue)
+        XCTAssertEqual(document.summaryVersion, FoodIntakeSummary.v7)
+        let expected = FoodDailyExportRecipeParity.expected(try XCTUnwrap(entry.recipe), key: NutrientKey.energyConsumed.rawValue, rule: .v7)
         XCTAssertEqual(expected.state, "bounded"); XCTAssertEqual(expected.estimated, true)
         XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(document), "the unchanged entry no longer says estimated")
+    }
+
+    /// Summary v8 (#344): an estimated amount whose value is unknown adds nothing known, so it does not
+    /// mark the value; the unchanged entry still passes. With a known value it does mark it.
+    func testAnEstimatedQuantityWithAnUnknownValueDoesNotMarkTheValueUnderV8() throws {
+        func estimatedByEye(_ index: Int) -> (inout [String: Any]) throws -> Void {
+            { root in
+                try Self.editRecipeEntry(&root) { entry in
+                    try Self.editIngredient(&entry, index) { ingredient in
+                        var quantity = ingredient["batch_quantity"] as! [String: Any]
+                        var method = quantity["amount_method"] as! [String: Any]
+                        method["code"] = "estimated_by_eye"; method["is_estimate"] = true
+                        quantity["amount_method"] = method
+                        ingredient["batch_quantity"] = quantity
+                    }
+                }
+            }
+        }
+        let document = try Self.edited("unknown-nutrient", estimatedByEye(1))
+        XCTAssertEqual(document.summaryVersion, FoodIntakeSummary.version)
+        let entry = try Self.recipeEntry(document)
+        XCTAssertEqual(try Self.ingredientValue(entry, 1, .energyConsumed).state, "unknown")
+        let recipe = try XCTUnwrap(entry.recipe)
+        let expected = FoodDailyExportRecipeParity.expected(recipe, key: NutrientKey.energyConsumed.rawValue, rule: .v8)
+        XCTAssertEqual(expected.state, "bounded"); XCTAssertEqual(expected.estimated, false)
+        // The v7 rule would have flagged it.
+        XCTAssertEqual(FoodDailyExportRecipeParity.expected(recipe, key: NutrientKey.energyConsumed.rawValue, rule: .v7).estimated, true)
+        // The entry's unchanged energy value still agrees under v8 (its protein, which that ingredient
+        // knows, now disagrees, as it should).
+        let energy = try Self.value(entry, .energyConsumed)
+        XCTAssertEqual(energy.state, expected.state); XCTAssertEqual(energy.lower, expected.lower)
+        XCTAssertEqual(energy.estimated, expected.estimated)
+        XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(document)) {
+            XCTAssertEqual(($0 as? FoodDailyExportRecipeParityMismatch)?.key, NutrientKey.protein.rawValue)
+        }
+        // The same estimated amount on the ingredient whose energy is known does mark the value.
+        let known = try Self.edited("unknown-nutrient", estimatedByEye(0))
+        let knownEntry = try Self.recipeEntry(known)
+        XCTAssertNotEqual(try Self.ingredientValue(knownEntry, 0, .energyConsumed).state, "unknown")
+        XCTAssertEqual(FoodDailyExportRecipeParity.expected(try XCTUnwrap(knownEntry.recipe), key: NutrientKey.energyConsumed.rawValue,
+                                                            rule: .v8).estimated, true)
+        XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(known), "the unchanged entry does not say estimated")
+    }
+
+    /// A valid v7 file whose recipe value differs under v8 (an estimated amount on an ingredient whose
+    /// energy is unknown): it passes the shape rule and parity as v7, and fails parity relabelled v8,
+    /// on that value. So v7 files are checked under the v7 rule, not v8 (Codex review, #344).
+    func testAV7FileWhoseValueDiffersUnderV8PassesOnlyAsV7() throws {
+        var tree = try Self.tree(try Data(contentsOf: Self.v8.appendingPathComponent("food-daily-unknown-nutrient-summary-v7.json")))
+        try Self.editRecipeEntry(&tree) { entry in
+            try Self.editIngredient(&entry, 1) { ingredient in
+                var quantity = ingredient["batch_quantity"] as! [String: Any]
+                var method = quantity["amount_method"] as! [String: Any]
+                method["code"] = "estimated_by_eye"; method["is_estimate"] = true
+                quantity["amount_method"] = method
+                ingredient["batch_quantity"] = quantity
+            }
+        }
+        // Rewrite every value of the recipe entry as the v7 rule expects it.
+        let draft = try FoodDailyExportSerializer.decode(try JSONSerialization.data(withJSONObject: tree))
+        let recipe = try XCTUnwrap(try Self.recipeEntry(draft).recipe)
+        let encoder = JSONEncoder()
+        let values = try draft.entries.first { $0.recipe != nil }!.nutrients.map { value -> Any in
+            let expected = FoodDailyExportRecipeParity.expected(recipe, key: try XCTUnwrap(value.key), rule: .v7)
+            return try JSONSerialization.jsonObject(with: try encoder.encode(expected))
+        }
+        try Self.editRecipeEntry(&tree) { $0["nutrients"] = values }
+        let v7 = try FoodDailyExportSerializer.decode(try JSONSerialization.data(withJSONObject: tree))
+        XCTAssertEqual(v7.summaryVersion, FoodIntakeSummary.v7)
+        let energy = try Self.value(try Self.recipeEntry(v7), .energyConsumed)
+        XCTAssertEqual(energy.state, "bounded"); XCTAssertEqual(energy.estimated, true, "v7 flags the unknown ingredient's amount")
+        XCTAssertNoThrow(try FoodDailyExportShape.validate(v7))
+        XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(v7))
+        tree["summary_version"] = FoodIntakeSummary.version
+        let relabelled = try FoodDailyExportSerializer.decode(try JSONSerialization.data(withJSONObject: tree))
+        XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(relabelled)) {
+            XCTAssertEqual(($0 as? FoodDailyExportRecipeParityMismatch)?.key, NutrientKey.energyConsumed.rawValue)
+        }
+    }
+
+    /// A recipe document under a summary version with no recipe rule fails closed; v7 and v8 each
+    /// pass only under their own rule.
+    func testRecipeParityRuleFollowsTheSummaryVersion() throws {
+        XCTAssertNil(FoodDailyExportRecipeEstimateRule(summaryVersion: FoodIntakeSummary.v6))
+        XCTAssertNil(FoodDailyExportRecipeEstimateRule(summaryVersion: "food-intake-summary-v9"))
+        let unknown = try Self.edited("whole-batch") { $0["summary_version"] = FoodIntakeSummary.v6 }
+        XCTAssertThrowsError(try FoodDailyExportRecipeParity.check(unknown))
+        XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(try Self.edited("unknown-nutrient-summary-v7") { _ in }))
+        XCTAssertNoThrow(try FoodDailyExportRecipeParity.check(try Self.edited("unknown-nutrient") { _ in }))
     }
 
     func testAnUnscalableIngredientIsUnknownMissingConversionAndTheEntryIncomplete() throws {
@@ -623,8 +715,8 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
                     quantity["amount_method"] = method; entry["quantity"] = quantity
                 }
             }),
-            ("summary v6", .summaryVersionNotAccepted(schema: 8, summaryVersion: FoodIntakeSummary.version), { root in
-                root["summary_version"] = FoodIntakeSummary.version
+            ("summary v6", .summaryVersionNotAccepted(schema: 8, summaryVersion: FoodIntakeSummary.v6), { root in
+                root["summary_version"] = FoodIntakeSummary.v6
             }),
             ("no recipe entry", .missingRecipe, { root in
                 root["entries"] = [Any]()
@@ -648,15 +740,15 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
         for schema in [2, 3, 5, 7] {
             let document = try Self.edited("whole-batch") { root in
                 root["food_daily_schema_version"] = schema
-                root["summary_version"] = FoodIntakeSummary.version
+                root["summary_version"] = FoodIntakeSummary.v6
             }
             XCTAssertThrowsError(try FoodDailyExportShape.validate(document), "schema \(schema)") {
                 XCTAssertEqual($0 as? FoodDailyExportShapeError, .unexpectedRecipe, "schema \(schema)")
             }
         }
-        let v7 = try ApprovedEstimateStorageContractTests.document { $0["summary_version"] = FoodIntakeSummary.recipeVersion }
+        let v7 = try ApprovedEstimateStorageContractTests.document { $0["summary_version"] = FoodIntakeSummary.v7 }
         XCTAssertThrowsError(try FoodDailyExportShape.validate(v7)) {
-            XCTAssertEqual($0 as? FoodDailyExportShapeError, .summaryVersionNotAccepted(schema: 2, summaryVersion: FoodIntakeSummary.recipeVersion))
+            XCTAssertEqual($0 as? FoodDailyExportShapeError, .summaryVersionNotAccepted(schema: 2, summaryVersion: FoodIntakeSummary.v7))
         }
         // Each token alone, on a schema 2 file.
         let tokens: [(String, (inout [String: Any]) -> Void)] = [
@@ -711,7 +803,9 @@ final class RecipesPhase4ExportContractTests: XCTestCase {
                 .filter { $0.pathExtension == "json" }
         }
         files.append(Self.fixtures.appendingPathComponent("confirm-enrichment-v1/daily-export-schema7-mixed-day.json"))
-        XCTAssertGreaterThanOrEqual(files.count, 23)
+        // The frozen summary v6 copy of the schema 7 golden (#344).
+        files.append(Self.fixtures.appendingPathComponent("confirm-enrichment-v1/daily-export-schema7-mixed-day-summary-v6.json"))
+        XCTAssertGreaterThanOrEqual(files.count, 24)
         for url in files {
             let data = try Data(contentsOf: url)
             let document = try FoodDailyExportSerializer.decode(data)

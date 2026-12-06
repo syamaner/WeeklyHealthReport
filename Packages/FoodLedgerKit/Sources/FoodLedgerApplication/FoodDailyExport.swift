@@ -687,7 +687,7 @@ public enum FoodDailyExportBuilder {
                 : FoodDailyExportDocument.schemaVersion, reportDate: request.reportDate,
             timeZone: request.timeZone.identifier, dataAsOf: timestamp.string(request.dataAsOf),
             exportedAt: timestamp.string(request.exportedAt), nutrientCatalogueVersion: NutrientSet.catalogueVersion,
-            // v6 exactly when no recipe entry is present, so every other day keeps its bytes.
+            // The current summary version (v8 for every day, #344).
             summaryVersion: projection.summary.summaryVersion, entries: entries, summary: summary, plainWater: plainWater,
             notes: notes, appContext: request.appContext)
         // Fail closed: the writer never emits a file its own readers would reject (for example a
@@ -699,6 +699,9 @@ public enum FoodDailyExportBuilder {
             switch error {
             case .unexpectedRecipe, .missingRecipe, .invalidRecipe: throw FoodDailyExportError.recipeTotalsMismatch
             case .unexpectedEstimate, .missingEstimate, .invalidEstimateFields: throw FoodDailyExportError.missingReference
+            // Unreachable from the writer: `FoodIntakeSummary` v8 never flags a total without a known
+            // amount (pinned by FoodIntakeSummaryV8Tests). Still no file if it ever happens.
+            case .estimatesWithoutKnownAmount: throw FoodDailyExportError.unsupportedAmount
             default: throw FoodDailyExportError.unsupportedAmount
             }
         }

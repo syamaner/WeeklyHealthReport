@@ -35,6 +35,9 @@ public enum FoodDailyExportShapeError: Error, Equatable, Sendable {
     case missingRecipe
     /// A schema 8 recipe entry that breaks its rule (tokens, portion, share, eaten amounts, values).
     case invalidRecipe
+    /// A `food-intake-summary-v8` file whose summary row includes estimates without a known amount
+    /// (`none_known` or `unavailable`), which v8 rules out (docs/food-intake-summary-v8.md, #344).
+    case estimatesWithoutKnownAmount(key: String)
 }
 
 /// The per-version shape rule of the food daily file (`docs/food-daily-export-contract-v2.md`
@@ -48,16 +51,18 @@ public enum FoodDailyExportShapeError: Error, Equatable, Sendable {
 /// file. A caller validating bytes must also require that the document re-encodes to exactly
 /// those bytes, as `DailyFoodExportIdentityPolicy.validate` does.
 public enum FoodDailyExportShape {
-    /// Schema number to the summary versions it admits. Schema 1 files were written under v4, v5
-    /// and v6; schema 2 exists only with v6.
+    /// Schema number to the summary versions it admits: the versions files of that schema were
+    /// written with. Schema 1 files were written under v4, v5 and v6 and the app no longer writes
+    /// schema 1. Schemas 2, 3, 5 and 7 were written with v6 and, from #344, v8; schema 8 with v7
+    /// (recipes v1 section 5) and, from #344, v8 (docs/food-intake-summary-v8.md). The summary version
+    /// never changes the file's shape, so no schema number changed with v8.
     public static let acceptedSummaryVersions: [Int: Set<String>] = [
         1: ["food-intake-summary-v4", "food-intake-summary-v5", "food-intake-summary-v6"],
-        2: ["food-intake-summary-v6"],
-        3: ["food-intake-summary-v6"],
-        5: ["food-intake-summary-v6"],
-        7: ["food-intake-summary-v6"],
-        // Recipes v1 section 5: v7 only in schema 8, and schema 8 only with v7.
-        8: ["food-intake-summary-v7"]
+        2: ["food-intake-summary-v6", "food-intake-summary-v8"],
+        3: ["food-intake-summary-v6", "food-intake-summary-v8"],
+        5: ["food-intake-summary-v6", "food-intake-summary-v8"],
+        7: ["food-intake-summary-v6", "food-intake-summary-v8"],
+        8: ["food-intake-summary-v7", "food-intake-summary-v8"]
     ]
 
     /// The closed estimate source-type list of each schema (label photo phase gate section 1): never
@@ -206,6 +211,11 @@ public enum FoodDailyExportShape {
         }
         guard summaryVersions.contains(document.summaryVersion) else {
             throw FoodDailyExportShapeError.summaryVersionNotAccepted(schema: schema, summaryVersion: document.summaryVersion)
+        }
+        // v8 (#344): includes estimates only with a known amount. Earlier versions keep their flags.
+        if document.summaryVersion == FoodIntakeSummary.version,
+           let row = document.summary.first(where: { $0.includesEstimates && $0.knownAmount == nil }) {
+            throw FoodDailyExportShapeError.estimatesWithoutKnownAmount(key: row.key)
         }
         let provenance = document.entries.flatMap(provenance)
         let values = document.entries.flatMap(values)

@@ -168,7 +168,7 @@ final class CountPortionEstimateFollowUpContractTests: XCTestCase {
             reportDate: saved.logItemVersion.reportingDate.value, timeZone: TimeZone(identifier: "Europe/London")!,
             dataAsOf: LedgerFixtures.date.addingTimeInterval(86_400), exportedAt: LedgerFixtures.date.addingTimeInterval(86_400),
             appContext: FoodDailyExportAppContext(appVersion: "1.0", appBuild: "1")))
-        XCTAssertEqual(document.summaryVersion, "food-intake-summary-v6")
+        XCTAssertEqual(document.summaryVersion, FoodIntakeSummary.version)
         XCTAssertEqual(document.summary.first { $0.key == "energy_consumed" }?.includesEstimates, true)
     }
 

@@ -19,7 +19,7 @@ public struct FoodIntakeLogRow: Sendable {
     /// still counts it as incomplete, as before.
     public var energyUpperBound: FoodEnergyUpperBound? = nil
     /// The entry is plain water (`PlainWaterReference.isPlainWater`). Its own `totals` keep the
-    /// reference's exact zeros; the day summary leaves them out (`food-intake-summary-v6`, #304).
+    /// reference's exact zeros; the day summary leaves them out (`food-intake-summary-v5` and later, #304).
     public var isPlainWater: Bool = false
     /// The amount as entered (the count of a count entry), for the amount line "3 pieces · about
     /// 150 g" (count-portion-estimate-v1). Defaults to the edible quantity.
@@ -125,7 +125,7 @@ public struct FoodIntakeProjection: Sendable {
             records.quantityConversions.first { $0.quantityConversionVersionID == id }
         }
         // count-portion-estimate-v1 (C6): one estimate rule over the stored records
-        // (`food-intake-summary-v6`).
+        // (`food-intake-summary-v6` and later).
         let contribution = FoodIntakeContribution(quantity: log.edibleQuantity, basis: resolution?.basis ?? .unknown, nutrients: version?.nutrients,
                                                   quantityIsEstimate: FoodQuantityEstimate.isEstimate(log, conversion: conversion))
         let isPlainWater = version.map(PlainWaterReference.isPlainWater) ?? false

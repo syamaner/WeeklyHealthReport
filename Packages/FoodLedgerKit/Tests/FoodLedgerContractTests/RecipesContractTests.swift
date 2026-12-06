@@ -71,7 +71,7 @@ final class RecipesContractTests: XCTestCase {
             XCTAssertEqual(projection.rows.map(\.logItemID), [logItemID], "\(harness.name): components are never entries")
             XCTAssertEqual(projection.rows[0].name, "Green smoothie")
             XCTAssertEqual(projection.summary.itemCount, 1)
-            XCTAssertEqual(projection.summary.summaryVersion, FoodIntakeSummary.recipeVersion)
+            XCTAssertEqual(projection.summary.summaryVersion, FoodIntakeSummary.version)
             let protein = try XCTUnwrap(projection.summary.totals.first { $0.key == .protein })
             XCTAssertEqual(protein.knownAmount, 30, "200 g and 100 g at 10 g per 100 g")
             XCTAssertEqual(protein.incompleteContributions, 0)
@@ -80,7 +80,7 @@ final class RecipesContractTests: XCTestCase {
             // A bounded value (sugar, less than 0.5 g) keeps the recipe's sugar incomplete, never zero.
             let sugar = try XCTUnwrap(projection.summary.totals.first { $0.key == .sugar })
             XCTAssertNil(sugar.knownAmount); XCTAssertEqual(sugar.incompleteContributions, 1)
-            // Another day without a recipe keeps v6.
+            // Another day without a recipe has the same version (v8 for every day, #344).
             XCTAssertEqual(try FoodIntakeProjection(records: state.records, reportingDate: "2023-11-15", recipes: state.recipes)
                 .summary.summaryVersion, FoodIntakeSummary.version)
             // The archive dry run re-projects with bindings and recipes.
@@ -536,7 +536,7 @@ final class RecipesContractTests: XCTestCase {
                                                         calendar: F.calendar, recipes: state.recipes)
             let day = try XCTUnwrap(preview.first { FoodReportingDay.key(for: $0.date, calendar: F.calendar) == Self.day })
             let summary = try XCTUnwrap(day.summary, "\(harness.name): a recipe day keeps its summary")
-            XCTAssertEqual(summary.summaryVersion, FoodIntakeSummary.recipeVersion)
+            XCTAssertEqual(summary.summaryVersion, FoodIntakeSummary.version)
             XCTAssertEqual(summary.totals.first { $0.key == .protein }?.knownAmount, 30)
         }
     }
@@ -784,7 +784,7 @@ final class RecipesContractTests: XCTestCase {
             let after = try F.archive(harness).archiveState()
             let recipeDay = try FoodDailyExportBuilder.make(request(after, Self.day))
             XCTAssertEqual(recipeDay.foodDailySchemaVersion, FoodDailyExportDocument.recipesSchemaVersion, harness.name)
-            XCTAssertEqual(recipeDay.summaryVersion, FoodIntakeSummary.recipeVersion, harness.name)
+            XCTAssertEqual(recipeDay.summaryVersion, FoodIntakeSummary.version, harness.name)
             XCTAssertEqual(recipeDay.entries.map(\.displayName), ["Green smoothie"])
             let other = try FoodDailyExportBuilder.make(request(after, "2023-11-13"))
             XCTAssertEqual(other.summaryVersion, FoodIntakeSummary.version)

@@ -40,7 +40,7 @@ Superseded and removed versions never contribute. Competing current heads make t
 - **Logged fibre (v1.2):** the arithmetic mean of complete fibre days' totals, each day weighted equally (the same aggregation as logged energy). g, rounded to a whole number with grouping, only in presentation.
 - **Plain water:** the mean over complete water days. mL, rounded to a whole number. It is plain water entries only (the Home and Food Log figure), never water contained in foods. The label says "Plain water".
 - **Coverage:** "6 / 7 days logged" (the existing `dayCoverage` style), plus incomplete counts when not zero.
-- If any day in an average includes estimates, the value carries the existing "includes estimates" wording.
+- If any day in an average includes estimates, the value carries the existing "includes estimates" wording. Only complete days are averaged, and a complete total reads the same under `food-intake-summary-v6` and v8 ([food-intake-summary-v8.md](food-intake-summary-v8.md), #344), so no row of this section changes with v8.
 
 ## 4. Rows and states
 

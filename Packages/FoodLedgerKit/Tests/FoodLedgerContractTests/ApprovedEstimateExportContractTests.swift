@@ -49,7 +49,7 @@ final class ApprovedEstimateExportContractTests: XCTestCase {
     func testADocumentWithAnApprovedEstimateIsSchemaThreeWithItsEstimateFields() throws {
         let (document, saved) = try Self.export([(Confirm.bar, []), (Confirm.fish, []), (Confirm.crisps, [])])
         XCTAssertEqual(document.foodDailySchemaVersion, 3)
-        XCTAssertEqual(document.summaryVersion, "food-intake-summary-v6")
+        XCTAssertEqual(document.summaryVersion, FoodIntakeSummary.version)
         XCTAssertNoThrow(try FoodDailyExportShape.validate(document))
         // A page estimate: state estimated, the closed tokens, the page address, and no content hash
         // when no artefact was kept.

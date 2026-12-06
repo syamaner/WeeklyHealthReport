@@ -6,6 +6,8 @@ The app writes this schema from PR 3 (contract section 10). The contract tests h
 
 Four files were **hand-built** in PR 2, before any build wrote schema 2: each is the frozen v1 golden of the same synthetic day with `food_daily_schema_version` set to `2`, `amount_method` added to every entry's `quantity` (spelt from that day's stored records by the contract's section 3.2 table) and the constant `quantity_estimates` sentence added to `notes` (section 3.4). The PR 3 builder reproduced all four without re-recording (contract test 10), and a contract test still checks that each, with the two v2 fields removed and the schema set back to 1, equals its v1 golden. Two files were generated in PR 3 for the days the first four do not cover.
 
+From #344 ([food intake summary v8](../../food-intake-summary-v8.md)) the six files are the builder's output with `summary_version` `food-intake-summary-v8`. Each was first copied, byte for byte, to a frozen `food-daily-<day>-summary-v6.json` sibling, which is read and never written; the check against the v1 goldens now reads the four hand-built frozen copies. Four days changed flags as well as the version: in `typical-weight-day`, `mixed-day`, `every-code-day` and `whole-milk-day`, totals that know nothing (and two known minimums of the mixed day whose known part holds no estimate) no longer include estimates.
+
 | File | Origin | Entries and their `amount_method.code` |
 |---|---|---|
 | `food-daily-empty-day.json` | hand-built, PR 2 | none |
