@@ -69,6 +69,7 @@ Search result; Web lookup via `prepare(review:proposal:scope:)`; barcode direct 
 - Shared nutrient labels now read "Carbohydrates", "Saturated fat" and "Fibre" (British, plain) everywhere they appear.
 - The paste or dictate route compared a chosen later candidate with the first candidate's identity, so "Chicken, breast, grilled without skin" asked about skin there but not on search. Both routes now use one application snapshot of the chosen candidate (`GenericFoodConfirmationRoute.choosing`); confirmation v5 semantics are unchanged.
 - Confirm shows editable amounts without a trailing ".0" (150, not 150.0); the preparation chip is capitalised ("Cooked"); Add food's field has a clear button.
+- **Amendment, 6 December 2026 (#379, owner decision).** Home's Add food row and Add food's "Paste or dictate a list" row sit at almost the same height, so two taps a little slower than a double tap could open Add food and then a route. Add food's route rows (Scan barcode, Paste or dictate a list, Nutrition label, Favourites, Recipes and Review favourites) now ignore taps for half a second after the screen appears, on every entry to Add food and Add ingredient and again on return from a route. The window is one constant (`AddFoodRouteTapGuard.window`) measured on a monotonic clock; it applies to every kind of activation and never outlasts the window. The field, favourites and recent rows are not guarded, and the rows' order, copy and layout are unchanged.
 
 ## Known follow-ups (not in this phase)
 
