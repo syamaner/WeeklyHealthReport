@@ -7,6 +7,8 @@ It amends, in the style of [count conversion method v1](count-conversion-method-
 - [Food confirmation contract v5](food-confirmation-contract-v5.md), section 3 ("Rules kept from v1 and v2": unknown fortification on an exact panel always raises `sourceIdentityMissing`);
 - [Pasted nutrition label v1](pasted-nutrition-label-v1.md), sections 2.2 (the optional Fortified? choice on the label text screen), 2.3 (Confirm) and 6.5 (identity mapping, and "a pasted-label save writes no new assertion row").
 
+**Amendment, 6 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md), decision 2, owner-accepted; not implemented).** C8 is replaced for every label route: Confirm starts on the stored column chosen by the fixed rule and the amount unit follows that column, so a per 100 g (per 100 mL) column opens on grams (mL) and a per-serving column opens on servings. Servings stay in the unit picker wherever the serving policies allow them. The rest of this contract is unchanged. The change takes effect with that proposal's phase P1; until then C8 holds as written.
+
 It does **not** amend [reader v3](pasted-nutrition-label-reader-v3.md): no file pinned by `ReaderV3FreezeTests` changes (section 7).
 
 ## 1. Problem
