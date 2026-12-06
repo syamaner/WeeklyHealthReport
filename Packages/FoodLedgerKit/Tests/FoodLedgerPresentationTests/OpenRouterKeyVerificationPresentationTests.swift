@@ -244,7 +244,7 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertTrue(screen.keyIsUsable)
         screen.keyEntry = old
         await screen.validateAndSaveKey()
-        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.notSaved)
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.savedKeyUnchanged)
         XCTAssertTrue(screen.keyIsUsable)
         XCTAssertNoThrow(try screen.credentialForRequest())
         XCTAssertEqual(keys.saves, 0)
@@ -323,8 +323,12 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
     /// unverified save is made or offered.
     func testAKeyOnlyRefusalAfterTheTapSavesNothing() async throws {
         let keys = CountingKeys(key: old)
-        let screen = model(keys: keys, provider: KeyOnlyProvider(error: .notPermitted), verifier: ScriptedVerifier(.working, .working))
+        let provider = KeyOnlyProvider()
+        let screen = model(keys: keys, provider: provider, verifier: ScriptedVerifier(.working, .working))
         await screen.revalidateSavedKey()
+        XCTAssertTrue(screen.keyIsUsable)
+        // The provider's own gate refuses the next key-only check, as when the switch turns off after the tap.
+        await provider.fail(with: .notPermitted)
         screen.keyEntry = new
         await screen.validateAndSaveKey()
         XCTAssertEqual(try keys.load(), old)
@@ -332,21 +336,21 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertFalse(screen.canSaveWithoutVerifying)
         XCTAssertEqual(screen.verification?.results.map(\.outcome), [.notPermitted, .notRun, .notRun])
         XCTAssertEqual(screen.keyEntry, new)
+        XCTAssertTrue(screen.keyIsUsable, "the saved key keeps its session validation")
+        XCTAssertNoThrow(try screen.credentialForRequest())
     }
 
-    /// An unverified-save offer for a key later rejected with 401 is withdrawn, so the key cannot be saved again.
-    func testARejectedKeysUnverifiedSaveOfferIsWithdrawn() async throws {
+    /// Re-entering the saved key when the check cannot finish leaves it as it is, with no unverified save.
+    func testReenteringTheSavedKeyOffersNoUnverifiedSave() async throws {
         let keys = CountingKeys(key: old)
         let screen = model(keys: keys, verifier: ScriptedVerifier(.working, .unreachable))
         await screen.revalidateSavedKey()
         screen.keyEntry = old
         await screen.validateAndSaveKey()
-        XCTAssertTrue(screen.canSaveWithoutVerifying)
-        // A web lookup request this screen authorised then gets a 401 for the same key.
-        let credential = try screen.credentialForRequest()
-        screen.reject(credential)
-        XCTAssertFalse(screen.canSaveWithoutVerifying, "a rejected key is never offered for saving")
-        XCTAssertNil(try keys.load())
+        XCTAssertFalse(screen.canSaveWithoutVerifying, "the saved key is never offered for saving again")
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.savedKeyUnchanged)
+        XCTAssertTrue(screen.keyIsUsable)
+        XCTAssertEqual(try keys.load(), old)
     }
 
     /// A Keychain refusal during Save without verifying keeps the saved key's validation and the offer.
@@ -381,6 +385,16 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertNotEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.verifiedSavedKey)
         XCTAssertNotEqual(screen.verification?.saveDecision, .save)
         XCTAssertFalse(screen.isVerifying)
+    }
+
+    /// Verify saved key whose key-only check gets a 401 removes the key (K1.5) and says so.
+    func testVerifyReportsTheRemovalOfARejectedSavedKey() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, provider: KeyOnlyProvider(error: .credentialRejected), verifier: ScriptedVerifier(.working, .working))
+        await screen.verifySavedKey()
+        XCTAssertNil(try keys.load())
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.savedKeyRejectedAndRemoved)
+        XCTAssertEqual(screen.verification?.results.map(\.outcome), [.keyRejected, .notRun, .notRun])
     }
 
     func testFirstUseAndRecheckNeverSendAModelCall() async {
@@ -441,8 +455,9 @@ private actor ScriptedVerifier: OpenRouterKeyVerifying {
 }
 
 private actor KeyOnlyProvider: FoodWebDiscovering {
-    let error: FoodWebDiscoveryError?
+    private(set) var error: FoodWebDiscoveryError?
     let suspended: Bool
+    func fail(with error: FoodWebDiscoveryError?) { self.error = error }
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var validations = 0
     init(error: FoodWebDiscoveryError? = nil, suspended: Bool = false) { self.error = error; self.suspended = suspended }

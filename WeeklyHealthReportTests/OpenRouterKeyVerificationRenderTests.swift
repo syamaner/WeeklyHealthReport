@@ -20,6 +20,7 @@ final class OpenRouterKeyVerificationRenderTests: XCTestCase {
         let verification = try XCTUnwrap(model.verification)
         XCTAssertEqual(verification.results.map(OpenRouterKeyVerificationCopy.line).first, "Key: working")
         XCTAssertEqual(verification.results.count, 3)
+        XCTAssertFalse(model.canSaveWithoutVerifying, "no unverified save is offered for a saved key")
 
         var heights: [DynamicTypeSize: CGFloat] = [:]
         for size in [DynamicTypeSize.large, .accessibility3] {

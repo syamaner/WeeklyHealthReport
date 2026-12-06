@@ -285,8 +285,12 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
   the key-only check, it is removed as on first use, and the screen says so. If
   Settings › OpenRouter is turned off after the tap but before the key-only
   check is sent, nothing is sent or saved, as for a refused model step; the O1-D2
-  unvalidated save applies only when the switch is off at the tap. A first-use check that was queued but had not started when the
-  editor closed sends nothing and changes no key state.
+  unvalidated save applies only when the switch is off at the tap. When the
+  typed key is the saved key and the check does not pass, the screen says the
+  saved key is unchanged and offers no unverified save, since there is nothing
+  to save. When Verify saved key's key-only check removes a rejected key
+  (K1.5), the screen says so. A first-use check that was queued but had not
+  started when the editor closed sends nothing and changes no key state.
 * **Key screen.** With the switch on, Save and validate key (O1.1 and K1)
   becomes "Verify and save key", which reads "Verifying…" while it runs.
   "Verify saved key" is added for a saved key, and "Save without verifying"

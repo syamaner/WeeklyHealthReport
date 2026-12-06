@@ -213,6 +213,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             }
             verification = OpenRouterKeyVerification(results: [.init(step: .key, outcome: keyOutcome)] + notRun)
             if readiness == .noKey { keyMessage = OpenRouterBlockedText.noKey }
+            // K1.5 removed the rejected saved key: say so, as when it is re-entered.
+            if readiness == .rejected, !hasSavedKey, !removalFailed {
+                keyMessage = OpenRouterKeyVerificationCopy.savedKeyRejectedAndRemoved
+            }
             isVerifying = false
             return
         }
@@ -448,6 +452,10 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             if !hasSavedKey, !removalFailed { keyMessage = OpenRouterKeyVerificationCopy.savedKeyRejectedAndRemoved }
         } else if check.wasNotPermitted {
             keyMessage = OpenRouterBlockedText.switchOff
+        } else if (try? keys.load()) == key {
+            // The typed key is the saved key: there is nothing to save, so no unverified save is offered,
+            // and the saved key stays as it was.
+            keyMessage = OpenRouterKeyVerificationCopy.savedKeyUnchanged
         } else if check.saveDecision == .offerUnverifiedSave {
             unverifiedCandidate = key
             unverifiedKeyPassedKeyCheck = keyCheckPassed

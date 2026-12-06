@@ -15,6 +15,7 @@ public enum OpenRouterKeyVerificationCopy {
     public static let savedUnverified = "Key saved without verifying. Web lookup may fail; use Verify saved key to check it later."
     public static let verifiedSavedKey = "The saved key works with every model web lookup uses."
     public static let savedKeyNotVerified = "The saved key did not pass every check."
+    public static let savedKeyUnchanged = "This key is already saved and stays unchanged. It did not pass every check; use Verify saved key to check it again."
     public static let savedKeyRejectedAndRemoved = "OpenRouter rejected this key. It was the saved key, so it has been removed from this device."
 
     public static func stepName(_ step: OpenRouterKeyCheckStep) -> String {
