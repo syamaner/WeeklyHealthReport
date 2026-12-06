@@ -30,7 +30,7 @@ final class OpenRouterConsentSessionTests: XCTestCase {
     /// Section 6: the closed list and its explicit mapping to the policy and the egress table.
     func testTheUseListIsClosedAndMapsOnlyUsesInForce() {
         XCTAssertEqual(OpenRouterUse.allCases.filter(\.isInForce), [
-            .keyValidation, .webLookup, .labelPhotoRead, .labelPhotoCatalogueCheck,
+            .keyValidation, .webLookup, .keyVerification, .labelPhotoRead, .labelPhotoCatalogueCheck,
             .confirmEnrichmentDetails, .confirmEnrichmentNutrients,
             .confirmEnrichmentDetailsCatalogueCheck, .confirmEnrichmentNutrientsCatalogueCheck
         ])
@@ -39,6 +39,10 @@ final class OpenRouterConsentSessionTests: XCTestCase {
             XCTAssertEqual(use.egressRow != nil, use.isInForce, "\(use)")
         }
         XCTAssertEqual(OpenRouterUse.keyValidation.egressRow, OpenRouterUse.webLookup.egressRow)
+        // Key verification (#610): its own policy entry and its own row in the same contract.
+        XCTAssertEqual(OpenRouterUse.keyVerification.policyEntry, "Key verification.")
+        XCTAssertEqual(OpenRouterUse.keyVerification.egressRow, "generic-food-proposal-integration-v1.md#OpenRouter and the model endpoints web lookup uses")
+        XCTAssertNotEqual(OpenRouterUse.keyVerification.egressRow, OpenRouterUse.webLookup.egressRow)
         XCTAssertEqual(OpenRouterUse.labelPhotoRead.policyEntry, OpenRouterUse.labelPhotoCatalogueCheck.policyEntry)
         // Confirm enrichment (phase gate section 6, PR 5): one policy entry, one row per part.
         let enrichment: [OpenRouterUse] = [.confirmEnrichmentDetails, .confirmEnrichmentNutrients,

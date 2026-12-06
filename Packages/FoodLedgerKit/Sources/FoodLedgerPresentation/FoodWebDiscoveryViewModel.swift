@@ -16,7 +16,18 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     @Published public private(set) var keyMessage: String?
     @Published public private(set) var searchMessage: String?
     @Published public private(set) var result: FoodWebDiscoveryResult?
+    /// The per-call results of the last key check (#610): Add or replace, or Verify. Nil before any check.
+    @Published public private(set) var verification: OpenRouterKeyVerification?
+    /// True while Verify checks the saved key's models.
+    @Published public private(set) var isVerifying = false
     private let provider: any FoodWebDiscovering
+    /// The model check of key verification (#610). Nil keeps the key-only check on Add (the Gemini screen).
+    private let verifier: (any OpenRouterKeyVerifying)?
+    /// The key whose check could not finish; Save without verifying is offered only while the field still
+    /// holds it. `unverifiedKeyPassedKeyCheck` records whether its key-only check passed (K1).
+    private var unverifiedCandidate: String?
+    private var unverifiedKeyPassedKeyCheck = false
+    private var verifyTask: Task<[OpenRouterKeyCheckResult], Error>?
     private let keys: any FoodWebKeyStoring
     /// The Settings › OpenRouter gate (docs/openrouter-single-consent-v1-amendment.md O1.2, O1-D2):
     /// asked before validation, so Revalidate with the switch off keeps the session's validation.
@@ -28,7 +39,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     private var validatedKey: String?
     private var generation = 0
     private var searchGeneration = 0
-    private var validation: Task<Void, Error>?
+    private var validation: Task<[OpenRouterKeyCheckResult]?, Error>?
     private var search: Task<FoodWebDiscoveryResult, Error>?
     /// A recheck asked for while validation was running; it runs once validation finishes, fails
     /// or is cancelled, and only if the key is still unread (#493).
@@ -45,9 +56,11 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     @Published public private(set) var removalFailed = false
 
     public init(egress: any OpenRouterEgressPermitting, provider: any FoodWebDiscovering, keys: any FoodWebKeyStoring,
+                verifier: (any OpenRouterKeyVerifying)? = nil,
                 providerName: String = "Gemini", operatorName: String = "Google", keyManagementName: String = "AI Studio") {
         self.egress = egress
         self.provider = provider
+        self.verifier = verifier
         self.keys = keys
         self.providerName = providerName; self.operatorName = operatorName; self.keyManagementName = keyManagementName
         loadSavedKeyState()
@@ -110,7 +123,20 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     /// The key screen's save button (O1-D2): with the switch off it saves the key without validating it.
     public var saveButtonTitle: String {
         if !validationPermitted { return "Save key" }
+        if verifier != nil { return isValidating ? OpenRouterKeyVerificationCopy.verifyingTitle : OpenRouterKeyVerificationCopy.saveTitle }
         return isValidating ? "Validating…" : "Save and validate key"
+    }
+
+    /// Verify (#610): offered for a saved key while nothing else runs. Only a tap starts it.
+    public var canVerify: Bool {
+        verifier != nil && hasSavedKey && !removalFailed && !isValidating && !isVerifying
+    }
+
+    /// Save without verifying (#610): only after a check that could not finish, and only while the field
+    /// still holds the key that was checked.
+    public var canSaveWithoutVerifying: Bool {
+        guard let unverifiedCandidate, !isValidating, !isVerifying else { return false }
+        return keyEntry.trimmingCharacters(in: .whitespacesAndNewlines) == unverifiedCandidate
     }
 
     /// Settings › OpenRouter changed: redraw what reads the switch on demand.
@@ -126,8 +152,86 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     public func validateAndSaveKey() async {
         guard !isValidating else { return }
         let key = keyEntry.trimmingCharacters(in: .whitespacesAndNewlines)
-        keyEntry = ""
+        unverifiedCandidate = nil
+        verification = nil
+        // With key verification the typed key stays in the field until it is saved, so it can be corrected.
+        if verifier == nil { keyEntry = "" }
         await validate(key: key, saveNewKey: true)
+    }
+
+    /// The explicit unverified save (#610), offered only after a check that could not finish. It sends
+    /// nothing. A key whose key-only check passed in this session counts as validated (K1); otherwise it is
+    /// validated on first use like any saved key.
+    public func saveWithoutVerifying() {
+        guard canSaveWithoutVerifying, let key = unverifiedCandidate else { return }
+        let keyCheckPassed = unverifiedKeyPassedKeyCheck
+        unverifiedCandidate = nil
+        cancelSearch()
+        invalidateUsability()
+        generation += 1
+        do { try keys.save(key) } catch {
+            keyMessage = "The device Keychain could not save the key."
+            return
+        }
+        removalFailed = false
+        hasSavedKey = true
+        keyLoadFailed = false
+        keyEntry = ""
+        if keyCheckPassed { validatedKey = key; keyIsUsable = true }
+        keyMessage = OpenRouterKeyVerificationCopy.savedUnverified
+    }
+
+    /// Verify (#610) for the saved key, only on the person's tap. It makes sure the key is validated in the
+    /// session first (K1: the key-only check, only if not done yet), then sends one fixed-text call per model
+    /// web lookup uses. It never saves, replaces or removes the key.
+    public func verifySavedKey() async {
+        guard canVerify, let verifier else { return }
+        isVerifying = true
+        verification = nil
+        unverifiedCandidate = nil
+        let readiness = await ensureValidatedKey()
+        let notRun = verifier.modelSteps.map { OpenRouterKeyCheckResult(step: $0, outcome: .notRun) }
+        guard readiness == .ready, let key = validatedKey, (try? loadKey()) == key else {
+            let keyOutcome: OpenRouterKeyCheckOutcome = switch readiness {
+            case .notPermitted: .notPermitted
+            case .rejected: .keyRejected
+            case .ready, .noKey: .notRun
+            case .notValidated: lastValidationFailure.map(Self.keyOutcome) ?? .failed(status: nil)
+            }
+            verification = OpenRouterKeyVerification(results: [.init(step: .key, outcome: keyOutcome)] + notRun)
+            if readiness == .noKey { keyMessage = OpenRouterBlockedText.noKey }
+            isVerifying = false
+            return
+        }
+        let current = generation
+        let task = Task { try await verifier.verifyModels(key: key) }
+        verifyTask = task
+        let results: [OpenRouterKeyCheckResult]
+        do { results = try await task.value } catch {
+            if generation == current { isVerifying = false; verifyTask = nil }
+            return
+        }
+        guard generation == current else { return }
+        verifyTask = nil
+        let check = OpenRouterKeyVerification(results: [.init(step: .key, outcome: .working)] + results)
+        verification = check
+        keyMessage = check.wasNotPermitted ? OpenRouterBlockedText.switchOff
+            : check.saveDecision == .save ? OpenRouterKeyVerificationCopy.verifiedSavedKey
+            : OpenRouterKeyVerificationCopy.savedKeyNotVerified
+        isVerifying = false
+    }
+
+    /// The key-only step's outcome from the existing validation error (its exact status is not kept there).
+    static func keyOutcome(_ error: FoodWebDiscoveryError) -> OpenRouterKeyCheckOutcome {
+        switch error {
+        case .credentialRejected: .keyRejected
+        case .permissionDenied: .refused
+        case .quotaExceeded: .limited(status: nil)
+        case .timedOut, .connectionFailed: .unreachable
+        case .invalidResponse: .unexpectedReply
+        case .notPermitted: .notPermitted
+        case .requestRejected, .invalidQuery, .serviceUnavailable: .failed(status: nil)
+        }
     }
 
     /// Reopening never assumes a stored key remains valid or enabled.
@@ -204,11 +308,24 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         let current = generation
         isValidating = true
         keyMessage = nil
-        let task = Task { [provider] in try await provider.validate(key: key) }
+        let verifier = saveNewKey ? self.verifier : nil
+        let task = Task { [provider] () -> [OpenRouterKeyCheckResult]? in
+            try await provider.validate(key: key)
+            // Key verification (#610): the model calls follow only a passed key-only check, before any save.
+            return try await verifier?.verifyModels(key: key)
+        }
         validation = task
         do {
-            try await task.value
+            let modelResults = try await task.value
             guard generation == current else { return }
+            if let modelResults {
+                let check = OpenRouterKeyVerification(results: [.init(step: .key, outcome: .working)] + modelResults)
+                verification = check
+                if check.saveDecision != .save {
+                    endUnsavedCheck(check, key: key, keyCheckPassed: true, priorKey: priorKey, priorUsable: priorUsable)
+                    return
+                }
+            }
             if saveNewKey {
                 do { try keys.save(key) }
                 catch {
@@ -233,9 +350,14 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
             removalFailed = false
             validatedKey = key
             keyIsUsable = true
-            keyMessage = saveNewKey
-                ? "Key validated and saved on this device. Search access and quota are checked when you search."
-                : "Saved key revalidated. Search access and quota are checked when you search."
+            if modelResults != nil {
+                keyEntry = ""
+                keyMessage = OpenRouterKeyVerificationCopy.verifiedAndSaved
+            } else {
+                keyMessage = saveNewKey
+                    ? "Key validated and saved on this device. Search access and quota are checked when you search."
+                    : "Saved key revalidated. Search access and quota are checked when you search."
+            }
         } catch {
             guard generation == current else { return }
             lastValidationFailure = error as? FoodWebDiscoveryError
@@ -259,7 +381,39 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
                 // A new key that was never saved leaves the saved key alone.
                 do { if try loadKey() == key { invalidateRejectedKey(expectedKey: key) } } catch { if !saveNewKey { removalFailed = true } }
             }
+            if let verifier, !(error is CancellationError) {
+                let keyOutcome = (error as? FoodWebDiscoveryError).map(Self.keyOutcome) ?? .failed(status: nil)
+                let check = OpenRouterKeyVerification(results: [.init(step: .key, outcome: keyOutcome)]
+                    + verifier.modelSteps.map { .init(step: $0, outcome: .notRun) })
+                verification = check
+                endUnsavedCheck(check, key: key, keyCheckPassed: false, priorKey: priorKey, priorUsable: priorUsable)
+                return
+            }
             keyMessage = message(for: error) + (saveNewKey ? " The new key was not saved." : "")
+        }
+        isValidating = false
+        validation = nil
+        runPendingRecheck()
+    }
+
+    /// A new key's check did not pass every call (#610): nothing is saved and the typed key stays in the
+    /// field. The saved key, if any, is untouched and keeps its validation in this session. Save without
+    /// verifying is offered only when the check could not finish, never after a 401 or 403 or a refusal by
+    /// Settings › OpenRouter.
+    private func endUnsavedCheck(_ check: OpenRouterKeyVerification, key: String, keyCheckPassed: Bool,
+                                 priorKey: String?, priorUsable: Bool) {
+        if let priorKey, priorKey != key, (try? keys.load()) == priorKey {
+            validatedKey = priorKey
+            keyIsUsable = priorUsable
+        }
+        if check.wasNotPermitted {
+            keyMessage = OpenRouterBlockedText.switchOff
+        } else if check.saveDecision == .offerUnverifiedSave {
+            unverifiedCandidate = key
+            unverifiedKeyPassedKeyCheck = keyCheckPassed
+            keyMessage = OpenRouterKeyVerificationCopy.couldNotFinish
+        } else {
+            keyMessage = OpenRouterKeyVerificationCopy.notSaved
         }
         isValidating = false
         validation = nil
@@ -284,6 +438,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         removalFailed = false
         hasSavedKey = true
         keyLoadFailed = false
+        keyEntry = ""
         keyMessage = "Key saved. Turn on OpenRouter in Settings to validate it."
     }
 
@@ -396,6 +551,7 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
     public func closeCredentialEditor() {
         generation += 1
         validation?.cancel(); validation = nil; isValidating = false
+        cancelVerification()
         keyEntry = ""
         cancelSearch()
         runPendingRecheck()
@@ -475,9 +631,17 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         validation?.cancel()
         validation = nil
         isValidating = false
+        cancelVerification()
         keyEntry = ""
         cancelSearch()
         runPendingRecheck()
+    }
+
+    private func cancelVerification() {
+        verifyTask?.cancel(); verifyTask = nil
+        isVerifying = false
+        unverifiedCandidate = nil
+        verification = nil
     }
 
     private func cancelSearch() {

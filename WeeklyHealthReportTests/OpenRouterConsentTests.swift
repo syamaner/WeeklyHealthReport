@@ -144,8 +144,8 @@ final class OpenRouterConsentTests: XCTestCase {
         let amendment = try String(contentsOf: docs.appendingPathComponent("openrouter-single-consent-v1-amendment.md"), encoding: .utf8)
 
         let section = try XCTUnwrap(PrivacyPolicySections.split(policy).sections.first { $0.heading == "OpenRouter" })
-        // The approved text of section 3.5, as amended by CE1 PR 5 (3.5a) and #597 (3.5b), word for word.
-        let amended = try XCTUnwrap(amendment.range(of: "### 3.5b Privacy policy as amended by #597"))
+        // The approved text of section 3.5, as amended by CE1 PR 5 (3.5a), #597 (3.5b) and #610 (3.5c), word for word.
+        let amended = try XCTUnwrap(amendment.range(of: "### 3.5c Privacy policy as amended by #610"))
         let start = try XCTUnwrap(amendment.range(of: "```text\nOpenRouter\n\n", range: amended.upperBound..<amendment.endIndex))
         let end = try XCTUnwrap(amendment.range(of: "\n```", range: start.upperBound..<amendment.endIndex))
         XCTAssertEqual(section.body, String(amendment[start.upperBound..<end.lowerBound]))
@@ -174,7 +174,7 @@ final class OpenRouterConsentTests: XCTestCase {
         }
 
         let rows = egress.components(separatedBy: "\n").filter { $0.hasPrefix("| OpenRouter") }
-        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.count, 5)
         for row in rows {
             XCTAssertTrue(inForce.contains { Self.egressRow($0.egressRow ?? "\u{0}", matches: row) }, "an OpenRouter row maps to an in-force use")
         }

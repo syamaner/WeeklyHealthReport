@@ -6,6 +6,9 @@ import Foundation
 public enum OpenRouterUse: String, CaseIterable, Sendable {
     case keyValidation
     case webLookup
+    /// Key verification (#610): one fixed-text call per web lookup model endpoint, only when the person adds
+    /// or replaces a key or taps Verify (docs/generic-food-proposal-integration-v1.md, key verification amendment).
+    case keyVerification
     case labelPhotoRead
     case labelPhotoCatalogueCheck
     /// The pasted label text adapters exist in code but are not wired into the app (route closed by D38).
@@ -22,7 +25,7 @@ public enum OpenRouterUse: String, CaseIterable, Sendable {
     /// Whether the use is in force in the app. The app's gate refuses every use that is not.
     public var isInForce: Bool {
         switch self {
-        case .keyValidation, .webLookup, .labelPhotoRead, .labelPhotoCatalogueCheck,
+        case .keyValidation, .webLookup, .keyVerification, .labelPhotoRead, .labelPhotoCatalogueCheck,
              .confirmEnrichmentDetails, .confirmEnrichmentNutrients,
              .confirmEnrichmentDetailsCatalogueCheck, .confirmEnrichmentNutrientsCatalogueCheck: true
         case .pastedLabelTextRead, .pastedLabelTextCatalogueCheck: false
@@ -34,6 +37,7 @@ public enum OpenRouterUse: String, CaseIterable, Sendable {
         switch self {
         case .keyValidation: "Key validation."
         case .webLookup: "Web lookup."
+        case .keyVerification: "Key verification."
         case .labelPhotoRead, .labelPhotoCatalogueCheck: "Label photo reading."
         case .confirmEnrichmentDetails, .confirmEnrichmentNutrients,
              .confirmEnrichmentDetailsCatalogueCheck, .confirmEnrichmentNutrientsCatalogueCheck: "Confirm suggestions."
@@ -46,7 +50,8 @@ public enum OpenRouterUse: String, CaseIterable, Sendable {
     /// destination cell, so each use maps to exactly one row (Confirm enrichment phase gate section 6).
     public var egressRow: String? {
         switch self {
-        case .keyValidation, .webLookup: "generic-food-proposal-integration-v1.md"
+        case .keyValidation, .webLookup: "generic-food-proposal-integration-v1.md#OpenRouter and its configured providers"
+        case .keyVerification: "generic-food-proposal-integration-v1.md#OpenRouter and the model endpoints web lookup uses"
         case .labelPhotoRead, .labelPhotoCatalogueCheck: "label-photo-ai-prefill-v1.md"
         case .confirmEnrichmentDetails, .confirmEnrichmentDetailsCatalogueCheck:
             "confirm-enrichment-openrouter-v1.md#OpenRouter System One"

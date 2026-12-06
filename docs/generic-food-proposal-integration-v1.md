@@ -184,6 +184,85 @@ carried in the review result and shown in Settings › Developer tools, never wi
 the key or any payload. It is not persisted: the stored review gate record keeps
 its existing `rankingAvailable` field and shape.
 
+### Key verification amendment (#610)
+
+Status: the owner approved these terms on 6 December 2026 (#610). The owner
+confirmed the call targets and the verify-before-save scope on the same day.
+They are in force from the merge of the PR that carries them.
+
+On 6 December 2026 a new key passed the key-only check (GET v1/key), but web
+lookup then received HTTP 403 from OpenRouter. The same request worked with
+another key, so the likely cause is a setting of the new key: its guardrails,
+allowed models or providers, workspace, or privacy settings. The key-only check
+reads key details only, so it cannot show this. Key verification adds one
+OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
+
+* **Targets.** Verification sends one call to each model endpoint the composed
+  web lookup uses. The calls are derived from the provider's own route values,
+  so they cannot drift from the lookup:
+  * the search model (`OpenRouterFoodProvider.extractionModel` on the search
+    endpoint), which web lookup uses for search, source choice and the
+    applicability check;
+  * the extraction route, when it is a different model endpoint;
+  * the Jev selection model through TypeSafe, only when the lookup is composed
+    to rank with Jev.
+  The app today composes Grok extraction (xAI, `xai/zdr`) and Luna
+  applicability, so verification makes exactly two calls: Luna on Azure
+  ("Search model") and Grok on xAI ("Extraction model"). The owner first
+  named Jev as the second target. On 6 December 2026 the owner confirmed the
+  composed routes instead, because the app's web lookup does not call Jev.
+* **Payload.** Each call carries one fixed user message
+  (`OpenRouterFoodProvider.keyVerificationText`). The message holds no food
+  terms, nothing the person typed, no personal or Health data and no key. The
+  calls use the same request headers as the lookup and the same provider object
+  (`only`/`order` the one endpoint, no fallbacks, `require_parameters`,
+  `data_collection: deny`, `zdr: true`). The route's own reasoning setting is
+  kept. The completion limit is 16 tokens. There is no `response_format`, and
+  the web search plugin is off. Verification therefore does not test web search
+  (the Exa plugin); the Settings screen says so. A Jev call on `alpha/decisions`
+  carries the fixed text as its state and one fixed choice question. It has no
+  token parameter, because `require_parameters` would refuse an unknown one.
+  The body is refused before sending if it contains the key.
+* **Triggers.** Only the person's own action starts verification, never launch,
+  foreground, first use, opening a screen or the background. There are two
+  triggers:
+  * Adding or replacing the key ("Verify and save key"). The model calls follow
+    a passed key-only check and come before any save.
+  * "Verify saved key" for a saved key. It first makes sure the key is validated
+    in the session (K1: the key-only check, only if not already done), then
+    sends the model calls. It never saves, replaces or removes the key.
+
+  With Settings › OpenRouter off, nothing is sent. Save key then stores the key
+  unvalidated, as O1-D2 describes; this is unchanged.
+* **Attempts.** Each call is sent once. The #500 retry terms do not apply. The
+  O1 gate is asked as `keyVerification` immediately before each call. A refusal
+  stops the check there: that call is "not sent", the rest are "not checked",
+  and nothing is saved.
+* **Results.** Each call is shown on its own line, judged only by its status:
+  * 401: key rejected;
+  * 403: refused, with a pointer to the key's allowed models and providers,
+    guardrails, workspace and privacy settings, and no claim that any one of
+    them is the cause;
+  * 402 or 429: credit or rate limit;
+  * any other status, with its number: did not complete;
+  * no connection or a timeout: unreachable.
+
+  A 200 reply counts as working only when its model and provider match the
+  route. Otherwise, or if it is unreadable, too large or echoes the key, the
+  call is "not verified". An error object inside a 200 reply is classified by
+  its code. Reply text is never shown.
+* **Saving.** A new or replacement key is saved only when every call works. On
+  401 or 403 from any step, the key is not saved, the typed key stays in the
+  field so it can be corrected, and no unverified save is offered. When the
+  check could not finish (unreachable, 402 or 429, another status, or an
+  unexpected reply), nothing is saved silently. The screen offers an explicit
+  "Save without verifying", only while the field still holds the key that was
+  checked. A key saved that way counts as validated in the session only if its
+  key-only check passed. A failed replacement leaves the saved key and its
+  session validation untouched.
+* **Lookup copy.** The web lookup's 403 message points to Verify saved key in
+  Settings › OpenRouter, to see which model refused.
+
 ### Public HTML size gate (05:45 London)
 
 Bounded diagnostic HTTP/1.1 GETs measured two previously rejected primary HTML
