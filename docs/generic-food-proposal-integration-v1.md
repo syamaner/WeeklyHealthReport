@@ -235,9 +235,9 @@ OpenRouter use, `keyVerification`, distinct from key validation and web lookup.
     rejects with 401 (K1.5), exactly as on first use. If another request has
     the key rejected while the model calls run, the remaining calls are not
     sent and no result is shown for the removed key. When a key is later
-    rejected, a Verify result or pass message shown for it is withdrawn, even
-    after the editor has closed. A result and Save without verifying offer
-    for a different typed key stay.
+    rejected, a Verify result or message about the saved key shown for it is
+    withdrawn, even after the editor has closed. A different typed key's
+    pending Save without verifying offer, and its result, stay.
 
   With Settings › OpenRouter off, nothing is sent. Save key then stores the key
   unvalidated, as O1-D2 describes; this is unchanged.

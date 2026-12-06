@@ -649,9 +649,11 @@ public final class FoodWebDiscoveryViewModel: ObservableObject, FoodWebCredentia
         // more is sent with a rejected key, and no pass is shown for it (#610).
         // A shown result that belongs to another key's pending unverified-save offer stays with that offer.
         if verifyTask != nil { cancelVerification() } else if unverifiedCandidate == nil { verification = nil }
-        // A pass message survives closing the editor, so it is withdrawn whenever the key is rejected.
+        // A message about the saved key survives closing the editor, so it is withdrawn whenever that key
+        // is rejected.
         if [OpenRouterKeyVerificationCopy.verifiedSavedKey, OpenRouterKeyVerificationCopy.savedKeyNotVerified,
-            OpenRouterKeyVerificationCopy.verifiedAndSaved].contains(keyMessage) { keyMessage = nil }
+            OpenRouterKeyVerificationCopy.verifiedAndSaved, OpenRouterKeyVerificationCopy.savedKeyUnchanged,
+            OpenRouterKeyVerificationCopy.savedUnverified].contains(keyMessage) { keyMessage = nil }
         let current: String?
         do { current = try loadKey() } catch {
             // Unreadable, so not deleted: the rejected key is treated as retained (K1.5).

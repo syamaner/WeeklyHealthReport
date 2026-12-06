@@ -446,6 +446,20 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         XCTAssertNil(adding.verification)
     }
 
+    /// "Saved key unchanged" is withdrawn when that key is later rejected, even after the editor closed.
+    func testTheSavedKeyUnchangedMessageIsWithdrawnWhenTheKeyIsRejected() async throws {
+        let keys = CountingKeys(key: old)
+        let screen = model(keys: keys, verifier: ScriptedVerifier(.working, .refused))
+        await screen.revalidateSavedKey()
+        screen.keyEntry = old
+        await screen.validateAndSaveKey()
+        XCTAssertEqual(screen.keyMessage, OpenRouterKeyVerificationCopy.savedKeyUnchanged)
+        screen.closeCredentialEditor()
+        screen.reject(try screen.credentialForRequest())
+        XCTAssertNil(try keys.load())
+        XCTAssertNil(screen.keyMessage)
+    }
+
     /// Rejecting the saved key leaves a different key's pending unverified-save offer and its result alone.
     func testRejectingTheSavedKeyKeepsAnotherKeysOffer() async throws {
         let keys = CountingKeys(key: old)
@@ -454,11 +468,13 @@ final class OpenRouterKeyVerificationPresentationTests: XCTestCase {
         screen.keyEntry = new
         await screen.validateAndSaveKey()
         XCTAssertTrue(screen.canSaveWithoutVerifying)
+        let replacementResult = screen.verification
+        XCTAssertEqual(replacementResult?.results.last?.outcome, .unreachable)
         await provider.fail(with: .credentialRejected)
         await screen.revalidateSavedKey()
         XCTAssertNil(try keys.load(), "the rejected saved key is removed (K1.5)")
         XCTAssertTrue(screen.canSaveWithoutVerifying, "the replacement's offer stays")
-        XCTAssertNotNil(screen.verification)
+        XCTAssertEqual(screen.verification, replacementResult, "the replacement's own result stays")
     }
 
     func testFirstUseAndRecheckNeverSendAModelCall() async {
