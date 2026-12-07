@@ -89,8 +89,10 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         let selected = try Self.options([("h1", "per_serving", "Per serving")], stored: "h1", basis: .perServing(try Self.grams(30)),
                                         servingSize: about)
         XCTAssertEqual(LabelColumnText.row(selected, saved: false)?.value, "Per serving, 30 g")
-        // Ranges and marks as either serving reading (v2 or v3) sees them.
-        for printed in ["Serving size 25-30g", "Serving size 25 grams - 30g", "每1份量約30公克"] {
+        // Ranges and marks as either serving reading (v2 or v3) sees them, and a header-derived line
+        // neither reading can locate, which is never shown as exact even when it prints one number.
+        for printed in ["Serving size 25-30g", "Serving size 25 grams - 30g", "每1份量約30公克", "Per slice (about 30g)", "Per slice (25-30g)",
+                        "Per slice (30g)"] {
             let size = PastedLabelManifest.Candidate.ServingSize(printedText: printed, decimalText: "30",
                                                                   unit: printed.hasPrefix("每") ? "公克" : "g", canonicalUnit: "g")
             let ranged = try Self.options([("h1", "per_100g", "Per 100g"), ("h2", "per_serving", "Per serving")], stored: "h1",

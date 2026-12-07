@@ -108,17 +108,20 @@ public struct LabelColumnOptions: Equatable, Sendable {
         }
     }
 
-    /// A printed serving size read as approximate or as a range by either serving reading (v2,
-    /// contract 6.3, or v3, reader v3 section 5.6). Conservative and version-free: an approximate
-    /// weight is never shown as exact, whichever parser read the label.
+    /// Whether a printed serving size may be approximate. Conservative and version-free: shown as
+    /// exact only when a serving reading (v2, contract 6.3, or v3, reader v3 section 5.6) reads it as
+    /// exact and neither reads it as approximate or a range. A line neither can locate ("Per slice
+    /// (about 30g)") is never shown as exact.
     static func isApproximate(_ size: PastedLabelManifest.Candidate.ServingSize?) -> Bool {
         guard let size else { return false }
-        return [PastedLabelServingPolicy.exactness(size), PastedLabelServingPolicy.exactnessV3(size)].contains { reading in
+        let readings = [PastedLabelServingPolicy.exactness(size), PastedLabelServingPolicy.exactnessV3(size)]
+        let doubtful = readings.contains { reading in
             switch reading {
             case .approximate, .range: true
             case .exact, .unmatched: false
             }
         }
+        return doubtful || !readings.contains(.exact)
     }
 
     /// The options for Confirm's selected candidate on any label route (pasted text, Taiwan photo,
