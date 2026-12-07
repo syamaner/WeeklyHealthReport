@@ -5899,3 +5899,19 @@ Excluded: the orchestrating session's own messages, the web page fetches' own mo
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 0.20/M cache read, 20/M output). These rates were not rechecked on 6 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: this is the design window only; the implementation is not started. The change is 4 documentation files and no code.
+
+## WHR-502-P1-2026-12-07: Claude Code Confirm column choice P1, Read from row (#502)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `a6b18332a8b1c29ca`) delivered phase P1 of #502 on `feat/502-confirm-read-from-p1`: `LabelColumnOptions` and the column formatter, a read-only Read from row on every label route, the opening unit following the stored column (decision 2, the C8 amendment in force), re-log with the saved column and no switch, contract, view-model and render tests, and dated documentation amendments. No persisted change. It ran two blind invariant reviews and four Codex defect reviews, folding the sound findings.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Implementation, tests, gates, simulator check, reviews and folds | 50,646,871 (49,249,297) | 1,397,024 | 158,064 | 50,804,935 | **$20.00** |
+
+Method: `phase_usage.py --format claude --since 2026-12-07T00:47:31Z`, run separately on three transcripts and summed (USD 19.9984594): the delivery agent (USD 17.96463, read at 04:50:00Z), the first invariant reviewer (agent `a2cf73fa9d7d56785`, USD 1.431245) and the second invariant reviewer (agent `a7fd2a64a679f59d9`, USD 0.6025844). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: the delivery agent's work after 04:50:00Z (this row, the push and the pull request) and the four Codex reviews, which ran outside these transcripts.
+
+Excluded: the orchestrating session's own messages, the Codex reviews' model use and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 7 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: the phase took four Codex rounds, each finding a presentation defect in how serving weights are worded (small weights, approximate and range sizes, unlocated serving lines, the selected header); none touched stored data. The long FoodLedgerKit runs on this machine (about 2.5 hours for one full run while other sessions shared the build) were the main time cost.
