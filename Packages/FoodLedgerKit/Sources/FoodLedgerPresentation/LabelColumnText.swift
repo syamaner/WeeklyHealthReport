@@ -1,4 +1,3 @@
-import Foundation
 import FoodLedgerApplication
 import FoodLedgerDomain
 import SwiftUI
