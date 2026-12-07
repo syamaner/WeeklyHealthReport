@@ -77,14 +77,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
             case "per_100ml": basis = .per100Millilitres
             default:
                 if header.headerID == storedHeaderID, let storedBasis, case let .perServing(quantity) = storedBasis {
-                    if quantity.unit == .count {
-                        basis = .perServing(.notStated(.notRead))
-                    } else if weightRule == .labelServingSize, Self.isApproximate(candidate.servingSize),
-                              PastedLabelSource.servingQuantity(candidate.servingSize) == quantity {
-                        basis = .perServing(.approximate(quantity))
-                    } else {
-                        basis = .perServing(.stated(quantity))
-                    }
+                    // The weight the values are scaled by, which may be the person's exact correction;
+                    // a printed approximation is shown by Confirm's serving-size line, not here.
+                    basis = .perServing(quantity.unit == .count ? .notStated(.notRead) : .stated(quantity))
                 } else {
                     basis = .perServing(Self.weight(header, candidate: candidate, perServingCount: perServingCount, rule: weightRule))
                 }
@@ -113,13 +108,16 @@ public struct LabelColumnOptions: Equatable, Sendable {
         }
     }
 
-    /// A printed serving size read as approximate or as a range by the pasted serving policy's
-    /// reading of the printed line (contract 6.3), so an approximate weight is never shown as exact.
+    /// A printed serving size read as approximate or as a range by either serving reading (v2,
+    /// contract 6.3, or v3, reader v3 section 5.6). Conservative and version-free: an approximate
+    /// weight is never shown as exact, whichever parser read the label.
     static func isApproximate(_ size: PastedLabelManifest.Candidate.ServingSize?) -> Bool {
         guard let size else { return false }
-        switch PastedLabelServingPolicy.exactness(size) {
-        case .approximate, .range: return true
-        case .exact, .unmatched: return false
+        return [PastedLabelServingPolicy.exactness(size), PastedLabelServingPolicy.exactnessV3(size)].contains { reading in
+            switch reading {
+            case .approximate, .range: true
+            case .exact, .unmatched: false
+            }
         }
     }
 
