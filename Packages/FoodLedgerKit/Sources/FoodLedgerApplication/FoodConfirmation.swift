@@ -276,9 +276,12 @@ public struct FoodConfirmationState: Codable, Equatable, Sendable {
            quantity.value == nil {
             quantity = FoodQuantityDraft(unit: .millilitres)
         }
-        // Pasted label Confirm v1 (#306) C8: servings by default when the label states a serving.
-        // Only the unit; the amount stays empty.
+        // Confirm column choice v1 (#502) decision 2, replacing pasted label Confirm v1 (#306) C8:
+        // the unit follows the stored column. A per-serving column opens on servings; a per 100 g
+        // (mL) column stays on grams (millilitres), with servings still in the picker wherever the
+        // serving policies allow them. Only the unit; the amount stays empty.
         if reopened == nil, pastedLabel, quantity.value == nil, quantity.directWeight == nil,
+           case .perServing = input.candidates[0].candidate.identity.servingBasis,
            LabelServingPolicy.serving(input, candidate: input.candidates[0]) != nil {
             quantity = FoodQuantityDraft(unit: .count)
         }

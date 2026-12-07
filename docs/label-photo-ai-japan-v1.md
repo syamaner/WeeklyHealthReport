@@ -2,6 +2,8 @@
 
 Status: **contract, egress amendment and architecture gate, 2 December 2026; implemented in J1 to J3 (section 12).** **Decided by the owner on 2 December 2026:** J1 (2.5), J2, J3 (switch), J5 to J8 as recommended, and the E2 and E13 amendments in section 8. The photo download and the J4 run each still need the owner's yes. It extends the [label photo AI pre-fill v1](label-photo-ai-prefill-v1.md) route (#316) to Japanese nutrition labels (栄養成分表示). The architecture gate returned FAIL, then PASS WITH CHANGES on re-check (2 December 2026); every required change is applied here (section 12). The owner's decisions and egress approval are recorded below; J1 code may start. Nothing here changes the Taiwan route's sent bytes, its stored records or any frozen file.
 
+**Amendment, 7 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md), decision 2, in force with #502 P1).** The servings default this route takes from label photo v1 (4.2 item 3, pasted Confirm v1 C8) is replaced: the amount unit follows the stored column (grams on a per 100 g column, servings on a per-serving column), with servings still offered under `label-photo-serving-japan-v1`. Confirm shows a read-only "Read from" row; a per-serving column's weight is its header's own exact weight only, as in section 5. The stored-column part lands with P3; nothing sent, stored or verified changes at P1.
+
 ## 1. Problem
 
 The owner travels to Japan in December 2026. Today every label route declines a Japanese label:

@@ -460,6 +460,15 @@ public final class FoodConfirmationViewModel: ObservableObject {
     /// A pasted label without a readable serving size can be logged in servings only.
     public var pastedLabelServingsOnly: Bool { state.labelServing?.unit == .count }
 
+    /// The "Read from" row of every label route (docs/confirm-column-choice-v1.md, P1): the column the
+    /// values come from and the other printed columns, read only. `freshReading` is a new reading on
+    /// Confirm; otherwise (re-log, a favourite, a reopened entry) the row says the column was saved
+    /// with the entry (decision 3). Nil off the label routes.
+    public func labelReadFrom(freshReading: Bool) -> LabelReadFromRow? {
+        guard let options = state.labelColumnOptions else { return nil }
+        return LabelColumnText.row(options, saved: !freshReading || state.reopened != nil)
+    }
+
     public var availableVolumeConversion: QuantityConversionDraft? {
         guard state.correction == nil, state.quantity.directWeight == nil,
               state.quantity.conversion == nil,
@@ -1922,6 +1931,9 @@ public struct FoodConfirmationView: View {
 
     private var quantitySection: some View {
         Section(model.amountSectionTitle) {
+            if let readFrom = model.labelReadFrom(freshReading: pastedLabel?.isEditable == true || labelPhoto != nil) {
+                LabelReadFromRows(row: readFrom)
+            }
             if model.state.isSourceRecipe {
                 Text("Representative recipe: enter how many servings of this source recipe you ate, for example 0.5. Check the source recipe yield in the reference details; a vendor’s plate may differ. Cooked serving weight is unknown.").font(.caption)
             }

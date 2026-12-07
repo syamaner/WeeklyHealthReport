@@ -36,6 +36,8 @@ CODE_READ_DOCS = {
     "docs/background-export-v1-p1.md",
     "docs/background-export-v1-p2.md",
     "docs/background-export-v1-p3.md",
+    # Cited by the Confirm column choice P1 application, presentation and contract tests (#502).
+    "docs/confirm-column-choice-v1.md",
     # Cited by the recipes v1 domain, application, store and archive code and tests (#572).
     "docs/recipes-v1-contract.md",
     "docs/recipes-v1-phase-1.md",
