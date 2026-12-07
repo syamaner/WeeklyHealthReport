@@ -224,6 +224,23 @@ final class ConfirmColumnChoiceP1ContractTests: XCTestCase {
                                                       servingBasis: .perServing(try Self.grams(45)), details: J.details(perServing: true)))
         XCTAssertEqual(opening(japanServing).unit, .count, "Japan photo, a per-serving stored column")
         XCTAssertNil(opening(japanServing).value)
+        // Japan photo, per 100 mL with an exact serving in mL: the case C8 used to open on servings.
+        let base = try J.candidate()
+        let mlCells = base.cells.map { cell in
+            PastedLabelManifest.Candidate.Cell(rowID: cell.rowID, parentRowID: cell.parentRowID, nutrient: cell.nutrient,
+                printedLabel: cell.printedLabel, headerID: cell.headerID, basis: "per_100ml", printedText: cell.printedText,
+                comparator: cell.comparator, decimalText: cell.decimalText, unit: cell.unit, canonicalUnit: cell.canonicalUnit,
+                servingConversion: cell.servingConversion)
+        }
+        let mlCandidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "ja", servingSize: .init(printedText: "1本(250ml)", decimalText: "250", unit: "ml", canonicalUnit: "ml"),
+            servingsPerPack: nil, headers: [.init(headerID: "h1", printedText: "100ml当たり", basis: "per_100ml", servingConversion: nil)],
+            cells: mlCells, warnings: base.warnings)
+        let japanMl = try J.input(try J.manifest(candidate: mlCandidate, servingBasis: .per100Millilitres))
+        XCTAssertEqual(LabelServingPolicy.serving(japanMl, candidate: japanMl.candidates[0]),
+                       try PositiveQuantity(value: 250, unit: .millilitres), "servings stay offered")
+        XCTAssertEqual(opening(japanMl).unit, .millilitres, "Japan photo, per 100 mL with an exact serving")
+        XCTAssertNil(opening(japanMl).value)
     }
 
     func test10AQueryAmountKeepsItsUnit() throws {

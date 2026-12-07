@@ -61,7 +61,8 @@ public enum LabelColumnText {
     }
 
     static func amount(_ quantity: PositiveQuantity, spoken: Bool) -> String {
-        let number = quantity.value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_GB")))
+        // Significant digits, so a small positive weight is never shown as 0.
+        let number = quantity.value.formatted(.number.precision(.significantDigits(1...6)).grouping(.never).locale(Locale(identifier: "en_GB")))
         switch quantity.unit {
         case .grams: return spoken ? "\(number) \(quantity.value == 1 ? "gram" : "grams")" : "\(number) g"
         case .millilitres: return spoken ? "\(number) \(quantity.value == 1 ? "millilitre" : "millilitres")" : "\(number) mL"
