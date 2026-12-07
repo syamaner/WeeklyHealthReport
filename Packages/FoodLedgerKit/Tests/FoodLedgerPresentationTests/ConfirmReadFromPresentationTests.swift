@@ -59,7 +59,8 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         let row = try XCTUnwrap(LabelColumnText.row(options, saved: false))
         XCTAssertEqual(row.title, "Read from")
         XCTAssertEqual(row.value, "Per 100 g")
-        XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams")
+        XCTAssertEqual(row.valueSubtitle, "Printed: 每100公克", "the selected column keeps its printed header too")
+        XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams, Printed: 每100公克")
         XCTAssertEqual(row.others.map(\.title), ["Per serving, 30 g"])
         XCTAssertEqual(row.others.map(\.subtitle), ["Printed: 每份"])
         XCTAssertEqual(row.others.map(\.accessibilityLabel), ["Per serving, 30 grams, Printed: 每份"])
@@ -71,9 +72,39 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         let options = try Self.options([("h1", "per_serving", "每份")], stored: "h1", basis: .perServing(try Self.grams(30)))
         let row = try XCTUnwrap(LabelColumnText.row(options, saved: false))
         XCTAssertEqual(row.value, "Per serving, 30 g")
-        XCTAssertEqual(row.accessibilityLabel, "Read from, per serving, 30 grams")
+        XCTAssertEqual(row.accessibilityLabel, "Read from, per serving, 30 grams, Printed: 每份")
         XCTAssertTrue(row.others.isEmpty)
         XCTAssertEqual(row.footer, "This is the only column on the label.")
+    }
+
+    func testAnApproximateServingSizeIsNeverShownAsExact() throws {
+        let about = PastedLabelManifest.Candidate.ServingSize(printedText: "Serving size about 30g", decimalText: "30", unit: "g", canonicalUnit: "g")
+        let other = try Self.options([("h1", "per_100g", "Per 100g"), ("h2", "per_serving", "Per serving")], stored: "h1",
+                                     basis: .per100Grams, servingSize: about)
+        let row = try XCTUnwrap(LabelColumnText.row(other, saved: false))
+        XCTAssertEqual(row.others.map(\.title), ["Per serving, about 30 g"])
+        XCTAssertEqual(row.others.map(\.accessibilityLabel), ["Per serving, about 30 grams"])
+        let selected = try Self.options([("h1", "per_serving", "Per serving")], stored: "h1", basis: .perServing(try Self.grams(30)),
+                                        servingSize: about)
+        XCTAssertEqual(LabelColumnText.row(selected, saved: false)?.value, "Per serving, about 30 g")
+        let range = PastedLabelManifest.Candidate.ServingSize(printedText: "Serving size 25-30g", decimalText: "30", unit: "g", canonicalUnit: "g")
+        let ranged = try Self.options([("h1", "per_100g", "Per 100g"), ("h2", "per_serving", "Per serving")], stored: "h1",
+                                      basis: .per100Grams, servingSize: range)
+        XCTAssertEqual(LabelColumnText.row(ranged, saved: false)?.others.map(\.title), ["Per serving, about 30 g"])
+        let exact = PastedLabelManifest.Candidate.ServingSize(printedText: "Serving size 30g", decimalText: "30", unit: "g", canonicalUnit: "g")
+        let plain = try Self.options([("h1", "per_100g", "Per 100g"), ("h2", "per_serving", "Per serving")], stored: "h1",
+                                     basis: .per100Grams, servingSize: exact)
+        XCTAssertEqual(LabelColumnText.row(plain, saved: false)?.others.map(\.title), ["Per serving, 30 g"])
+    }
+
+    func testTwoWeightlessPerServingColumnsStayDistinguishable() throws {
+        let options = try Self.options([("h1", "per_serving", "1個当たり"), ("h2", "per_serving", "1袋当たり")], stored: "h1",
+                                       basis: .perServing(try PositiveQuantity(value: 1, unit: .count)), servingSize: nil, rule: .headerOwnWeight)
+        let row = try XCTUnwrap(LabelColumnText.row(options, saved: false))
+        XCTAssertEqual(row.value, "Per serving, weight not stated")
+        XCTAssertEqual(row.valueSubtitle, "Printed: 1個当たり")
+        XCTAssertEqual(row.accessibilityLabel, "Read from, per serving, weight not stated, Printed: 1個当たり")
+        XCTAssertEqual(row.others.map(\.subtitle), ["Printed: 1袋当たり"])
     }
 
     func testAChosenBasisKeepsChosenByYou() throws {

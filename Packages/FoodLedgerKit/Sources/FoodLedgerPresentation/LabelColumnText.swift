@@ -21,6 +21,7 @@ public enum LabelColumnText {
         case .per100Grams: "Per 100 g"
         case .per100Millilitres: "Per 100 mL"
         case let .perServing(.stated(quantity)): "Per serving, \(amount(quantity, spoken: false))"
+        case let .perServing(.approximate(quantity)): "Per serving, about \(amount(quantity, spoken: false))"
         case .perServing(.notStated): "Per serving, weight not stated"
         }
     }
@@ -31,6 +32,7 @@ public enum LabelColumnText {
         case .per100Grams: "Per 100 grams"
         case .per100Millilitres: "Per 100 millilitres"
         case let .perServing(.stated(quantity)): "Per serving, \(amount(quantity, spoken: true))"
+        case let .perServing(.approximate(quantity)): "Per serving, about \(amount(quantity, spoken: true))"
         case .perServing(.notStated): "Per serving, weight not stated"
         }
     }
@@ -84,8 +86,12 @@ public enum LabelColumnText {
                                        .joined(separator: ", "))
         }
         let footer = saved ? footerSaved : (others.isEmpty ? footerOneColumn : footerSeveralColumns)
-        return LabelReadFromRow(title: readFromTitle, value: value,
-                                accessibilityLabel: "\(readFromTitle), \(lowercasedFirst(spokenTitle(selected.basis)))\(chosen)",
+        // The selected column's printed header too, so two weightless per-serving columns
+        // ("1個当たり", "1袋当たり") stay distinguishable.
+        let subtitle = printedSubtitle(selected)
+        return LabelReadFromRow(title: readFromTitle, value: value, valueSubtitle: subtitle,
+                                accessibilityLabel: ["\(readFromTitle), \(lowercasedFirst(spokenTitle(selected.basis)))\(chosen)", subtitle]
+                                    .compactMap { $0 }.joined(separator: ", "),
                                 others: others, footer: footer)
     }
 
@@ -102,6 +108,8 @@ public struct LabelReadFromRow: Equatable, Sendable {
     }
     public let title: String
     public let value: String
+    /// "Printed: …" for the selected column, when its header adds something to the basis words.
+    public let valueSubtitle: String?
     public let accessibilityLabel: String
     public let others: [Other]
     public let footer: String
@@ -118,10 +126,15 @@ public struct LabelReadFromRows: View {
     public var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        let alignment: HorizontalAlignment = dynamicTypeSize.isAccessibilitySize ? .leading : .trailing
         layout {
             Text(row.title)
             if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
-            Text(row.value).bold().multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+            VStack(alignment: alignment, spacing: 2) {
+                Text(row.value).bold()
+                if let subtitle = row.valueSubtitle { Text(subtitle).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(minHeight: 44)

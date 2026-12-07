@@ -175,7 +175,7 @@ final class PastedLabelRouteTests: XCTestCase {
         let row = try XCTUnwrap(confirm.labelReadFrom(freshReading: true))
         XCTAssertEqual(row.value, "Per 100 g")
         XCTAssertEqual(row.others.map(\.title), ["Per serving, 40 g"])
-        XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams")
+        XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams, Printed: 每100公克")
         // The real Confirm screen, as the paste route builds it, so removing the row from Confirm fails here.
         let view = root.pastedLabelConfirmation(confirm, source: source, editLabelText: {}, leave: {})
         var heights: [DynamicTypeSize: CGFloat] = [:]

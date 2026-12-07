@@ -26,6 +26,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
 
     public enum ServingWeight: Equatable, Sendable {
         case stated(PositiveQuantity)
+        /// The label's serving size printed as approximate or as a range ("about 30g", "25-30g"):
+        /// shown with "about" so the row never makes it look exact. Scaling is unchanged.
+        case approximate(PositiveQuantity)
         case notStated(WeightNotStatedReason)
     }
 
@@ -74,7 +77,14 @@ public struct LabelColumnOptions: Equatable, Sendable {
             case "per_100ml": basis = .per100Millilitres
             default:
                 if header.headerID == storedHeaderID, let storedBasis, case let .perServing(quantity) = storedBasis {
-                    basis = .perServing(quantity.unit == .count ? .notStated(.notRead) : .stated(quantity))
+                    if quantity.unit == .count {
+                        basis = .perServing(.notStated(.notRead))
+                    } else if weightRule == .labelServingSize, Self.isApproximate(candidate.servingSize),
+                              PastedLabelSource.servingQuantity(candidate.servingSize) == quantity {
+                        basis = .perServing(.approximate(quantity))
+                    } else {
+                        basis = .perServing(.stated(quantity))
+                    }
                 } else {
                     basis = .perServing(Self.weight(header, candidate: candidate, perServingCount: perServingCount, rule: weightRule))
                 }
@@ -98,7 +108,18 @@ public struct LabelColumnOptions: Equatable, Sendable {
         case .labelServingSize:
             let size = PastedLabelSource.servingQuantity(candidate.servingSize)
             guard let size else { return .notStated(.notRead) }
-            return perServingCount == 1 ? .stated(size) : .notStated(.notAttributable)
+            guard perServingCount == 1 else { return .notStated(.notAttributable) }
+            return isApproximate(candidate.servingSize) ? .approximate(size) : .stated(size)
+        }
+    }
+
+    /// A printed serving size read as approximate or as a range by the pasted serving policy's
+    /// reading of the printed line (contract 6.3), so an approximate weight is never shown as exact.
+    static func isApproximate(_ size: PastedLabelManifest.Candidate.ServingSize?) -> Bool {
+        guard let size else { return false }
+        switch PastedLabelServingPolicy.exactness(size) {
+        case .approximate, .range: return true
+        case .exact, .unmatched: return false
         }
     }
 
