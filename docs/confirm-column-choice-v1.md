@@ -1,7 +1,6 @@
 # Confirm column choice v1 (#502)
 
-Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14); P2 to P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)). No code is written until the owner approves this pull request.
-
+Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14); P2 to P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
 Wireframe: [`designs/confirm-column-choice-v1/Confirm-read-from.html`](designs/confirm-column-choice-v1/Confirm-read-from.html) (three phone frames: default text size, after a switch, and an accessibility text size).
 
 It amends:

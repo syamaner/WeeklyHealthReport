@@ -74,9 +74,14 @@ public enum LabelColumnText {
     public static func row(_ options: LabelColumnOptions, saved: Bool) -> LabelReadFromRow? {
         guard let selected = options.selected, let value = readFromValue(options) else { return nil }
         let chosen = options.basisChosenByYou ? ", \(PastedLabelText.chosenByYou.lowercased())" : ""
+        // On an unheaded table every column's basis was chosen by the person, so each listed column
+        // says so too, never implying the label printed it.
         let others = options.others.map { option in
-            LabelReadFromRow.Other(id: option.headerID, title: title(option.basis), subtitle: printedSubtitle(option),
-                                   accessibilityLabel: [spokenTitle(option.basis), printedSubtitle(option)].compactMap { $0 }.joined(separator: ", "))
+            LabelReadFromRow.Other(id: option.headerID,
+                                   title: options.basisChosenByYou ? "\(title(option.basis)) · \(PastedLabelText.chosenByYou)" : title(option.basis),
+                                   subtitle: printedSubtitle(option),
+                                   accessibilityLabel: [spokenTitle(option.basis) + chosen, printedSubtitle(option)].compactMap { $0 }
+                                       .joined(separator: ", "))
         }
         let footer = saved ? footerSaved : (others.isEmpty ? footerOneColumn : footerSeveralColumns)
         return LabelReadFromRow(title: readFromTitle, value: value,

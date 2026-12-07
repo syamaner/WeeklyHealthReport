@@ -176,16 +176,25 @@ final class PastedLabelRouteTests: XCTestCase {
         XCTAssertEqual(row.value, "Per 100 g")
         XCTAssertEqual(row.others.map(\.title), ["Per serving, 40 g"])
         XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams")
+        // The real Confirm screen, as the paste route builds it, so removing the row from Confirm fails here.
+        let view = root.pastedLabelConfirmation(confirm, source: source, editLabelText: {}, leave: {})
         var heights: [DynamicTypeSize: CGFloat] = [:]
         for size in [DynamicTypeSize.large, .accessibility3] {
             let rows = VStack(alignment: .leading) { LabelReadFromRows(row: row) }.dynamicTypeSize(size).frame(width: 358)
             heights[size] = UIHostingController(rootView: rows)
                 .sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude)).height
-            let screen = recognisedText(renderImage(List { Section("Amount eaten") { LabelReadFromRows(row: row) } }.dynamicTypeSize(size),
-                                                    "Pasted label - Read from \(size)")).joined(separator: " ").lowercased()
+            let lines = recognisedText(renderImage(NavigationStack { view }.dynamicTypeSize(size), "Pasted label - Confirm Read from \(size)"))
+            let screen = lines.joined(separator: " ").lowercased()
             for expected in ["Read from", "Per 100 g", "Also on the label", "Per serving, 40 g", "Values come from this column"] {
-                XCTAssertTrue(screen.contains(expected.lowercased()), "\(size) shows \(expected); it shows: \(screen)")
+                XCTAssertTrue(screen.contains(expected.lowercased()), "\(size) Confirm shows \(expected); it shows: \(screen)")
             }
+            // Order (section 7): Read from sits in Amount eaten, before the label's values.
+            let readFrom = try XCTUnwrap(lines.firstIndex { $0.lowercased().contains("read from") }, "\(size)")
+            // The label values' section header, alone on its line (the Food section's source line also starts so).
+            let nutrition = try XCTUnwrap(lines.lastIndex {
+                $0.trimmingCharacters(in: .whitespaces).lowercased() == PastedLabelText.sectionTitle.lowercased()
+            }, "\(size): \(lines)")
+            XCTAssertLessThan(readFrom, nutrition, "\(size): Read from comes before the label values")
         }
         let regular = try XCTUnwrap(heights[.large]), large = try XCTUnwrap(heights[.accessibility3])
         XCTAssertGreaterThan(regular, 0)
@@ -489,7 +498,7 @@ final class PastedLabelRouteTests: XCTestCase {
     /// Renders in a tall window at 3x for text recognition, attaches the picture and returns it.
     private func renderImage<V: View>(_ content: V, _ name: String) -> UIImage {
         let host = UIHostingController(rootView: content)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 1_200))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 4_000))
         window.rootViewController = host
         window.isHidden = false
         host.view.setNeedsLayout(); host.view.layoutIfNeeded()

@@ -198,6 +198,13 @@ final class ConfirmColumnChoiceP1ContractTests: XCTestCase {
         // Servings stay in the picker where the serving policies allow them.
         let per100 = FoodConfirmationState(input: try P.input(try P.per100Manifest(servingSize: Self.size30)), prefillSourceQuantity: false)
         XCTAssertEqual(per100.labelServing, try Self.grams(30), "servings are still offered on a per 100 g column with an exact serving")
+        // The case C8 used to open on servings: per 100 mL with an exact serving in mL.
+        let size250 = PastedLabelManifest.Candidate.ServingSize(printedText: "每一份量250毫升", decimalText: "250", unit: "毫升", canonicalUnit: "ml")
+        let millilitres = FoodConfirmationState(input: try P.input(try P.per100Manifest(servingSize: size250, basis: "per_100ml")),
+                                                prefillSourceQuantity: false)
+        XCTAssertEqual(millilitres.labelServing, try PositiveQuantity(value: 250, unit: .millilitres), "servings are still offered")
+        XCTAssertEqual(millilitres.quantity.unit, .millilitres, "per 100 mL with an exact serving opens on mL")
+        XCTAssertNil(millilitres.quantity.value)
         XCTAssertEqual(opening(try PastedLabelManifestV2ContractTests.input(.v2(try PastedLabelManifestV2ContractTests.v2(columns: ["per_100g"])))).unit,
                        .grams, "a chosen per 100 g basis opens on grams")
     }

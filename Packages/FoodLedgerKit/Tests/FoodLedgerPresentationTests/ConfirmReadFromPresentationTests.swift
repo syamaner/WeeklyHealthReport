@@ -78,6 +78,10 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         let row = try XCTUnwrap(LabelColumnText.row(options, saved: false))
         XCTAssertEqual(row.value, "Per 100 g · Chosen by you")
         XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams, chosen by you")
+        let two = try Self.options([("h1", "per_serving", ""), ("h2", "per_100g", "")], stored: "h2", basis: .per100Grams, chosen: true)
+        let both = try XCTUnwrap(LabelColumnText.row(two, saved: false))
+        XCTAssertEqual(both.others.map(\.title), ["Per serving, 30 g · Chosen by you"], "every chosen column says it was chosen")
+        XCTAssertEqual(both.others.map(\.accessibilityLabel), ["Per serving, 30 grams, chosen by you"])
     }
 
     func testASavedEntrySaysItWasSavedWithTheColumn() throws {
@@ -109,19 +113,29 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         XCTAssertNil(confirm.state.quantity.value)
     }
 
+    /// Test 8, re-log: through the real re-log path, the row names the saved column read only, and the
+    /// re-log keeps the amount and unit last entered (decision 3 changes neither).
     func testAPastedReLogShowsTheSavedColumnWithoutASwitch() throws {
-        let source = try F.source()
-        let input = try XCTUnwrap(source.input)
-        // A re-log is a new Confirm from the stored manifest; the view passes freshReading false for it.
-        let relog = FoodConfirmationViewModel(state: FoodConfirmationState(input: input, prefillSourceQuantity: false)) { _ in
-            throw PastedLabelSourceError.invalidManifest("not saved in this test")
-        }
-        let row = try XCTUnwrap(relog.labelReadFrom(freshReading: false))
-        XCTAssertEqual(row.value, "Per 100 g")
-        XCTAssertEqual(row.footer, LabelColumnText.footerSaved)
-        XCTAssertEqual(relog.state.quantity.unit, .grams, "a re-log opens on its column's unit too")
+        let (confirm, store) = try F.confirm(try F.source())
+        confirm.send(.setQuantity(2, .count))
+        XCTAssertTrue(confirm.canLog, confirm.blockedReason ?? "")
+        confirm.log()
+        let saved = try XCTUnwrap(confirm.savedResult, confirm.blockedReason ?? "not saved")
+        let ledger = FoodLedgerService(actorID: try LedgerID("00000000-0000-0000-0000-00000000a000"), committer: store,
+            clock: F.Clock(value: F.now), encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester())
+        let service = FoodConfirmationService(ledger: ledger, reader: store, clock: F.Clock(value: F.now), ids: RandomLedgerIDGenerator(),
+            digester: SHA256Digester(), pastedLabelConversions: F.Conversions())
+        let state = try XCTUnwrap(try service.relogState(logItemID: saved.logItem.logItemID))
+        let relog = FoodConfirmationViewModel(state: state) { _ in throw PastedLabelSourceError.invalidManifest("not saved in this test") }
+        // The view passes freshReading false: its pasted model for a re-log is the stored, read-only one.
         let stored = try XCTUnwrap(PastedLabelSourceModel.stored(relog.state))
         XCTAssertFalse(stored.isEditable, "the stored model offers no change")
+        let row = try XCTUnwrap(relog.labelReadFrom(freshReading: stored.isEditable))
+        XCTAssertEqual(row.value, "Per 100 g")
+        XCTAssertEqual(row.others.map(\.title), ["Per serving, 30 g"], "the other column is listed, read only")
+        XCTAssertEqual(row.footer, LabelColumnText.footerSaved)
+        XCTAssertEqual(relog.state.quantity.value, 2, "a re-log keeps the last entered amount")
+        XCTAssertEqual(relog.state.quantity.unit, .count, "and its unit")
     }
 
     func testOtherRoutesHaveNoReadFromRow() throws {

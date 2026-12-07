@@ -110,7 +110,7 @@ Add food ─ Photo of nutrition label ─ Source (camera / library) ─ Crop ─
 
 1. **Food**: name, brand, source line "From a label photo, read by AI", estimate notice if Not stated is chosen.
 2. **Fortification**: pasted Confirm v1 section 4.1, unchanged.
-3. **Amount eaten**: as pasted Confirm v1 (servings by default when a serving is read and exact). *Amended 7 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md) decision 2, in force with #502 P1):* the unit follows the stored column, as on the pasted route: per 100 g (mL) opens on grams (mL) with servings still offered, a per-serving column opens on servings, and the amount opens empty. A read-only "Read from" row names the column.
+3. **Amount eaten**: as pasted Confirm v1. *As first written:* servings by default when a serving is read and exact. *Amended 7 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md) decision 2, in force with #502 P1):* the unit follows the stored column, as on the pasted route: per 100 g (mL) opens on grams (mL) with servings still offered, a per-serving column opens on servings, and the amount opens empty. A read-only "Read from" row names the column.
 4. **Label photo**: the photo pane (section 5).
 5. **Nutrition from the photo**: honesty note, attention summary, basis line, values with their states, serving lines, "Printed but not read", "Read but not used".
 6. The existing remainder (compact nutrition for the amount, Save as favourite, Source details, recovery, Before you log).
