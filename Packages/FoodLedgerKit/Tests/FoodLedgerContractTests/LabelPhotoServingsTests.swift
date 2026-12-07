@@ -41,14 +41,15 @@ final class LabelPhotoServingsTests: XCTestCase {
         return state
     }
 
-    func testAPhotoEntryOffersAndDefaultsToServings() throws {
+    func testAPhotoEntryOffersServingsAndOpensOnItsColumnsUnit() throws {
         let input = try input()
         let candidate = input.candidates[0]
         XCTAssertNil(PastedLabelServingPolicy.serving(input, candidate: candidate), "the frozen pasted policy never claims a photo")
         XCTAssertEqual(LabelServingPolicy.serving(input, candidate: candidate), try PositiveQuantity(value: 30, unit: .grams))
         XCTAssertEqual(LabelServingPolicy.method(input, candidate: candidate), "label-photo-serving-v1")
         let state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
-        XCTAssertEqual(state.quantity.unit, .count, "servings by default, as on the pasted route (C8)")
+        XCTAssertEqual(state.quantity.unit, .grams,
+                       "the unit follows the per 100 g stored column (confirm column choice v1 decision 2, replacing C8); servings stay offered")
         XCTAssertEqual(state.labelServing, try PositiveQuantity(value: 30, unit: .grams))
     }
 

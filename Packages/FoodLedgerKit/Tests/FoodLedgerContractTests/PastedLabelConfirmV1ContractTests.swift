@@ -478,17 +478,16 @@ final class PastedLabelConfirmV1ContractTests: XCTestCase {
         XCTAssertEqual(decoded, state)
     }
 
-    // MARK: 20. Opening unit
+    // MARK: 20. Opening unit (amended 7 December 2026: Confirm column choice v1 decision 2 replaces C8)
 
-    func test20TheOpeningUnitIsServingsWhenTheLabelStatesAServing() throws {
+    func test20TheOpeningUnitFollowsTheStoredColumn() throws {
         func unit(_ input: PopulatedFoodConfirmation) -> QuantityUnit {
             FoodConfirmationState(input: input, prefillSourceQuantity: false).quantity.unit
         }
         let size = PastedLabelManifest.Candidate.ServingSize(printedText: "每一份量30公克", decimalText: "30", unit: "公克", canonicalUnit: "g")
         let cases: [(String, PastedLabelManifest, QuantityUnit)] = [
-            ("per 100 g with a serving (serving v1 table)", try F.manifest(answer: .no, corrections: []),
-             PastedLabelServingPolicy.serving(try input(.no), candidate: try input(.no).candidates[0]) == nil ? .grams : .count),
-            ("per 100 g, exact serving, parser v3", try F.per100Manifest(servingSize: size, parserVersion: PastedLabelSource.parserVersion), .count),
+            ("per 100 g with a serving (serving v1 table)", try F.manifest(answer: .no, corrections: []), .grams),
+            ("per 100 g, exact serving, parser v3", try F.per100Manifest(servingSize: size, parserVersion: PastedLabelSource.parserVersion), .grams),
             ("per 100 g, no serving size", try F.per100Manifest(servingSize: nil), .grams),
             ("per 100 mL, no serving size", try F.per100Manifest(servingSize: nil, basis: "per_100ml"), .millilitres),
             ("per serving 30 g", try F.perServingManifest(readableServingSize: true), .count),

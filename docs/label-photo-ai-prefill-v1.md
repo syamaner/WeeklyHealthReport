@@ -2,6 +2,8 @@
 
 Status: **design spec, egress amendment and architecture gate, 25 October 2026. Documents only; no production code.** The owner approved the route and the egress in principle on 25 October 2026, then **approved every egress term E1 to E16 as written (25 October 2026; section 10)**. Q1 to Q3 were decided as recommended under the owner's delegated autonomy the same day (section 3.1). The architecture gate returned **PASS WITH CHANGES**; every required change is applied here (section 17) and must hold before any L1 code. The approved changes to [privacy and egress](privacy-and-egress.md) and the [privacy policy](privacy-policy.txt) are in section 11; they take effect in the PR that wires the live transport (E16), so the bundled policy is unchanged until then and the current app sends no label photo.
 
+**Amendment, 7 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md), decision 2, in force with #502 P1).** The servings default this contract takes from pasted Confirm v1 C8 (4.2 item 3 and 17.20) is replaced: the amount unit follows the stored column, and Confirm shows a read-only "Read from" row with the other printed columns. The stored-column part of that contract's note lands with P3 (the switch); nothing sent, stored or verified changes at P1.
+
 **Amendment note (read first, name later, 3 December 2026, owner-approved):** Read label with AI no longer waits for a Name, since the name is never sent. A usable reading made with no name is held on the Label photo screen, which asks for the name ("Label read. Enter a name above to continue; it is saved with the entry and never sent.") and opens Confirm only from Continue to Confirm once a name is entered; Confirm is built with the Name and Brand entered then. A held reading is not read again, and it is dropped with the photo (Retake, a new photo, Adjust crop, Leave without saving) or when the Japanese label switch changes. Nothing sent, stored or verified changes. Sections 4.1 and 9 and the checklist below are amended to match.
 
 **Amendment note (#593, 2 December 2026):** the [Japan contract](label-photo-ai-japan-v1.md) section 7 records that the migration `v8_label_photo` and the contract-8 rule for `label-photo-ai-v1` named in sections 8.3 and 17.7 were never built (migration 8 is `v8_label_estimate`, and `minimumContractVersion` has no photo rule); that text is superseded by the code. Japanese label photo evidence (`label-photo-ai-japan-v1`) raises the food contract to 15 through the metadata-only migration `v15_label_photo_japan`. Invariant 9 is amended to "Taiwan, and Japan when the person chooses it; everything else declines", and invariant 6 is amended for Japan reads only (the Japan gate replaces gate v2; the other frozen rules are still called, not copied). Taiwan reads, their sent bytes and their stored records are unchanged.
@@ -108,7 +110,7 @@ Add food ─ Photo of nutrition label ─ Source (camera / library) ─ Crop ─
 
 1. **Food**: name, brand, source line "From a label photo, read by AI", estimate notice if Not stated is chosen.
 2. **Fortification**: pasted Confirm v1 section 4.1, unchanged.
-3. **Amount eaten**: as pasted Confirm v1 (servings by default when a serving is read and exact).
+3. **Amount eaten**: as pasted Confirm v1 (servings by default when a serving is read and exact). *Amended 7 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md) decision 2, in force with #502 P1):* the unit follows the stored column, as on the pasted route: per 100 g (mL) opens on grams (mL) with servings still offered, a per-serving column opens on servings, and the amount opens empty. A read-only "Read from" row names the column.
 4. **Label photo**: the photo pane (section 5).
 5. **Nutrition from the photo**: honesty note, attention summary, basis line, values with their states, serving lines, "Printed but not read", "Read but not used".
 6. The existing remainder (compact nutrition for the amount, Save as favourite, Source details, recovery, Before you log).
@@ -1230,7 +1232,7 @@ The highlight position was fixed after the walk (decision 6) and is covered by a
 
 ### 17.20 Servings by default for photo entries (26 October 2026, no egress)
 
-**What changes.** A label photo entry now offers and defaults to servings exactly as a pasted label does (4.2 item 3, pasted Confirm v1 C8).
+**What changes.** A label photo entry now offers and defaults to servings exactly as a pasted label does (4.2 item 3, pasted Confirm v1 C8). *Amended 7 December 2026 (#502 P1):* the default part now follows the stored column ([Confirm column choice v1](confirm-column-choice-v1.md) decision 2); servings are still offered exactly as before.
 
 - **The composite.** A new `LabelServingPolicy` asks the pasted policy (`pasted-label-serving-v1` to `-v3`, pinned by the reader v3 freeze and untouched), then the photo's `label-photo-serving-v1` (17.16). A candidate is one or the other, because `LabelSourceAdmission` refuses a mixed one.
 - **Where it is used.** These servings decisions use the composite:

@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import Vision
 import FoodLedgerApplication
 import FoodLedgerDomain
 import FoodLedgerPresentation
@@ -143,7 +144,9 @@ final class PastedLabelRouteTests: XCTestCase {
         let confirm = root.model(for: try XCTUnwrap(source.input), prefillSourceQuantity: false)
         let view = root.pastedLabelConfirmation(confirm, source: source, editLabelText: {}, leave: {})
         answer(confirm, source)
-        XCTAssertEqual(confirm.state.quantity.unit, .count, "#306 C8: servings by default when the label states a serving")
+        XCTAssertEqual(confirm.state.quantity.unit, .grams,
+                       "#502 decision 2 (replacing #306 C8): the unit follows the per 100 g stored column; servings stay offered")
+        XCTAssertEqual(confirm.labelReadFrom(freshReading: true)?.value, "Per 100 g", "#502 P1: Read from names the column")
         XCTAssertNil(confirm.state.quantity.value, "no amount is chosen for the user")
         XCTAssertTrue(confirm.countsPastedLabelServings)
         XCTAssertEqual(confirm.pastedLabelWholePack, PastedLabelWholePack(servings: 2, origin: .printed))
@@ -157,6 +160,36 @@ final class PastedLabelRouteTests: XCTestCase {
         let reopened = try XCTUnwrap(try root.model(reopening: saved.logItem.logItemID))
         XCTAssertEqual(reopened.state.quantity.value, 2)
         XCTAssertEqual(reopened.state.quantity.unit, .count)
+    }
+
+    /// Confirm column choice v1 P1 (#502): through the real reader, the read-only Read from row names the
+    /// per 100 g column and lists the per-serving column, at the default size and at an accessibility size,
+    /// where it wraps and grows rather than truncating. Read back from the rendered pixels.
+    func testTheReadFromRowRendersAtDefaultAndAccessibilitySizes() throws {
+        let root = try makeRoot()
+        let model = root.pastedLabelTextModel(locale: Locale(identifier: "en_GB"))
+        model.name = "Synthetic oat crackers"
+        model.text = Self.base
+        let source = try XCTUnwrap(model.readLabel(), "\(model.declineMessages)")
+        let confirm = root.model(for: try XCTUnwrap(source.input), prefillSourceQuantity: false)
+        let row = try XCTUnwrap(confirm.labelReadFrom(freshReading: true))
+        XCTAssertEqual(row.value, "Per 100 g")
+        XCTAssertEqual(row.others.map(\.title), ["Per serving, 40 g"])
+        XCTAssertEqual(row.accessibilityLabel, "Read from, per 100 grams")
+        var heights: [DynamicTypeSize: CGFloat] = [:]
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let rows = VStack(alignment: .leading) { LabelReadFromRows(row: row) }.dynamicTypeSize(size).frame(width: 358)
+            heights[size] = UIHostingController(rootView: rows)
+                .sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude)).height
+            let screen = recognisedText(renderImage(List { Section("Amount eaten") { LabelReadFromRows(row: row) } }.dynamicTypeSize(size),
+                                                    "Pasted label - Read from \(size)")).joined(separator: " ").lowercased()
+            for expected in ["Read from", "Per 100 g", "Also on the label", "Per serving, 40 g", "Values come from this column"] {
+                XCTAssertTrue(screen.contains(expected.lowercased()), "\(size) shows \(expected); it shows: \(screen)")
+            }
+        }
+        let regular = try XCTUnwrap(heights[.large]), large = try XCTUnwrap(heights[.accessibility3])
+        XCTAssertGreaterThan(regular, 0)
+        XCTAssertGreaterThan(large, regular * 1.5, "the row wraps and grows at accessibility sizes instead of truncating")
     }
 
     /// Final journey QA: through the real reader, an "about" pack count is shown as read and
@@ -451,5 +484,41 @@ final class PastedLabelRouteTests: XCTestCase {
         add(attachment)
         XCTAssertEqual(image.size.width, 390)
         window.isHidden = true
+    }
+
+    /// Renders in a tall window at 3x for text recognition, attaches the picture and returns it.
+    private func renderImage<V: View>(_ content: V, _ name: String) -> UIImage {
+        let host = UIHostingController(rootView: content)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 1_200))
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let format = UIGraphicsImageRendererFormat(); format.scale = 3
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { window.layer.render(in: $0.cgContext) }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name; attachment.lifetime = .keepAlways
+        add(attachment)
+        window.isHidden = true
+        return image
+    }
+
+    /// The text Vision reads from a rendered picture, in overlapping bands at full resolution.
+    private func recognisedText(_ image: UIImage) -> [String] {
+        guard let cgImage = image.cgImage else { return [] }
+        let band = Int(500 * image.scale), overlap = Int(80 * image.scale)
+        var lines: [String] = []
+        var top = 0
+        while top < cgImage.height {
+            if let slice = cgImage.cropping(to: CGRect(x: 0, y: top, width: cgImage.width, height: min(band, cgImage.height - top))) {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                do { try VNImageRequestHandler(cgImage: slice).perform([request]) } catch { XCTFail("text recognition failed: \(error)") }
+                lines += (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            }
+            top += band - overlap
+        }
+        return lines
     }
 }
