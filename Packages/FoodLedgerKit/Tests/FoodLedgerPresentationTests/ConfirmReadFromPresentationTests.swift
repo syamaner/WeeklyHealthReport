@@ -84,11 +84,20 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         let row = try XCTUnwrap(LabelColumnText.row(other, saved: false))
         XCTAssertEqual(row.others.map(\.title), ["Per serving, about 30 g"])
         XCTAssertEqual(row.others.map(\.accessibilityLabel), ["Per serving, about 30 grams"])
-        // The selected column names the weight its values are scaled by, which may be an exact
-        // correction; Confirm's serving-size line shows the printed approximation.
+        // The selected column scaled by the uncorrected printed size keeps "about"; the person's
+        // correction or entry is exact, even to the same number.
         let selected = try Self.options([("h1", "per_serving", "Per serving")], stored: "h1", basis: .perServing(try Self.grams(30)),
                                         servingSize: about)
-        XCTAssertEqual(LabelColumnText.row(selected, saved: false)?.value, "Per serving, 30 g")
+        XCTAssertEqual(LabelColumnText.row(selected, saved: false)?.value, "Per serving, about 30 g")
+        XCTAssertEqual(LabelColumnText.row(selected, saved: false)?.accessibilityLabel, "Read from, per serving, about 30 grams")
+        for corrected in [30.0, 32.0] {
+            let candidate = PastedLabelManifest.Candidate(route: "A", inputSHA256: String(repeating: "0", count: 64), declined: false,
+                declineReasons: [], wouldMarkReady: true, language: "en", servingSize: about, servingsPerPack: nil,
+                headers: [.init(headerID: "h1", printedText: "Per serving", basis: "per_serving", servingConversion: nil)], cells: [], warnings: [])
+            let options = try XCTUnwrap(Options(candidate: candidate, storedHeaderID: "h1", storedBasis: .perServing(try Self.grams(corrected)),
+                                                weightRule: .labelServingSize, servingSizeCorrected: true))
+            XCTAssertEqual(LabelColumnText.row(options, saved: false)?.value, "Per serving, \(Int(corrected)) g", "a correction is exact")
+        }
         // Ranges and marks as either serving reading (v2 or v3) sees them, and a header-derived line
         // neither reading can locate, which is never shown as exact even when it prints one number.
         for printed in ["Serving size 25-30g", "Serving size 25 grams - 30g", "每1份量約30公克", "Per slice (about 30g)", "Per slice (25-30g)",

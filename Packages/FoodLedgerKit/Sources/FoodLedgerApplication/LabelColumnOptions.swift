@@ -65,8 +65,11 @@ public struct LabelColumnOptions: Equatable, Sendable {
     ///   - storedBasis: the stored column's resolution basis, when known. The selected column's
     ///     weight is read from it, so the row always names the weight its values are actually
     ///     scaled by, including a serving size the person corrected or entered.
+    ///   - servingSizeCorrected: the manifest records a serving-size correction or entry. Without
+    ///     one, a selected per-serving column scaled by an approximate printed serving size reads
+    ///     "about"; with one, the person's exact weight is shown as stated.
     public init?(candidate: PastedLabelManifest.Candidate, storedHeaderID: String, storedBasis: ResolutionBasis?,
-                 weightRule: WeightRule, basisChosenByYou: Bool = false) {
+                 weightRule: WeightRule, basisChosenByYou: Bool = false, servingSizeCorrected: Bool = false) {
         let amount = candidate.headers.filter { Self.amountBases.contains($0.basis) }
         guard amount.contains(where: { $0.headerID == storedHeaderID }) else { return nil }
         let perServingCount = amount.filter { $0.basis == "per_serving" }.count
@@ -77,9 +80,16 @@ public struct LabelColumnOptions: Equatable, Sendable {
             case "per_100ml": basis = .per100Millilitres
             default:
                 if header.headerID == storedHeaderID, let storedBasis, case let .perServing(quantity) = storedBasis {
-                    // The weight the values are scaled by, which may be the person's exact correction;
-                    // a printed approximation is shown by Confirm's serving-size line, not here.
-                    basis = .perServing(quantity.unit == .count ? .notStated(.notRead) : .stated(quantity))
+                    // The weight the values are scaled by. An uncorrected printed serving size read as
+                    // approximate keeps "about"; the person's correction or entry is exact.
+                    if quantity.unit == .count {
+                        basis = .perServing(.notStated(.notRead))
+                    } else if !servingSizeCorrected, weightRule == .labelServingSize, Self.isApproximate(candidate.servingSize),
+                              PastedLabelSource.servingQuantity(candidate.servingSize) == quantity {
+                        basis = .perServing(.approximate(quantity))
+                    } else {
+                        basis = .perServing(.stated(quantity))
+                    }
                 } else {
                     basis = .perServing(Self.weight(header, candidate: candidate, perServingCount: perServingCount, rule: weightRule))
                 }
@@ -128,16 +138,19 @@ public struct LabelColumnOptions: Equatable, Sendable {
     /// Japan photo), or nil for every other source.
     public static func confirmation(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> LabelColumnOptions? {
         let basis = candidate.candidate.identity.servingBasis
+        let servingSize = PastedLabelManifest.Correction.servingSize
         if let pasted = PastedLabelValueOrigins.manifest(input, candidate: candidate) {
             return LabelColumnOptions(candidate: pasted.candidate, storedHeaderID: pasted.storedHeaderID, storedBasis: basis,
-                                      weightRule: .labelServingSize, basisChosenByYou: pasted.basisOrigin.isChosen)
+                                      weightRule: .labelServingSize, basisChosenByYou: pasted.basisOrigin.isChosen,
+                                      servingSizeCorrected: pasted.corrections.contains { $0.nutrient == servingSize })
         }
         let isPhoto = input.sourceReleases.contains { $0.sourceReleaseID == candidate.candidate.sourceReleaseID
             && $0.sourceID.value == LabelPhotoSource.sourceID }
         guard isPhoto else { return nil }
         if let photo = LabelPhotoServingPolicy.manifest(input, candidate: candidate) {
             return LabelColumnOptions(candidate: photo.candidate, storedHeaderID: photo.storedHeaderID, storedBasis: basis,
-                                      weightRule: .labelServingSize)
+                                      weightRule: .labelServingSize,
+                                      servingSizeCorrected: photo.corrections.contains { $0.nutrient == servingSize })
         }
         if let japan = LabelPhotoJapanSource.manifest(input, candidate: candidate) {
             return LabelColumnOptions(candidate: japan.candidate, storedHeaderID: japan.storedHeaderID, storedBasis: basis,
