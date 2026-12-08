@@ -19,7 +19,11 @@ struct DriveDestinationSettingsView: View {
                 }
             } else {
                 Section {
-                    LabeledContent("Account", value: session.accountLabel)
+                    LabeledContent("Account", value: DriveDestinationSettingsText.accountValue(
+                        label: session.accountLabel,
+                        hasStoredSession: session.hasStoredGoogleSession,
+                        hasValidatedAccount: hasValidatedAccount
+                    ))
                     Button("Connect with Google") { perform(.connect) }
                         .disabled(session.busy)
                     if session.hasStoredGoogleSession {
@@ -81,4 +85,16 @@ struct DriveDestinationSettingsView: View {
     /// Folder choice needs the account the session validated this run; the
     /// screen never restores it by itself.
     private var hasValidatedAccount: Bool { session.hasValidatedAccount }
+}
+
+/// The Account row (#621). This screen never restores the account by itself, so before Export or
+/// Connect has checked it this run, a saved session shows as saved on this device rather than
+/// "Not connected", which read as a lost connection while automatic export kept using it. The
+/// wording claims nothing about whether Google still accepts it (invariant review L1).
+enum DriveDestinationSettingsText {
+    static let savedOnDevice = "Saved on this device"
+
+    static func accountValue(label: String, hasStoredSession: Bool, hasValidatedAccount: Bool) -> String {
+        hasStoredSession && !hasValidatedAccount ? savedOnDevice : label
+    }
 }

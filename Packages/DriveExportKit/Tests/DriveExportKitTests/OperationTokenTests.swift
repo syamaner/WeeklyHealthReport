@@ -138,12 +138,31 @@ final class OperationTokenTests: XCTestCase {
             ("expired credentials", .credentials(.expired), { _ in }, failingRefresh(DailyDriveCredentialFailure.expired)),
             ("indeterminate credentials", .credentials(.indeterminate), { _ in }, failingRefresh(DailyDriveCredentialFailure.indeterminate)),
             ("rejected credentials", .credentialsRejected, { _ in }, failingRefresh(TransportError())),
+            ("locked keychain", .protectedDataUnavailable, { _ in }, failingRefresh(DailyDriveExportFailure.protectedDataUnavailable)),
             ("account mismatch", .accountMismatch, { await $0.setAccountID("account-b", forToken: "refreshed-token") }, Fixture.tokens),
             ("rate limited", .rateLimited, {
                 await $0.failAccount(token: "refreshed-token", with: DailyDriveRateLimitResponse(failure: .httpStatus(429, nil), retryAfter: nil))
             }, Fixture.tokens),
             ("transport failure", .transportFailure, { await $0.failAccount(token: "refreshed-token", with: TransportError()) }, Fixture.tokens)
         ]
+    }
+
+    /// #621: a token provider that meets a locked Keychain while restoring the session reports
+    /// the lock, so automatic export waits instead of asking the person to sign in again.
+    func testALockedKeychainFromTheTokenProviderIsNotARejection() async throws {
+        let harness = Harness()
+        let provider: DailyDriveExportCoordinator.TokenProvider = { _ in
+            throw DailyDriveExportFailure.protectedDataUnavailable
+        }
+
+        do {
+            _ = try await harness.export(1, tokenProvider: provider)
+            XCTFail("The lock must surface")
+        } catch let failure as DailyDriveExportFailure {
+            XCTAssertEqual(failure, .protectedDataUnavailable)
+        }
+        let submissions = await harness.transport.submissions
+        XCTAssertTrue(submissions.isEmpty)
     }
 
     func testEveryRefreshFailureAfterA401ReleasesThePendingCreateAndRethrows() async throws {

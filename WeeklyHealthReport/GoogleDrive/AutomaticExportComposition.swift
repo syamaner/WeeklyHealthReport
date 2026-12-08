@@ -2,6 +2,7 @@ import BackgroundExportApplication
 import BackgroundExportDomain
 import BackgroundExportFileQueue
 import DriveExportKit
+import DriveExportOAuth
 import Foundation
 
 /// The production composition of automatic export (docs/background-export-v1-p3.md D3, D4, D1),
@@ -89,8 +90,35 @@ final class AutomaticExportComposition {
         constructedDriveAdapter = true
         transfer.attach(DriveExportTransferAdapter(
             lane: services.lane, bindings: bindings, protectedData: protectedData, network: ExportNetworkPathMonitor(),
-            randomness: SystemExportRandomness(), tokenProvider: { try await session.accessToken(forceRefresh: $0) }
+            randomness: SystemExportRandomness(),
+            tokenProvider: Self.tokenProvider(for: session)
         ))
+    }
+
+    /// The token provider `attach` gives the Drive adapter; tests exercise this same closure.
+    static func tokenProvider(for session: any DriveOAuthSessionProviding) -> DriveExportTransferAdapter.TokenProvider {
+        { try await AutomaticExportComposition.accessToken(from: session, forceRefresh: $0) }
+    }
+
+    /// The automatic path's token (#621, spec 6.1). A background run can start before the saved
+    /// session is back in memory (a cold background launch, or a restore that met a locked
+    /// Keychain), and the session then reports `.missing` although a grant is saved. So a session
+    /// holding no state is first restored from the Keychain, the same guarded restore as
+    /// `DailyDriveServices.restoreAfterLock`; it never clears state already held. A locked Keychain
+    /// is `protectedDataUnavailable`, so the run waits; only an empty store stays `.missing`, which
+    /// blocks on sign-in as the spec says. Local only: no request is added.
+    @MainActor
+    static func accessToken(from session: any DriveOAuthSessionProviding, forceRefresh: Bool) async throws -> String {
+        if !session.hasStoredSession {
+            do {
+                try session.restoreWithoutNetwork()
+            } catch DailyDriveKeychainStore.Failure.interactionNotAllowed {
+                throw DailyDriveExportFailure.protectedDataUnavailable
+            } catch {
+                throw DailyDriveCredentialFailure.missing
+            }
+        }
+        return try await session.accessToken(forceRefresh: forceRefresh)
     }
 
     /// A binding store with no Drive services (the Debug UI fixture's synthetic binding).

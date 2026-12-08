@@ -325,6 +325,50 @@ final class BackgroundExportAdapterTests: XCTestCase {
         XCTAssertEqual(outcome, .blocked(.destination))
     }
 
+    // MARK: #621: only a missing reference is a destination problem
+
+    func testALockedBindingStoreWaitsInsteadOfAskingForTheFolderAgain() async throws {
+        let h = try AdapterHarness()
+        h.lane.secure.setLockedLoads(true)
+        let submitted = await h.adapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: h.bindingRef)
+        let reconciled = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef,
+                                                       expectedSHA256: LaneFixture.hash(LaneFixture.payload(1)), orderingToken: "1")
+        XCTAssertEqual(submitted, .waiting(.locked))
+        XCTAssertEqual(reconciled, .waiting(.locked))
+        let submissions = await h.submissionCount()
+        XCTAssertEqual(submissions, 0)
+        // Once unlocked, the same binding sends as usual.
+        h.lane.secure.setLockedLoads(false)
+        let next = await h.adapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: h.bindingRef)
+        XCTAssertEqual(next, .verified(orderingToken: "1", created: true))
+    }
+
+    func testAnUnreadableBindingDocumentIsAnInternalBlockNotAFolderChange() async throws {
+        let h = try AdapterHarness()
+        h.lane.secure.setValue(Data("not a binding document".utf8), account: BackgroundExportBindingStore.keychainKey)
+        let submitted = await h.adapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: h.bindingRef)
+        let reconciled = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef,
+                                                       expectedSHA256: LaneFixture.hash(LaneFixture.payload(1)), orderingToken: "1")
+        XCTAssertEqual(submitted, .blocked(.internal))
+        XCTAssertEqual(reconciled, .blocked(.internal))
+    }
+
+    func testReconcileOnlyWithAnUnknownBindingIsStillADestinationBlock() async throws {
+        let h = try AdapterHarness()
+        let outcome = await h.adapter.reconcileOnly(kind: .health, reportDate: LaneFixture.reportDate, bindingRef: "unknown",
+                                                    expectedSHA256: LaneFixture.hash(LaneFixture.payload(1)), orderingToken: "1")
+        XCTAssertEqual(outcome, .blocked(.destination))
+    }
+
+    func testTheBindingReadRows() {
+        let binding = BackgroundExportBindingStore.Binding(accountID: "account-a", folderID: "folder-a")
+        XCTAssertEqual(DriveExportTransferAdapter.readBinding { binding }, .found(binding))
+        XCTAssertEqual(DriveExportTransferAdapter.readBinding { nil }, .blocked(.destination))
+        XCTAssertEqual(DriveExportTransferAdapter.readBinding { throw DailyDriveExportFailure.protectedDataUnavailable }, .waiting(.locked))
+        XCTAssertEqual(DriveExportTransferAdapter.readBinding { throw BackgroundExportBindingStore.Failure.corrupt }, .blocked(.internal))
+        XCTAssertEqual(DriveExportTransferAdapter.readBinding { throw BackgroundExportBindingStore.Failure.unsupportedVersion(2) }, .blocked(.internal))
+    }
+
     func testARateLimitedAccountCheckReachesTheBackoffWithItsDelay() async throws {
         let h = try AdapterHarness()
         await h.lane.transport.fail(.account, with: DailyDriveRateLimitResponse(failure: .httpStatus(429, nil), retryAfter: .seconds(90)))
