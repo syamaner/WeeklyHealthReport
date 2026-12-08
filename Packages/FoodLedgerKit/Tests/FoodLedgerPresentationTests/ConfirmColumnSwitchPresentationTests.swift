@@ -143,6 +143,27 @@ final class ConfirmColumnSwitchPresentationTests: XCTestCase {
         XCTAssertEqual(model.state.selectedCandidate.candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
     }
 
+    /// The builder's own test decides "read": a printed size with a number but no g or ml ("1 片")
+    /// is not a usable size, so on a switched per-serving column among two an entry stays offered,
+    /// and the entry it makes is accepted.
+    func testAPrintedSizeWithNoWeightUnitStillOffersAnEntryOnAPerServingColumnAmongTwo() throws {
+        let base = C.twoPerServing()
+        let piece = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: base.language,
+            servingSize: .init(printedText: "每一份量1片", decimalText: "1", unit: "片", canonicalUnit: nil),
+            servingsPerPack: base.servingsPerPack, headers: base.headers, cells: base.cells, warnings: [])
+        let (model, source, _) = try confirm(piece)
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(source.manifest.storedHeaderID, "h1")
+        XCTAssertTrue(LabelColumnOptions.servingSizeNotAttributable(source.manifest))
+        XCTAssertFalse(LabelColumnOptions.servingSizeRead(source.manifest))
+        XCTAssertEqual(source.servingLines.first?.actions, [.add])
+        XCTAssertNil(source.setValue(PastedLabelManifest.Correction.servingSize, text: "25", unit: "g"))
+        XCTAssertEqual(source.corrections.first?.kind, .entered)
+        XCTAssertEqual(model.state.selectedCandidate.candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 25, unit: .grams)),
+                       "an entry still settles the basis (15.4)")
+    }
+
     /// 5.4: entering the nutrient the previous column printed takes it out of the note.
     func testTheUnknownHereNoteDropsANutrientOnceItIsEntered() throws {
         let (model, source, _) = try confirm()

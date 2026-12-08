@@ -278,8 +278,11 @@ public final class PastedLabelSourceModel: ObservableObject {
         if isEditable && storedHeader != nil {
             sizeActions = sizeCorrection != nil ? [.correct, .remove] : (size?.decimalText != nil ? [.correct] : [.add])
             // 15.4: the printed size of a switched per-serving column among two or more is not
-            // attributable, so its correction is not offered (verification would refuse it).
-            if size?.decimalText != nil, LabelColumnOptions.servingSizeNotAttributable(manifest) { sizeActions = [] }
+            // attributable, so its correction is not offered (verification would refuse it). When no
+            // usable size was read (the builder's test), an entry stays offered.
+            if sizeCorrection == nil, LabelColumnOptions.servingSizeNotAttributable(manifest) {
+                sizeActions = LabelColumnOptions.servingSizeRead(manifest) ? [] : [.add]
+            }
         }
         let pack = manifest.candidate.servingsPerPack
         let packEntry = corrections.first { $0.nutrient == PastedLabelManifest.Correction.servingsPerPack }

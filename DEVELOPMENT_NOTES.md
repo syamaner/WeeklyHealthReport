@@ -5918,13 +5918,13 @@ Feature cost and rework: the phase took five review rounds that each found a pre
 
 ## WHR-502-P2-2026-12-08: Claude Code Confirm column choice P2, column switch on pasted text (#502)
 
-A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `ab817e9f5348d15dd`) delivered phase P2 of #502 on `feat/502-column-switch-p2`: the architecture gate (contract section 15), manifest `pasted-nutrition-label-v3` with its verification, the per-column usability rule, the column converter port and adapter, the switch control, ask-first dialog, amount rule and copy on the pasted text route, the cross-surface Read from line, contract, view-model and app-hosted simulator tests, and the reader v3 and UK freeze re-pins. The work was resumed once after the context was compacted. Two blind reviews (a Codex defect review and the invariant reviewer, run by the orchestrating session at `af2a6b9f`) found six items, folded in a second commit with tests.
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `ab817e9f5348d15dd`) delivered phase P2 of #502 on `feat/502-column-switch-p2`: the architecture gate (contract section 15), manifest `pasted-nutrition-label-v3` with its verification, the per-column usability rule, the column converter port and adapter, the switch control, ask-first dialog, amount rule and copy on the pasted text route, the cross-surface Read from line, contract, view-model and app-hosted simulator tests, and the reader v3 and UK freeze re-pins. The work was resumed once after the context was compacted. Two blind reviews (a Codex defect review and the invariant reviewer, run by the orchestrating session at `af2a6b9f`) found six items, folded in a second commit with tests; the fresh reviews at `7c305095` found one Low, folded in a third.
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Gate, implementation, tests, gates and review folds | 62,509,327 (61,873,855) | 634,896 | 195,939 | 62,705,266 | **$19.47** |
+| Gate, implementation, tests, gates and review folds | 70,096,591 (69,437,564) | 658,399 | 210,752 | 70,307,343 | **$21.40** |
 
-Method: `phase_usage.py --format claude --since 2026-12-08T00:07:25Z` on the delivery agent's transcript, read at 01:31:25Z (USD 19.470335). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: the delivery agent's work after 01:31:25Z (this row's update and the commit) and the two reviews, which ran outside this transcript.
+Method: `phase_usage.py --format claude --since 2026-12-08T00:07:25Z` on the delivery agent's transcript, read at 01:52:16Z (USD 21.3970598). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: the delivery agent's work after 01:52:16Z (this row's update and the commit) and the two reviews, which ran outside this transcript.
 
 Excluded: the orchestrating session's own messages, reviews run outside this transcript and hosted checks.
 

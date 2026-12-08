@@ -141,6 +141,12 @@ public struct LabelColumnOptions: Equatable, Sendable {
             && headers.filter { $0.basis == "per_serving" }.count > 1
     }
 
+    /// Whether a usable serving size (a positive amount in g or ml) was read: the test the builder
+    /// uses to make a serving-size record a correction rather than an entry.
+    public static func servingSizeRead(_ manifest: PastedLabelEvidenceManifest) -> Bool {
+        PastedLabelSource.servingQuantity(manifest.candidate.servingSize) != nil
+    }
+
     /// The columns a person may choose, in printed order: every amount header that passes the
     /// usability rule. Recorded as `column_choice.offered` and recomputed by verification.
     public static func offeredHeaderIDs(_ candidate: PastedLabelManifest.Candidate) -> [String] {
