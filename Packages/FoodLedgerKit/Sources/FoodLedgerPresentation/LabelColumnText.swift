@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The column label formatter and the "Read from" row (docs/confirm-column-choice-v1.md sections 6
 /// and 7). One formatter names a label column everywhere the row appears: "Per 100 g", "Per 100 mL",
-/// "Per serving, 30 g", "Per serving, weight not stated". P1 shows the row read only on every label
-/// route; the switch comes with P2 (pasted text) and P3 (photo).
+/// "Per serving, 30 g", "Per serving, weight not stated". The row is read only on the photo routes
+/// until P3; on pasted text (P2, section 15) the columns are a switch.
 public enum LabelColumnText {
     public static let readFromTitle = "Read from"
     public static let otherColumnsTitle = "Also on the label"
@@ -14,6 +14,72 @@ public enum LabelColumnText {
     public static let footerSeveralColumns = "Values come from this column of the label."
     /// Re-log and reopen (decision 3): the column the entry was saved with, never switched.
     public static let footerSaved = "Saved with this column."
+    /// Section 6, with the switch (P2 on pasted text).
+    public static let footerSeveralColumnsSwitchable = "Values come from this column of the label. Tap another column to use its values instead."
+    public static let footerSavedSwitchable = "Saved with this column. Log it again from the label to use another column."
+    public static let optionNotUsable = "Too few values read in this column"
+    public static let weightNotRead = "The label does not state the serving weight, so this column is logged in servings. Add the serving size to log in grams."
+    public static let weightNotAttributable = "The label does not say which column its serving size belongs to, so this column is logged in servings."
+    public static let cancel = "Cancel"
+
+    /// "Amount cleared: this column is logged in servings." (section 6), or grams or millilitres (15.6).
+    public static func amountCleared(_ unit: QuantityUnit) -> String {
+        "Amount cleared: this column is logged in \(unitWords(unit))."
+    }
+
+    static func unitWords(_ unit: QuantityUnit) -> String {
+        switch unit {
+        case .count: "servings"
+        case .millilitres: "millilitres"
+        default: "grams"
+        }
+    }
+
+    /// The basis in short words for the dialog and the announcement: "per 100 g", "per serving".
+    public static func shortName(_ basis: LabelColumnOptions.Basis) -> String { PastedLabelText.basisLabel(basisCode(basis)) }
+
+    static func spokenShortName(_ basis: LabelColumnOptions.Basis) -> String {
+        switch basis {
+        case .per100Grams: "per 100 grams"
+        case .per100Millilitres: "per 100 millilitres"
+        case .perServing: "per serving"
+        }
+    }
+
+    /// The ask-first dialog (5.5): title, message and the confirming action's title.
+    public static func askFirst(from: LabelColumnOptions.Basis, to: LabelColumnOptions.Basis, corrections: Bool,
+                                estimates: Bool) -> (title: String, message: String, confirm: String) {
+        let what = corrections && estimates ? "corrections and estimates" : (estimates ? "estimates" : "corrections")
+        return ("Use the \(shortName(to)) column?", "Your \(what) to the \(shortName(from)) values will be removed.", "Use \(shortName(to))")
+    }
+
+    /// After a switch (section 7): "Now reading from per serving. Amount in servings."
+    public static func announcement(_ basis: LabelColumnOptions.Basis, unit: QuantityUnit) -> String {
+        "Now reading from \(spokenShortName(basis)). Amount in \(unitWords(unit))."
+    }
+
+    /// 5.4: "Fibre is printed only in the per 100 g column, so it is unknown here.", once, naming every
+    /// such nutrient. Nil when there is none.
+    public static func printedOnlyNote(nutrients: [String], previous: LabelColumnOptions.Basis) -> String? {
+        let names = nutrients.map(PastedLabelText.nutrientName)
+        guard let first = names.first else { return nil }
+        let list = names.count == 1 ? first : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        let verb = names.count == 1 ? "is" : "are"
+        let pronoun = names.count == 1 ? "it is" : "they are"
+        return "\(list.prefix(1).uppercased() + list.dropFirst()) \(verb) printed only in the \(shortName(previous)) column, so \(pronoun) unknown here."
+    }
+
+    /// The note under the amount for a selected column without a declared weight (5.3), else nil.
+    public static func weightNote(_ options: LabelColumnOptions) -> String? {
+        guard case let .perServing(.notStated(reason))? = options.selected?.basis else { return nil }
+        return reason == .notAttributable ? weightNotAttributable : weightNotRead
+    }
+
+    /// "Read from: Per serving, weight not stated": the saved entry, the misread report and
+    /// Developer tools name a switched column through this one formatter (test 9).
+    public static func readFromLine(_ options: LabelColumnOptions) -> String? {
+        readFromValue(options).map { "\(readFromTitle): \($0)" }
+    }
 
     /// "Per 100 g", "Per serving, 30 g", "Per serving, weight not stated".
     public static func title(_ basis: LabelColumnOptions.Basis) -> String {
@@ -72,8 +138,9 @@ public enum LabelColumnText {
         }
     }
 
-    /// The row for Confirm. `saved` is a re-log or a reopened entry (decision 3, 5.7).
-    public static func row(_ options: LabelColumnOptions, saved: Bool) -> LabelReadFromRow? {
+    /// The row for Confirm. `saved` is a re-log or a reopened entry (decision 3, 5.7). `switchable` is a
+    /// new reading on a route with the switch (pasted text from P2): every column becomes an option.
+    public static func row(_ options: LabelColumnOptions, saved: Bool, switchable: Bool = false) -> LabelReadFromRow? {
         guard let selected = options.selected, let value = readFromValue(options) else { return nil }
         let chosen = options.basisChosenByYou ? ", \(PastedLabelText.chosenByYou.lowercased())" : ""
         // On an unheaded table every column's basis was chosen by the person, so each listed column
@@ -85,14 +152,33 @@ public enum LabelColumnText {
                                    accessibilityLabel: [spokenTitle(option.basis) + chosen, printedSubtitle(option)].compactMap { $0 }
                                        .joined(separator: ", "))
         }
-        let footer = saved ? footerSaved : (others.isEmpty ? footerOneColumn : footerSeveralColumns)
+        let interactive = switchable && !saved && !others.isEmpty
+        let footer = saved ? (switchable ? footerSavedSwitchable : footerSaved)
+            : (others.isEmpty ? footerOneColumn : (interactive ? footerSeveralColumnsSwitchable : footerSeveralColumns))
         // The selected column's printed header too, so two weightless per-serving columns
         // ("1個当たり", "1袋当たり") stay distinguishable.
         let subtitle = printedSubtitle(selected)
+        // Section 7: each option is a button, Selected on the current one, a disabled one reading its reason.
+        let choices: [LabelReadFromRow.Choice] = interactive ? options.options.map { option in
+            let title = options.basisChosenByYou ? "\(title(option.basis)) · \(PastedLabelText.chosenByYou)" : title(option.basis)
+            let printed = printedSubtitle(option)
+            let selectedNow = option.headerID == options.selectedHeaderID
+            let unit: String
+            switch option.basis {
+            case .per100Grams: unit = "grams"
+            case .per100Millilitres: unit = "millilitres"
+            case .perServing: unit = "servings"
+            }
+            return LabelReadFromRow.Choice(id: option.headerID, title: title, subtitle: option.isUsable ? printed : optionNotUsable,
+                isSelected: selectedNow, isEnabled: option.isUsable,
+                accessibilityLabel: ([spokenTitle(option.basis) + chosen, printed] + (option.isUsable ? [] : [optionNotUsable]))
+                    .compactMap { $0 }.joined(separator: ", "),
+                accessibilityHint: option.isUsable && !selectedNow ? "Uses this column's values and logs in \(unit)" : "")
+        } : []
         return LabelReadFromRow(title: readFromTitle, value: value, valueSubtitle: subtitle,
                                 accessibilityLabel: ["\(readFromTitle), \(lowercasedFirst(spokenTitle(selected.basis)))\(chosen)", subtitle]
                                     .compactMap { $0 }.joined(separator: ", "),
-                                others: others, footer: footer)
+                                others: interactive ? [] : others, choices: choices, footer: footer)
     }
 
     static func lowercasedFirst(_ text: String) -> String { text.prefix(1).lowercased() + text.dropFirst() }
@@ -112,16 +198,36 @@ public struct LabelReadFromRow: Equatable, Sendable {
     public let valueSubtitle: String?
     public let accessibilityLabel: String
     public let others: [Other]
+    /// The switch (P2): every column as an option, in printed order. Empty when the row is read only.
+    public let choices: [Choice]
     public let footer: String
+
+    public struct Choice: Equatable, Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        /// "Printed: …", or the reason a disabled option cannot be chosen.
+        public let subtitle: String?
+        public let isSelected: Bool
+        public let isEnabled: Bool
+        public let accessibilityLabel: String
+        public let accessibilityHint: String
+    }
+
+    public init(title: String, value: String, valueSubtitle: String?, accessibilityLabel: String, others: [Other],
+                choices: [Choice] = [], footer: String) {
+        self.title = title; self.value = value; self.valueSubtitle = valueSubtitle; self.accessibilityLabel = accessibilityLabel
+        self.others = others; self.choices = choices; self.footer = footer
+    }
 }
 
 /// The "Read from" rows at the top of Amount eaten. No logic: everything comes from the row.
 /// At accessibility sizes the title and value stack, and every line wraps; nothing is truncated.
 public struct LabelReadFromRows: View {
     let row: LabelReadFromRow
+    let select: ((String) -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    public init(row: LabelReadFromRow) { self.row = row }
+    public init(row: LabelReadFromRow, select: ((String) -> Void)? = nil) { self.row = row; self.select = select }
 
     public var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
@@ -141,6 +247,18 @@ public struct LabelReadFromRows: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
         .accessibilityIdentifier("labelReadFrom")
+        if !row.choices.isEmpty {
+            // Section 7: a segmented row of buttons while every title fits on one line, otherwise
+            // (and at every accessibility size) full-width rows with a tick. Nothing is truncated.
+            if dynamicTypeSize.isAccessibilitySize {
+                choiceList
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    choiceSegments
+                    choiceList
+                }
+            }
+        }
         if !row.others.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LabelColumnText.otherColumnsTitle).font(.footnote).foregroundStyle(.secondary)
@@ -159,5 +277,65 @@ public struct LabelReadFromRows: View {
             .accessibilityLabel(LabelColumnText.otherColumnsTitle)
         }
         Text(row.footer).font(.caption).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var choiceSegments: some View {
+        HStack(spacing: 4) {
+            ForEach(row.choices) { choice in
+                Button { select?(choice.id) } label: {
+                    VStack(spacing: 2) {
+                        Text(choice.title).fontWeight(choice.isSelected ? .bold : .regular).lineLimit(1)
+                        if let subtitle = choice.subtitle { Text(subtitle).font(.caption2).lineLimit(1) }
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(choice.isSelected ? Color.accentColor.opacity(0.18) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(choice.isSelected ? Color.accentColor : Color.secondary.opacity(0.4),
+                                                                            lineWidth: choice.isSelected ? 2 : 1))
+                }
+                .buttonStyle(.plain)
+                .modifier(ChoiceAccessibility(choice: choice))
+            }
+        }
+    }
+
+    private var choiceList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(row.choices) { choice in
+                Button { select?(choice.id) } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(choice.title).fontWeight(choice.isSelected ? .bold : .regular)
+                            if let subtitle = choice.subtitle { Text(subtitle).font(.footnote).foregroundStyle(.secondary) }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if choice.isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(ChoiceAccessibility(choice: choice))
+            }
+        }
+    }
+}
+
+/// One option's VoiceOver reading (section 7): a button, Selected on the current one, a disabled one
+/// reading its reason, and the hint saying what choosing it does.
+private struct ChoiceAccessibility: ViewModifier {
+    let choice: LabelReadFromRow.Choice
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(!choice.isEnabled)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(choice.accessibilityLabel)
+            .accessibilityHint(choice.accessibilityHint)
+            .accessibilityAddTraits(choice.isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("labelReadFrom.option." + choice.id)
     }
 }

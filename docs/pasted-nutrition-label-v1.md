@@ -276,6 +276,8 @@ A logged label is stored as one `CaptureEvidence` whose payload is a canonical, 
 
 ### 6.3 Which column is stored
 
+*Amended 8 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md) sections 8.4 and 15, in force with #502 P2):* the fixed rule below names the **starting** column. On Confirm the person may switch to another printed amount column that passes the per-column usability rule (15.3); the switch is recorded as `column_choice` in manifest `pasted-nutrition-label-v3`, written only when the stored column differs from the fixed rule's, and verified as section 15.4 says. A switched per-serving column among two or more per-serving columns is per 1 count (decision 5). Every record without a choice keeps this rule, its bytes and its verification.
+
 One resolution has one basis. The stored column is chosen by a fixed rule, never by the user's amount:
 
 1. the per 100 g or per 100 ml column, when one is printed (UK normally, Taiwan when 每100公克 or 每100毫升 is printed);

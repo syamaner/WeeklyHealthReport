@@ -343,6 +343,34 @@ final class FoodDailyExportV2WriterContractTests: XCTestCase {
         XCTAssertTrue(row.amountIsServings, "the Food Log row says servings for the same entry")
     }
 
+    /// Confirm column choice v1 P2 (15.4, review fold): a switched per-serving column among two takes
+    /// no serving weight, so its basis is per 1 count. The file states the servings as a count with
+    /// no conversion, an unknown weight and the per 1 count basis, never a gram figure; no schema change.
+    func testASwitchedPerServingColumnAmongTwoExportsServingsWithNoWeight() throws {
+        let memory = InMemoryFoodLedgerStore(encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester)
+        let harness = TestHarness(name: "memory", committer: memory, reader: memory, cleanup: {})
+        let builder = ColumnChoiceFixtures.builder()
+        let review = try builder.switchColumn(to: "h1", in: ColumnChoiceFixtures.review(ColumnChoiceFixtures.twoPerServing()))
+        let input = try builder.confirmation(review, details: ColumnChoiceFixtures.details, corrections: [], locale: LedgerText("zh_TW"))
+        XCTAssertEqual(input.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+        var state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
+        FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(1.5, .count))
+        state.answerPendingDifferences()
+        FoodConfirmationReducer.reduce(state: &state, action: .accept)
+        let saved = try PastedLabelFixtures.service(harness, conversions: ColumnChoiceFixtures.Conversions())
+            .save(state, operationID: LedgerFixtures.operationID(821))
+        XCTAssertEqual(saved.evidence.first?.captureMethodVersion.value, PastedLabelManifestV3.version)
+        XCTAssertNil(saved.quantityConversion, "servings of a weightless column are stored as a count")
+        let records = try (harness.committer as! any FoodArchiveLedgerAccess).archiveState().records
+        let entry = try XCTUnwrap(try Self.export(records: records, day: saved.logItemVersion.reportingDate.value).entries.first)
+        XCTAssertEqual(entry.quantity, FoodDailyExportQuantity(amount: 1.5, unit: "count", weightBasis: "unknown",
+                                                               amountMethod: Method(code: "direct", isEstimate: false, entered: nil, source: nil)))
+        XCTAssertEqual(entry.scaleFactor, 1.5, "1.5 times the per 1 count values")
+        XCTAssertEqual(entry.basis, FoodDailyExportBasis(kind: "per_serving", name: nil, portion: .init(amount: 1, unit: "count")),
+                       "per 1 count: no weight is invented for the serving")
+        XCTAssertNil(entry.basisOrigin, "the basis is printed, not chosen")
+    }
+
     func testPhotoLabelServingsExportTheServingsEntered() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("export-v2-photo-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

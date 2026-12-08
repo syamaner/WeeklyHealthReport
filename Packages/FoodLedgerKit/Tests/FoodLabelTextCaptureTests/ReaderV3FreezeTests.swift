@@ -138,15 +138,15 @@ final class ReaderV3FreezeTests: XCTestCase {
         "Sources/NutritionLabelParsing/Resources/gate-v2-marker-classes-v1.txt": "65761772f268b4c7ec41d096ebd4ac9f01f10a1fe5e8bf7144898781f7855109",
         "Sources/NutritionLabelParsing/Resources/gate-v2-simplified-only-v1.txt": "a75bd032fb24c234686bc808ab1926cc502380f8421d2ba833bdceffb9dfafa5",
         "Sources/FoodLedgerApplication/PastedLabelManifest.swift": "ab2f9fd1a8d080801dc65b37f6a6ef889d147d7590914c01f846dc429e67d8ba",
-        "Sources/FoodLedgerApplication/LabelReading.swift":"eae0e1ad23f06b2517e1620b2f3007213b445b5700089d99eb021b8109881af9", // Re-pinned 3 November 2026: #371 P2b reading policy seam (reader v3 12.1).
-        "Sources/FoodLedgerApplication/PastedLabelSource.swift": "fdb22210774a02783817b2fc76d8b4238929d4863da113a248e1a3e65a36afd4",
-        "Sources/FoodLedgerApplication/PastedLabelConfirmation.swift": "e806b82fb5c2126e3eb205ea403389b59a054119309eb20c6ff8649fb1919afb", // Re-pinned 3 November 2026: #371 P2b reading policy seam (reader v3 12.1).
+        "Sources/FoodLedgerApplication/LabelReading.swift": "e749d96e103711e7d819f5856500b031bbb53292f3a17d14b7846f6b2a882fae", // Re-pinned 8 December 2026: manifest v3 beside v2 (confirm column choice v1 P2; reader v3 12.1).
+        "Sources/FoodLedgerApplication/PastedLabelSource.swift": "1382d5f6bbc4c46bcba01b1d87318ab1e281939654fc97376aa009b15ffbee2f", // Re-pinned 8 December 2026: manifest v3 beside v2 (confirm column choice v1 P2; reader v3 12.1).
+        "Sources/FoodLedgerApplication/PastedLabelConfirmation.swift": "28794bad57128df2f015d2901ee6742908cd9ecfe13f9af05d72f291651505c8", // Re-pinned 8 December 2026: manifest v3 beside v2 (confirm column choice v1 P2; reader v3 12.1).
         "Sources/FoodLabelTextCapture/NutritionLabelTextReader.swift": "88208cb37f96a22e3e53c03129bb01f281ab62be7279ccf822b558a157948642",
         // Re-pinned: amendment 3, owner decision before seal 2 (23 October 2026; reader v3 12.1, 12.2.8).
         "Tests/FoodLabelTextCaptureTests/FreshSet/FreshSetProtocol.swift": "c2ad61b6ee3cc1d331d5c8d9c6fce64f520f6b52381a42c23549b5d1fe76b40a",
         "Tests/FoodLabelTextCaptureTests/FreshSet/FreshSetStepTests.swift": "42a5bf8d4c1bd2f96a3629f8a04c976ef7626027098b2f6ffef079dd2eaf4864",
-        "Sources/FoodLedgerApplication/PastedLabelBasisChoice.swift": "4b36617823f0ab5236dc13587e1a0c62f73a77b4f826c891f844b85fccefc13f",
-        "Sources/FoodLedgerApplication/PastedLabelManifestV2.swift": "dd2e1a7e6288efac802d7545716d781a15cec89c9b55d662591cd3448b95bdf5",
+        "Sources/FoodLedgerApplication/PastedLabelBasisChoice.swift": "cc0355c0496fb1cd380b52d22476330d16c7193d87d307845794818a8aaa09c4", // Re-pinned 8 December 2026: manifest v3 beside v2 (confirm column choice v1 P2; reader v3 12.1).
+        "Sources/FoodLedgerApplication/PastedLabelManifestV2.swift": "c3dbc8240e884b18da1afdd0c4001f8378c38a9a8dbd05da9a4ed7a11ded4121", // Re-pinned 8 December 2026: manifest v3 beside v2 (confirm column choice v1 P2; reader v3 12.1).
         "Sources/FoodLedgerApplication/PastedLabelServingPolicy.swift": "bca53615081e45bb4f5470614de66aa2b5267caf37973663c41508e2d6e65cc1",
         "Sources/FoodLedgerApplication/PastedLabelServingSizeGrammarV3.swift": "baca78391070ff9ca61bcb1ee290f2223a4b19535a6611b571b3f6907221d259",
     ]

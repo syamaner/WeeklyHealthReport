@@ -185,7 +185,9 @@ final class PastedLabelRouteTests: XCTestCase {
                 .sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude)).height
             let lines = recognisedText(renderImage(NavigationStack { view }.dynamicTypeSize(size), "Pasted label - Confirm Read from \(size)"))
             let screen = lines.joined(separator: " ").lowercased()
-            for expected in ["Read from", "Per 100 g", "Also on the label", "Per serving, 40 g", "Values come from this column"] {
+            // Since #502 P2 the pasted route shows the switch (every column, then section 6's footer)
+            // in place of P1's "Also on the label" list.
+            for expected in ["Read from", "Per 100 g", "Per serving, 40 g", "Values come from this column", "Tap another column"] {
                 XCTAssertTrue(screen.contains(expected.lowercased()), "\(size) Confirm shows \(expected); it shows: \(screen)")
             }
             // Order (section 7): Read from sits in Amount eaten, before the label's values.
@@ -199,6 +201,51 @@ final class PastedLabelRouteTests: XCTestCase {
         let regular = try XCTUnwrap(heights[.large]), large = try XCTUnwrap(heights[.accessibility3])
         XCTAssertGreaterThan(regular, 0)
         XCTAssertGreaterThan(large, regular * 1.5, "the row wraps and grows at accessibility sizes instead of truncating")
+    }
+
+    /// Confirm column choice v1 P2 (#502) contract test 11, on the simulator through the composition root
+    /// and the real reader (the project has no XCUITest target): paste a synthetic two-column label,
+    /// switch to the per-serving column, check the amount unit and the Nutrition header, Log, reopen.
+    func testAPastedTwoColumnLabelSwitchesColumnLogsAndReopens() throws {
+        let root = try makeRoot()
+        let model = root.pastedLabelTextModel(locale: Locale(identifier: "en_GB"))
+        model.name = "Synthetic oat crackers"
+        model.text = Self.base
+        let source = try XCTUnwrap(model.readLabel(), "\(model.declineMessages)")
+        let confirm = root.model(for: try XCTUnwrap(source.input), prefillSourceQuantity: false)
+        let view = root.pastedLabelConfirmation(confirm, source: source, editLabelText: {}, leave: {})
+        answer(confirm, source)
+        XCTAssertTrue(source.canSwitchColumns, "the composition root wires the column converter")
+        let row = try XCTUnwrap(confirm.labelReadFrom(freshReading: true, switchable: true))
+        XCTAssertEqual(row.choices.map(\.title), ["Per serving, 40 g", "Per 100 g"])
+        XCTAssertEqual(row.choices.map(\.isSelected), [false, true])
+        let perServing = row.choices[0].id
+        render(NavigationStack { view }, "Pasted label - Confirm column switch before")
+
+        confirm.selectLabelColumn(perServing, source: source)
+        XCTAssertNil(confirm.pendingColumnSwitch, "no corrections: the switch applies at once")
+        XCTAssertEqual(confirm.labelReadFrom(freshReading: true, switchable: true)?.value, "Per serving, 40 g")
+        XCTAssertEqual(confirm.state.quantity.unit, .count, "the empty amount follows the per-serving column")
+        XCTAssertEqual(confirm.columnSwitchAnnouncement, "Now reading from per serving. Amount in servings.")
+        XCTAssertEqual(source.rows.first { $0.id == "protein" }?.value, "6 g", "the per-serving column's printed protein")
+        XCTAssertTrue(root.searchDiagnostics.pastedLabelLines.contains("Pasted label column switched: \(perServing). Read from: Per serving, 40 g"),
+                      "\(root.searchDiagnostics.pastedLabelLines)")
+        confirm.send(.setQuantity(1.5, .count))
+        XCTAssertEqual(confirm.nutritionReviewBasis, "For 60 g eaten", "1.5 servings of the per-serving column's 40 g")
+        XCTAssertTrue(confirm.canLog, confirm.blockedReason ?? "")
+        render(NavigationStack { view }, "Pasted label - Confirm column switch after")
+        render(NavigationStack { view }.dynamicTypeSize(.accessibility3), "Pasted label - Confirm column switch accessibility3")
+
+        confirm.log()
+        let saved = try XCTUnwrap(confirm.savedResult, confirm.blockedReason ?? "\(confirm.state.phase)")
+        XCTAssertEqual(saved.evidence.first?.captureMethodVersion.value, "pasted-nutrition-label-v3")
+        XCTAssertEqual(saved.logItemVersion.edibleQuantity.value, 60, "1.5 servings × 40 g")
+        let reopened = try XCTUnwrap(try root.model(reopening: saved.logItem.logItemID), "a manifest v3 entry reopens")
+        let readOnly = try XCTUnwrap(reopened.labelReadFrom(freshReading: false, switchable: true))
+        XCTAssertEqual(readOnly.value, "Per serving, 40 g")
+        XCTAssertTrue(readOnly.choices.isEmpty, "a reopened entry is read only (5.7)")
+        XCTAssertEqual(readOnly.footer, "Saved with this column. Log it again from the label to use another column.")
+        XCTAssertEqual(reopened.state.quantity.unit, .count)
     }
 
     /// Final journey QA: through the real reader, an "about" pack count is shown as read and

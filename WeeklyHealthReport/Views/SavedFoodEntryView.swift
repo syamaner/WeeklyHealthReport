@@ -197,6 +197,8 @@ struct SavedFoodEntryView: View {
     private func pastedLabel(_ detail: SavedFoodEntryDetail) -> some View {
         Section(PastedLabelSavedEntryText.sectionTitle) {
             if let line = PastedLabelSavedEntryText.sourceLine(detail) { Text(line).font(.subheadline) }
+            // Confirm column choice (#502 P2, test 9): a switched column is named as on Confirm.
+            if let line = PastedLabelSavedEntryText.readFromLine(detail) { Text(line).font(.subheadline) }
             if let note = PastedLabelSavedEntryText.basisHintNote(detail) { Text(note).font(.caption) }
             if let fortification = detail.pastedLabelFortification {
                 LabeledContent(PastedLabelFortificationText.title, value: fortification)

@@ -227,6 +227,10 @@ struct PastedLabelSourceSections: View {
             if let basisFlag = model.basisFlag {
                 Label(basisFlag, systemImage: "exclamationmark.triangle").font(.subheadline)
             }
+            // Column choice 5.4: once, the nutrients the previous column printed and this one does not.
+            if let note = model.columnNote {
+                Label(note, systemImage: "info.circle").font(.subheadline).accessibilityIdentifier("pastedLabel.columnNote")
+            }
             ForEach(model.rows) { row in rowView(row) }
             ForEach(model.otherFlags, id: \.self) { flag in
                 Label(flag, systemImage: "exclamationmark.triangle").font(.caption)

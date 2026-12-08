@@ -15,6 +15,14 @@ public protocol PastedLabelReportWording: Sendable {
     /// The stored column's basis when the user chose it (reader v3 section 8.4.11), through the
     /// one basis formatter.
     func basis(_ basis: String, origin: PastedLabelBasisOrigin) -> String
+    /// The column the person switched to (docs/confirm-column-choice-v1.md test 9), through the one
+    /// column formatter.
+    func readFrom(_ basis: LabelColumnOptions.Basis) -> String
+}
+
+extension PastedLabelReportWording {
+    /// A wording written before the switch names the column by its basis words only.
+    public func readFrom(_ basis: LabelColumnOptions.Basis) -> String { "Read from: \(basis)" }
 }
 
 /// Report a misread (`docs/pasted-nutrition-label-v1.md` section 9.1): a pure, deterministic
@@ -60,32 +68,44 @@ public struct PastedLabelMisreadReport: Equatable, Sendable {
     /// The stored column's basis and its origin, only when the user chose it (8.4.11); a printed
     /// basis already shows on every value line.
     public let chosenBasis: (basis: String, origin: PastedLabelBasisOrigin)?
+    /// The column the person switched to (column choice 15.2), only for a switched reading or entry.
+    public let readFrom: LabelColumnOptions.Basis?
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.pastedText == rhs.pastedText && lhs.values == rhs.values && lhs.servingSize == rhs.servingSize
             && lhs.servingsPerPack == rhs.servingsPerPack && lhs.declineCodes == rhs.declineCodes
             && lhs.warningCodes == rhs.warningCodes && lhs.versions == rhs.versions
             && lhs.chosenBasis?.basis == rhs.chosenBasis?.basis && lhs.chosenBasis?.origin == rhs.chosenBasis?.origin
+            && lhs.readFrom == rhs.readFrom
     }
 
     /// A reading on Confirm or a decline. A decline before any reading (too long, no digest)
     /// still reports the text, the codes and the reader versions in force.
     public init(pastedText: String, reading: LabelReading?, declineCodes: [String], warningCodes: [String],
                 basisOrigin: PastedLabelBasisOrigin = .printed) {
+        self.init(pastedText: pastedText, reading: reading, storedHeaderID: reading?.storedHeaderID, conversions: reading?.conversions ?? [],
+                  declineCodes: declineCodes, warningCodes: warningCodes, basisOrigin: basisOrigin, readFrom: nil)
+    }
+
+    private init(pastedText: String, reading: LabelReading?, storedHeaderID: String?, conversions: [PastedLabelManifest.Conversion],
+                 declineCodes: [String], warningCodes: [String], basisOrigin: PastedLabelBasisOrigin,
+                 readFrom: LabelColumnOptions.Basis?) {
         let versions = reading.map { Versions(parser: $0.versions.parser, gate: $0.versions.gate,
                                               arithmetic: $0.versions.arithmetic, conversion: $0.versions.conversion) }
             ?? Versions(parser: PastedLabelSource.parserVersion, gate: PastedLabelSource.gateVersion,
                         arithmetic: PastedLabelSource.arithmeticVersion, conversion: PastedLabelSource.conversionVersion)
-        let stored = reading.flatMap { reading in reading.candidate.headers.first { $0.headerID == reading.storedHeaderID } }
-        self.init(pastedText: pastedText, candidate: reading?.candidate, conversions: reading?.conversions ?? [],
+        let stored = reading.flatMap { reading in reading.candidate.headers.first { $0.headerID == storedHeaderID } }
+        self.init(pastedText: pastedText, candidate: reading?.candidate, conversions: conversions,
                   declineCodes: declineCodes, warningCodes: warningCodes, versions: versions,
-                  chosenBasis: basisOrigin.isChosen ? stored.map { ($0.basis, basisOrigin) } : nil)
+                  chosenBasis: basisOrigin.isChosen ? stored.map { ($0.basis, basisOrigin) } : nil, readFrom: readFrom)
     }
 
-    /// The report for a review on Confirm: its reading, warnings and basis origin.
-    public init(review: PastedLabelReview) {
-        self.init(pastedText: review.pastedText, reading: review.reading, declineCodes: [], warningCodes: review.warningCodes,
-                  basisOrigin: review.basisOrigin)
+    /// The report for a review on Confirm: its reading, warnings and basis origin, with the stored
+    /// column's conversions. `readFrom` names a switched column (the source model's own options).
+    public init(review: PastedLabelReview, readFrom: LabelColumnOptions.Basis? = nil) {
+        self.init(pastedText: review.pastedText, reading: review.reading, storedHeaderID: review.storedHeaderID,
+                  conversions: review.conversions, declineCodes: [], warningCodes: review.warningCodes,
+                  basisOrigin: review.basisOrigin, readFrom: review.columnChoice == nil ? nil : readFrom)
     }
 
     /// A logged v1 entry's stored manifest.
@@ -98,13 +118,16 @@ public struct PastedLabelMisreadReport: Equatable, Sendable {
                   versions: Versions(parser: manifest.parserVersion, gate: manifest.gateVersion,
                                      arithmetic: manifest.arithmeticVersion, conversion: manifest.conversionVersion),
                   chosenBasis: manifest.basisOrigin.isChosen
-                    ? manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }.map { ($0.basis, manifest.basisOrigin) } : nil)
+                    ? manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }.map { ($0.basis, manifest.basisOrigin) } : nil,
+                  readFrom: manifest.columnChoice == nil ? nil
+                    : LabelColumnOptions.pasted(manifest, storedBasis: try? PastedLabelSource.storedBasis(manifest))?.selected?.basis)
     }
 
     private init(pastedText: String, candidate: PastedLabelManifest.Candidate?, conversions: [PastedLabelManifest.Conversion],
                  declineCodes: [String], warningCodes: [String], versions: Versions,
-                 chosenBasis: (basis: String, origin: PastedLabelBasisOrigin)?) {
+                 chosenBasis: (basis: String, origin: PastedLabelBasisOrigin)?, readFrom: LabelColumnOptions.Basis?) {
         self.chosenBasis = chosenBasis
+        self.readFrom = readFrom
         self.pastedText = pastedText
         self.declineCodes = declineCodes
         self.warningCodes = warningCodes
@@ -136,7 +159,7 @@ public struct PastedLabelMisreadReport: Equatable, Sendable {
             lines += [wording.heading(.declined)] + declineCodes.map(wording.decline) + [""]
         }
         if !values.isEmpty {
-            let basis = chosenBasis.map { [wording.basis($0.basis, origin: $0.origin)] } ?? []
+            let basis = (readFrom.map { [wording.readFrom($0)] } ?? []) + (chosenBasis.map { [wording.basis($0.basis, origin: $0.origin)] } ?? [])
             lines += [wording.heading(.valuesRead)] + basis + values.map(wording.value) + [""]
             lines += [wording.heading(.serving), wording.servingSize(servingSize), wording.servingsPerPack(servingsPerPack), ""]
         }

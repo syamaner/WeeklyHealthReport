@@ -165,9 +165,11 @@ public struct PastedLabelManifestV2: Codable, Equatable, Sendable {
 public enum PastedLabelEvidenceManifest: Equatable, Sendable, Encodable {
     case v1(PastedLabelManifest)
     case v2(PastedLabelManifestV2)
+    /// Confirm column choice v1 (#502 P2): a switched column, headed or unheaded.
+    case v3(PastedLabelManifestV3)
 
-    /// The capture-method versions this route writes and reads, in order.
-    public static let versions = [PastedLabelManifest.version, PastedLabelManifestV2.version]
+    /// The capture-method versions this route writes and reads, in order. Append-only.
+    public static let versions = [PastedLabelManifest.version, PastedLabelManifestV2.version, PastedLabelManifestV3.version]
 
     public static func isVersion(_ version: String) -> Bool { versions.contains(version) }
 
@@ -178,6 +180,7 @@ public enum PastedLabelEvidenceManifest: Equatable, Sendable, Encodable {
         switch probe.version {
         case PastedLabelManifest.version: return PastedLabelManifest.decode(data).map(Self.v1)
         case PastedLabelManifestV2.version: return (try? decoder.decode(PastedLabelManifestV2.self, from: data)).map(Self.v2)
+        case PastedLabelManifestV3.version: return (try? decoder.decode(PastedLabelManifestV3.self, from: data)).map(Self.v3)
         default: return nil
         }
     }
@@ -186,34 +189,41 @@ public enum PastedLabelEvidenceManifest: Equatable, Sendable, Encodable {
         switch self {
         case let .v1(manifest): try manifest.encode(to: encoder)
         case let .v2(manifest): try manifest.encode(to: encoder)
+        case let .v3(manifest): try manifest.encode(to: encoder)
         }
     }
 
-    public var version: String { switch self { case let .v1(m): m.version; case let .v2(m): m.version } }
-    public var pastedText: String { switch self { case let .v1(m): m.pastedText; case let .v2(m): m.pastedText } }
-    public var pastedTextSHA256: String { switch self { case let .v1(m): m.pastedTextSHA256; case let .v2(m): m.pastedTextSHA256 } }
-    public var parserVersion: String { switch self { case let .v1(m): m.parserVersion; case let .v2(m): m.parserVersion } }
-    public var gateVersion: String { switch self { case let .v1(m): m.gateVersion; case let .v2(m): m.gateVersion } }
-    public var arithmeticVersion: String { switch self { case let .v1(m): m.arithmeticVersion; case let .v2(m): m.arithmeticVersion } }
-    public var conversionVersion: String { switch self { case let .v1(m): m.conversionVersion; case let .v2(m): m.conversionVersion } }
-    public var labelFormat: String { switch self { case let .v1(m): m.labelFormat; case let .v2(m): m.labelFormat } }
-    public var launchScope: [String] { switch self { case let .v1(m): m.launchScope; case let .v2(m): m.launchScope } }
+    public var version: String { switch self { case let .v1(m): m.version; case let .v2(m): m.version; case let .v3(m): m.version } }
+    public var pastedText: String { switch self { case let .v1(m): m.pastedText; case let .v2(m): m.pastedText; case let .v3(m): m.pastedText } }
+    public var pastedTextSHA256: String { switch self { case let .v1(m): m.pastedTextSHA256; case let .v2(m): m.pastedTextSHA256; case let .v3(m): m.pastedTextSHA256 } }
+    public var parserVersion: String { switch self { case let .v1(m): m.parserVersion; case let .v2(m): m.parserVersion; case let .v3(m): m.parserVersion } }
+    public var gateVersion: String { switch self { case let .v1(m): m.gateVersion; case let .v2(m): m.gateVersion; case let .v3(m): m.gateVersion } }
+    public var arithmeticVersion: String { switch self { case let .v1(m): m.arithmeticVersion; case let .v2(m): m.arithmeticVersion; case let .v3(m): m.arithmeticVersion } }
+    public var conversionVersion: String { switch self { case let .v1(m): m.conversionVersion; case let .v2(m): m.conversionVersion; case let .v3(m): m.conversionVersion } }
+    public var labelFormat: String { switch self { case let .v1(m): m.labelFormat; case let .v2(m): m.labelFormat; case let .v3(m): m.labelFormat } }
+    public var launchScope: [String] { switch self { case let .v1(m): m.launchScope; case let .v2(m): m.launchScope; case let .v3(m): m.launchScope } }
     public var identityMapping: PastedLabelManifest.IdentityMapping {
-        switch self { case let .v1(m): m.identityMapping; case let .v2(m): m.identityMapping }
+        switch self { case let .v1(m): m.identityMapping; case let .v2(m): m.identityMapping; case let .v3(m): m.identityMapping }
     }
-    public var candidate: PastedLabelManifest.Candidate { switch self { case let .v1(m): m.candidate; case let .v2(m): m.candidate } }
-    public var storedHeaderID: String { switch self { case let .v1(m): m.storedHeaderID; case let .v2(m): m.storedHeaderID } }
-    public var conversions: [PastedLabelManifest.Conversion] { switch self { case let .v1(m): m.conversions; case let .v2(m): m.conversions } }
-    public var flagsShown: [PastedLabelManifest.Flag] { switch self { case let .v1(m): m.flagsShown; case let .v2(m): m.flagsShown } }
-    public var corrections: [PastedLabelManifest.Correction] { switch self { case let .v1(m): m.corrections; case let .v2(m): m.corrections } }
-    public var warningsShown: [String] { switch self { case let .v1(m): m.warningsShown; case let .v2(m): m.warningsShown } }
-    public var name: String { switch self { case let .v1(m): m.name; case let .v2(m): m.name } }
-    public var brand: String? { switch self { case let .v1(m): m.brand; case let .v2(m): m.brand } }
-    /// Empty for v1.
+    public var candidate: PastedLabelManifest.Candidate { switch self { case let .v1(m): m.candidate; case let .v2(m): m.candidate; case let .v3(m): m.candidate } }
+    public var storedHeaderID: String { switch self { case let .v1(m): m.storedHeaderID; case let .v2(m): m.storedHeaderID; case let .v3(m): m.storedHeaderID } }
+    public var conversions: [PastedLabelManifest.Conversion] { switch self { case let .v1(m): m.conversions; case let .v2(m): m.conversions; case let .v3(m): m.conversions } }
+    public var flagsShown: [PastedLabelManifest.Flag] { switch self { case let .v1(m): m.flagsShown; case let .v2(m): m.flagsShown; case let .v3(m): m.flagsShown } }
+    public var corrections: [PastedLabelManifest.Correction] { switch self { case let .v1(m): m.corrections; case let .v2(m): m.corrections; case let .v3(m): m.corrections } }
+    public var warningsShown: [String] { switch self { case let .v1(m): m.warningsShown; case let .v2(m): m.warningsShown; case let .v3(m): m.warningsShown } }
+    public var name: String { switch self { case let .v1(m): m.name; case let .v2(m): m.name; case let .v3(m): m.name } }
+    public var brand: String? { switch self { case let .v1(m): m.brand; case let .v2(m): m.brand; case let .v3(m): m.brand } }
+    /// Empty for v1 and for a headed v3.
     public var basisChoices: [PastedLabelManifestV2.BasisChoice] {
-        switch self { case .v1: []; case let .v2(m): m.basisChoices }
+        switch self { case .v1: []; case let .v2(m): m.basisChoices; case let .v3(m): m.basisChoices ?? [] }
     }
 
-    /// Where the stored column's basis came from (8.4.11): printed for v1, chosen for v2.
+    /// The person's switch to another printed column; v3 only (docs/confirm-column-choice-v1.md 15.2).
+    public var columnChoice: LabelColumnChoice? {
+        switch self { case .v1, .v2: nil; case let .v3(m): m.columnChoice }
+    }
+
+    /// Where the stored column's basis came from (8.4.11): chosen only when `basis_choices` is
+    /// present (v2, or an unheaded v3), never from the version (column choice 8.4, decision 4).
     public var basisOrigin: PastedLabelBasisOrigin { PastedLabelBasisOrigin(self) }
 }

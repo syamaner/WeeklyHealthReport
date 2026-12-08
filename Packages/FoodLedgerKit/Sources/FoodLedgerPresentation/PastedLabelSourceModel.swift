@@ -59,6 +59,22 @@ public final class PastedLabelSourceModel: ObservableObject {
     private let locale: LedgerText?
     /// Called with every rebuilt input (Confirm replaces its source, keeping amount and time).
     public var onInputChange: ((PopulatedFoodConfirmation) -> Void)?
+    /// Developer tools: the column switch line (test 9), set by the composition root. It is called
+    /// with the line for the current switch, or with none after a return to the starting column, and
+    /// replaces any earlier column line, so stale lines never accumulate.
+    public var recordDiagnostics: (([String]) -> Void)?
+    /// The prefix of the one Developer tools column line.
+    public static let columnSwitchDiagnosticPrefix = "Pasted label column switched: "
+    /// The column left at the last switch and the nutrients it printed that the chosen one does not.
+    @Published private var columnSwitchOrigin: (basis: LabelColumnOptions.Basis, nutrients: [String])?
+
+    /// 5.4: the nutrients the previous column printed that the chosen one does not, once; a nutrient
+    /// the person has since entered is no longer unknown, so it leaves the note.
+    public var columnNote: String? {
+        guard let origin = columnSwitchOrigin else { return nil }
+        let entered = Set(corrections.map(\.nutrient))
+        return LabelColumnText.printedOnlyNote(nutrients: origin.nutrients.filter { !entered.contains($0) }, previous: origin.basis)
+    }
 
     /// Confirm for a new reading: builds the first input with no corrections.
     public init(review: PastedLabelReview, details: PastedLabelDetails, builder: PastedLabelConfirmation, locale: LedgerText) throws {
@@ -261,6 +277,12 @@ public final class PastedLabelSourceModel: ObservableObject {
         var sizeActions: [Row.Action] = []
         if isEditable && storedHeader != nil {
             sizeActions = sizeCorrection != nil ? [.correct, .remove] : (size?.decimalText != nil ? [.correct] : [.add])
+            // 15.4: the printed size of a switched per-serving column among two or more is not
+            // attributable, so its correction is not offered (verification would refuse it). When no
+            // usable size was read (the builder's test), an entry stays offered.
+            if sizeCorrection == nil, LabelColumnOptions.servingSizeNotAttributable(manifest) {
+                sizeActions = LabelColumnOptions.servingSizeRead(manifest) ? [] : [.add]
+            }
         }
         let pack = manifest.candidate.servingsPerPack
         let packEntry = corrections.first { $0.nutrient == PastedLabelManifest.Correction.servingsPerPack }
@@ -421,10 +443,60 @@ public final class PastedLabelSourceModel: ObservableObject {
         review = newReview
         do {
             try rebuild([])
+            columnSwitchOrigin = nil
         } catch {
             review = previous
             throw error
         }
+    }
+
+    // MARK: Column choice (docs/confirm-column-choice-v1.md sections 5 and 15)
+
+    /// The columns of the source as Confirm shows it.
+    public var columnOptions: LabelColumnOptions? {
+        guard let candidate = input?.candidates.first else {
+            return LabelColumnOptions.pasted(manifest, storedBasis: try? PastedLabelSource.storedBasis(manifest))
+        }
+        return LabelColumnOptions.pasted(manifest, storedBasis: candidate.candidate.identity.servingBasis)
+    }
+
+    /// A new reading whose builder can switch columns (P2, pasted text).
+    public var canSwitchColumns: Bool { isEditable && builder?.switchesColumns == true }
+
+    /// The person chose another column: the source is rebuilt from that column with every correction
+    /// cleared (the person agreed first when there were any, 5.5). Name, brand and the Fortified?
+    /// answer are kept. Throws, with everything kept, when the column is not offered.
+    public func switchColumn(to headerID: String) throws {
+        guard let review, let builder, locale != nil, canSwitchColumns else { throw PastedLabelSourceError.invalidManifest("stored entry") }
+        guard headerID != review.storedHeaderID else { return }
+        let before = columnOptions?.selected
+        let previousReview = review
+        let previousCorrections = corrections
+        self.review = try builder.switchColumn(to: headerID, in: review)
+        do {
+            try rebuild([])
+        } catch {
+            self.review = previousReview
+            corrections = previousCorrections
+            throw error
+        }
+        columnSwitchOrigin = before.map { ($0.basis, Self.printedOnly(previous: $0.printedNutrients, manifest: manifest)) }
+        // Only a recorded choice has a line; a return to the starting column removes it.
+        if self.review?.columnChoice != nil, let after = columnOptions?.selected, let line = columnOptions.flatMap(LabelColumnText.readFromLine) {
+            recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
+        } else {
+            recordDiagnostics?([])
+        }
+    }
+
+    /// The stored nutrients the previous column printed that the stored column now neither prints nor
+    /// calculates (kJ counts as energy, salt as sodium), in the reader's order.
+    nonisolated static func printedOnly(previous: [String], manifest: PastedLabelEvidenceManifest) -> [String] {
+        let canonical = { (nutrient: String) in nutrient == "energy_kj" ? "energy_kcal" : (nutrient == "salt" ? "sodium" : nutrient) }
+        let now = Set(manifest.candidate.cells.filter { $0.headerID == manifest.storedHeaderID }.map { canonical($0.nutrient) }
+            + manifest.conversions.map(\.nutrient))
+        let before = Set(previous.map(canonical))
+        return rowOrder.filter { before.contains($0) && !now.contains($0) }
     }
 
     private func rebuild(_ corrections: [PastedLabelManifest.Correction]) throws {
@@ -446,7 +518,8 @@ public final class PastedLabelSourceModel: ObservableObject {
     /// The report preview's text: the values as read (not the user's corrections), with the
     /// pasted text, serving lines, warnings and versions. Never a name or brand.
     public var reportText: String {
-        let report = review.map { PastedLabelMisreadReport(review: $0) } ?? PastedLabelMisreadReport(manifest: manifest)
+        let report = review.map { PastedLabelMisreadReport(review: $0, readFrom: $0.columnChoice == nil ? nil : columnOptions?.selected?.basis) }
+            ?? PastedLabelMisreadReport(manifest: manifest)
         return report.text(wording: PastedLabelReportText())
     }
 }

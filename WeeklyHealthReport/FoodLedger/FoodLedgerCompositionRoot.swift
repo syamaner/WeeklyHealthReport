@@ -173,7 +173,8 @@ final class FoodLedgerCompositionRoot {
         countPortionGuides = guides
         pastedLabelReader = PastedLabelReader(reader: NutritionLabelTextReader(), digester: SHA256Digester())
         pastedLabelConfirmation = PastedLabelConfirmation(ids: ids, clock: confirmationClock,
-            encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(), conversions: pastedLabelConversions)
+            encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(), conversions: pastedLabelConversions,
+            columnConversions: pastedLabelConversions)
         // One instance of each corpus serves both composites, the reference resolvers and the record
         // lookup that approved estimates are checked against (estimates on catalogue v2).
         let cofid = try CoFIDGenericFoodSearch(library: PersonalLibraryGenericFoodSearch(reader: store), ids: ids)
@@ -813,6 +814,12 @@ final class FoodLedgerCompositionRoot {
     func pastedLabelConfirmation(_ model: FoodConfirmationViewModel, source: PastedLabelSourceModel,
                                  editLabelText: @escaping () -> Void, leave: @escaping () -> Void) -> FoodConfirmationView {
         source.onInputChange = { [weak model] input in model?.replaceSourceInput(input) }
+        // Developer tools: the current column switch line beside the reading's lines (#502 P2, test 9);
+        // it replaces any earlier column line, and a return to the starting column removes it.
+        source.recordDiagnostics = { [diagnostics = searchDiagnostics] lines in
+            let reading = diagnostics.pastedLabelLines.filter { !$0.hasPrefix(PastedLabelSourceModel.columnSwitchDiagnosticPrefix) }
+            diagnostics.recordPastedLabel(reading + lines)
+        }
         return FoodConfirmationView(model: model, pastedLabel: source, editLabelText: editLabelText,
                                     logged: confirmationLogged(), leave: leave)
     }

@@ -3,9 +3,10 @@ import FoodLedgerDomain
 
 /// The amount columns a label prints, for Confirm's "Read from" row (docs/confirm-column-choice-v1.md
 /// sections 5 and 8.1). Pure: built from the stored candidate, the stored column and the route's weight
-/// rule, with no reading, mapping or verification re-run. P1 lists the columns read only; the starting
-/// column is the stored one, chosen by the fixed rule (`PastedLabelStoredColumn.headerID(for:)` for a
-/// new reading, the saved column for a re-log or a reopened entry). Nothing here is persisted.
+/// rule, with no reading, mapping or verification re-run. The selected column is the stored one: the
+/// fixed rule's (`PastedLabelStoredColumn.headerID(for:)`) for a new reading, the column the person
+/// switched to (P2, section 15), or the saved column for a re-log or a reopened entry. The offered list
+/// (`offeredHeaderIDs`) is also what verification recomputes for a recorded switch (15.3, 15.4).
 public struct LabelColumnOptions: Equatable, Sendable {
     /// How a per-serving column's declared weight is found (5.2 and 5.6).
     public enum WeightRule: Equatable, Sendable {
@@ -45,6 +46,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
         public let printedHeader: String
         /// The reader keys of the values printed in this column, in printed order (5.4).
         public let printedNutrients: [String]
+        /// False when the column fails the per-column usability rule (5.8, 15.3): shown disabled
+        /// with its reason, never offered.
+        public let isUsable: Bool
         public var id: String { headerID }
     }
 
@@ -83,7 +87,11 @@ public struct LabelColumnOptions: Equatable, Sendable {
                     // The weight the values are scaled by. An uncorrected printed serving size read as
                     // approximate keeps "about"; the person's correction or entry is exact.
                     if quantity.unit == .count {
-                        basis = .perServing(.notStated(.notRead))
+                        // A switched column among two or more per-serving columns beside a read
+                        // serving size is per 1 count because the size cannot be attributed (15.4).
+                        let unattributed = weightRule == .labelServingSize && perServingCount > 1
+                            && PastedLabelSource.servingQuantity(candidate.servingSize) != nil
+                        basis = .perServing(.notStated(unattributed ? .notAttributable : .notRead))
                     } else if !servingSizeCorrected, weightRule == .labelServingSize, Self.isApproximate(candidate.servingSize),
                               PastedLabelSource.servingQuantity(candidate.servingSize) == quantity {
                         basis = .perServing(.approximate(quantity))
@@ -97,11 +105,56 @@ public struct LabelColumnOptions: Equatable, Sendable {
             let nutrients = candidate.cells.filter { $0.headerID == header.headerID && $0.basis != "reference_intake" }.map(\.nutrient)
             var seen = Set<String>()
             return Option(headerID: header.headerID, basis: basis, printedHeader: header.printedText,
-                          printedNutrients: nutrients.filter { seen.insert($0).inserted })
+                          printedNutrients: nutrients.filter { seen.insert($0).inserted },
+                          isUsable: !Self.tooLittleRead(candidate, headerID: header.headerID))
         }
         selectedHeaderID = storedHeaderID
         self.basisChosenByYou = basisChosenByYou
     }
+
+    // MARK: Usability (5.8, 15.3)
+
+    /// Parser v3's `too_little_read` constants (reader v3 section 3.7), copied because the application
+    /// never imports parsing; a drift test pins them to the parser's.
+    public static let taiwanMandatoryRows = ["energy_kcal", "protein", "fat", "saturates", "trans_fat", "carbohydrate", "sugars", "sodium"]
+    public static let tooLittleReadMinimum = 5
+    /// The language under which parser v3 applies `too_little_read`; any other keeps every column.
+    static let tooLittleReadLanguage = "zh-Hant"
+
+    /// Whether a column would fail the reading's own usability threshold were it the stored one: on a
+    /// Traditional Chinese label, fewer than 5 of the 8 Taiwan mandatory rows printed in that column
+    /// (a kJ cell counts as energy; a calculated value is never a cell).
+    public static func tooLittleRead(_ candidate: PastedLabelManifest.Candidate, headerID: String) -> Bool {
+        guard candidate.language == tooLittleReadLanguage else { return false }
+        let read = Set(candidate.cells.filter { $0.headerID == headerID }.map { $0.nutrient == "energy_kj" ? "energy_kcal" : $0.nutrient })
+        return taiwanMandatoryRows.filter(read.contains).count < tooLittleReadMinimum
+    }
+
+    /// Sections 5.3 and 15.4: a switched per-serving column among two or more per-serving columns
+    /// cannot take the label's serving size, so its basis is per 1 count and verification refuses a
+    /// correction of the printed size. Confirm does not offer that correction (an entry, when no size
+    /// was read, stays offered). The same condition as `PastedLabelSource.storedBasis`.
+    public static func servingSizeNotAttributable(_ manifest: PastedLabelEvidenceManifest) -> Bool {
+        guard manifest.columnChoice != nil else { return false }
+        let headers = manifest.candidate.headers
+        return headers.first { $0.headerID == manifest.storedHeaderID }?.basis == "per_serving"
+            && headers.filter { $0.basis == "per_serving" }.count > 1
+    }
+
+    /// Whether a usable serving size (a positive amount in g or ml) was read: the test the builder
+    /// uses to make a serving-size record a correction rather than an entry.
+    public static func servingSizeRead(_ manifest: PastedLabelEvidenceManifest) -> Bool {
+        PastedLabelSource.servingQuantity(manifest.candidate.servingSize) != nil
+    }
+
+    /// The columns a person may choose, in printed order: every amount header that passes the
+    /// usability rule. Recorded as `column_choice.offered` and recomputed by verification.
+    public static func offeredHeaderIDs(_ candidate: PastedLabelManifest.Candidate) -> [String] {
+        candidate.headers.filter { amountBases.contains($0.basis) && !tooLittleRead(candidate, headerID: $0.headerID) }.map(\.headerID)
+    }
+
+    /// The columns the person may switch to now: usable and not selected.
+    public var switchable: [Option] { others.filter(\.isUsable) }
 
     /// The weight of a per-serving column that is not the stored one (5.2 and 5.3).
     static func weight(_ header: PastedLabelManifest.Candidate.Header, candidate: PastedLabelManifest.Candidate,
@@ -140,9 +193,7 @@ public struct LabelColumnOptions: Equatable, Sendable {
         let basis = candidate.candidate.identity.servingBasis
         let servingSize = PastedLabelManifest.Correction.servingSize
         if let pasted = PastedLabelValueOrigins.manifest(input, candidate: candidate) {
-            return LabelColumnOptions(candidate: pasted.candidate, storedHeaderID: pasted.storedHeaderID, storedBasis: basis,
-                                      weightRule: .labelServingSize, basisChosenByYou: pasted.basisOrigin.isChosen,
-                                      servingSizeCorrected: pasted.corrections.contains { $0.nutrient == servingSize })
+            return Self.pasted(pasted, storedBasis: basis)
         }
         let isPhoto = input.sourceReleases.contains { $0.sourceReleaseID == candidate.candidate.sourceReleaseID
             && $0.sourceID.value == LabelPhotoSource.sourceID }
@@ -157,6 +208,14 @@ public struct LabelColumnOptions: Equatable, Sendable {
                                       weightRule: .headerOwnWeight)
         }
         return nil
+    }
+
+    /// The options of a pasted-label manifest whose stored column is scaled by `storedBasis`: one
+    /// derivation for Confirm, the saved entry and the misread report (test 9).
+    public static func pasted(_ manifest: PastedLabelEvidenceManifest, storedBasis: ResolutionBasis?) -> LabelColumnOptions? {
+        LabelColumnOptions(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID, storedBasis: storedBasis,
+                           weightRule: .labelServingSize, basisChosenByYou: manifest.basisOrigin.isChosen,
+                           servingSizeCorrected: manifest.corrections.contains { $0.nutrient == PastedLabelManifest.Correction.servingSize })
     }
 }
 
