@@ -185,6 +185,12 @@ final class ConfirmColumnSwitchPresentationTests: XCTestCase {
         }
         model.selectLabelColumn("h1", source: source)
         XCTAssertEqual(lines, ["Pasted label read", "Pasted label column switched: h1. Read from: Per serving, 30 g"])
+        // A serving-size correction after the switch rebuilds the source: the line follows Confirm.
+        XCTAssertNil(source.setValue(PastedLabelManifest.Correction.servingSize, text: "35", unit: "g"))
+        XCTAssertEqual(model.labelReadFrom(freshReading: true, switchable: true)?.value, "Per serving, 35 g")
+        XCTAssertEqual(lines, ["Pasted label read", "Pasted label column switched: h1. Read from: Per serving, 35 g"])
+        source.removeValue(PastedLabelManifest.Correction.servingSize)
+        XCTAssertEqual(lines, ["Pasted label read", "Pasted label column switched: h1. Read from: Per serving, 30 g"])
         model.selectLabelColumn("h2", source: source)
         XCTAssertEqual(lines, ["Pasted label read"], "no choice, no line")
         model.selectLabelColumn("h1", source: source)

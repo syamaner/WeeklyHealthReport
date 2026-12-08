@@ -72,8 +72,13 @@ public struct LabelColumnOptions: Equatable, Sendable {
     ///   - servingSizeCorrected: the manifest records a serving-size correction or entry. Without
     ///     one, a selected per-serving column scaled by an approximate printed serving size reads
     ///     "about"; with one, the person's exact weight is shown as stated.
+    ///   - startingHeaderID: the column the fixed rule stores, which is always usable (16.9). On
+    ///     pasted text the reader declines a reading whose starting column fails the usability rule,
+    ///     so 15.3 holds without it; the photo readers keep such a column, and returning to it writes
+    ///     today's v1 record, so the builder allows it and Confirm must offer it.
     public init?(candidate: PastedLabelManifest.Candidate, storedHeaderID: String, storedBasis: ResolutionBasis?,
-                 weightRule: WeightRule, basisChosenByYou: Bool = false, servingSizeCorrected: Bool = false) {
+                 weightRule: WeightRule, basisChosenByYou: Bool = false, servingSizeCorrected: Bool = false,
+                 startingHeaderID: String? = nil) {
         let amount = candidate.headers.filter { Self.amountBases.contains($0.basis) }
         guard amount.contains(where: { $0.headerID == storedHeaderID }) else { return nil }
         let perServingCount = amount.filter { $0.basis == "per_serving" }.count
@@ -106,7 +111,7 @@ public struct LabelColumnOptions: Equatable, Sendable {
             var seen = Set<String>()
             return Option(headerID: header.headerID, basis: basis, printedHeader: header.printedText,
                           printedNutrients: nutrients.filter { seen.insert($0).inserted },
-                          isUsable: !Self.tooLittleRead(candidate, headerID: header.headerID))
+                          isUsable: header.headerID == startingHeaderID || !Self.tooLittleRead(candidate, headerID: header.headerID))
         }
         selectedHeaderID = storedHeaderID
         self.basisChosenByYou = basisChosenByYou
@@ -199,15 +204,18 @@ public struct LabelColumnOptions: Equatable, Sendable {
             && $0.sourceID.value == LabelPhotoSource.sourceID }
         guard isPhoto else { return nil }
         // A switched photo (16.2) reads its v2 members here: the options are of the stored candidate,
-        // and the selected column is the stored one either way.
+        // and the selected column is the stored one either way. The starting column stays usable
+        // however sparse it is, as the builders allow a return to it (16.9).
         if let photo = LabelPhotoSource.manifest(input, candidate: candidate)?.members {
             return LabelColumnOptions(candidate: photo.candidate, storedHeaderID: photo.storedHeaderID, storedBasis: basis,
                                       weightRule: .labelServingSize,
-                                      servingSizeCorrected: photo.corrections.contains { $0.nutrient == servingSize })
+                                      servingSizeCorrected: photo.corrections.contains { $0.nutrient == servingSize },
+                                      startingHeaderID: PastedLabelSource.fixedRuleHeaderID(photo.candidate))
         }
         if let japan = LabelPhotoJapanSource.manifest(input, candidate: candidate) {
             return LabelColumnOptions(candidate: japan.candidate, storedHeaderID: japan.storedHeaderID, storedBasis: basis,
-                                      weightRule: .headerOwnWeight)
+                                      weightRule: .headerOwnWeight,
+                                      startingHeaderID: PastedLabelSource.fixedRuleHeaderID(japan.candidate))
         }
         return nil
     }

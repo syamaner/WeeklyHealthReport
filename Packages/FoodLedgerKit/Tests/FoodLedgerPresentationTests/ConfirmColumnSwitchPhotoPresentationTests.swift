@@ -151,6 +151,33 @@ final class ConfirmColumnSwitchPhotoPresentationTests: XCTestCase {
         XCTAssertEqual(model.labelReadFrom(freshReading: true, switchable: true)?.value, "Per serving, weight not stated")
     }
 
+    /// 16.9: the photo readers keep a starting column with too little read (the pasted reader declines
+    /// one), and a return to it writes today's v1, so it stays switchable after a switch away.
+    func test7ASparseStartingColumnCanAlwaysBeReturnedTo() throws {
+        let full = P.taiwanCandidate()
+        let kept: Set<String> = ["energy_kcal", "protein", "fat", "fibre"]
+        let sparse = PastedLabelManifest.Candidate(route: full.route, inputSHA256: full.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: full.language, servingSize: full.servingSize, servingsPerPack: full.servingsPerPack,
+            headers: full.headers, cells: full.cells.filter { $0.headerID != "h2" || kept.contains($0.nutrient) }, warnings: [])
+        XCTAssertTrue(LabelColumnOptions.tooLittleRead(sparse, headerID: "h2"), "the starting column has too little read")
+        XCTAssertFalse(LabelColumnOptions.tooLittleRead(sparse, headerID: "h1"))
+        let ids = RandomLedgerIDGenerator()
+        let source = try LabelPhotoSourceModel(review: P.taiwanReview(sparse), imageBytes: P.imageBytes, details: P.details,
+            builder: P.taiwanBuilder(), imageEvidenceID: ids.makeID(EvidenceTag.self), manifestEvidenceID: ids.makeID(EvidenceTag.self),
+            locale: LedgerText("zh_TW"))
+        let (model, _) = try confirm(source)
+        XCTAssertEqual(source.review?.storedHeaderID, "h2")
+        XCTAssertEqual(source.columnOptions?.selected?.isUsable, true)
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(source.review?.storedHeaderID, "h1")
+        XCTAssertEqual(source.columnOptions?.switchable.map(\.headerID), ["h2"], "the starting column is offered back")
+        XCTAssertEqual(model.labelReadFrom(freshReading: true, switchable: true)?.choices.first { $0.id == "h2" }?.isEnabled, true)
+        model.selectLabelColumn("h2", source: source)
+        XCTAssertNil(model.columnSwitchFailure)
+        XCTAssertEqual(source.review?.storedHeaderID, "h2", "the return is not refused")
+        XCTAssertNil(source.review?.columnChoice, "a return writes today's v1")
+    }
+
     func test7ABuilderWithoutTheConverterOffersNoSwitch() throws {
         let ids = RandomLedgerIDGenerator()
         let source = try LabelPhotoSourceModel(review: P.taiwanReview(builder: P.taiwanBuilder(switches: false)), imageBytes: P.imageBytes,
@@ -183,10 +210,15 @@ final class ConfirmColumnSwitchPhotoPresentationTests: XCTestCase {
             source.recordDiagnostics = { lines = $0 }
             let chosen = japan ? "h2" : "h1"
             model.selectLabelColumn(chosen, source: source)
+            if !japan {
+                // A serving-size correction after the switch rebuilds the source: Developer tools follows.
+                XCTAssertEqual(lines, ["\(LabelPhotoSourceModel.columnSwitchDiagnosticPrefix)h1. Read from: Per serving, 30 g"])
+                XCTAssertNil(source.correct(PastedLabelManifest.Correction.servingSize, text: "35"))
+            }
             for item in (source.rows + source.servingRows).filter(\.state.needsCheck).map(\.id) { source.matches(item) }
             XCTAssertTrue(source.canLog, "japan \(japan)")
             let confirmLine = try XCTUnwrap(model.state.labelColumnOptions.flatMap(LabelColumnText.readFromLine))
-            XCTAssertEqual(confirmLine, japan ? "Read from: Per serving, 45 g" : "Read from: Per serving, 30 g")
+            XCTAssertEqual(confirmLine, japan ? "Read from: Per serving, 45 g" : "Read from: Per serving, 35 g")
             XCTAssertEqual(lines, ["\(LabelPhotoSourceModel.columnSwitchDiagnosticPrefix)\(chosen). \(confirmLine)"])
             var state = model.state
             FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(1, .count))

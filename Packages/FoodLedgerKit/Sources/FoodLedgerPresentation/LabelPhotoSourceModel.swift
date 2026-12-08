@@ -102,8 +102,9 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     public var onInputChange: ((PopulatedFoodConfirmation) -> Void)?
     /// Called with the pinned-bar sentence while Log must wait, or nil.
     public var onBlockerChange: ((String?) -> Void)?
-    /// Developer tools' one current "Label photo" line (16.7): set at a recorded switch, cleared on a
-    /// return to the starting column.
+    /// Developer tools' one current "Label photo" line (16.7): refreshed with every rebuilt input while
+    /// a choice is recorded (so a later serving-size correction shows), cleared on a return to the
+    /// starting column.
     public var recordDiagnostics: (([String]) -> Void)?
     /// The prefix of the one Developer tools column line.
     public static let columnSwitchDiagnosticPrefix = "Label photo column switched: "
@@ -592,26 +593,40 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         actionFailure = nil
         backing = next
         let conversions: [PastedLabelManifest.Conversion]
-        let choice: LabelColumnChoice?
         switch next {
-        case let .taiwan(review, _): conversions = review.storedConversions; choice = review.columnChoice
-        case let .japan(review, _): conversions = review.storedConversions; choice = review.columnChoice
+        case let .taiwan(review, _): conversions = review.storedConversions
+        case let .japan(review, _): conversions = review.storedConversions
         }
         columnSwitchOrigin = before.map { ($0.basis, PastedLabelSourceModel.printedOnly(previous: $0.printedNutrients, candidate: reading.candidate,
                                                                                          storedHeaderID: headerID, conversions: conversions)) }
+        switched = true
         publish(rebuilt)
-        // Only a recorded choice has a line; a return to the starting column removes it.
-        if choice != nil, let after = columnOptions?.selected, let line = columnOptions.flatMap(LabelColumnText.readFromLine) {
-            recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
-        } else {
-            recordDiagnostics?([])
-        }
     }
+
+    /// A switch has happened, so this source owns Developer tools' column line from now on.
+    private var switched = false
 
     private func publish(_ rebuilt: PopulatedFoodConfirmation) {
         input = rebuilt
         onInputChange?(rebuilt)
         onBlockerChange?(blocker)
+        refreshColumnDiagnostic()
+    }
+
+    /// Only a recorded choice has a line, rebuilt from the current input so it names the weight the
+    /// values are scaled by now; a return to the starting column removes it.
+    private func refreshColumnDiagnostic() {
+        guard switched else { return }
+        let choice: LabelColumnChoice?
+        switch backing {
+        case let .taiwan(review, _): choice = review.columnChoice
+        case let .japan(review, _): choice = review.columnChoice
+        }
+        if choice != nil, let options = columnOptions, let after = options.selected, let line = LabelColumnText.readFromLine(options) {
+            recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
+        } else {
+            recordDiagnostics?([])
+        }
     }
 
     static func reason(_ error: LabelPhotoConfirmationError) -> String {

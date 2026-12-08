@@ -59,9 +59,10 @@ public final class PastedLabelSourceModel: ObservableObject {
     private let locale: LedgerText?
     /// Called with every rebuilt input (Confirm replaces its source, keeping amount and time).
     public var onInputChange: ((PopulatedFoodConfirmation) -> Void)?
-    /// Developer tools: the column switch line (test 9), set by the composition root. It is called
-    /// with the line for the current switch, or with none after a return to the starting column, and
-    /// replaces any earlier column line, so stale lines never accumulate.
+    /// Developer tools: the column switch line (test 9), set by the composition root. After a switch
+    /// it is called with every rebuilt input (so a later serving-size correction shows), with the line
+    /// for the recorded choice or with none after a return to the starting column, and replaces any
+    /// earlier column line, so stale lines never accumulate.
     public var recordDiagnostics: (([String]) -> Void)?
     /// The prefix of the one Developer tools column line.
     public static let columnSwitchDiagnosticPrefix = "Pasted label column switched: "
@@ -481,8 +482,19 @@ public final class PastedLabelSourceModel: ObservableObject {
             throw error
         }
         columnSwitchOrigin = before.map { ($0.basis, Self.printedOnly(previous: $0.printedNutrients, manifest: manifest)) }
-        // Only a recorded choice has a line; a return to the starting column removes it.
-        if self.review?.columnChoice != nil, let after = columnOptions?.selected, let line = columnOptions.flatMap(LabelColumnText.readFromLine) {
+        switched = true
+        refreshColumnDiagnostic()
+    }
+
+    /// A switch has happened, so this source owns Developer tools' column line from now on.
+    private var switched = false
+
+    /// Only a recorded choice has a line, rebuilt from the current input so it names the weight the
+    /// values are scaled by now; a return to the starting column removes it.
+    private func refreshColumnDiagnostic() {
+        guard switched else { return }
+        if review?.columnChoice != nil, let options = columnOptions, let after = options.selected,
+           let line = LabelColumnText.readFromLine(options) {
             recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
         } else {
             recordDiagnostics?([])
@@ -518,6 +530,7 @@ public final class PastedLabelSourceModel: ObservableObject {
         nutrients = candidate.candidate.nutrients
         self.input = input
         onInputChange?(input)
+        refreshColumnDiagnostic()
     }
 
     // MARK: Report a misread (section 9.1)

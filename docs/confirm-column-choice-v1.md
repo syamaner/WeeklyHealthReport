@@ -377,12 +377,20 @@ Section 6's full footers ("Tap another column to use its values instead.", "Save
 
 ### 16.7 Cross-surface (test 9 on the photo routes)
 
-A switched photo entry shows "Read from: <column>" through the one column formatter on Confirm, on the saved entry and in a Developer tools "Label photo" line written at the switch (one current line: a later switch replaces it and a return to the starting column removes it). The photo routes have no misread report, so that surface does not apply. Unswitched photo entries keep today's saved entry text.
+A switched photo entry shows "Read from: <column>" through the one column formatter on Confirm, on the saved entry and in a Developer tools "Label photo" line written at the switch (one current line: a later switch replaces it and a return to the starting column removes it). After a switch the line is rewritten whenever the source rebuilds, so a later serving-size correction shows there as it does on Confirm; the pasted text route's "Pasted label" line follows the same rule. The photo routes have no misread report, so that surface does not apply. Unswitched photo entries keep today's saved entry text.
 
 ### 16.8 Contract tests
 
 P3 runs, for both photo routes where they apply: test 1's disabled option (Taiwan photo); 3 (no choice yields today's v1 bytes, compared with a manifest built by hand; a choice yields v2 with stored values, conversions, basis and serving method from that column only); 4 (save and reopen through the v3 projection, and the refusals: reference intake, an unknown header, a header not offered, a `stored_header_id` that differs from the choice, the fixed rule's column recorded as a choice); 5 (v2 round trip byte for byte; append-only version lists); 6 (a nutrient printed only in the previous column is unknown); 7 (view model: with nothing resolved the switch applies at once, with checks or corrections it asks first and Cancel keeps all, name, brand and Fortified? survive, every resolution and correction clears, the amount rule); and 9 above. Test 11 for a photo runs as an app-hosted test on the simulator through the composition root's photo builders.
 
-### 16.9 Freezes
+### 16.9 The starting column on the photo routes
+
+15.3's "the starting column always passes" holds for pasted text only, because the pasted reader declines a reading whose starting column fails the usability rule. The photo readers do not apply `too_little_read` to the starting column, so a Taiwan photo can start on a sparse column (fewer than 5 of the 8 mandatory rows). The starting column is therefore always offered on the photo routes, however little it holds: the builders allow a return to it, and that return writes today's v1 record, so verification is unaffected. `offered` and the verifier's recomputation keep the 15.3 rule unchanged; it governs only the columns a choice may record.
+
+### 16.10 An older build
+
+A switched photo entry restored onto a build from before P3 decodes, but its v2 manifest fails verification when the entry is reopened, as P2's pasted `pasted-nutrition-label-v3` does; there is no schema bump, per decisions 1 and 4.
+
+### 16.11 Freezes
 
 No pinned file changes: the v2 codecs, the dispatchers and the Taiwan servings reader are new files beside the frozen v1 codecs and policies, and `PastedLabelSource.swift` and `PastedLabelConfirmation.swift` are called, not edited. No fresh reading set is needed, because no reading, wire, prompt or rule version changes.
