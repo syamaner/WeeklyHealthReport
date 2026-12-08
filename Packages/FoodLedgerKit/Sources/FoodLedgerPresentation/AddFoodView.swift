@@ -426,6 +426,9 @@ public final class FoodSearchDiagnosticsLog: ObservableObject {
     /// The open label text screen's reading (#93): reason codes, format, flags and warnings.
     /// Set only while that screen is open and cleared when it closes; never the label text.
     @Published public private(set) var pastedLabelLines: [String] = []
+    /// The label photo Confirm's one current column switch line (#502 P3, docs/confirm-column-choice-v1.md
+    /// 16.7): replaced by a later switch and cleared by a return to the starting column. No value or name.
+    @Published public private(set) var labelPhotoLines: [String] = []
     /// The last Confirm enrichment request of each part (CE1.7 Developer tools), A's lines first.
     /// Field names, hashes and counts only; never the key, a body or a value.
     @Published public private(set) var confirmEnrichmentLines: [String] = []
@@ -434,6 +437,7 @@ public final class FoodSearchDiagnosticsLog: ObservableObject {
     public func recordSearch(_ lines: [String]) { searchLines = lines }
     public func recordWebLookup(_ lines: [String]) { webLookupLines = lines }
     public func recordPastedLabel(_ lines: [String]) { pastedLabelLines = lines }
+    public func recordLabelPhoto(_ lines: [String]) { labelPhotoLines = lines }
     public func recordConfirmEnrichment(_ diagnostics: ConfirmEnrichmentDiagnostics) {
         let part = ConfirmEnrichmentPart.allCases.first { $0.use == diagnostics.use } ?? .details
         confirmEnrichmentByPart[part] = ConfirmEnrichmentDiagnosticsText.lines(diagnostics)

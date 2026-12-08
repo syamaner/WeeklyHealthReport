@@ -489,25 +489,28 @@ public final class FoodConfirmationViewModel: ObservableObject {
     public static let columnSwitchFailed = "This column could not be used. The values are unchanged."
     @Published public private(set) var columnSwitchFailure: String?
 
-    /// The person tapped another column. With corrections, entered values, a chosen label estimate or
-    /// Confirm enrichment's nutrient suggestions it asks first (15.5); otherwise it switches at once.
-    public func selectLabelColumn(_ headerID: String, source: PastedLabelSourceModel) {
+    /// The person tapped another column. With corrections, entered values, checks of a photo's values
+    /// (16.3), a chosen label estimate or Confirm enrichment's nutrient suggestions it asks first (15.5);
+    /// otherwise it switches at once.
+    public func selectLabelColumn(_ headerID: String, source: any LabelColumnSwitchingSource) {
         guard canSwitchLabelColumn(source),
               let options = source.columnOptions, headerID != options.selectedHeaderID,
               let target = options.switchable.first(where: { $0.headerID == headerID }), let current = options.selected else { return }
         let corrections = source.hasCorrections
+        let checks = source.hasChecks
         let estimates = pendingLabelEstimate != nil || state.enrichment.nutrients != nil
-        guard corrections || estimates else {
+        guard corrections || estimates || checks else {
             applyColumnSwitch(headerID, source: source)
             return
         }
-        let copy = LabelColumnText.askFirst(from: current.basis, to: target.basis, corrections: corrections, estimates: estimates)
+        let copy = LabelColumnText.askFirst(from: current.basis, to: target.basis, corrections: corrections, estimates: estimates,
+                                            checks: checks)
         pendingColumnSwitch = PendingColumnSwitch(headerID: headerID, title: copy.title, message: copy.message, confirm: copy.confirm)
     }
 
     /// The confirming action of the dialog: corrections and estimates go with the old column. The
     /// state can change while the dialog is open, so the selection's guards are checked again.
-    public func confirmColumnSwitch(source: PastedLabelSourceModel) {
+    public func confirmColumnSwitch(source: any LabelColumnSwitchingSource) {
         guard let pending = pendingColumnSwitch else { return }
         pendingColumnSwitch = nil
         guard canSwitchLabelColumn(source) else { return }
@@ -515,14 +518,14 @@ public final class FoodConfirmationViewModel: ObservableObject {
     }
 
     /// A switch is possible only on a new, unsaved Confirm that is not saving.
-    private func canSwitchLabelColumn(_ source: PastedLabelSourceModel) -> Bool {
+    private func canSwitchLabelColumn(_ source: any LabelColumnSwitchingSource) -> Bool {
         state.reopened == nil && savedResult == nil && state.phase != .saving && source.canSwitchColumns
     }
 
     /// Cancel keeps the column, the values, every correction and the estimate.
     public func cancelColumnSwitch() { pendingColumnSwitch = nil }
 
-    private func applyColumnSwitch(_ headerID: String, source: PastedLabelSourceModel) {
+    private func applyColumnSwitch(_ headerID: String, source: any LabelColumnSwitchingSource) {
         guard canSwitchLabelColumn(source) else { return }
         let previous = state.quantity
         columnSwitchFailure = nil
@@ -533,7 +536,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
             return
         }
         // The composition root forwards every rebuilt input; replace it here too when it was not.
-        if let input = source.input, input != state.input { replaceSourceInput(input) }
+        if let input = source.switchedInput, input != state.input { replaceSourceInput(input) }
         labelEstimate?.removeEstimate()
         var next = state
         let outcome = LabelColumnSwitchAmount.apply(previous: previous, to: &next)
@@ -1546,7 +1549,7 @@ public struct FoodConfirmationView: View {
         .alert(model.pendingColumnSwitch?.title ?? "", isPresented: Binding(get: { model.pendingColumnSwitch != nil },
                                                                            set: { if !$0 { model.cancelColumnSwitch() } }),
                presenting: model.pendingColumnSwitch) { pending in
-            Button(pending.confirm, role: .destructive) { if let pastedLabel { model.confirmColumnSwitch(source: pastedLabel) } }
+            Button(pending.confirm, role: .destructive) { if let source = columnSwitchSource { model.confirmColumnSwitch(source: source) } }
             Button(LabelColumnText.cancel, role: .cancel) { model.cancelColumnSwitch() }
         } message: { pending in
             Text(pending.message)
@@ -2022,11 +2025,25 @@ public struct FoodConfirmationView: View {
         }
     }
 
+    /// The source whose stored column the Read from row switches: pasted text (P2) or a label photo (P3).
+    private var columnSwitchSource: (any LabelColumnSwitchingSource)? {
+        if let pastedLabel { return pastedLabel }
+        return labelPhoto
+    }
+
+    /// Whether the Read from row belongs to a route with the switch (16.6): a new pasted or photo reading
+    /// whose builder can switch, or a re-log or reopened label entry, which gets the full saved footer.
+    private var labelColumnsSwitchable: Bool {
+        if let pastedLabel { return pastedLabel.canSwitchColumns || !pastedLabel.isEditable }
+        if let labelPhoto { return labelPhoto.canSwitchColumns }
+        return LabelSourceAdmission.route(model.state.input, candidate: model.state.selectedCandidate) == .photo
+    }
+
     private var quantitySection: some View {
         Section(model.amountSectionTitle) {
             if let readFrom = model.labelReadFrom(freshReading: pastedLabel?.isEditable == true || labelPhoto != nil,
-                                                  switchable: pastedLabel.map { $0.canSwitchColumns || !$0.isEditable } ?? false) {
-                LabelReadFromRows(row: readFrom, select: pastedLabel.map { source in { model.selectLabelColumn($0, source: source) } })
+                                                  switchable: labelColumnsSwitchable) {
+                LabelReadFromRows(row: readFrom, select: columnSwitchSource.map { source in { model.selectLabelColumn($0, source: source) } })
             }
             if let failure = model.columnSwitchFailure { Text(failure).font(.caption) }
             if model.state.isSourceRecipe {

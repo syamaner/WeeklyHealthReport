@@ -10,6 +10,9 @@ public enum LabelPhotoConfirmationError: Error, Equatable, Sendable {
     case nameMissing
     /// Not an attention item of this review.
     case notAnItem(String)
+    /// The column is not one the person may switch to (docs/confirm-column-choice-v1.md 15.3 and 16),
+    /// or no column converter is wired.
+    case columnNotOffered(String)
     /// The value cannot be corrected here: another column than the stored one, a repeated or
     /// differently-unit row, or a printed servings-per-pack line (the pasted rules).
     case notCorrectable(String)
@@ -37,11 +40,16 @@ public struct LabelPhotoReview: Equatable, Sendable {
     /// its `serving_scaling`, called not copied).
     public let checksFailed: [LabelPhotoManifest.FailedCheck]
     /// The attention items and check groups, from the same rule the verifier recomputes.
-    public let findings: LabelPhotoAttention.Findings
+    public internal(set) var findings: LabelPhotoAttention.Findings
     /// Each resolved item's record, keyed by item.
     public internal(set) var resolutions: [String: LabelPhotoManifest.Attention]
     /// The user's corrections and entries, in the order made.
     public internal(set) var corrections: [PastedLabelManifest.Correction]
+    /// Confirm column choice (docs/confirm-column-choice-v1.md 16.2): the person's switch to a column
+    /// other than the fixed rule's. Nil on every unswitched review, which builds today's v1 manifest.
+    public internal(set) var columnChoice: LabelColumnChoice?
+    /// The chosen column's own `pasted-label-conversions-v1` records after a switch; nil otherwise.
+    var columnConversions: [PastedLabelManifest.Conversion]?
 
     init(reading: LabelPhotoReading, image: LabelPhotoManifest.Image, request: LabelPhotoManifest.Request,
          response: LabelPhotoManifest.Response, locations: LabelPhotoManifest.Locations, storedHeaderID: String,
@@ -75,9 +83,17 @@ public struct LabelPhotoReview: Equatable, Sendable {
 
     /// The shown-conversions rule (17.16): a conversion whose source (or target) the user left
     /// unknown is no longer shown or stored.
-    public var conversionsShown: [PastedLabelManifest.Conversion] { reading.conversions.filter { !isLeftUnknown($0) } }
+    public var conversionsShown: [PastedLabelManifest.Conversion] { storedConversions.filter { !isLeftUnknown($0) } }
     /// The conversions that now read "Left unknown".
-    public var conversionsLeftUnknown: [PastedLabelManifest.Conversion] { reading.conversions.filter(isLeftUnknown) }
+    public var conversionsLeftUnknown: [PastedLabelManifest.Conversion] { storedConversions.filter(isLeftUnknown) }
+    /// The stored column's conversions: the reading's for the fixed rule's column, the chosen
+    /// column's own after a switch (16.3).
+    public var storedConversions: [PastedLabelManifest.Conversion] { columnConversions ?? reading.conversions }
+
+    /// Whether the person checked a value, left one unknown or made any correction or entry: what a
+    /// column switch clears (16.3), so Confirm asks first.
+    public var hasChecks: Bool { resolutions.values.contains { $0.resolution == .checked || $0.resolution == .leftUnknown } }
+    public var hasCorrections: Bool { !corrections.isEmpty }
 }
 
 /// The label photo Confirm builder (docs/label-photo-ai-prefill-v1.md P12, 7.3, 8.1, 17.3 and
@@ -90,13 +106,55 @@ public struct LabelPhotoConfirmation: Sendable {
     private let encoder: any CanonicalEncoding
     private let digester: any Digesting
     private let conversions: (any PastedLabelConversionChecking)?
+    private let columnConversions: (any PastedLabelColumnConverting)?
 
+    /// `columnConversions` computes a switched column's conversions (docs/confirm-column-choice-v1.md
+    /// 16.1); without it no switch is offered.
     public init(clock: any LedgerClock, encoder: any CanonicalEncoding, digester: any Digesting,
-                conversions: (any PastedLabelConversionChecking)?) {
+                conversions: (any PastedLabelConversionChecking)?, columnConversions: (any PastedLabelColumnConverting)? = nil) {
         self.clock = clock; self.encoder = encoder; self.digester = digester; self.conversions = conversions
+        self.columnConversions = columnConversions
     }
 
     private var now: Int64 { PastedLabelBasisChoice.milliseconds(clock.now()) }
+
+    /// Whether this builder can switch columns (a converter is wired).
+    public var switchesColumns: Bool { columnConversions != nil }
+
+    // MARK: Column choice (docs/confirm-column-choice-v1.md 16.3)
+
+    /// The review of the column the person chose, from the same reading: nothing is read or sent
+    /// again. Every resolution and correction is cleared (the photo check resets), the attention set
+    /// is recomputed, and the conversions are the new column's. The fixed rule's column again gives
+    /// the unswitched review; any other must be offered (15.3).
+    public func switchColumn(to headerID: String, in review: LabelPhotoReview) throws -> LabelPhotoReview {
+        let candidate = review.reading.candidate
+        guard let converter = columnConversions, let starting = PastedLabelSource.fixedRuleHeaderID(candidate),
+              starting == review.reading.storedHeaderID else {
+            throw LabelPhotoConfirmationError.columnNotOffered(headerID)
+        }
+        let offered = LabelColumnOptions.offeredHeaderIDs(candidate)
+        guard headerID == starting || offered.contains(headerID) else { throw LabelPhotoConfirmationError.columnNotOffered(headerID) }
+        var next = LabelPhotoReview(reading: review.reading, image: review.image, request: review.request, response: review.response,
+                                    locations: review.locations, storedHeaderID: headerID, flags: review.flags,
+                                    checksFailed: review.checksFailed, findings: LabelPhotoAttention.Findings(items: [], checks: []))
+        if headerID != starting {
+            next.columnChoice = LabelColumnChoice(headerID: headerID, offered: offered, at: max(review.response.completedAt, now))
+            next.columnConversions = converter.conversions(for: candidate, headerID: headerID)
+        }
+        let provisional = try manifest(next, details: PastedLabelDetails(name: "provisional"), attention: [])
+        next.findings = try LabelPhotoSource.attention(provisional)
+        return next
+    }
+
+    /// 15.4 and 16.4: a chosen per-serving column among two or more cannot take the printed serving
+    /// size, so a correction of that size is refused (an entry, when none was read, stays allowed).
+    public static func servingSizeNotAttributable(_ review: LabelPhotoReview) -> Bool {
+        let headers = review.reading.candidate.headers
+        return review.columnChoice != nil && headers.first { $0.headerID == review.storedHeaderID }?.basis == "per_serving"
+            && headers.filter { $0.basis == "per_serving" }.count > 1
+            && PastedLabelSource.servingQuantity(review.reading.candidate.servingSize) != nil
+    }
 
     // MARK: Review
 
@@ -154,6 +212,9 @@ public struct LabelPhotoConfirmation: Sendable {
     /// attention item becomes `corrected` (or `entered` for a serving size whose printed text gave
     /// no amount); a value that was not an item is still recorded as the user's correction.
     public func correct(_ item: String, value: PastedLabelManifest.Correction.Value, in review: LabelPhotoReview) throws -> LabelPhotoReview {
+        if item == PastedLabelManifest.Correction.servingSize, Self.servingSizeNotAttributable(review) {
+            throw LabelPhotoConfirmationError.notCorrectable(item)
+        }
         let correction = try correction(item, value: value, in: review)
         guard review.findings.items.contains(where: { $0.id == item }) else {
             var updated = review
@@ -252,7 +313,21 @@ public struct LabelPhotoConfirmation: Sendable {
 
     // MARK: Manifest and Confirm input
 
-    /// The manifest as logged: the reading as shown, never re-read; only the conversions still shown.
+    /// The manifest as logged, of the version the review calls for: v1 without a column choice (exactly
+    /// today's bytes), v2 with one (16.2). The choice is stamped between the reply and the capture.
+    public func evidenceManifest(_ review: LabelPhotoReview, details: PastedLabelDetails,
+                                 capturedAt: Date? = nil) throws -> LabelPhotoEvidenceManifest {
+        let members = try manifest(review, details: details, capturedAt: capturedAt)
+        let captured = capturedAt.map(PastedLabelBasisChoice.milliseconds)
+        let choice = review.columnChoice.map { choice in
+            LabelColumnChoice(headerID: choice.headerID, offered: choice.offered,
+                              at: max(review.response.completedAt, captured.map { min(choice.at, $0) } ?? choice.at))
+        }
+        return LabelPhotoEvidenceManifest(members, columnChoice: choice)
+    }
+
+    /// The manifest's v1 members as logged: the reading as shown, never re-read; only the conversions
+    /// still shown. After a switch they are written inside v2 (`evidenceManifest`), never alone.
     public func manifest(_ review: LabelPhotoReview, details: PastedLabelDetails, capturedAt: Date? = nil) throws -> LabelPhotoManifest {
         let unresolved = review.unresolved
         guard unresolved.isEmpty else { throw LabelPhotoConfirmationError.unresolved(unresolved) }
@@ -282,7 +357,7 @@ public struct LabelPhotoConfirmation: Sendable {
         }
         // The identity's serving basis is the stored column's, through the shared basis rule.
         let provisional = build(try .init(fortificationAnswer: details.fortification, servingBasis: .per100Grams))
-        let basis = try PastedLabelSource.storedBasis(LabelPhotoSource.projection(provisional))
+        let basis = try PastedLabelSource.storedBasis(LabelPhotoSource.projection(provisional, columnChoice: review.columnChoice))
         return build(try .init(fortificationAnswer: details.fortification, servingBasis: basis))
     }
 
@@ -305,8 +380,8 @@ public struct LabelPhotoConfirmation: Sendable {
                              locale: LedgerText) throws -> PopulatedFoodConfirmation {
         // The capture is never earlier than the answer.
         let now = max(clock.now(), Date(timeIntervalSince1970: TimeInterval(review.response.completedAt) / 1_000))
-        let manifest = try manifest(review, details: details, capturedAt: now)
-        let input = try LabelPhotoSource.confirmation(manifest: manifest, imageEvidenceID: imageEvidenceID,
+        let manifest = try evidenceManifest(review, details: details, capturedAt: now)
+        let input = try LabelPhotoSource.confirmation(evidenceManifest: manifest, imageEvidenceID: imageEvidenceID,
             manifestEvidenceID: manifestEvidenceID, attachment: attachment, capturedAt: now, locale: locale, encoder: encoder,
             digester: digester, conversions: conversions)
         guard let candidate = input.candidates.first,

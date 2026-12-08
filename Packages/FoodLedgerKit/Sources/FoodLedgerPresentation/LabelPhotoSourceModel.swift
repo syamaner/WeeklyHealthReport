@@ -102,6 +102,14 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     public var onInputChange: ((PopulatedFoodConfirmation) -> Void)?
     /// Called with the pinned-bar sentence while Log must wait, or nil.
     public var onBlockerChange: ((String?) -> Void)?
+    /// Developer tools' one current "Label photo" line (16.7): refreshed with every rebuilt input while
+    /// a choice is recorded (so a later serving-size correction shows), cleared on a return to the
+    /// starting column.
+    public var recordDiagnostics: (([String]) -> Void)?
+    /// The prefix of the one Developer tools column line.
+    public static let columnSwitchDiagnosticPrefix = "Label photo column switched: "
+    /// The column left at the last switch and the nutrients it printed that the chosen one does not.
+    @Published private var columnSwitchOrigin: (basis: LabelColumnOptions.Basis, nutrients: [String])?
 
     public init(review: LabelPhotoReview, imageBytes: Data, details: PastedLabelDetails, builder: LabelPhotoConfirmation,
                 imageEvidenceID: EvidenceID, manifestEvidenceID: EvidenceID, locale: LedgerText) throws {
@@ -282,7 +290,10 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             guard printed != nil || correction != nil else { return nil }
             let attention = byItem[id] != nil
             var actions: [Action] = attention ? [.matches] : []
-            if id == PastedLabelManifest.Correction.servingSize || printed == nil { actions.append(.correct) }
+            // 15.4 and 16.4: a chosen per-serving column among two or more cannot take the printed size.
+            let unattributable = id == PastedLabelManifest.Correction.servingSize && printed != nil
+                && LabelPhotoConfirmation.servingSizeNotAttributable(review)
+            if (id == PastedLabelManifest.Correction.servingSize || printed == nil) && !unattributable { actions.append(.correct) }
             if attention { actions.append(.leaveUnknown) }
             return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected) } ?? printed ?? "",
                        state: state(id, in: review, finding: byItem[id], location: locations[id]?.status), isAttentionItem: attention,
@@ -520,10 +531,102 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         }
     }
 
+    // MARK: Column choice (docs/confirm-column-choice-v1.md section 16)
+
+    /// The columns as Confirm shows them, through the one derivation Confirm and the saved entry use.
+    public var columnOptions: LabelColumnOptions? {
+        input.candidates.first.flatMap { LabelColumnOptions.confirmation(input, candidate: $0) }
+    }
+
+    /// The builder can switch columns (its column converter is wired).
+    public var canSwitchColumns: Bool {
+        switch backing {
+        case let .taiwan(_, builder): builder.switchesColumns
+        case let .japan(_, builder): builder.switchesColumns
+        }
+    }
+
+    /// The person corrected or entered a value (a Japan entered salt counts): a switch removes it.
+    public var hasCorrections: Bool {
+        switch backing {
+        case let .taiwan(review, _): review.hasCorrections
+        case let .japan(review, _): review.hasCorrections
+        }
+    }
+
+    /// The person checked a value or left one unknown: a switch clears it (16.3).
+    public var hasChecks: Bool {
+        switch backing {
+        case let .taiwan(review, _): review.hasChecks
+        case let .japan(review, _): review.hasChecks
+        }
+    }
+
+    public var switchedInput: PopulatedFoodConfirmation? { input }
+
+    /// 5.4 and 16.6: the nutrients the previous column printed that the chosen one does not, once; a
+    /// nutrient the person has since entered is no longer unknown, so it leaves the note.
+    public var columnNote: String? {
+        guard let origin = columnSwitchOrigin else { return nil }
+        let entered: Set<String>
+        switch backing {
+        case let .taiwan(review, _): entered = Set(review.corrections.map(\.nutrient))
+        case let .japan(review, _): entered = Set(review.corrections.map(\.nutrient))
+        }
+        return LabelColumnText.printedOnlyNote(nutrients: origin.nutrients.filter { !entered.contains($0) }, previous: origin.basis)
+    }
+
+    /// The person chose another column (16.3): the review is rebuilt from the same reading for that
+    /// column, with every check, correction and entry cleared and the new column's conversions. Name,
+    /// brand and the Fortified? answer are kept. Nothing is read or sent again. Throws, with everything
+    /// kept, when the column is not offered.
+    public func switchColumn(to headerID: String) throws {
+        guard canSwitchColumns else { throw LabelPhotoConfirmationError.columnNotOffered(headerID) }
+        guard headerID != storedHeaderID else { return }
+        let before = columnOptions?.selected
+        let next: Backing
+        switch backing {
+        case let .taiwan(review, builder): next = .taiwan(try builder.switchColumn(to: headerID, in: review), builder)
+        case let .japan(review, builder): next = .japan(try builder.switchColumn(to: headerID, in: review), builder)
+        }
+        let rebuilt = try build(next, details: details)
+        actionFailure = nil
+        backing = next
+        let conversions: [PastedLabelManifest.Conversion]
+        switch next {
+        case let .taiwan(review, _): conversions = review.storedConversions
+        case let .japan(review, _): conversions = review.storedConversions
+        }
+        columnSwitchOrigin = before.map { ($0.basis, PastedLabelSourceModel.printedOnly(previous: $0.printedNutrients, candidate: reading.candidate,
+                                                                                         storedHeaderID: headerID, conversions: conversions)) }
+        switched = true
+        publish(rebuilt)
+    }
+
+    /// A switch has happened, so this source owns Developer tools' column line from now on.
+    private var switched = false
+
     private func publish(_ rebuilt: PopulatedFoodConfirmation) {
         input = rebuilt
         onInputChange?(rebuilt)
         onBlockerChange?(blocker)
+        refreshColumnDiagnostic()
+    }
+
+    /// Only a recorded choice has a line, rebuilt from the current input so it names the weight the
+    /// values are scaled by now; a return to the starting column removes it.
+    private func refreshColumnDiagnostic() {
+        guard switched else { return }
+        let choice: LabelColumnChoice?
+        switch backing {
+        case let .taiwan(review, _): choice = review.columnChoice
+        case let .japan(review, _): choice = review.columnChoice
+        }
+        if choice != nil, let options = columnOptions, let after = options.selected, let line = LabelColumnText.readFromLine(options) {
+            recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
+        } else {
+            recordDiagnostics?([])
+        }
     }
 
     static func reason(_ error: LabelPhotoConfirmationError) -> String {

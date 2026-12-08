@@ -1984,15 +1984,17 @@ extension FoodLedgerCompositionRoot {
     }
 
     var labelPhotoBuilder: LabelPhotoConfirmation {
+        // The same adapter computes a switched column's conversions (#502 P3, column choice 16.1).
         LabelPhotoConfirmation(clock: confirmationClock, encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(),
-                               conversions: NutritionLabelConversionChecker())
+                               conversions: NutritionLabelConversionChecker(), columnConversions: NutritionLabelConversionChecker())
     }
 
     /// The Japanese label photo Confirm builder (J3): the conversion checker and the frozen
     /// `salt_to_sodium_v1` behind the salt port (J1, J7).
     var labelPhotoJapanBuilder: LabelPhotoJapanConfirmation {
         LabelPhotoJapanConfirmation(clock: confirmationClock, encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(),
-                                    conversions: NutritionLabelConversionChecker(), saltConverter: LabelPhotoComponents.japanSaltConverter())
+                                    conversions: NutritionLabelConversionChecker(), saltConverter: LabelPhotoComponents.japanSaltConverter(),
+                                    columnConversions: NutritionLabelConversionChecker())
     }
 
     /// The Label photo screen's model, or nil when the route is off.
@@ -2129,6 +2131,9 @@ extension FoodLedgerCompositionRoot {
         model.sourceBlocker = source.blocker
         source.onInputChange = { [weak model] input in model?.replaceSourceInput(input) }
         source.onBlockerChange = { [weak model] blocker in model?.sourceBlocker = blocker }
+        // Developer tools: the current column switch line (#502 P3, test 9); a new photo Confirm starts clear.
+        searchDiagnostics.recordLabelPhoto([])
+        source.recordDiagnostics = { [diagnostics = searchDiagnostics] lines in diagnostics.recordLabelPhoto(lines) }
         return model
     }
 

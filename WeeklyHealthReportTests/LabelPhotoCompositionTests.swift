@@ -521,6 +521,52 @@ final class LabelPhotoCompositionTests: XCTestCase {
         }
         XCTAssertEqual(values(reopened.state.selectedCandidate.candidate.nutrients), values(source.input.candidates[0].candidate.nutrients))
     }
+
+    /// Confirm column choice P3 (docs/confirm-column-choice-v1.md 16.8, test 11 for a photo) below the
+    /// UI: the scripted two-column label read through the real flow, switched to the per-serving
+    /// column on Confirm through the composition root's builder, checked, logged as
+    /// `label-photo-ai-v2`, reopened, and named the same way on the saved entry and in Developer tools.
+    func testATaiwanLabelPhotoSwitchesColumnLogsAndReopensThroughTheScriptedRoute() async throws {
+        let (root, _) = try makeRoot(route: "answer", switchOn: true)
+        let model = try XCTUnwrap(root.labelPhotoScreenModel())
+        model.choose(try XCTUnwrap(root.labelPhotoSample))
+        model.useCrop(.whole)
+        model.name = "Synthetic oat crackers"
+        await model.refresh()
+        XCTAssertTrue(model.canRead, "\(String(describing: model.blocker))")
+        model.readTapped()
+        let deadline = Date().addingTimeInterval(20)
+        while model.confirmSource == nil, Date() < deadline {
+            if case .failed = model.phase { break }
+            if case .declined = model.phase { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let source = try XCTUnwrap(model.confirmSource, "\(model.phase)")
+        XCTAssertFalse(source.isJapaneseLabel)
+        XCTAssertTrue(source.canSwitchColumns, "the composition root wires the column converter")
+        let confirm = root.labelPhotoConfirmationModel(source, entryDay: nil)
+        XCTAssertEqual(confirm.state.labelColumnOptions?.selectedHeaderID, "h2", "the fixed rule's per 100 g column first")
+        XCTAssertTrue(root.searchDiagnostics.labelPhotoLines.isEmpty)
+        confirm.selectLabelColumn("h1", source: source)
+        XCTAssertNil(confirm.pendingColumnSwitch, "nothing checked yet: no question")
+        XCTAssertEqual(source.review?.storedHeaderID, "h1")
+        XCTAssertEqual(root.searchDiagnostics.labelPhotoLines, ["Label photo column switched: h1. Read from: Per serving, 30 g"])
+        for row in (source.rows + source.servingRows).filter(\.isAttentionItem) {
+            source.matches(row.id)
+            XCTAssertNil(source.actionFailure, row.id)
+        }
+        XCTAssertTrue(source.canLog)
+        confirm.answerLabelFortification(.no)
+        confirm.send(.setQuantity(1, .count))
+        confirm.log()
+        let saved = try XCTUnwrap(confirm.savedResult, confirm.blockedReason ?? "\(confirm.state.phase)")
+        XCTAssertTrue(saved.evidence.contains { $0.captureMethodVersion.value == LabelPhotoManifestV2.version })
+        XCTAssertEqual(saved.productVersion.identity.servingBasis, .perServing(try PositiveQuantity(value: 30, unit: .grams)))
+        let detail = try XCTUnwrap(try root.foodLogService.savedEntry(saved.logItem.logItemID))
+        XCTAssertEqual(detail.labelPhoto?.storedHeaderID, "h1")
+        XCTAssertEqual(LabelPhotoSavedEntryText.readFromLine(detail), "Read from: Per serving, 30 g")
+        XCTAssertNotNil(try root.model(reopening: saved.logItem.logItemID), "reopen verifies the v2 record")
+    }
 }
 
 /// A key store for the switch tests: never the device Keychain, and nothing is ever sent.

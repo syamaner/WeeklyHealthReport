@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The column label formatter and the "Read from" row (docs/confirm-column-choice-v1.md sections 6
 /// and 7). One formatter names a label column everywhere the row appears: "Per 100 g", "Per 100 mL",
-/// "Per serving, 30 g", "Per serving, weight not stated". The row is read only on the photo routes
-/// until P3; on pasted text (P2, section 15) the columns are a switch.
+/// "Per serving, 30 g", "Per serving, weight not stated". On a new reading the columns are a switch:
+/// pasted text from P2 (section 15), the label photo routes from P3 (section 16).
 public enum LabelColumnText {
     public static let readFromTitle = "Read from"
     public static let otherColumnsTitle = "Also on the label"
@@ -46,11 +46,14 @@ public enum LabelColumnText {
         }
     }
 
-    /// The ask-first dialog (5.5): title, message and the confirming action's title.
+    /// The ask-first dialog (5.5): title, message and the confirming action's title. `checks` is a photo
+    /// review with a value checked or left unknown (16.3): its sentence follows P2's, or stands alone.
     public static func askFirst(from: LabelColumnOptions.Basis, to: LabelColumnOptions.Basis, corrections: Bool,
-                                estimates: Bool) -> (title: String, message: String, confirm: String) {
+                                estimates: Bool, checks: Bool = false) -> (title: String, message: String, confirm: String) {
         let what = corrections && estimates ? "corrections and estimates" : (estimates ? "estimates" : "corrections")
-        return ("Use the \(shortName(to)) column?", "Your \(what) to the \(shortName(from)) values will be removed.", "Use \(shortName(to))")
+        let removed = corrections || estimates || !checks ? ["Your \(what) to the \(shortName(from)) values will be removed."] : []
+        let cleared = checks ? ["Your checks of the \(shortName(from)) values will be cleared."] : []
+        return ("Use the \(shortName(to)) column?", (removed + cleared).joined(separator: " "), "Use \(shortName(to))")
     }
 
     /// After a switch (section 7): "Now reading from per serving. Amount in servings."
@@ -139,7 +142,8 @@ public enum LabelColumnText {
     }
 
     /// The row for Confirm. `saved` is a re-log or a reopened entry (decision 3, 5.7). `switchable` is a
-    /// new reading on a route with the switch (pasted text from P2): every column becomes an option.
+    /// route with the switch (pasted text from P2, label photos from P3): on a new reading every column
+    /// becomes an option, and a saved one gets the full footer (16.6).
     public static func row(_ options: LabelColumnOptions, saved: Bool, switchable: Bool = false) -> LabelReadFromRow? {
         guard let selected = options.selected, let value = readFromValue(options) else { return nil }
         let chosen = options.basisChosenByYou ? ", \(PastedLabelText.chosenByYou.lowercased())" : ""

@@ -190,6 +190,10 @@ public struct LabelPhotoSourceSections: View {
                 Text(summary).font(.subheadline.weight(.semibold)).accessibilityIdentifier("labelPhoto.attentionSummary")
             }
             Text(model.sourceLine).font(.footnote).foregroundStyle(.secondary)
+            // Confirm column choice (16.6): after a switch, what the previous column printed and this one does not.
+            if let note = model.columnNote {
+                Label(note, systemImage: "info.circle").font(.subheadline).accessibilityIdentifier("labelPhoto.columnNote")
+            }
             ForEach(model.notes, id: \.self) { note in
                 Text(note).font(.footnote).accessibilityIdentifier("labelPhoto.note")
             }

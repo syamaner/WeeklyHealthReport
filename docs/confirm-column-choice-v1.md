@@ -1,6 +1,6 @@
 # Confirm column choice v1 (#502)
 
-Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14). P2 implemented 8 December 2026 (the switch on pasted text, `pasted-nutrition-label-v3`; amendment in section 15); P3 and P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
+Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14). P2 implemented 8 December 2026 (the switch on pasted text, `pasted-nutrition-label-v3`; amendment in section 15). P3 implemented 8 December 2026 (the switch on the photo routes, `label-photo-ai-v2` and `label-photo-ai-japan-v2`; amendment in section 16); P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
 Wireframe: [`designs/confirm-column-choice-v1/Confirm-read-from.html`](designs/confirm-column-choice-v1/Confirm-read-from.html) (three phone frames: default text size, after a switch, and an accessibility text size).
 
 It amends:
@@ -326,3 +326,71 @@ P2 runs tests 1 (the disabled option), 3 to 7, 9 for pasted text, and 11. Test 1
 ### 15.9 The reader v3 and UK freezes
 
 Manifest v3 is a new version beside the frozen manifest v2, so the reader v3 freeze (reader v3 section 12.1) allows re-pinning the pinned application files it touches (`LabelReading.swift`, `PastedLabelSource.swift`, `PastedLabelConfirmation.swift`, `PastedLabelBasisChoice.swift`, `PastedLabelManifestV2.swift`) with pins 1 and 2 unchanged; the re-pin is recorded there. The UK freeze (`UKReaderFreezeTests`, UK v1 P3 section 1) pins the same files and every file of `FoodLabelTextCapture`, so it re-hashes them and gains the new adapter file `NutritionLabelColumnConverter.swift`, recorded as its third re-pin. No parser, alias, checks, serving, identity or policy version changes, no reading changes, and the pinned reader adapter is untouched, so no fresh set is needed.
+
+## 16. Amendment at P3 (8 December 2026)
+
+P3 delivers the switch on both label photo routes: the Taiwan route (`label-photo-ai-v1`; a switch writes `label-photo-ai-v2`) and the Japan route (`label-photo-ai-japan-v1`; a switch writes `label-photo-ai-japan-v2`). It reuses P2's pieces (`LabelColumnChoice`, `LabelColumnOptions` with the usability rule of 15.3, `LabelColumnSwitchAmount`, the `PastedLabelColumnConverting` port and its adapter, the ask-first dialog, the amount footer and the announcement) and forks none of them. This section is the phase's architecture gate: it says what "photo check resets" means and how the photo verifiers accept a recorded choice. None of it changes a decision in section 12.
+
+### 16.1 Responsibilities
+
+| Layer | P3 change |
+|---|---|
+| Domain, parsing, photo reading and capture | None. No wire schema, instruction, mapping, gate, arithmetic, attention, serving, route or locator version changes, nothing is sent again, and no file pinned by `LabelPhotoFreezeTests`, the reader v3 freeze or the UK freeze changes. |
+| Application | `LabelPhotoManifestV2` and `LabelPhotoJapanManifestV2`: each the frozen v1 codec's members (its nested types called, not copied) plus `column_choice`. Two dispatchers, `LabelPhotoEvidenceManifest` and `LabelPhotoJapanEvidenceManifest`, read a stored manifest by its `version` (v1 through the frozen codec, v2 through the new one). `switchColumn(to:in:)` on `LabelPhotoConfirmation` and `LabelPhotoJapanConfirmation`, each with an optional `PastedLabelColumnConverting` (without one no switch is offered). The two verifiers accept v1 and v2 evidence (16.4). A servings reader for a Taiwan v2 manifest (16.5). The saved entry detail, `LabelColumnOptions.confirmation`, label admission and the archive's Japan content rule read v2. |
+| Infrastructure | No new port, store, provider or network call. The composition root passes the existing `NutritionLabelConversionChecker` to the photo builders as their column converter, as P2 did for pasted text. |
+| Presentation | The Read from switch on the photo Confirm, through the same row. `FoodConfirmationViewModel`'s switch takes any source conforming to a small presentation protocol (`LabelColumnSwitchingSource`), so the pasted and photo source models share one dialog, amount rule and announcement. The photo source model's switch and its "printed only in" note, the saved entry's "Read from" line for a switched photo entry, and a Developer tools "Label photo" line. |
+
+Dependency direction is unchanged: presentation calls application, application reads domain, the adapter implements an application port. `check-boundaries.sh` needs no new target.
+
+### 16.2 The v2 manifests and when they are written
+
+`label-photo-ai-v2` is every member of `label-photo-ai-v1` with the same name, type and rule, plus `column_choice: {"header_id", "offered", "at"}`; `label-photo-ai-japan-v2` is every member of `label-photo-ai-japan-v1` plus the same member. Strict keys and canonical bytes as in v1; `basis_choices` stays empty on the Taiwan route. A v2 manifest is written **only when the stored column differs from the fixed rule's column**: choosing the starting column again removes the choice, so that save is today's v1 bytes. The release's schema version names the evidence version (`label-photo-ai-v2:taiwan_nutrition_labelling`, `label-photo-ai-japan-v2:japan_nutrition_labelling`); the pipeline strings and their admitted lists are unchanged; the source record ID ends `#header=<chosen header>`. Each dispatcher's version list is append-only (v1, v2). The new versions are text in the existing evidence payload: no migration, no table or column and no export schema change (decision 4). An archive holding Japan v2 evidence needs food contract 15, as one holding Japan v1 evidence does.
+
+### 16.3 What "photo check resets" means
+
+A switch rebuilds the review from the same reading. Nothing is read again or sent: the image, the request record, the reply and its wire text, the locator's records and the reading are kept byte for byte. The switch then:
+
+1. **Clears every resolution and every correction or entry**, whichever column its item is in: Matches the photo, I've checked them, Leave unknown, corrected and entered values, a serving size or servings per pack the person entered or corrected, and on the Japan route every entered salt conversion and correction binding. On the Taiwan route the attention set covers every column, and a value checked or left unknown under one column would otherwise silently decide the stored values of another; on the Japan route the set itself depends on the stored column. So all of them reset, and switching back restores none.
+2. **Recomputes the attention set** with the route's frozen rule for the new stored column (Taiwan: the same items, all unresolved again; Japan: the new column's items). Log is disabled, with the pinned bar, until every item is resolved again, exactly as after a new read.
+3. **Takes the new column's conversions** (`pasted-label-conversions-v1` through the P2 port; on the Japan route filtered by the same `conversionAdmitted` rule the mapping applies). `flags_shown` and `checks_failed` stay the reading's: the attention rules read them, and on the photo routes they were never filtered by column.
+4. **Keeps** the name, brand, the Fortified? answer, When, Save as favourite and the photo pane.
+
+The ask-first dialog (5.5, 15.5) appears when the review holds any resolution or correction, when a label estimate is chosen, or when Confirm enrichment holds nutrient suggestions. Its message keeps P2's sentence for corrections and estimates, and adds section 5.5's "Your checks of the per 100 g values will be cleared." when a value was checked or left unknown; with both, the two sentences are shown together. Cancel keeps everything.
+
+On the Japan route a value may be entered for an unread cell only in the stored column (Japan section 6). Unread cells stay in the column the mapping put them in, so after a switch they can be checked or left unknown but not entered; the person can switch back to enter one.
+
+### 16.4 Verification of a recorded choice on the photo routes
+
+- The manifest evidence's capture-method version is the manifest's own (v1 or v2), and each route's verifier refuses the other route's versions, as today.
+- **With `column_choice`**, 15.4's rules apply, computed on the photo manifest's own candidate, before Leave unknown takes cells out of the projection, so a later Leave unknown cannot change what was offered: `stored_header_id` equals the choice's header, which appears once, is an amount header (never reference intake), is in `offered` and is not the fixed rule's column; `offered` equals `LabelColumnOptions.offeredHeaderIDs` (the 15.3 rule: a Taiwan photo reading is `zh-Hant`, so `too_little_read` applies per column; a Japan reading is not, so every amount column is offered); and the reply's completion time is no later than `at`, which is no later than the capture, as for the attention records.
+- **The projection carries the choice.** The verifier projects a v2 manifest onto a pasted `pasted-nutrition-label-v3` with `column_choice` and no `basis_choices`, and calls `PastedLabelSource.storedBasis` on it (contract test 4). On the Taiwan route every header is projected, so 15.4's basis rule applies unchanged: a chosen per-serving column among two or more is per 1 count, and a correction of the printed serving size is refused, so Confirm does not offer that correction. On the Japan route the weight is rule A (Japan section 5): a per-serving column's own exact header weight, else per 1 count, never the label's serving size, so the attribution problem of 5.2 does not arise there. The Japan projection therefore keeps only the chosen column among the per-serving columns (the other per-serving headers and their cells leave the in-memory projection; they never hold a stored value), and the shared rule gives the chosen column its own header weight.
+- **The Japan mapping check** "the serving line has an amount beside a per-serving stored column only when it states that column header's exact weight" mirrors the mapping, which decided by the fixed rule's column. With a choice it is checked against the fixed rule's column; on a v1 record the two are the same column, so v1 verification is unchanged.
+- **Without `column_choice`** (every v1 record) the fixed rule applies exactly as before, and v1 records verify as before (frozen fixtures and goldens).
+
+### 16.5 Servings
+
+The serving methods are unchanged and still follow the stored column (8.3 item 7); no new method version is recorded. `label-photo-serving-v1` reads a v2 manifest through a new, unpinned reader that projects it as the verifier does and calls the frozen policy's own functions (`serving(_:basis:)`, `wholePack(_:)`), never a copy; the composite `LabelServingPolicy` asks it after the frozen v1 reader, and a stored `label-photo-serving-v1` conversion verifies through either. The frozen `label-photo-serving-japan-v1` reads its manifest through `LabelPhotoJapanSource.manifest(_:candidate:)`, which is not pinned and now also returns a v2 manifest's v1 members; for a per-serving stored column that policy returns the stored basis's own serving, and the whole pack stays offered only beside a per 100 column (Japan rule B).
+
+### 16.6 Copy and accessibility
+
+Section 6's full footers ("Tap another column to use its values instead.", "Saved with this column. Log it again from the label to use another column.") now apply on every label route, including a re-log or a reopened photo entry. The announcement, the amount footer, the disabled option's reason and the "printed only in" note are P2's, through the same formatter; on the photo routes the note sits above the values in "Nutrition from the photo". Correct follows the stored column, so after a switch it moves to the new column's values.
+
+### 16.7 Cross-surface (test 9 on the photo routes)
+
+A switched photo entry shows "Read from: <column>" through the one column formatter on Confirm, on the saved entry and in a Developer tools "Label photo" line written at the switch (one current line: a later switch replaces it and a return to the starting column removes it). After a switch the line is rewritten whenever the source rebuilds, so a later serving-size correction shows there as it does on Confirm; the pasted text route's "Pasted label" line follows the same rule. The photo routes have no misread report, so that surface does not apply. Unswitched photo entries keep today's saved entry text.
+
+### 16.8 Contract tests
+
+P3 runs, for both photo routes where they apply: test 1's disabled option (Taiwan photo); 3 (no choice yields today's v1 bytes, compared with a manifest built by hand; a choice yields v2 with stored values, conversions, basis and serving method from that column only); 4 (save and reopen through the v3 projection, and the refusals: reference intake, an unknown header, a header not offered, a `stored_header_id` that differs from the choice, the fixed rule's column recorded as a choice); 5 (v2 round trip byte for byte; append-only version lists); 6 (a nutrient printed only in the previous column is unknown); 7 (view model: with nothing resolved the switch applies at once, with checks or corrections it asks first and Cancel keeps all, name, brand and Fortified? survive, every resolution and correction clears, the amount rule); and 9 above. Test 11 for a photo runs as an app-hosted test on the simulator through the composition root's photo builders.
+
+### 16.9 The starting column on the photo routes
+
+15.3's "the starting column always passes" holds for pasted text only, because the pasted reader declines a reading whose starting column fails the usability rule. The photo readers do not apply `too_little_read` to the starting column, so a Taiwan photo can start on a sparse column (fewer than 5 of the 8 mandatory rows). The starting column is therefore always offered on the photo routes, however little it holds: the builders allow a return to it, and that return writes today's v1 record, so verification is unaffected. `offered` and the verifier's recomputation keep the 15.3 rule unchanged; it governs only the columns a choice may record.
+
+### 16.10 An older build
+
+A switched photo entry restored onto a build from before P3 decodes, but its v2 manifest fails verification when the entry is reopened, as P2's pasted `pasted-nutrition-label-v3` does; there is no schema bump, per decisions 1 and 4.
+
+### 16.11 Freezes
+
+No pinned file changes: the v2 codecs, the dispatchers and the Taiwan servings reader are new files beside the frozen v1 codecs and policies, and `PastedLabelSource.swift` and `PastedLabelConfirmation.swift` are called, not edited. No fresh reading set is needed, because no reading, wire, prompt or rule version changes.

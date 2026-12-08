@@ -59,9 +59,10 @@ public final class PastedLabelSourceModel: ObservableObject {
     private let locale: LedgerText?
     /// Called with every rebuilt input (Confirm replaces its source, keeping amount and time).
     public var onInputChange: ((PopulatedFoodConfirmation) -> Void)?
-    /// Developer tools: the column switch line (test 9), set by the composition root. It is called
-    /// with the line for the current switch, or with none after a return to the starting column, and
-    /// replaces any earlier column line, so stale lines never accumulate.
+    /// Developer tools: the column switch line (test 9), set by the composition root. After a switch
+    /// it is called with every rebuilt input (so a later serving-size correction shows), with the line
+    /// for the recorded choice or with none after a return to the starting column, and replaces any
+    /// earlier column line, so stale lines never accumulate.
     public var recordDiagnostics: (([String]) -> Void)?
     /// The prefix of the one Developer tools column line.
     public static let columnSwitchDiagnosticPrefix = "Pasted label column switched: "
@@ -481,8 +482,19 @@ public final class PastedLabelSourceModel: ObservableObject {
             throw error
         }
         columnSwitchOrigin = before.map { ($0.basis, Self.printedOnly(previous: $0.printedNutrients, manifest: manifest)) }
-        // Only a recorded choice has a line; a return to the starting column removes it.
-        if self.review?.columnChoice != nil, let after = columnOptions?.selected, let line = columnOptions.flatMap(LabelColumnText.readFromLine) {
+        switched = true
+        refreshColumnDiagnostic()
+    }
+
+    /// A switch has happened, so this source owns Developer tools' column line from now on.
+    private var switched = false
+
+    /// Only a recorded choice has a line, rebuilt from the current input so it names the weight the
+    /// values are scaled by now; a return to the starting column removes it.
+    private func refreshColumnDiagnostic() {
+        guard switched else { return }
+        if review?.columnChoice != nil, let options = columnOptions, let after = options.selected,
+           let line = LabelColumnText.readFromLine(options) {
             recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
         } else {
             recordDiagnostics?([])
@@ -492,9 +504,16 @@ public final class PastedLabelSourceModel: ObservableObject {
     /// The stored nutrients the previous column printed that the stored column now neither prints nor
     /// calculates (kJ counts as energy, salt as sodium), in the reader's order.
     nonisolated static func printedOnly(previous: [String], manifest: PastedLabelEvidenceManifest) -> [String] {
+        printedOnly(previous: previous, candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID,
+                    conversions: manifest.conversions)
+    }
+
+    /// The same rule over a candidate, its stored column and that column's conversions (the photo
+    /// routes, 16.6).
+    nonisolated static func printedOnly(previous: [String], candidate: PastedLabelManifest.Candidate, storedHeaderID: String,
+                                        conversions: [PastedLabelManifest.Conversion]) -> [String] {
         let canonical = { (nutrient: String) in nutrient == "energy_kj" ? "energy_kcal" : (nutrient == "salt" ? "sodium" : nutrient) }
-        let now = Set(manifest.candidate.cells.filter { $0.headerID == manifest.storedHeaderID }.map { canonical($0.nutrient) }
-            + manifest.conversions.map(\.nutrient))
+        let now = Set(candidate.cells.filter { $0.headerID == storedHeaderID }.map { canonical($0.nutrient) } + conversions.map(\.nutrient))
         let before = Set(previous.map(canonical))
         return rowOrder.filter { before.contains($0) && !now.contains($0) }
     }
@@ -511,6 +530,7 @@ public final class PastedLabelSourceModel: ObservableObject {
         nutrients = candidate.candidate.nutrients
         self.input = input
         onInputChange?(input)
+        refreshColumnDiagnostic()
     }
 
     // MARK: Report a misread (section 9.1)

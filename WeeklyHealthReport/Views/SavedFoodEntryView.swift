@@ -167,6 +167,8 @@ struct SavedFoodEntryView: View {
                 Text(LabelPhotoText.photoNotOnDevice).font(.subheadline).foregroundStyle(.secondary)
             }
             if let line = LabelPhotoSavedEntryText.sourceLine(detail) { Text(line).font(.subheadline) }
+            // Confirm column choice (#502 P3, test 9): a switched column is named as on Confirm.
+            if let line = LabelPhotoSavedEntryText.readFromLine(detail) { Text(line).font(.subheadline) }
             if let fortification = detail.labelPhotoFortification {
                 LabeledContent(PastedLabelFortificationText.title, value: fortification)
             }
