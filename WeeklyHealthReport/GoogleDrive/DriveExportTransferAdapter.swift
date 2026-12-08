@@ -43,7 +43,12 @@ actor DriveExportTransferAdapter: ExportTransferring {
 
     func submit(kind: ExportFileKind, reportDate: String, payload: Data, bindingRef: String) async -> TransferOutcome {
         if let wait = preCheck() { return .waiting(wait) }
-        guard let binding = try? bindings.binding(for: bindingRef) else { return .blocked(.destination) }
+        let binding: BackgroundExportBindingStore.Binding
+        switch Self.readBinding({ try bindings.binding(for: bindingRef) }) {
+        case let .found(found): binding = found
+        case let .waiting(wait): return .waiting(wait)
+        case let .blocked(block): return .blocked(block)
+        }
         let token = randomness.identifier()
         activeTokens.insert(token)
         defer { activeTokens.remove(token) }
@@ -89,7 +94,12 @@ actor DriveExportTransferAdapter: ExportTransferring {
     func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,
                        orderingToken itemToken: String) async -> ReconcileOutcome {
         if let wait = preCheck() { return .waiting(wait) }
-        guard let binding = try? bindings.binding(for: bindingRef) else { return .blocked(.destination) }
+        let binding: BackgroundExportBindingStore.Binding
+        switch Self.readBinding({ try bindings.binding(for: bindingRef) }) {
+        case let .found(found): binding = found
+        case let .waiting(wait): return .waiting(wait)
+        case let .blocked(block): return .blocked(block)
+        }
         let token = randomness.identifier()
         activeTokens.insert(token)
         defer { activeTokens.remove(token) }
@@ -236,6 +246,27 @@ actor DriveExportTransferAdapter: ExportTransferring {
     }
 
     // MARK: Pre-checks and the 6.1 mapping
+
+    enum BindingRead: Equatable {
+        case found(BackgroundExportBindingStore.Binding)
+        case waiting(TransferWait)
+        case blocked(TransferBlock)
+    }
+
+    /// The account and folder behind a `binding_ref` (#621). Only a reference the store does not
+    /// hold is a destination problem. A Keychain locked between the pre-check and this read waits
+    /// like any other lock, and an unreadable document is an internal fault, not a folder change:
+    /// a destination block asks the person to confirm the folder again, so it must mean one.
+    static func readBinding(_ read: () throws -> BackgroundExportBindingStore.Binding?) -> BindingRead {
+        do {
+            guard let binding = try read() else { return .blocked(.destination) }
+            return .found(binding)
+        } catch DailyDriveExportFailure.protectedDataUnavailable {
+            return .waiting(.locked)
+        } catch {
+            return .blocked(.internal)
+        }
+    }
 
     private func preCheck() -> TransferWait? {
         guard protectedData.isAvailable else { return .locked }

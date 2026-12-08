@@ -1,7 +1,9 @@
 import BackgroundExportApplication
 import BackgroundExportDomain
 import BackgroundExportPortContracts
+import AppAuth
 @testable import DriveExportKit
+import DriveExportOAuth
 import Foundation
 import XCTest
 @testable import WeeklyHealthReport
@@ -314,5 +316,104 @@ private final class RetainedAdapterHarness: RetainedReconcileContractSubject {
         }
         await lane.transport.fail(.metadata, with: URLError(.timedOut))
         _ = await adapter.submit(kind: kind, reportDate: reportDate, payload: payload, bindingRef: bindingRef)
+    }
+}
+
+// MARK: #621: the automatic token provider restores a session that is not in memory yet
+
+/// A session whose saved state is restored from a scripted store. Nothing contacts Google.
+@MainActor
+private final class RestoringSession: DriveOAuthSessionProviding {
+    enum Stored { case saved, empty, locked, unreadable }
+    var stored: Stored
+    private(set) var hasStoredSession: Bool
+    private(set) var restores = 0
+    var revocationToken: String? { nil }
+    var onAuthorizationError: (@MainActor (DailyDriveCredentialFailure) -> Void)?
+
+    init(stored: Stored, inMemory: Bool = false) {
+        self.stored = stored
+        hasStoredSession = inMemory
+    }
+
+    func restoreWithoutNetwork() throws {
+        restores += 1
+        hasStoredSession = false
+        switch stored {
+        case .saved: hasStoredSession = true
+        case .empty: break
+        case .locked: throw DailyDriveKeychainStore.Failure.interactionNotAllowed
+        case .unreadable: throw CocoaError(.coderReadCorrupt)
+        }
+    }
+
+    func authorize(_ request: DriveAuthorizationRequest, configuration: DriveOAuthClientConfiguration,
+                   userAgent: any OIDExternalUserAgent) async throws -> DriveAuthorizationOutcome {
+        throw DailyDriveCredentialFailure.missing
+    }
+
+    func acceptPendingAuthorization() throws {}
+    func discardPendingAuthorization() {}
+    func accessToken(forceRefresh: Bool) async throws -> String {
+        guard hasStoredSession else { throw DailyDriveCredentialFailure.missing }
+        return forceRefresh ? "invented-refreshed-token" : "invented-token"
+    }
+    func validateCurrentGrant() throws {}
+    func clear() throws { hasStoredSession = false }
+    func resumeRedirect(_ url: URL) -> Bool { false }
+}
+
+@MainActor
+final class AutomaticExportSessionTokenTests: XCTestCase {
+    func testASavedSessionNotYetInMemoryIsRestoredBeforeTheToken() async throws {
+        let session = RestoringSession(stored: .saved)
+        let token = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: false)
+        XCTAssertEqual(token, "invented-token")
+        XCTAssertEqual(session.restores, 1)
+    }
+
+    func testASessionAlreadyInMemoryIsNeverRestoredAgain() async throws {
+        // A restore first clears the state, which would drop refreshed state whose save failed.
+        let session = RestoringSession(stored: .empty, inMemory: true)
+        let token = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: true)
+        XCTAssertEqual(token, "invented-refreshed-token")
+        XCTAssertEqual(session.restores, 0)
+    }
+
+    func testALockedKeychainWaitsInsteadOfAskingToSignInAgain() async {
+        let session = RestoringSession(stored: .locked)
+        do {
+            _ = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: false)
+            XCTFail("The lock must surface")
+        } catch {
+            XCTAssertEqual(error as? DailyDriveExportFailure, .protectedDataUnavailable)
+        }
+        let outcome = DriveExportTransferAdapter.outcome(for: .failure(DailyDriveExportFailure.protectedDataUnavailable),
+                                                         pending: nil, payloadSHA256: "")
+        XCTAssertEqual(outcome, .waiting(.locked))
+    }
+
+    func testAnEmptyOrUnreadableStoreStillNeedsSignIn() async {
+        for stored in [RestoringSession.Stored.empty, .unreadable] {
+            let session = RestoringSession(stored: stored)
+            do {
+                _ = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: false)
+                XCTFail("\(stored): no session must surface")
+            } catch {
+                XCTAssertEqual(error as? DailyDriveCredentialFailure, .missing, "\(stored)")
+            }
+        }
+        let outcome = DriveExportTransferAdapter.outcome(for: .failure(DailyDriveExportFailure.credentials(.missing)),
+                                                         pending: nil, payloadSHA256: "")
+        XCTAssertEqual(outcome, .blocked(.signInNeeded))
+    }
+
+    func testTheGoogleDriveScreenShowsASavedSessionAsSavedUntilChecked() {
+        XCTAssertEqual(DriveDestinationSettingsText.accountValue(label: "Not connected", hasStoredSession: true, hasValidatedAccount: false),
+                       "Saved, not checked yet")
+        XCTAssertEqual(DriveDestinationSettingsText.accountValue(label: "person@example.invalid", hasStoredSession: true, hasValidatedAccount: true),
+                       "person@example.invalid")
+        XCTAssertEqual(DriveDestinationSettingsText.accountValue(label: "Not connected", hasStoredSession: false, hasValidatedAccount: false),
+                       "Not connected")
     }
 }

@@ -1002,6 +1002,9 @@ public actor DailyDriveExportCoordinator {
             token = try await tokenProvider(forceRefresh)
         } catch let failure as DailyDriveCredentialFailure {
             throw DailyDriveExportFailure.credentials(failure)
+        } catch DailyDriveExportFailure.protectedDataUnavailable {
+            // A locked Keychain while restoring the session is a wait, not a rejection (#621).
+            throw DailyDriveExportFailure.protectedDataUnavailable
         } catch {
             throw DailyDriveExportFailure.credentialsRejected
         }

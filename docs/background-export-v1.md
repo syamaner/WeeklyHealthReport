@@ -423,6 +423,13 @@ The adapter's pre-checks come first: protected data unavailable → `waiting(.lo
 
 The remote-file recovery paths (Picker recovery, replacement override) stay manual and explicit.
 
+**Amendment for #621 (9 December 2026).** Two paths reached a person-needed block when nothing had changed, contrary to the table above, and are now held to it:
+
+- **The session not yet in memory.** The automatic token provider restores a saved session that is not in memory before asking for a token, the same guarded restore as the one on unlock (it never runs while state is held). A locked Keychain during that restore is `protectedDataUnavailable`, so the run waits (`waiting(.locked)`). Only a store with no session, or one that cannot be read back, gives `credentials(.missing)` and `blocked(.signInNeeded)`. The coordinator passes a token provider's `protectedDataUnavailable` through instead of reporting `credentialsRejected`. The restore reads only the Keychain and adds no request.
+- **The binding read.** Before any coordinator call, `submit` and `reconcileOnly` read the account and folder for the item's `binding_ref`. Only a reference the store does not hold is `blocked(.destination)`. A Keychain locked between the pre-check and the read is `waiting(.locked)`, and an unreadable or unsupported binding document is `blocked(.internal)`, because a destination block asks the person to confirm the folder again and must mean a real change.
+
+Neither change alters when `signInNeeded` or `destination` clears (4.7, revision 12): still only on the person's action or the successes listed there.
+
 ## 7. Numeric bounds (P0-Q3, accepted)
 
 | Bound | Value |
