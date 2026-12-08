@@ -58,6 +58,13 @@ public struct LabelColumnOptions: Equatable, Sendable {
     public let selectedHeaderID: String
     /// The stored column's basis was chosen by the person (an unheaded table, reader v3 section 3.3).
     public let basisChosenByYou: Bool
+    /// The manifest records a serving-size correction or entry, so the serving the amount uses is the
+    /// person's exact weight (14.6), whichever column is selected.
+    public let servingSizeCorrected: Bool
+    /// The label's printed serving size when it reads as approximate or a range (14.6) and the person
+    /// has not corrected or entered it; nil otherwise. Independent of which columns are printed, so a
+    /// per-100-only label logged in servings keeps its "about" too.
+    public let approximateServing: PositiveQuantity?
 
     public var selected: Option? { options.first { $0.headerID == selectedHeaderID } }
     public var others: [Option] { options.filter { $0.headerID != selectedHeaderID } }
@@ -115,6 +122,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
         }
         selectedHeaderID = storedHeaderID
         self.basisChosenByYou = basisChosenByYou
+        self.servingSizeCorrected = servingSizeCorrected
+        approximateServing = !servingSizeCorrected && weightRule == .labelServingSize && Self.isApproximate(candidate.servingSize)
+            ? PastedLabelSource.servingQuantity(candidate.servingSize) : nil
     }
 
     // MARK: Usability (5.8, 15.3)
@@ -215,6 +225,7 @@ public struct LabelColumnOptions: Equatable, Sendable {
         if let japan = LabelPhotoJapanSource.manifest(input, candidate: candidate) {
             return LabelColumnOptions(candidate: japan.candidate, storedHeaderID: japan.storedHeaderID, storedBasis: basis,
                                       weightRule: .headerOwnWeight,
+                                      servingSizeCorrected: japan.corrections.contains { $0.nutrient == servingSize },
                                       startingHeaderID: PastedLabelSource.fixedRuleHeaderID(japan.candidate))
         }
         return nil

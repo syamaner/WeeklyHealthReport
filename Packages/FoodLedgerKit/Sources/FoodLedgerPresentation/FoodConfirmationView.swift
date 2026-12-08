@@ -457,6 +457,13 @@ public final class FoodConfirmationViewModel: ObservableObject {
     /// Servings of a pasted label are the count unit's meaning on this Confirm.
     public var countsPastedLabelServings: Bool { state.labelServing != nil }
 
+    /// "1 serving = 30 g" under a label amount entered in servings when the serving's weight or volume
+    /// is declared (docs/confirm-column-choice-v1.md section 4 step 3); nil otherwise.
+    public var labelServingWeightCaption: (text: String, spoken: String)? {
+        guard state.quantity.unit == .count, state.quantity.directWeight == nil, let serving = state.labelServing else { return nil }
+        return LabelColumnText.servingWeightCaption(serving, approximate: LabelColumnText.servingIsApproximate(serving, options: state.labelColumnOptions))
+    }
+
     /// A pasted label without a readable serving size can be logged in servings only.
     public var pastedLabelServingsOnly: Bool { state.labelServing?.unit == .count }
 
@@ -2111,6 +2118,9 @@ public struct FoodConfirmationView: View {
                 Text("mL").tag(QuantityUnit.millilitres)
                 Text(model.state.isSourceRecipe ? "recipe servings" : model.state.usesSourceDeclaredServing ? "source servings"
                      : model.countsPastedLabelServings ? "servings" : FoodAmountNoun.countUnitLabel).tag(QuantityUnit.count)
+            }
+            if let caption = model.labelServingWeightCaption {
+                Text(caption.text).font(.caption).accessibilityLabel(caption.spoken)
             }
             if let note = model.columnSwitchAmountNote { Text(note).font(.caption) }
             if let requirement = model.originalAmountRequirement { Text(requirement).font(.caption) }
