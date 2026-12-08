@@ -140,6 +140,11 @@ final class PastedLabelReviewFixTests: XCTestCase {
             // Appended by reader v3 PR 4 (section 8.4.5): manifest v2, checks v2.
             "pasted-nutrition-label-v2": [
                 "nutrition-label-text-parser-v3:label-capture-decline-gate-v2:label-arithmetic-checks-v2:pasted-label-conversions-v1"
+            ],
+            // Appended by confirm column choice v1 P2 (section 15.2): manifest v3, checks v1 or v2.
+            "pasted-nutrition-label-v3": [
+                "nutrition-label-text-parser-v3:label-capture-decline-gate-v2:label-arithmetic-checks-v1:pasted-label-conversions-v1",
+                "nutrition-label-text-parser-v3:label-capture-decline-gate-v2:label-arithmetic-checks-v2:pasted-label-conversions-v1"
             ]
         ])
     }

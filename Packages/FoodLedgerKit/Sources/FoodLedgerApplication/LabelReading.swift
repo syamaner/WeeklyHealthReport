@@ -348,12 +348,27 @@ public struct PastedLabelReview: Equatable, Sendable {
     public let flags: [LabelReading.Flag]
     public let warningCodes: [String]
     public let basisChoice: PastedLabelBasisChoice?
+    /// Confirm column choice v1 (15.2): the person's switch to a column other than the fixed rule's,
+    /// with that column's own conversions. Nil on every unswitched review.
+    public let columnChoice: LabelColumnChoice?
+    private let columnConversions: [PastedLabelManifest.Conversion]?
 
     public init(pastedText: String, reading: LabelReading, storedHeaderID: String, flags: [LabelReading.Flag],
                 warningCodes: [String], basisChoice: PastedLabelBasisChoice? = nil) {
+        self.init(pastedText: pastedText, reading: reading, storedHeaderID: storedHeaderID, flags: flags, warningCodes: warningCodes,
+                  basisChoice: basisChoice, columnChoice: nil, columnConversions: nil)
+    }
+
+    init(pastedText: String, reading: LabelReading, storedHeaderID: String, flags: [LabelReading.Flag], warningCodes: [String],
+         basisChoice: PastedLabelBasisChoice?, columnChoice: LabelColumnChoice?, columnConversions: [PastedLabelManifest.Conversion]?) {
         self.pastedText = pastedText; self.reading = reading; self.storedHeaderID = storedHeaderID
         self.flags = flags; self.warningCodes = warningCodes; self.basisChoice = basisChoice
+        self.columnChoice = columnChoice; self.columnConversions = columnConversions
     }
+
+    /// The `pasted-label-conversions-v1` records of the stored column: the reader's for the fixed
+    /// rule's column, or the chosen column's own after a switch.
+    public var conversions: [PastedLabelManifest.Conversion] { columnConversions ?? reading.conversions }
 
     /// Where the stored column's basis came from (8.4.11).
     public var basisOrigin: PastedLabelBasisOrigin {

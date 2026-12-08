@@ -204,6 +204,8 @@ public enum PastedLabelBasisOrigin: Equatable, Sendable {
         switch manifest {
         case .v1: self = .printed
         case let .v2(m): self.init(chosen: true, candidate: m.candidate, warningCodes: m.warningsShown)
+        // Column choice v1 decision 4: chosen only when `basis_choices` is present, never by version.
+        case let .v3(m): self.init(chosen: m.basisChoices != nil, candidate: m.candidate, warningCodes: m.warningsShown)
         }
     }
 

@@ -549,6 +549,15 @@ public enum PastedLabelSavedEntryText {
         return "Serving size \(FoodDisplayNumber.amount(size.quantity.value, fraction: 0...2)) \(unit) · \(NutrientOriginText.tag(size.origin))"
     }
 
+    /// "Read from: Per serving, 30 g" for an entry logged from a switched column (test 9), through the
+    /// one column formatter and the saved basis. Nil for an unswitched entry, whose source line names
+    /// its column as before.
+    public static func readFromLine(_ detail: SavedFoodEntryDetail) -> String? {
+        guard let manifest = detail.pastedLabel, manifest.columnChoice != nil,
+              let options = LabelColumnOptions.pasted(manifest, storedBasis: detail.basis) else { return nil }
+        return LabelColumnText.readFromLine(options)
+    }
+
     public static func sourceLine(_ detail: SavedFoodEntryDetail) -> String? {
         guard let manifest = detail.pastedLabel else { return nil }
         let basis = manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }?.basis ?? ""
@@ -595,6 +604,9 @@ public struct PastedLabelReportText: PastedLabelReportWording {
     public func versions(_ versions: PastedLabelMisreadReport.Versions) -> String {
         [versions.parser, versions.gate, versions.arithmetic, versions.conversion].joined(separator: ", ")
     }
+
+    /// "Read from: Per serving, weight not stated", through the one column formatter (test 9).
+    public func readFrom(_ basis: LabelColumnOptions.Basis) -> String { "\(LabelColumnText.readFromTitle): \(LabelColumnText.title(basis))" }
 
     public func basis(_ basis: String, origin: PastedLabelBasisOrigin) -> String {
         (["Basis: " + PastedLabelText.basisLine(basis: basis, origin: origin)] + [PastedLabelText.basisHintNote(origin)].compactMap { $0 })

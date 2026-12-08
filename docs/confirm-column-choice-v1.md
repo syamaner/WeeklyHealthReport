@@ -1,6 +1,6 @@
 # Confirm column choice v1 (#502)
 
-Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14); P2 to P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
+Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14). P2 implemented 8 December 2026 (the switch on pasted text, `pasted-nutrition-label-v3`; amendment in section 15); P3 and P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
 Wireframe: [`designs/confirm-column-choice-v1/Confirm-read-from.html`](designs/confirm-column-choice-v1/Confirm-read-from.html) (three phone frames: default text size, after a switch, and an accessibility text size).
 
 It amends:
@@ -264,3 +264,63 @@ P1 is delivered under #502 with no persisted change: no manifest version, no swi
 4. **Tests moved.** Test 1's disabled `too_little_read` option moves to P2 with the per-column threshold rule that section 5.8 already gives to P2; P1 offers no option, so it has no usability field. Test 9 (cross-surface for a switched entry) moves to P2 and P3, since no switched entry exists before them; at P1 the new formatter names the column in the Read from row only, and the source line, misread report and Developer tools keep `PastedLabelText.basisLine` unchanged. Test 11 (switch on the simulator) is P2's.
 5. **Re-log detection.** The row says "Saved with this column." whenever Confirm is not showing a new reading (a re-log, a favourite or a reopened entry): the view passes whether its label source is a new reading, and a reopened state always counts as saved.
 6. **Approximate serving sizes and printed headers.** A per-serving column given the label's serving size (5.2) reads "Per serving, about 30 g" unless the pasted serving reading (v2, pasted label Confirm 6.3, or v3, reader v3 5.6) finds the printed size exact and neither finds an approximation or a range; a line neither reading can locate is never shown as exact. The selected column names the weight its values are scaled by: "about" when that is the uncorrected printed serving size read this way, and exact when the manifest records the person's serving-size correction or entry, even to the same number. The selected column also shows its printed header ("Printed: …") when it adds something, as the other columns do, so two weightless per-serving columns stay distinguishable. Scaling and stored records are unchanged.
+
+## 15. Amendment at P2 (8 December 2026)
+
+P2 delivers the switch on the pasted text route (offline Taiwan and UK readers; the AI text route is closed under D38 and never reaches Confirm). The photo routes keep P1's read-only row until P3, and their pasted projection (`LabelPhotoSource`, `LabelPhotoJapanSource`) still builds a v1 projection, so their verification is unchanged. This section is the phase's architecture gate; it specifies the two rules section 5.8 and section 5.5 left to P2, and refines copy. None changes a decision in section 12.
+
+### 15.1 Responsibilities
+
+| Layer | P2 change |
+|---|---|
+| Domain, parsing | None. `PastedLabelStoredColumn.headerID(for:)` stays the fixed rule and names the starting column. |
+| Application | `LabelColumnChoice` (header ID, offered header IDs, whole milliseconds from the injected clock). `PastedLabelManifestV3` and the third dispatcher case. `LabelColumnOptions` gains each option's usability (15.3) and the offered list. `PastedLabelSource` verifies a recorded choice (15.4). `PastedLabelReview` carries the choice and the chosen column's conversions; `PastedLabelConfirmation.switchColumn(to:in:)` builds it. A pure amount rule, `LabelColumnSwitchAmount` (15.6). A consumer-owned port, `PastedLabelColumnConverting`, computes `pasted-label-conversions-v1` for a chosen column (the arithmetic stays in parsing, decision 10 of pasted v1). |
+| Infrastructure | `NutritionLabelConversionChecker` (FoodLabelTextCapture) also adopts `PastedLabelColumnConverting`, in its own file `NutritionLabelColumnConverter.swift` so the pinned reader adapter is unchanged, calling `PastedLabelConversions.conversions(for:storedHeaderID:)` on that column's cells. No store, provider or network. |
+| Presentation | The switch control in the Read from row (segmented buttons when every title fits, a ticked list otherwise and at every accessibility size), the ask-first dialog, the amount footer, the post-switch announcement, the "printed only in" note, and the column label on the saved entry, the misread report and Developer tools for a switched entry. |
+
+Dependency direction is unchanged: presentation calls application, application reads domain, the adapter implements an application port. `check-boundaries.sh` needs no new target.
+
+### 15.2 Manifest v3 and when it is written
+
+`pasted-nutrition-label-v3` is v1's members, `basis_choices` optional (never empty when present) and `column_choice: {"header_id", "offered", "at"}`. It is written **only when the stored column differs from the fixed rule's column**. Choosing the starting column again removes the choice, so the save is exactly today's v1 (headed) or v2 (unheaded) bytes. A Change on the basis sheet after a switch starts again from the fixed rule, as any new arrangement does. The dispatcher's version list is append-only: v1, v2, v3. The admitted pipelines for v3 are parser v3 with checks v1 (no `basis_choices`) and parser v3 with checks v2 (with `basis_choices`); the arithmetic version must match which one applies.
+
+### 15.3 The per-column usability rule (section 5.8)
+
+Offered columns are the candidate's amount headers in printed order, less any column that fails this rule; the starting column always passes it, because the parser declines the reading otherwise.
+
+- It applies when the candidate's language is `zh-Hant`, the same condition under which parser v3 applies `too_little_read` (reader v3 section 3.7).
+- A column fails when fewer than **5** of the **8** Taiwan mandatory rows (`energy_kcal`, `protein`, `fat`, `saturates`, `trans_fat`, `carbohydrate`, `sugars`, `sodium`) have a printed cell in that column; a kJ cell counts as energy, and a calculated value is never a cell. These are parser v3's own constants, copied into the application (which never imports parsing) and pinned to the parser's values by a drift test.
+- Any other language (the UK reader's `en`) keeps every amount column enabled.
+
+A failing column is shown disabled with "Too few values read in this column" and is not in `offered`; verification recomputes `offered` with the same rule, so a record naming a failing column fails.
+
+### 15.4 Verification of a recorded choice
+
+When `column_choice` is present: `stored_header_id` equals its header; the header appears exactly once among the headers, is an amount header (never reference intake), is in `offered`, and differs from the fixed rule's column; `offered` equals the offered list of 15.3; `at` is no later than the evidence's capture. `basis_choices` present is verified exactly as v2's; absent, every amount header must be printed, as v1's. Corrections, entries and conversions already bind to `stored_header_id`, so they are from the chosen column only. All existing versions keep their verification (the fixed rule).
+
+**Basis of a chosen per-serving column (5.2, 5.3).** With exactly one per-serving amount column, as today (a corrected or entered serving size, else the label's serving size, else per 1 count). With two or more, the label's serving size cannot be attributed: the basis is per 1 count, and a serving-size *correction* of the printed size is refused; an *entry*, allowed only when no serving size was read, still settles the basis as today. Unswitched records keep today's rule (P1 amendment, item 2).
+
+### 15.5 The ask-first trigger (section 5.5)
+
+Switching asks first when the source holds any correction record (a value corrected or entered, a serving size or servings per pack entered or corrected: every one is bound to the stored column), when a label estimate is chosen, or when Confirm enrichment holds nutrient suggestions. Otherwise it switches at once. Cancel keeps everything. Name, brand, the Fortified? answer, When and Save as favourite are kept.
+
+### 15.6 The amount rule (section 5.5)
+
+`LabelColumnSwitchAmount` decides from the amount before the switch and the new column. An empty amount takes the new column's opening unit (decision 2). A typed amount is kept when the new column accepts its unit: grams on a per 100 g column or on a per-serving column with a gram weight, millilitres likewise, servings wherever the label serving policies offer them for that column. Otherwise the amount is cleared, the unit follows the new column, and the footer names that unit: "Amount cleared: this column is logged in servings." (section 6), or "… in grams." / "… in millilitres." for the reverse case, which section 6 did not word.
+
+### 15.7 Copy and accessibility refinements
+
+- The several-columns and saved footers take section 6's full wording on the pasted route; the photo routes keep P1's until P3.
+- The ask-first message keeps section 6's wording for corrections; when only an estimate would be removed it reads "Your estimates to the per 100 g values will be removed.", and with both "Your corrections and estimates to the per 100 g values will be removed."
+- The note under the amount for a weightless column is section 5.3's, by reason (not read, or not attributable), in place of the older servings-only caption.
+- After a switch VoiceOver announces "Now reading from per serving. Amount in servings." (the basis in words, then the amount unit after the rule).
+- The "printed only in" note names every nutrient the previous column printed and the new one does not, once, in one sentence.
+- Cross-surface (test 9): a switched entry shows "Read from: <column>" through the one column formatter on Confirm, on the saved entry, in the misread report, and in the Developer tools line written at the switch. Unswitched entries keep today's saved entry and report text unchanged.
+
+### 15.8 Contract tests
+
+P2 runs tests 1 (the disabled option), 3 to 7, 9 for pasted text, and 11. Test 11 runs as an app-hosted test on the simulator through the composition root and the real reader (the project has no XCUITest target): paste a synthetic two-column label, switch, check the amount unit and the Nutrition header, Log and reopen.
+
+### 15.9 The reader v3 and UK freezes
+
+Manifest v3 is a new version beside the frozen manifest v2, so the reader v3 freeze (reader v3 section 12.1) allows re-pinning the pinned application files it touches (`LabelReading.swift`, `PastedLabelSource.swift`, `PastedLabelConfirmation.swift`, `PastedLabelBasisChoice.swift`, `PastedLabelManifestV2.swift`) with pins 1 and 2 unchanged; the re-pin is recorded there. The UK freeze (`UKReaderFreezeTests`, UK v1 P3 section 1) pins the same files and every file of `FoodLabelTextCapture`, so it re-hashes them and gains the new adapter file `NutritionLabelColumnConverter.swift`, recorded as its third re-pin. No parser, alias, checks, serving, identity or policy version changes, no reading changes, and the pinned reader adapter is untouched, so no fresh set is needed.

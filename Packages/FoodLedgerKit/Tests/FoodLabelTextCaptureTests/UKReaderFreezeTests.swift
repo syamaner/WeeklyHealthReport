@@ -38,6 +38,13 @@ import XCTest
 ///    `UKFreshSetProtocol.swift` (scorer v2 rules R1 to R3, the release run's set-aside files) and
 ///    `UKDevelopmentSet.swift` (its set-aside file type moved to the release harness). A new pin 4
 ///    holds the scorer version and the R1 to R3 tables, so pin 2's listing stays byte-identical.
+/// 3. Confirm column choice v1 P2 (#502, `docs/confirm-column-choice-v1.md` section 15.9, recorded
+///    also in reader v3 12.1): manifest `pasted-nutrition-label-v3` beside v2, written only when the
+///    person switches to another printed column. Pins 1 and 2 are unchanged. Pin 3 re-hashes
+///    `LabelReading.swift`, `PastedLabelSource.swift`, `PastedLabelConfirmation.swift`,
+///    `PastedLabelBasisChoice.swift` and `PastedLabelManifestV2.swift`, and gains
+///    `NutritionLabelColumnConverter.swift`, the column converter adapter, which no reader calls (Confirm
+///    calls it only on a switch). No reading, identity or policy changes; unswitched manifests are byte-identical.
 ///
 /// No label text, value or product name is here: only rule tables and source hashes.
 final class UKReaderFreezeTests: XCTestCase {
@@ -182,20 +189,21 @@ final class UKReaderFreezeTests: XCTestCase {
 
     /// Paths relative to the FoodLedgerKit package root, each with its own UK hash.
     static let frozenSources: [String: String] = [
+        "Sources/FoodLabelTextCapture/NutritionLabelColumnConverter.swift": "c25bf2c3f1ad0bd55f7bb13c0a212a8b745bc18c2e00b1781bc59232fd04cf27",
         "Sources/FoodLabelTextCapture/NutritionLabelTextReader.swift": "88208cb37f96a22e3e53c03129bb01f281ab62be7279ccf822b558a157948642",
         "Sources/FoodLabelTextCapture/PastedHeaderBasisGuard.swift": "4dd39071a6e4142d30999f6bb0a30e4240da210558fb2dc251a8d452aba7ff9b",
         "Sources/FoodLabelTextCapture/UKEnglishLabelTextReader.swift": "2f2c2c7d4b91ef28951eaadb808ba71ea21e85210e3ab910e632117b67d78cf5",
-        "Sources/FoodLedgerApplication/LabelReading.swift": "eae0e1ad23f06b2517e1620b2f3007213b445b5700089d99eb021b8109881af9",
-        "Sources/FoodLedgerApplication/PastedLabelBasisChoice.swift": "4b36617823f0ab5236dc13587e1a0c62f73a77b4f826c891f844b85fccefc13f",
+        "Sources/FoodLedgerApplication/LabelReading.swift": "e749d96e103711e7d819f5856500b031bbb53292f3a17d14b7846f6b2a882fae",
+        "Sources/FoodLedgerApplication/PastedLabelBasisChoice.swift": "cc0355c0496fb1cd380b52d22476330d16c7193d87d307845794818a8aaa09c4",
         "Sources/FoodLedgerApplication/PastedLabelBasisStateV2.swift": "12cfc96607a57411c6fc44ab2492b7e798c9b6757aa1be796fa042faf49d1d35",
         "Sources/FoodLedgerApplication/PastedLabelBasisStateV3.swift": "1c93d035c5413f492c1f3f117565b17b8c1aee85b88f19a4324be936f5c42e1c",
-        "Sources/FoodLedgerApplication/PastedLabelConfirmation.swift": "e806b82fb5c2126e3eb205ea403389b59a054119309eb20c6ff8649fb1919afb",
+        "Sources/FoodLedgerApplication/PastedLabelConfirmation.swift": "28794bad57128df2f015d2901ee6742908cd9ecfe13f9af05d72f291651505c8",
         "Sources/FoodLedgerApplication/PastedLabelLaunchScope.swift": "0f91d48fae065cfb557edb7b24952f04b52ef4d496fda3f620d3b59004fd36bc",
         "Sources/FoodLedgerApplication/PastedLabelManifest.swift": "ab2f9fd1a8d080801dc65b37f6a6ef889d147d7590914c01f846dc429e67d8ba",
-        "Sources/FoodLedgerApplication/PastedLabelManifestV2.swift": "dd2e1a7e6288efac802d7545716d781a15cec89c9b55d662591cd3448b95bdf5",
+        "Sources/FoodLedgerApplication/PastedLabelManifestV2.swift": "c3dbc8240e884b18da1afdd0c4001f8378c38a9a8dbd05da9a4ed7a11ded4121",
         "Sources/FoodLedgerApplication/PastedLabelServingPolicy.swift": "bca53615081e45bb4f5470614de66aa2b5267caf37973663c41508e2d6e65cc1",
         "Sources/FoodLedgerApplication/PastedLabelServingSizeGrammarV3.swift": "baca78391070ff9ca61bcb1ee290f2223a4b19535a6611b571b3f6907221d259",
-        "Sources/FoodLedgerApplication/PastedLabelSource.swift": "fdb22210774a02783817b2fc76d8b4238929d4863da113a248e1a3e65a36afd4",
+        "Sources/FoodLedgerApplication/PastedLabelSource.swift": "1382d5f6bbc4c46bcba01b1d87318ab1e281939654fc97376aa009b15ffbee2f",
         "Sources/NutritionLabelParsing/FlattenedLine.swift": "2671cb5d9f3b216c9190303e16207495be5dfccd242423542efdcf0b11d8cead",
         "Sources/NutritionLabelParsing/LabelArithmeticChecks.swift": "8f361669e8dba5bb935e8af3af0b5effa2c9a06ef8632388738adb9d9def600d",
         "Sources/NutritionLabelParsing/LabelArithmeticChecksV2.swift": "41f98bbdf7ca21781960c2ddf0ce38fb807cf4e032f1679cbdc8f14eb7620f6f",

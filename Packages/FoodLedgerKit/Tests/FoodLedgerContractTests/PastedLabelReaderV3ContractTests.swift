@@ -36,6 +36,11 @@ final class PastedLabelReaderV3ContractTests: XCTestCase {
             ],
             "pasted-nutrition-label-v2": [
                 "nutrition-label-text-parser-v3:label-capture-decline-gate-v2:label-arithmetic-checks-v2:pasted-label-conversions-v1"
+            ],
+            // Appended by confirm column choice v1 P2 (section 15.2): manifest v3, checks v1 or v2.
+            "pasted-nutrition-label-v3": [
+                "nutrition-label-text-parser-v3:label-capture-decline-gate-v2:label-arithmetic-checks-v1:pasted-label-conversions-v1",
+                "nutrition-label-text-parser-v3:label-capture-decline-gate-v2:label-arithmetic-checks-v2:pasted-label-conversions-v1"
             ]
         ], "append-only: the parser-v2 entry is kept; manifest v2's one entry arrived with PR 4")
         XCTAssertEqual(PastedLabelSource.parserVersion, "nutrition-label-text-parser-v3", "a new reading writes the newest pipeline")

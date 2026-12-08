@@ -123,7 +123,8 @@ final class PastedLabelManifestV2ContractTests: XCTestCase {
     func test2EachVersionDecodesOnlyThroughItsOwnType() throws {
         let v1Bytes = try F.data(F.manifest())
         let v2Bytes = try Self.data(.v2(Self.v2()))
-        XCTAssertEqual(PastedLabelEvidenceManifest.versions, ["pasted-nutrition-label-v1", "pasted-nutrition-label-v2"])
+        XCTAssertEqual(PastedLabelEvidenceManifest.versions, ["pasted-nutrition-label-v1", "pasted-nutrition-label-v2", "pasted-nutrition-label-v3"],
+                       "append-only: manifest v3 arrived with confirm column choice v1 P2")
         guard case .v1 = PastedLabelEvidenceManifest.decode(v1Bytes) else { return XCTFail("v1") }
         guard case .v2 = PastedLabelEvidenceManifest.decode(v2Bytes) else { return XCTFail("v2") }
         XCTAssertNil(PastedLabelManifest.decode(v2Bytes), "the v1 type never decodes v2 bytes")

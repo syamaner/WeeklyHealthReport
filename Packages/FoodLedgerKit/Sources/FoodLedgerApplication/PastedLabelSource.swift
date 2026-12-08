@@ -50,6 +50,11 @@ public enum PastedLabelSource {
         ],
         PastedLabelManifestV2.version: [
             [parserVersionV3, gateVersion, arithmeticVersionV2, conversionVersion].joined(separator: ":")
+        ],
+        // Confirm column choice v1 (15.2): checks v1 for a headed table, checks v2 with `basis_choices`.
+        PastedLabelManifestV3.version: [
+            [parserVersionV3, gateVersion, arithmeticVersion, conversionVersion].joined(separator: ":"),
+            [parserVersionV3, gateVersion, arithmeticVersionV2, conversionVersion].joined(separator: ":")
         ]
     ]
 
@@ -193,6 +198,7 @@ public enum PastedLabelSource {
             throw PastedLabelSourceError.invalidManifest("release")
         }
         try checkBasisChoices(manifest, evidence: evidence)
+        try checkColumnChoice(manifest, evidence: evidence)
         let basis = try storedBasis(manifest)
         guard manifest.identityMapping.isCoherent(servingBasis: basis) else { throw PastedLabelSourceError.invalidManifest("identity") }
         let nutrients = try expectedNutrients(manifest: manifest, basis: basis, hash: hash, release: release,
@@ -235,45 +241,86 @@ public enum PastedLabelSource {
         let amount = candidate.headers.filter { $0.basis != "reference_intake" }
         let reference = candidate.headers.filter { $0.basis == "reference_intake" }
         let shown = manifest.warningsShown.filter { $0 == PastedLabelCodes.basisHintShown }
+        // v3 (column choice 15.2): with `basis_choices` exactly v2's rule and checks v2; without,
+        // exactly v1's and checks v1.
+        let choices: [PastedLabelManifestV2.BasisChoice]
         switch manifest {
         case .v1:
             guard amount.allSatisfy({ !$0.printedText.isEmpty }), shown.isEmpty else {
                 throw PastedLabelSourceError.invalidManifest("v1 basis")
             }
+            return
+        case let .v3(m) where m.basisChoices == nil:
+            guard amount.allSatisfy({ !$0.printedText.isEmpty }), shown.isEmpty, m.arithmeticVersion == arithmeticVersion else {
+                throw PastedLabelSourceError.invalidManifest("v1 basis")
+            }
+            return
+        case let .v3(m):
+            guard m.arithmeticVersion == arithmeticVersionV2 else { throw PastedLabelSourceError.invalidManifest("basis choices") }
+            choices = m.basisChoices ?? []
         case let .v2(m):
-            let choices = m.basisChoices
-            guard !amount.isEmpty, amount.allSatisfy({ $0.printedText.isEmpty && $0.servingConversion == nil }),
-                  reference.allSatisfy({ !$0.printedText.isEmpty }),
-                  choices.count == amount.count,
-                  zip(choices, amount).allSatisfy({ $0.headerID == $1.headerID && $0.basis == $1.basis }),
-                  let first = choices.first, choices.allSatisfy({ $0.offered == first.offered && $0.at == first.at }),
-                  let options = PastedLabelBasisOptions.options(for: candidate), options.map(\.identifier) == first.offered else {
-                throw PastedLabelSourceError.invalidManifest("basis choices")
+            choices = m.basisChoices
+        }
+        guard !amount.isEmpty, amount.allSatisfy({ $0.printedText.isEmpty && $0.servingConversion == nil }),
+              reference.allSatisfy({ !$0.printedText.isEmpty }),
+              choices.count == amount.count,
+              zip(choices, amount).allSatisfy({ $0.headerID == $1.headerID && $0.basis == $1.basis }),
+              let first = choices.first, choices.allSatisfy({ $0.offered == first.offered && $0.at == first.at }),
+              let options = PastedLabelBasisOptions.options(for: candidate), options.map(\.identifier) == first.offered else {
+            throw PastedLabelSourceError.invalidManifest("basis choices")
+        }
+        let chosen = choices.compactMap { AssertedBases.Basis(rawValue: $0.basis) }
+        guard chosen.count == choices.count, first.offered.contains(PastedLabelBasisOptions.Arrangement(chosen).identifier),
+              first.at <= PastedLabelBasisChoice.milliseconds(evidence.capturedAt) else {
+            throw PastedLabelSourceError.invalidManifest("basis choice")
+        }
+        let servingConversion = candidate.servingSize.flatMap { size in size.decimalText.flatMap { decimal in size.unit.map { decimal + $0 } } }
+            ?? "unknown"
+        let perServing = Set(amount.filter { $0.basis == "per_serving" }.map(\.headerID))
+        guard candidate.cells.filter({ perServing.contains($0.headerID) }).allSatisfy({ $0.servingConversion == servingConversion }) else {
+            throw PastedLabelSourceError.invalidManifest("asserted serving conversion")
+        }
+        if !shown.isEmpty {
+            let hints = candidate.warnings.filter { $0.hasPrefix(PastedLabelCodes.basisHintWarningPrefix) }
+            guard shown.count == 1, hints.count == 1, manifest.warningsShown.last == PastedLabelCodes.basisHintShown else {
+                throw PastedLabelSourceError.invalidManifest("basis hint shown")
             }
-            let chosen = choices.compactMap { AssertedBases.Basis(rawValue: $0.basis) }
-            guard chosen.count == choices.count, first.offered.contains(PastedLabelBasisOptions.Arrangement(chosen).identifier),
-                  first.at <= PastedLabelBasisChoice.milliseconds(evidence.capturedAt) else {
-                throw PastedLabelSourceError.invalidManifest("basis choice")
-            }
-            let servingConversion = candidate.servingSize.flatMap { size in size.decimalText.flatMap { decimal in size.unit.map { decimal + $0 } } }
-                ?? "unknown"
-            let perServing = Set(amount.filter { $0.basis == "per_serving" }.map(\.headerID))
-            guard candidate.cells.filter({ perServing.contains($0.headerID) }).allSatisfy({ $0.servingConversion == servingConversion }) else {
-                throw PastedLabelSourceError.invalidManifest("asserted serving conversion")
-            }
-            if !shown.isEmpty {
-                let hints = candidate.warnings.filter { $0.hasPrefix(PastedLabelCodes.basisHintWarningPrefix) }
-                guard shown.count == 1, hints.count == 1, manifest.warningsShown.last == PastedLabelCodes.basisHintShown else {
-                    throw PastedLabelSourceError.invalidManifest("basis hint shown")
-                }
-            }
+        }
+    }
+
+    // MARK: Column choice (docs/confirm-column-choice-v1.md sections 8.4 and 15.4)
+
+    /// The fixed column rule of section 6.3: the first per 100 g or ml header, else the first
+    /// per-serving header. It names the starting column; without a recorded choice it is the stored one.
+    public static func fixedRuleHeaderID(_ candidate: PastedLabelManifest.Candidate) -> String? {
+        (candidate.headers.first { $0.basis == "per_100g" || $0.basis == "per_100ml" } ?? candidate.headers.first { $0.basis == "per_serving" })?
+            .headerID
+    }
+
+    /// A recorded switch: the stored column is the chosen one, an offered amount header appearing once,
+    /// never the fixed rule's (which is written without a choice); `offered` is the usability rule's
+    /// list for this candidate; `at` is no later than the evidence's capture.
+    static func checkColumnChoice(_ manifest: PastedLabelEvidenceManifest, evidence: CaptureEvidence) throws {
+        guard let choice = manifest.columnChoice else { return }
+        let headers = manifest.candidate.headers
+        guard choice.headerID == manifest.storedHeaderID,
+              headers.filter({ $0.headerID == choice.headerID }).count == 1,
+              headers.contains(where: { $0.headerID == choice.headerID && LabelColumnOptions.amountBases.contains($0.basis) }),
+              choice.offered == LabelColumnOptions.offeredHeaderIDs(manifest.candidate),
+              choice.offered.contains(choice.headerID),
+              choice.headerID != fixedRuleHeaderID(manifest.candidate),
+              choice.at <= PastedLabelBasisChoice.milliseconds(evidence.capturedAt) else {
+            throw PastedLabelSourceError.invalidManifest("column choice")
         }
     }
 
     public static func storedBasis(_ manifest: PastedLabelEvidenceManifest) throws -> ResolutionBasis {
         let headers = manifest.candidate.headers
-        let fixed = headers.first { $0.basis == "per_100g" || $0.basis == "per_100ml" } ?? headers.first { $0.basis == "per_serving" }
-        guard let header = fixed, header.headerID == manifest.storedHeaderID,
+        // Without a recorded choice the stored column must be the fixed rule's; with one, the chosen
+        // amount column (its own checks are `checkColumnChoice`).
+        let expected = manifest.columnChoice?.headerID ?? fixedRuleHeaderID(manifest.candidate)
+        guard let header = headers.first(where: { $0.headerID == expected }), header.headerID == manifest.storedHeaderID,
+              LabelColumnOptions.amountBases.contains(header.basis),
               headers.filter({ $0.headerID == header.headerID }).count == 1 else {
             throw PastedLabelSourceError.invalidManifest("stored column")
         }
@@ -284,6 +331,16 @@ public enum PastedLabelSource {
         case "per_100g": return .per100Grams
         case "per_100ml": return .per100Millilitres
         default: break
+        }
+        // A switched per-serving column among two or more: the label's serving size cannot be
+        // attributed (section 5.2, decision 5), so it is per 1 count and a correction of that printed
+        // size is refused; an entry (only when none was read) still settles the basis (15.4).
+        if manifest.columnChoice != nil, headers.filter({ $0.basis == "per_serving" }).count > 1 {
+            if let entry = manifest.corrections.first(where: { $0.nutrient == PastedLabelManifest.Correction.servingSize }) {
+                guard entry.kind == .entered, let corrected else { throw PastedLabelSourceError.invalidManifest("serving size not attributable") }
+                return .perServing(corrected)
+            }
+            return .perServing(try PositiveQuantity(value: 1, unit: .count))
         }
         if let corrected { return .perServing(corrected) }
         return .perServing(try servingQuantity(manifest.candidate.servingSize) ?? PositiveQuantity(value: 1, unit: .count))

@@ -173,7 +173,8 @@ final class FoodLedgerCompositionRoot {
         countPortionGuides = guides
         pastedLabelReader = PastedLabelReader(reader: NutritionLabelTextReader(), digester: SHA256Digester())
         pastedLabelConfirmation = PastedLabelConfirmation(ids: ids, clock: confirmationClock,
-            encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(), conversions: pastedLabelConversions)
+            encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(), conversions: pastedLabelConversions,
+            columnConversions: pastedLabelConversions)
         // One instance of each corpus serves both composites, the reference resolvers and the record
         // lookup that approved estimates are checked against (estimates on catalogue v2).
         let cofid = try CoFIDGenericFoodSearch(library: PersonalLibraryGenericFoodSearch(reader: store), ids: ids)
@@ -813,6 +814,10 @@ final class FoodLedgerCompositionRoot {
     func pastedLabelConfirmation(_ model: FoodConfirmationViewModel, source: PastedLabelSourceModel,
                                  editLabelText: @escaping () -> Void, leave: @escaping () -> Void) -> FoodConfirmationView {
         source.onInputChange = { [weak model] input in model?.replaceSourceInput(input) }
+        // Developer tools: a column switch adds its line to the reading's (#502 P2, test 9).
+        source.recordDiagnostics = { [diagnostics = searchDiagnostics] lines in
+            diagnostics.recordPastedLabel(diagnostics.pastedLabelLines + lines)
+        }
         return FoodConfirmationView(model: model, pastedLabel: source, editLabelText: editLabelText,
                                     logged: confirmationLogged(), leave: leave)
     }

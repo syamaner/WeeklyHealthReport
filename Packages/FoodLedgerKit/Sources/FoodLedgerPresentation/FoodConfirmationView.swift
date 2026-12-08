@@ -464,9 +464,77 @@ public final class FoodConfirmationViewModel: ObservableObject {
     /// values come from and the other printed columns, read only. `freshReading` is a new reading on
     /// Confirm; otherwise (re-log, a favourite, a reopened entry) the row says the column was saved
     /// with the entry (decision 3). Nil off the label routes.
-    public func labelReadFrom(freshReading: Bool) -> LabelReadFromRow? {
+    public func labelReadFrom(freshReading: Bool, switchable: Bool = false) -> LabelReadFromRow? {
         guard let options = state.labelColumnOptions else { return nil }
-        return LabelColumnText.row(options, saved: !freshReading || state.reopened != nil)
+        return LabelColumnText.row(options, saved: !freshReading || state.reopened != nil, switchable: switchable)
+    }
+
+    // MARK: Column switch (docs/confirm-column-choice-v1.md sections 5.5, 7 and 15)
+
+    /// A switch waiting for the person's answer to the ask-first dialog.
+    public struct PendingColumnSwitch: Equatable {
+        public let headerID: String
+        public let title: String
+        public let message: String
+        public let confirm: String
+    }
+
+    @Published public private(set) var pendingColumnSwitch: PendingColumnSwitch?
+    /// "Amount cleared: this column is logged in servings." after a switch that cleared a typed amount.
+    @Published public private(set) var columnSwitchAmountNote: String?
+    /// What VoiceOver announces after a switch (section 7); the view posts it.
+    @Published public private(set) var columnSwitchAnnouncement: String?
+    /// Counts applied switches, so the view refreshes the amount field after each one.
+    @Published public private(set) var columnSwitchCount = 0
+    public static let columnSwitchFailed = "This column could not be used. The values are unchanged."
+    @Published public private(set) var columnSwitchFailure: String?
+
+    /// The person tapped another column. With corrections, entered values, a chosen label estimate or
+    /// Confirm enrichment's nutrient suggestions it asks first (15.5); otherwise it switches at once.
+    public func selectLabelColumn(_ headerID: String, source: PastedLabelSourceModel) {
+        guard state.reopened == nil, savedResult == nil, source.canSwitchColumns,
+              let options = source.columnOptions, headerID != options.selectedHeaderID,
+              let target = options.switchable.first(where: { $0.headerID == headerID }), let current = options.selected else { return }
+        let corrections = source.hasCorrections
+        let estimates = pendingLabelEstimate != nil || state.enrichment.nutrients != nil
+        guard corrections || estimates else {
+            applyColumnSwitch(headerID, source: source)
+            return
+        }
+        let copy = LabelColumnText.askFirst(from: current.basis, to: target.basis, corrections: corrections, estimates: estimates)
+        pendingColumnSwitch = PendingColumnSwitch(headerID: headerID, title: copy.title, message: copy.message, confirm: copy.confirm)
+    }
+
+    /// The confirming action of the dialog: corrections and estimates go with the old column.
+    public func confirmColumnSwitch(source: PastedLabelSourceModel) {
+        guard let pending = pendingColumnSwitch else { return }
+        pendingColumnSwitch = nil
+        applyColumnSwitch(pending.headerID, source: source)
+    }
+
+    /// Cancel keeps the column, the values, every correction and the estimate.
+    public func cancelColumnSwitch() { pendingColumnSwitch = nil }
+
+    private func applyColumnSwitch(_ headerID: String, source: PastedLabelSourceModel) {
+        let previous = state.quantity
+        columnSwitchFailure = nil
+        do {
+            try source.switchColumn(to: headerID)
+        } catch {
+            columnSwitchFailure = Self.columnSwitchFailed
+            return
+        }
+        // The composition root forwards every rebuilt input; replace it here too when it was not.
+        if let input = source.input, input != state.input { replaceSourceInput(input) }
+        labelEstimate?.removeEstimate()
+        var next = state
+        let outcome = LabelColumnSwitchAmount.apply(previous: previous, to: &next)
+        state = next
+        if case let .cleared(unit) = outcome { columnSwitchAmountNote = LabelColumnText.amountCleared(unit) } else { columnSwitchAmountNote = nil }
+        if let basis = source.columnOptions?.selected?.basis {
+            columnSwitchAnnouncement = LabelColumnText.announcement(basis, unit: state.quantity.unit)
+        }
+        columnSwitchCount += 1
     }
 
     public var availableVolumeConversion: QuantityConversionDraft? {
@@ -1466,6 +1534,20 @@ public struct FoodConfirmationView: View {
             if phase == .active { model.enrichment?.appBecameActive() } else { model.enrichment?.appBecameInactive() }
         }
         .onChange(of: model.pendingLabelEstimate) { _, _ in model.updateEnrichmentLabelLayer() }
+        // Confirm column choice (5.5): ask first when corrections or an estimate would be removed.
+        .alert(model.pendingColumnSwitch?.title ?? "", isPresented: Binding(get: { model.pendingColumnSwitch != nil },
+                                                                           set: { if !$0 { model.cancelColumnSwitch() } }),
+               presenting: model.pendingColumnSwitch) { pending in
+            Button(pending.confirm, role: .destructive) { if let pastedLabel { model.confirmColumnSwitch(source: pastedLabel) } }
+            Button(LabelColumnText.cancel, role: .cancel) { model.cancelColumnSwitch() }
+        } message: { pending in
+            Text(pending.message)
+        }
+        .onChange(of: model.columnSwitchCount) { _, _ in
+            // The amount field shows the kept or cleared amount; VoiceOver hears the new column.
+            totalText = model.state.quantity.value.map(editableNumber) ?? ""
+            if let announcement = model.columnSwitchAnnouncement { AccessibilityNotification.Announcement(announcement).post() }
+        }
         .onDisappear { model.enrichment?.confirmClosed() }
         .sheet(isPresented: $showsCorrection, onDismiss: correctionSheetClosed) {
             NavigationStack {
@@ -1931,9 +2013,11 @@ public struct FoodConfirmationView: View {
 
     private var quantitySection: some View {
         Section(model.amountSectionTitle) {
-            if let readFrom = model.labelReadFrom(freshReading: pastedLabel?.isEditable == true || labelPhoto != nil) {
-                LabelReadFromRows(row: readFrom)
+            if let readFrom = model.labelReadFrom(freshReading: pastedLabel?.isEditable == true || labelPhoto != nil,
+                                                  switchable: pastedLabel.map { $0.canSwitchColumns || !$0.isEditable } ?? false) {
+                LabelReadFromRows(row: readFrom, select: pastedLabel.map { source in { model.selectLabelColumn($0, source: source) } })
             }
+            if let failure = model.columnSwitchFailure { Text(failure).font(.caption) }
             if model.state.isSourceRecipe {
                 Text("Representative recipe: enter how many servings of this source recipe you ate, for example 0.5. Check the source recipe yield in the reference details; a vendor’s plate may differ. Cooked serving weight is unknown.").font(.caption)
             }
@@ -1950,7 +2034,8 @@ public struct FoodConfirmationView: View {
             }
             if model.countsPastedLabelServings {
                 Text(model.pastedLabelServingsOnly
-                     ? "Values are per serving and the serving size was not read, so enter servings eaten, for example 1 or 0.5."
+                     ? (model.state.labelColumnOptions.flatMap(LabelColumnText.weightNote)
+                        ?? "Values are per serving and the serving size was not read, so enter servings eaten, for example 1 or 0.5.")
                      : "Enter servings eaten, or grams or millilitres matching the label.").font(.caption)
             }
             if let pack = model.pastedLabelWholePack {
@@ -1999,6 +2084,7 @@ public struct FoodConfirmationView: View {
                 Text(model.state.isSourceRecipe ? "recipe servings" : model.state.usesSourceDeclaredServing ? "source servings"
                      : model.countsPastedLabelServings ? "servings" : FoodAmountNoun.countUnitLabel).tag(QuantityUnit.count)
             }
+            if let note = model.columnSwitchAmountNote { Text(note).font(.caption) }
             if let requirement = model.originalAmountRequirement { Text(requirement).font(.caption) }
             if model.showsPortionGuide { portionGuideRows }
             if countEstimateLayout { countEstimateRows }
