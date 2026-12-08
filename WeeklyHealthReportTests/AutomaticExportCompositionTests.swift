@@ -367,7 +367,7 @@ private final class RestoringSession: DriveOAuthSessionProviding {
 final class AutomaticExportSessionTokenTests: XCTestCase {
     func testASavedSessionNotYetInMemoryIsRestoredBeforeTheToken() async throws {
         let session = RestoringSession(stored: .saved)
-        let token = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: false)
+        let token = try await AutomaticExportComposition.tokenProvider(for: session)(false)
         XCTAssertEqual(token, "invented-token")
         XCTAssertEqual(session.restores, 1)
     }
@@ -375,7 +375,7 @@ final class AutomaticExportSessionTokenTests: XCTestCase {
     func testASessionAlreadyInMemoryIsNeverRestoredAgain() async throws {
         // A restore first clears the state, which would drop refreshed state whose save failed.
         let session = RestoringSession(stored: .empty, inMemory: true)
-        let token = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: true)
+        let token = try await AutomaticExportComposition.tokenProvider(for: session)(true)
         XCTAssertEqual(token, "invented-refreshed-token")
         XCTAssertEqual(session.restores, 0)
     }
@@ -383,7 +383,7 @@ final class AutomaticExportSessionTokenTests: XCTestCase {
     func testALockedKeychainWaitsInsteadOfAskingToSignInAgain() async {
         let session = RestoringSession(stored: .locked)
         do {
-            _ = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: false)
+            _ = try await AutomaticExportComposition.tokenProvider(for: session)(false)
             XCTFail("The lock must surface")
         } catch {
             XCTAssertEqual(error as? DailyDriveExportFailure, .protectedDataUnavailable)
@@ -397,7 +397,7 @@ final class AutomaticExportSessionTokenTests: XCTestCase {
         for stored in [RestoringSession.Stored.empty, .unreadable] {
             let session = RestoringSession(stored: stored)
             do {
-                _ = try await AutomaticExportComposition.accessToken(from: session, forceRefresh: false)
+                _ = try await AutomaticExportComposition.tokenProvider(for: session)(false)
                 XCTFail("\(stored): no session must surface")
             } catch {
                 XCTAssertEqual(error as? DailyDriveCredentialFailure, .missing, "\(stored)")
@@ -408,9 +408,49 @@ final class AutomaticExportSessionTokenTests: XCTestCase {
         XCTAssertEqual(outcome, .blocked(.signInNeeded))
     }
 
-    func testTheGoogleDriveScreenShowsASavedSessionAsSavedUntilChecked() {
+    /// The adapter as `attach` builds it, over the production token provider (Codex review L1):
+    /// a saved session that is not in memory sends, a locked Keychain waits and sends once
+    /// unlocked, and an empty store blocks on sign-in.
+    func testTheAdapterOverTheProductionTokenProvider() async throws {
+        final class Open: BackgroundExportApplication.ExportProtectedDataStatus, @unchecked Sendable { var isAvailable: Bool { true } }
+        final class Online: NetworkPathObserving, @unchecked Sendable {
+            var current: NetworkPathStatus { NetworkPathStatus(satisfied: true, constrained: false, expensive: false) }
+        }
+        final class Tokens: ExportRandomness, @unchecked Sendable {
+            private let lock = NSLock()
+            private var counter = 0
+            func unit() -> Double { 0.5 }
+            func identifier() -> String { lock.withLock { counter += 1; return "session-token-\(counter)" } }
+        }
+        func adapter(_ session: RestoringSession) throws -> (DriveExportTransferAdapter, String) {
+            let lane = LaneHarness()
+            let bindings = BackgroundExportBindingStore(keychain: lane.secure, newReference: { "binding-session" })
+            let ref = try bindings.reference(accountID: LaneFixture.accountID, folderID: LaneFixture.folderID)
+            return (DriveExportTransferAdapter(lane: lane.lane, bindings: bindings, protectedData: Open(), network: Online(),
+                                               randomness: Tokens(), tokenProvider: AutomaticExportComposition.tokenProvider(for: session)), ref)
+        }
+
+        let saved = RestoringSession(stored: .saved)
+        let (savedAdapter, savedRef) = try adapter(saved)
+        let sent = await savedAdapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: savedRef)
+        XCTAssertEqual(sent, .verified(orderingToken: "1", created: true))
+
+        let locked = RestoringSession(stored: .locked)
+        let (lockedAdapter, lockedRef) = try adapter(locked)
+        let waited = await lockedAdapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: lockedRef)
+        XCTAssertEqual(waited, .waiting(.locked))
+        locked.stored = .saved
+        let afterUnlock = await lockedAdapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: lockedRef)
+        XCTAssertEqual(afterUnlock, .verified(orderingToken: "1", created: true))
+
+        let (emptyAdapter, emptyRef) = try adapter(RestoringSession(stored: .empty))
+        let blocked = await emptyAdapter.submit(kind: .health, reportDate: LaneFixture.reportDate, payload: LaneFixture.payload(1), bindingRef: emptyRef)
+        XCTAssertEqual(blocked, .blocked(.signInNeeded))
+    }
+
+    func testTheGoogleDriveScreenShowsASavedSessionAsSavedOnThisDevice() {
         XCTAssertEqual(DriveDestinationSettingsText.accountValue(label: "Not connected", hasStoredSession: true, hasValidatedAccount: false),
-                       "Saved, not checked yet")
+                       "Saved on this device")
         XCTAssertEqual(DriveDestinationSettingsText.accountValue(label: "person@example.invalid", hasStoredSession: true, hasValidatedAccount: true),
                        "person@example.invalid")
         XCTAssertEqual(DriveDestinationSettingsText.accountValue(label: "Not connected", hasStoredSession: false, hasValidatedAccount: false),

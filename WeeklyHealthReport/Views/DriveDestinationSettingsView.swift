@@ -88,12 +88,13 @@ struct DriveDestinationSettingsView: View {
 }
 
 /// The Account row (#621). This screen never restores the account by itself, so before Export or
-/// Connect has checked it this run, a saved session shows as saved rather than "Not connected",
-/// which read as a lost connection while automatic export kept using it.
+/// Connect has checked it this run, a saved session shows as saved on this device rather than
+/// "Not connected", which read as a lost connection while automatic export kept using it. The
+/// wording claims nothing about whether Google still accepts it (invariant review L1).
 enum DriveDestinationSettingsText {
-    static let savedNotChecked = "Saved, not checked yet"
+    static let savedOnDevice = "Saved on this device"
 
     static func accountValue(label: String, hasStoredSession: Bool, hasValidatedAccount: Bool) -> String {
-        hasStoredSession && !hasValidatedAccount ? savedNotChecked : label
+        hasStoredSession && !hasValidatedAccount ? savedOnDevice : label
     }
 }

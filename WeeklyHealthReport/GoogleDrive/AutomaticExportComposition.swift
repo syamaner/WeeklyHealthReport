@@ -91,8 +91,13 @@ final class AutomaticExportComposition {
         transfer.attach(DriveExportTransferAdapter(
             lane: services.lane, bindings: bindings, protectedData: protectedData, network: ExportNetworkPathMonitor(),
             randomness: SystemExportRandomness(),
-            tokenProvider: { try await AutomaticExportComposition.accessToken(from: session, forceRefresh: $0) }
+            tokenProvider: Self.tokenProvider(for: session)
         ))
+    }
+
+    /// The token provider `attach` gives the Drive adapter; tests exercise this same closure.
+    static func tokenProvider(for session: any DriveOAuthSessionProviding) -> DriveExportTransferAdapter.TokenProvider {
+        { try await AutomaticExportComposition.accessToken(from: session, forceRefresh: $0) }
     }
 
     /// The automatic path's token (#621, spec 6.1). A background run can start before the saved
