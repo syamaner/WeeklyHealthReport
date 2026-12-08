@@ -84,7 +84,8 @@ private struct FoodSearchDiagnosticsSection: View {
     @ObservedObject var log: FoodSearchDiagnosticsLog
     var body: some View {
         Section {
-            if log.searchLines.isEmpty && log.webLookupLines.isEmpty && log.pastedLabelLines.isEmpty && log.confirmEnrichmentLines.isEmpty {
+            if log.searchLines.isEmpty && log.webLookupLines.isEmpty && log.pastedLabelLines.isEmpty && log.confirmEnrichmentLines.isEmpty
+                && log.labelPhotoLines.isEmpty {
                 Text("No search in this session yet.").foregroundStyle(.secondary)
             }
             if !log.searchLines.isEmpty {
@@ -107,6 +108,12 @@ private struct FoodSearchDiagnosticsSection: View {
                 // Only while the label text screen is open; cleared when it closes (#93).
                 DisclosureGroup("Pasted label reader") {
                     ForEach(Array(log.pastedLabelLines.enumerated()), id: \.offset) { Text($0.element).font(.caption).textSelection(.enabled) }
+                }
+            }
+            if !log.labelPhotoLines.isEmpty {
+                // The column a label photo's values were switched to (#502 P3, test 9); one current line.
+                DisclosureGroup("Label photo") {
+                    ForEach(Array(log.labelPhotoLines.enumerated()), id: \.offset) { Text($0.element).font(.caption).textSelection(.enabled) }
                 }
             }
         } header: { Text("Search details") } footer: { Text("Kept in memory for this session only.") }

@@ -492,9 +492,16 @@ public final class PastedLabelSourceModel: ObservableObject {
     /// The stored nutrients the previous column printed that the stored column now neither prints nor
     /// calculates (kJ counts as energy, salt as sodium), in the reader's order.
     nonisolated static func printedOnly(previous: [String], manifest: PastedLabelEvidenceManifest) -> [String] {
+        printedOnly(previous: previous, candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID,
+                    conversions: manifest.conversions)
+    }
+
+    /// The same rule over a candidate, its stored column and that column's conversions (the photo
+    /// routes, 16.6).
+    nonisolated static func printedOnly(previous: [String], candidate: PastedLabelManifest.Candidate, storedHeaderID: String,
+                                        conversions: [PastedLabelManifest.Conversion]) -> [String] {
         let canonical = { (nutrient: String) in nutrient == "energy_kj" ? "energy_kcal" : (nutrient == "salt" ? "sodium" : nutrient) }
-        let now = Set(manifest.candidate.cells.filter { $0.headerID == manifest.storedHeaderID }.map { canonical($0.nutrient) }
-            + manifest.conversions.map(\.nutrient))
+        let now = Set(candidate.cells.filter { $0.headerID == storedHeaderID }.map { canonical($0.nutrient) } + conversions.map(\.nutrient))
         let before = Set(previous.map(canonical))
         return rowOrder.filter { before.contains($0) && !now.contains($0) }
     }

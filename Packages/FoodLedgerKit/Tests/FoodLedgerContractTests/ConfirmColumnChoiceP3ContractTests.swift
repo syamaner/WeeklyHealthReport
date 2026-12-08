@@ -292,6 +292,23 @@ final class ConfirmColumnChoiceP3ContractTests: XCTestCase {
             XCTAssertNotEqual(stripped, original)
             XCTAssertFalse(Self.verifies(try F.rebinding(input, manifestText: original, with: stripped)), "\(route): v1 bytes under v2")
         }
+        // The shared photo rule on the unprojected candidate: an unknown header, a reference-intake
+        // column and a stored column other than the choice are refused; the valid choice passes.
+        let input = try Self.taiwanLog(Self.switchedTaiwan())
+        let base = P.taiwanCandidate()
+        let withReference = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: base.language, servingSize: base.servingSize, servingsPerPack: base.servingsPerPack,
+            headers: base.headers + [.init(headerID: "h3", printedText: "每日參考值百分比", basis: "reference_intake", servingConversion: nil)],
+            cells: base.cells, warnings: [])
+        func check(_ choice: LabelColumnChoice, candidate: PastedLabelManifest.Candidate = base, stored: String) throws {
+            try LabelPhotoSource.checkColumnChoice(choice, candidate: candidate, storedHeaderID: stored, answeredAt: P.completedAt,
+                                                   evidence: input.evidence[0])
+        }
+        XCTAssertNoThrow(try check(.init(headerID: "h1", offered: ["h1", "h2"], at: Self.at), stored: "h1"))
+        XCTAssertThrowsError(try check(.init(headerID: "h9", offered: ["h1", "h2"], at: Self.at), stored: "h9"), "unknown header")
+        XCTAssertThrowsError(try check(.init(headerID: "h3", offered: ["h1", "h2"], at: Self.at), candidate: withReference, stored: "h3"),
+                             "reference intake")
+        XCTAssertThrowsError(try check(.init(headerID: "h1", offered: ["h1", "h2"], at: Self.at), stored: "h2"), "stored differs from the choice")
     }
 
     /// A temporary GRDB store: a photo entry is logged only through `saveLabelPhoto`, which persists

@@ -5931,3 +5931,19 @@ Excluded: the orchestrating session's own messages, reviews run outside this tra
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 8 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: the persisted change is one new manifest version written only on a switch; unswitched saves keep today's bytes. Rework in the phase came from two freeze tests (reader v3 and UK) that pin the shared application files, which needed recorded re-pins, from two P1 render expectations that the switch control replaced, and from six review findings (an unparsable amount erased silently, an unattributable serving-size correction offered, a stale column note, accumulating Developer tools lines, unguarded dialog confirmation, and an undocumented flags decision); none touched stored bytes. The long FoodLedgerKit runs remained the main time cost.
+
+## WHR-502-P3-2026-12-08: Claude Code Confirm column choice P3, column switch on label photos (#502)
+
+A Claude Code subagent (`claude-opus-5-5`, session `a8edc589`, agent `a7b128b61f8de8ba0`) delivered phase P3 of #502 on `feat/502-column-switch-p3`: the architecture gate (contract section 16) and the photo contract notes, manifests `label-photo-ai-v2` and `label-photo-ai-japan-v2` written only on a switch with strict verification, the photo check reset, the switched serving reader that calls the frozen serving policies, the shared switching source protocol so both photo routes reuse the P2 dialog, amount rule and copy, the cleared-checks sentence, the Developer tools line, contract, view-model and app-hosted simulator tests. The work was resumed once after the context was compacted. No review ran inside this transcript.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gate, implementation, tests and gates | 46,789,987 (45,870,022) | 919,533 | 196,728 | 46,986,715 | **$17.71** |
+
+Method: `phase_usage.py --format claude --since 2026-12-08T04:33:13Z` on the delivery agent's transcript, read at 05:26:57Z (USD 17.7079574). The cache-write tokens are part of the input figure, and all cache writes were 5-minute writes. Not measured: the delivery agent's work after 05:26:57Z (this row and the commit) and any review, which runs outside this transcript.
+
+Excluded: the orchestrating session's own messages, reviews run outside this transcript and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 8 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: the persisted change is one new manifest version per photo route, written only on a switch; unswitched saves keep today's bytes (pinned by golden digests) and no frozen photo file changed, so the switched serving reader and the v2 codecs sit beside the frozen ones rather than inside them. Rework in the phase came from the package boundary check (a shared test fixture built a prepared image, moved into the test targets, and an explicit Foundation import in presentation) and from test fixtures that needed the Japan release request and a stored attachment. The long FoodLedgerKit runs remained the main time cost.

@@ -149,7 +149,7 @@ public struct LabelPhotoConfirmation: Sendable {
 
     /// 15.4 and 16.4: a chosen per-serving column among two or more cannot take the printed serving
     /// size, so a correction of that size is refused (an entry, when none was read, stays allowed).
-    static func servingSizeNotAttributable(_ review: LabelPhotoReview) -> Bool {
+    public static func servingSizeNotAttributable(_ review: LabelPhotoReview) -> Bool {
         let headers = review.reading.candidate.headers
         return review.columnChoice != nil && headers.first { $0.headerID == review.storedHeaderID }?.basis == "per_serving"
             && headers.filter { $0.basis == "per_serving" }.count > 1

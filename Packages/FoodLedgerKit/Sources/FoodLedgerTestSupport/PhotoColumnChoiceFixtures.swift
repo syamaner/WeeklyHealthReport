@@ -19,13 +19,15 @@ public enum PhotoColumnChoiceFixtures {
     public static let hex64 = String(repeating: "ab", count: 32)
     public static let region = M.Region(x: "0.1", y: "0.2", w: "0.05", h: "0.03")
 
-    public static func image() -> PreparedLabelImage {
-        // Constant synthetic bytes and dimensions: preparing them cannot fail.
-        // swiftlint:disable:next force_try
-        try! PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
-    }
+    /// Only the preparer and tests build a `PreparedLabelImage` (check-boundaries.sh), so each test
+    /// target prepares `imageBytes` itself (`PhotoColumnChoiceFixtures+Image.swift`) and passes it in.
+    public static let imageDimensions = (pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8")
 
-    public static var imageSHA: String { image().sha256 }
+    public static var imageSHA: String {
+        // Constant synthetic bytes: the SHA-256 digest cannot fail.
+        // swiftlint:disable:next force_try
+        try! digester.sha256(imageBytes).value
+    }
 
     public final class Clock: LedgerClock, @unchecked Sendable {
         public var value: Date
@@ -131,8 +133,8 @@ public enum PhotoColumnChoiceFixtures {
     }
 
     public static func taiwanReview(_ candidate: PastedLabelManifest.Candidate = taiwanCandidate(),
-                                    builder: LabelPhotoConfirmation = taiwanBuilder()) throws -> LabelPhotoReview {
-        try builder.review(reading: taiwanReading(candidate), image: image(), reply: reply(taiwanWire), request: request(),
+                                    builder: LabelPhotoConfirmation = taiwanBuilder(), image: PreparedLabelImage) throws -> LabelPhotoReview {
+        try builder.review(reading: taiwanReading(candidate), image: image, reply: reply(taiwanWire), request: request(),
                            locations: locations(candidate, notFound: taiwanNotFound, languages: ["zh-Hant", "en-US"]))
     }
 
@@ -202,8 +204,8 @@ public enum PhotoColumnChoiceFixtures {
     }
 
     public static func japanReview(_ candidate: PastedLabelManifest.Candidate = japanCandidate(),
-                                   builder: LabelPhotoJapanConfirmation = japanBuilder()) throws -> LabelPhotoJapanReview {
-        try builder.review(reading: japanReading(candidate), image: image(), reply: reply(japanWire),
+                                   builder: LabelPhotoJapanConfirmation = japanBuilder(), image: PreparedLabelImage) throws -> LabelPhotoJapanReview {
+        try builder.review(reading: japanReading(candidate), image: image, reply: reply(japanWire),
                            request: request(japan: true),
                            locations: locations(candidate, notFound: japanNotFound, languages: ["ja-JP", "en-US"]))
     }
