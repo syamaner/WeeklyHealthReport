@@ -492,7 +492,7 @@ public final class FoodConfirmationViewModel: ObservableObject {
     /// The person tapped another column. With corrections, entered values, a chosen label estimate or
     /// Confirm enrichment's nutrient suggestions it asks first (15.5); otherwise it switches at once.
     public func selectLabelColumn(_ headerID: String, source: PastedLabelSourceModel) {
-        guard state.reopened == nil, savedResult == nil, source.canSwitchColumns,
+        guard canSwitchLabelColumn(source),
               let options = source.columnOptions, headerID != options.selectedHeaderID,
               let target = options.switchable.first(where: { $0.headerID == headerID }), let current = options.selected else { return }
         let corrections = source.hasCorrections
@@ -505,17 +505,25 @@ public final class FoodConfirmationViewModel: ObservableObject {
         pendingColumnSwitch = PendingColumnSwitch(headerID: headerID, title: copy.title, message: copy.message, confirm: copy.confirm)
     }
 
-    /// The confirming action of the dialog: corrections and estimates go with the old column.
+    /// The confirming action of the dialog: corrections and estimates go with the old column. The
+    /// state can change while the dialog is open, so the selection's guards are checked again.
     public func confirmColumnSwitch(source: PastedLabelSourceModel) {
         guard let pending = pendingColumnSwitch else { return }
         pendingColumnSwitch = nil
+        guard canSwitchLabelColumn(source) else { return }
         applyColumnSwitch(pending.headerID, source: source)
+    }
+
+    /// A switch is possible only on a new, unsaved Confirm that is not saving.
+    private func canSwitchLabelColumn(_ source: PastedLabelSourceModel) -> Bool {
+        state.reopened == nil && savedResult == nil && state.phase != .saving && source.canSwitchColumns
     }
 
     /// Cancel keeps the column, the values, every correction and the estimate.
     public func cancelColumnSwitch() { pendingColumnSwitch = nil }
 
     private func applyColumnSwitch(_ headerID: String, source: PastedLabelSourceModel) {
+        guard canSwitchLabelColumn(source) else { return }
         let previous = state.quantity
         columnSwitchFailure = nil
         do {
@@ -1545,7 +1553,10 @@ public struct FoodConfirmationView: View {
         }
         .onChange(of: model.columnSwitchCount) { _, _ in
             // The amount field shows the kept or cleared amount; VoiceOver hears the new column.
-            totalText = model.state.quantity.value.map(editableNumber) ?? ""
+            // Text that is not a number and was kept stays as typed, so its message still applies.
+            if model.state.quantity.invalidOriginalAmountText != true {
+                totalText = model.state.quantity.value.map(editableNumber) ?? ""
+            }
             if let announcement = model.columnSwitchAnnouncement { AccessibilityNotification.Announcement(announcement).post() }
         }
         .onDisappear { model.enrichment?.confirmClosed() }

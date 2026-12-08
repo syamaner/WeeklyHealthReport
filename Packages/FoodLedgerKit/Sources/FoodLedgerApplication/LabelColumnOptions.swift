@@ -130,6 +130,17 @@ public struct LabelColumnOptions: Equatable, Sendable {
         return taiwanMandatoryRows.filter(read.contains).count < tooLittleReadMinimum
     }
 
+    /// Sections 5.3 and 15.4: a switched per-serving column among two or more per-serving columns
+    /// cannot take the label's serving size, so its basis is per 1 count and verification refuses a
+    /// correction of the printed size. Confirm does not offer that correction (an entry, when no size
+    /// was read, stays offered). The same condition as `PastedLabelSource.storedBasis`.
+    public static func servingSizeNotAttributable(_ manifest: PastedLabelEvidenceManifest) -> Bool {
+        guard manifest.columnChoice != nil else { return false }
+        let headers = manifest.candidate.headers
+        return headers.first { $0.headerID == manifest.storedHeaderID }?.basis == "per_serving"
+            && headers.filter { $0.basis == "per_serving" }.count > 1
+    }
+
     /// The columns a person may choose, in printed order: every amount header that passes the
     /// usability rule. Recorded as `column_choice.offered` and recomputed by verification.
     public static func offeredHeaderIDs(_ candidate: PastedLabelManifest.Candidate) -> [String] {

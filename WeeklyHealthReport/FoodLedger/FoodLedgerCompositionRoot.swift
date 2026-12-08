@@ -814,9 +814,11 @@ final class FoodLedgerCompositionRoot {
     func pastedLabelConfirmation(_ model: FoodConfirmationViewModel, source: PastedLabelSourceModel,
                                  editLabelText: @escaping () -> Void, leave: @escaping () -> Void) -> FoodConfirmationView {
         source.onInputChange = { [weak model] input in model?.replaceSourceInput(input) }
-        // Developer tools: a column switch adds its line to the reading's (#502 P2, test 9).
+        // Developer tools: the current column switch line beside the reading's lines (#502 P2, test 9);
+        // it replaces any earlier column line, and a return to the starting column removes it.
         source.recordDiagnostics = { [diagnostics = searchDiagnostics] lines in
-            diagnostics.recordPastedLabel(diagnostics.pastedLabelLines + lines)
+            let reading = diagnostics.pastedLabelLines.filter { !$0.hasPrefix(PastedLabelSourceModel.columnSwitchDiagnosticPrefix) }
+            diagnostics.recordPastedLabel(reading + lines)
         }
         return FoodConfirmationView(model: model, pastedLabel: source, editLabelText: editLabelText,
                                     logged: confirmationLogged(), leave: leave)

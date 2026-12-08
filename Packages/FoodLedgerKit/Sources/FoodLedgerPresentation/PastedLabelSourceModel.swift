@@ -59,10 +59,22 @@ public final class PastedLabelSourceModel: ObservableObject {
     private let locale: LedgerText?
     /// Called with every rebuilt input (Confirm replaces its source, keeping amount and time).
     public var onInputChange: ((PopulatedFoodConfirmation) -> Void)?
-    /// Developer tools lines for a column switch (test 9); set by the composition root.
+    /// Developer tools: the column switch line (test 9), set by the composition root. It is called
+    /// with the line for the current switch, or with none after a return to the starting column, and
+    /// replaces any earlier column line, so stale lines never accumulate.
     public var recordDiagnostics: (([String]) -> Void)?
-    /// 5.4: the nutrients the previous column printed that the chosen one does not, once.
-    @Published public private(set) var columnNote: String?
+    /// The prefix of the one Developer tools column line.
+    public static let columnSwitchDiagnosticPrefix = "Pasted label column switched: "
+    /// The column left at the last switch and the nutrients it printed that the chosen one does not.
+    @Published private var columnSwitchOrigin: (basis: LabelColumnOptions.Basis, nutrients: [String])?
+
+    /// 5.4: the nutrients the previous column printed that the chosen one does not, once; a nutrient
+    /// the person has since entered is no longer unknown, so it leaves the note.
+    public var columnNote: String? {
+        guard let origin = columnSwitchOrigin else { return nil }
+        let entered = Set(corrections.map(\.nutrient))
+        return LabelColumnText.printedOnlyNote(nutrients: origin.nutrients.filter { !entered.contains($0) }, previous: origin.basis)
+    }
 
     /// Confirm for a new reading: builds the first input with no corrections.
     public init(review: PastedLabelReview, details: PastedLabelDetails, builder: PastedLabelConfirmation, locale: LedgerText) throws {
@@ -265,6 +277,9 @@ public final class PastedLabelSourceModel: ObservableObject {
         var sizeActions: [Row.Action] = []
         if isEditable && storedHeader != nil {
             sizeActions = sizeCorrection != nil ? [.correct, .remove] : (size?.decimalText != nil ? [.correct] : [.add])
+            // 15.4: the printed size of a switched per-serving column among two or more is not
+            // attributable, so its correction is not offered (verification would refuse it).
+            if size?.decimalText != nil, LabelColumnOptions.servingSizeNotAttributable(manifest) { sizeActions = [] }
         }
         let pack = manifest.candidate.servingsPerPack
         let packEntry = corrections.first { $0.nutrient == PastedLabelManifest.Correction.servingsPerPack }
@@ -425,7 +440,7 @@ public final class PastedLabelSourceModel: ObservableObject {
         review = newReview
         do {
             try rebuild([])
-            columnNote = nil
+            columnSwitchOrigin = nil
         } catch {
             review = previous
             throw error
@@ -462,13 +477,12 @@ public final class PastedLabelSourceModel: ObservableObject {
             corrections = previousCorrections
             throw error
         }
-        let after = columnOptions?.selected
-        columnNote = before.flatMap { previous in
-            LabelColumnText.printedOnlyNote(nutrients: Self.printedOnly(previous: previous.printedNutrients, manifest: manifest),
-                                            previous: previous.basis)
-        }
-        if let after, let line = columnOptions.flatMap(LabelColumnText.readFromLine) {
-            recordDiagnostics?(["Pasted label column switched: \(after.headerID). \(line)"])
+        columnSwitchOrigin = before.map { ($0.basis, Self.printedOnly(previous: $0.printedNutrients, manifest: manifest)) }
+        // Only a recorded choice has a line; a return to the starting column removes it.
+        if self.review?.columnChoice != nil, let after = columnOptions?.selected, let line = columnOptions.flatMap(LabelColumnText.readFromLine) {
+            recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])
+        } else {
+            recordDiagnostics?([])
         }
     }
 

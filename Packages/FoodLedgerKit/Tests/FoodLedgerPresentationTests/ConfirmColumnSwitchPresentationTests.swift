@@ -112,6 +112,89 @@ final class ConfirmColumnSwitchPresentationTests: XCTestCase {
         XCTAssertEqual(source.manifest.storedHeaderID, "h2")
     }
 
+    // MARK: Review folds (af2a6b9f)
+
+    /// 15.6: text that is not a number is typed text, kept or cleared with the footer, never erased silently.
+    func testUnparsableAmountTextIsKeptOrClearedWithTheFooterNeverSilently() throws {
+        let (model, source, _) = try confirm()
+        model.send(.setQuantityText("1/"))
+        XCTAssertEqual(model.state.quantity.invalidOriginalAmountText, true)
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(model.state.quantity.invalidOriginalAmountText, true, "grams are accepted: the typed text stays, with its message")
+        XCTAssertEqual(model.state.quantity.unit, .grams)
+        XCTAssertNil(model.columnSwitchAmountNote)
+        let (plain, weightless, _) = try confirm(C.candidate(servingSize: false))
+        plain.send(.setQuantityText("1/"))
+        plain.selectLabelColumn("h1", source: weightless)
+        XCTAssertNil(plain.state.quantity.invalidOriginalAmountText)
+        XCTAssertEqual(plain.state.quantity.unit, .count)
+        XCTAssertEqual(plain.columnSwitchAmountNote, "Amount cleared: this column is logged in servings.")
+    }
+
+    /// 5.3 and 15.4: a switched per-serving column among two takes no printed serving size, so its
+    /// correction is not offered; on the starting column it still is.
+    func testTheServingSizeCorrectionIsNotOfferedOnAPerServingColumnAmongTwo() throws {
+        let (model, source, _) = try confirm(C.twoPerServing())
+        XCTAssertEqual(source.servingLines.first?.actions, [.correct], "the starting per 100 g column offers it")
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(source.manifest.storedHeaderID, "h1")
+        XCTAssertTrue(LabelColumnOptions.servingSizeNotAttributable(source.manifest))
+        XCTAssertEqual(source.servingLines.first?.actions, [], "verification would refuse it")
+        XCTAssertEqual(model.state.selectedCandidate.candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
+    }
+
+    /// 5.4: entering the nutrient the previous column printed takes it out of the note.
+    func testTheUnknownHereNoteDropsANutrientOnceItIsEntered() throws {
+        let (model, source, _) = try confirm()
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(source.columnNote, "Fibre is printed only in the per 100 g column, so it is unknown here.")
+        XCTAssertNil(source.setValue("fibre", text: "1.2", unit: "g"))
+        XCTAssertEqual(source.corrections.map(\.nutrient), ["fibre"])
+        XCTAssertNil(source.columnNote)
+        source.removeValue("fibre")
+        XCTAssertEqual(source.columnNote, "Fibre is printed only in the per 100 g column, so it is unknown here.")
+    }
+
+    /// Developer tools: one current column line; a return to the start removes it.
+    func testTheDeveloperToolsColumnLineIsReplacedAndRemovedOnReturn() throws {
+        let (model, source, _) = try confirm()
+        var lines: [String] = ["Pasted label read"]
+        source.recordDiagnostics = { new in
+            lines = lines.filter { !$0.hasPrefix(PastedLabelSourceModel.columnSwitchDiagnosticPrefix) } + new
+        }
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(lines, ["Pasted label read", "Pasted label column switched: h1. Read from: Per serving, 30 g"])
+        model.selectLabelColumn("h2", source: source)
+        XCTAssertEqual(lines, ["Pasted label read"], "no choice, no line")
+        model.selectLabelColumn("h1", source: source)
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertEqual(lines.count, 2, "never accumulates")
+    }
+
+    /// The dialog's confirming action checks the selection's guards again.
+    func testConfirmingAPendingSwitchAfterLogDoesNothing() throws {
+        let (model, source, _) = try confirm()
+        XCTAssertNil(source.setValue("protein", text: "5.4", unit: "g"))
+        model.send(.setQuantity(30, .grams))
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertNotNil(model.pendingColumnSwitch)
+        model.log()
+        XCTAssertNotNil(model.savedResult)
+        model.confirmColumnSwitch(source: source)
+        XCTAssertEqual(source.manifest.storedHeaderID, "h2", "a saved Confirm never switches")
+        XCTAssertNil(model.pendingColumnSwitch)
+    }
+
+    /// 15.5: Confirm enrichment never runs on a label source, before or after a switch, so no
+    /// suggestion made for the old column can be applied (ConfirmEnrichmentPolicy.sourceRoute).
+    func testConfirmEnrichmentHasNoRouteOnAPastedLabelBeforeOrAfterASwitch() throws {
+        let (model, source, _) = try confirm()
+        XCTAssertNil(ConfirmEnrichmentPolicy.sourceRoute(model.state.input, candidate: model.state.selectedCandidate))
+        model.selectLabelColumn("h1", source: source)
+        XCTAssertNil(ConfirmEnrichmentPolicy.sourceRoute(model.state.input, candidate: model.state.selectedCandidate))
+        XCTAssertNil(model.state.enrichment.nutrients)
+    }
+
     // MARK: Section 6 and 7: the switch control
 
     func testTheSwitchListsEveryColumnWithSelectedTraitsHintsAndFullFooters() throws {

@@ -111,5 +111,19 @@ public enum ColumnChoiceFixtures {
                                 digester: SHA256Digester(), conversions: Conversions(), columnConversions: switches ? Conversions() : nil)
     }
 
+    /// The fixture with a second per-serving column (`h0`, per pack) printed before `h2`.
+    public static func twoPerServing() -> PastedLabelManifest.Candidate {
+        let base = candidate()
+        let pack = base.cells.filter { $0.headerID == "h1" }.map {
+            PastedLabelManifest.Candidate.Cell(rowID: $0.rowID.replacingOccurrences(of: "@h1", with: "@h0"), parentRowID: nil, nutrient: $0.nutrient,
+                printedLabel: $0.printedLabel, headerID: "h0", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator,
+                decimalText: $0.decimalText, unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: $0.servingConversion)
+        }
+        return PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: base.language, servingSize: base.servingSize, servingsPerPack: base.servingsPerPack,
+            headers: [base.headers[0], .init(headerID: "h0", printedText: "每包", basis: "per_serving", servingConversion: nil), base.headers[1]],
+            cells: base.cells + pack, warnings: [])
+    }
+
     public static let details = PastedLabelDetails(name: "Synthetic oat squares", brand: "Synthetic Mill", fortification: .no)
 }

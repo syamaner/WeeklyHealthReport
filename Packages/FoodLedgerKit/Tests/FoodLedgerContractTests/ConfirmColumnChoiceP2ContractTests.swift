@@ -198,9 +198,9 @@ final class ConfirmColumnChoiceP2ContractTests: XCTestCase {
                 choice: .init(headerID: "h2", offered: ["h1", "h2"], at: Self.at), servingBasis: .per100Grams)),
             ("later than the capture", try Self.headed(base, choice: .init(headerID: "h1", offered: ["h1", "h2"], at: Self.at + 1))),
             ("a serving size not attributable to two per-serving columns", try Self.headed(base, choice: three,
-                candidate: Self.twoPerServing(), corrections: [correctedSize],
+                candidate: C.twoPerServing(), corrections: [correctedSize],
                 servingBasis: .perServing(try PositiveQuantity(value: 35, unit: .grams)))),
-            ("two per-serving columns take no printed size", try Self.headed(base, choice: three, candidate: Self.twoPerServing(),
+            ("two per-serving columns take no printed size", try Self.headed(base, choice: three, candidate: C.twoPerServing(),
                                                                             servingBasis: grams30))
         ]
         for (name, manifest) in cases {
@@ -208,7 +208,7 @@ final class ConfirmColumnChoiceP2ContractTests: XCTestCase {
         }
         // With two per-serving columns the chosen one is per 1 count (decision 5).
         let count = try Self.input(try Self.headed(base, choice: .init(headerID: "h1", offered: ["h1", "h0", "h2"], at: Self.at),
-            candidate: Self.twoPerServing(), servingBasis: .perServing(try PositiveQuantity(value: 1, unit: .count))))
+            candidate: C.twoPerServing(), servingBasis: .perServing(try PositiveQuantity(value: 1, unit: .count))))
         XCTAssertEqual(count.candidates[0].candidate.identity.servingBasis, .perServing(try PositiveQuantity(value: 1, unit: .count)))
         // The unheaded v3 must keep checks v2; the headed one checks v1.
         let unheaded = try Self.unheadedV3()
@@ -218,20 +218,6 @@ final class ConfirmColumnChoiceP2ContractTests: XCTestCase {
             identityMapping: unheaded.identityMapping, candidate: unheaded.candidate, storedHeaderID: unheaded.storedHeaderID,
             conversions: [], flagsShown: [], corrections: [], warningsShown: [], name: unheaded.name, brand: nil, basisChoices: unheaded.basisChoices,
             columnChoice: unheaded.columnChoice))), "checks v1 with basis_choices")
-    }
-
-    /// The fixture with a second per-serving column (`h0`, per pack) printed before `h2`.
-    private static func twoPerServing() -> PastedLabelManifest.Candidate {
-        let base = C.candidate()
-        let pack = base.cells.filter { $0.headerID == "h1" }.map {
-            PastedLabelManifest.Candidate.Cell(rowID: $0.rowID.replacingOccurrences(of: "@h1", with: "@h0"), parentRowID: nil, nutrient: $0.nutrient,
-                printedLabel: $0.printedLabel, headerID: "h0", basis: "per_serving", printedText: $0.printedText, comparator: $0.comparator,
-                decimalText: $0.decimalText, unit: $0.unit, canonicalUnit: $0.canonicalUnit, servingConversion: $0.servingConversion)
-        }
-        return PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
-            wouldMarkReady: true, language: base.language, servingSize: base.servingSize, servingsPerPack: base.servingsPerPack,
-            headers: [base.headers[0], .init(headerID: "h0", printedText: "每包", basis: "per_serving", servingConversion: nil), base.headers[1]],
-            cells: base.cells + pack, warnings: [])
     }
 
     func test4ASwitchedEntrySavesAndReopensAndATamperedChoiceFailsBoth() throws {

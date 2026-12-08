@@ -298,7 +298,9 @@ A failing column is shown disabled with "Too few values read in this column" and
 
 When `column_choice` is present: `stored_header_id` equals its header; the header appears exactly once among the headers, is an amount header (never reference intake), is in `offered`, and differs from the fixed rule's column; `offered` equals the offered list of 15.3; `at` is no later than the evidence's capture. `basis_choices` present is verified exactly as v2's; absent, every amount header must be printed, as v1's. Corrections, entries and conversions already bind to `stored_header_id`, so they are from the chosen column only. All existing versions keep their verification (the fixed rule).
 
-**Basis of a chosen per-serving column (5.2, 5.3).** With exactly one per-serving amount column, as today (a corrected or entered serving size, else the label's serving size, else per 1 count). With two or more, the label's serving size cannot be attributed: the basis is per 1 count, and a serving-size *correction* of the printed size is refused; an *entry*, allowed only when no serving size was read, still settles the basis as today. Unswitched records keep today's rule (P1 amendment, item 2).
+**Basis of a chosen per-serving column (5.2, 5.3).** With exactly one per-serving amount column, as today (a corrected or entered serving size, else the label's serving size, else per 1 count). With two or more, the label's serving size cannot be attributed: the basis is per 1 count, and a serving-size *correction* of the printed size is refused; an *entry*, allowed only when no serving size was read, still settles the basis as today. Unswitched records keep today's rule (P1 amendment, item 2). Confirm does not offer the correction of a printed serving size in that state (`LabelColumnOptions.servingSizeNotAttributable`), so the person never meets the refusal.
+
+**Flags after a switch.** `flags_shown` keeps the reading's gate flags less those the new column's calculated values satisfy. A cell flag of another column stays: Confirm shows it after the switch as on any reading ("Not read: …, <column>. The other column is evidence only.", `PastedLabelSourceModel.otherFlags`), so `flags_shown` matches what was shown and is not filtered further.
 
 ### 15.5 The ask-first trigger (section 5.5)
 
@@ -306,7 +308,7 @@ Switching asks first when the source holds any correction record (a value correc
 
 ### 15.6 The amount rule (section 5.5)
 
-`LabelColumnSwitchAmount` decides from the amount before the switch and the new column. An empty amount takes the new column's opening unit (decision 2). A typed amount is kept when the new column accepts its unit: grams on a per 100 g column or on a per-serving column with a gram weight, millilitres likewise, servings wherever the label serving policies offer them for that column. Otherwise the amount is cleared, the unit follows the new column, and the footer names that unit: "Amount cleared: this column is logged in servings." (section 6), or "… in grams." / "… in millilitres." for the reverse case, which section 6 did not word.
+`LabelColumnSwitchAmount` decides from the amount before the switch and the new column. An empty amount takes the new column's opening unit (decision 2). A typed amount is kept when the new column accepts its unit: grams on a per 100 g column or on a per-serving column with a gram weight, millilitres likewise, servings wherever the label serving policies offer them for that column. Otherwise the amount is cleared, the unit follows the new column, and the footer names that unit: "Amount cleared: this column is logged in servings." (section 6), or "… in grams." / "… in millilitres." for the reverse case, which section 6 did not word. Typed text that is not a number ("1/") counts as a typed amount: it is kept with its own message, or cleared with the footer, never erased silently.
 
 ### 15.7 Copy and accessibility refinements
 
@@ -314,8 +316,8 @@ Switching asks first when the source holds any correction record (a value correc
 - The ask-first message keeps section 6's wording for corrections; when only an estimate would be removed it reads "Your estimates to the per 100 g values will be removed.", and with both "Your corrections and estimates to the per 100 g values will be removed."
 - The note under the amount for a weightless column is section 5.3's, by reason (not read, or not attributable), in place of the older servings-only caption.
 - After a switch VoiceOver announces "Now reading from per serving. Amount in servings." (the basis in words, then the amount unit after the rule).
-- The "printed only in" note names every nutrient the previous column printed and the new one does not, once, in one sentence.
-- Cross-surface (test 9): a switched entry shows "Read from: <column>" through the one column formatter on Confirm, on the saved entry, in the misread report, and in the Developer tools line written at the switch. Unswitched entries keep today's saved entry and report text unchanged.
+- The "printed only in" note names every nutrient the previous column printed and the new one does not, once, in one sentence. A nutrient the person enters afterwards leaves the note; removing the entry brings it back.
+- Cross-surface (test 9): a switched entry shows "Read from: <column>" through the one column formatter on Confirm, on the saved entry, in the misread report, and in the Developer tools line written at the switch. Developer tools holds one current column line: a later switch replaces it, and a return to the starting column (no choice) removes it. Unswitched entries keep today's saved entry and report text unchanged.
 
 ### 15.8 Contract tests
 

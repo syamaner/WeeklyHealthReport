@@ -18,7 +18,9 @@ public enum LabelColumnSwitchAmount {
     /// Applies the rule to `state`, the Confirm state already rebuilt from the new column's input.
     public static func apply(previous: FoodQuantityDraft, to state: inout FoodConfirmationState) -> Outcome {
         let opening = FoodConfirmationState(input: state.input, prefillSourceQuantity: false).quantity
-        guard previous.value != nil || previous.directWeight != nil else {
+        // Any typed text counts, even when it is not a number ("1/"): it is kept or cleared with the
+        // footer, never erased silently (15.6, review fold).
+        guard previous.value != nil || previous.directWeight != nil || previous.invalidOriginalAmountText == true else {
             state.quantity = opening
             return .followsColumn
         }
