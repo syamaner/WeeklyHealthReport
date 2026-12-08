@@ -36,18 +36,33 @@ public enum LabelPhotoJapanSource {
     /// `label-photo-ai-japan-v1:japan_nutrition_labelling`.
     public static func schemaVersion(_ manifest: LabelPhotoJapanManifest) -> String { manifest.version + ":" + manifest.labelFormat }
 
+    /// The release schema of a stored Japan manifest of either version (docs/confirm-column-choice-v1.md 16.2).
+    public static func schemaVersion(_ manifest: LabelPhotoJapanEvidenceManifest) -> String {
+        manifest.version + ":" + manifest.members.labelFormat
+    }
+
     // MARK: Projection onto the pasted shape
 
     /// As `LabelPhotoSource.projection`: a value left unknown takes every cell of its nutrient in
     /// its column out, with any conversion from those cells. A left-unknown row of a nutrient wins,
     /// read or unread: if any row of it in a column is left unknown, the nutrient is unknown there
     /// (two read rows of one nutrient are ambiguous, and so unknown, as in v1).
-    static func projection(_ manifest: LabelPhotoJapanManifest) -> PastedLabelEvidenceManifest {
+    ///
+    /// With a recorded column choice (docs/confirm-column-choice-v1.md 16.4) it is a pasted v3 carrying
+    /// the choice. A chosen per-serving column keeps rule A (its own header weight, never the label's
+    /// serving size), so the projection keeps only that column among the per-serving columns: the
+    /// shared rule then gives it its own weight instead of 15.4's unattributed per 1 count, which
+    /// answers a question rule A never asks. The left-out columns hold no stored value either way.
+    static func projection(_ manifest: LabelPhotoJapanManifest, columnChoice: LabelColumnChoice? = nil) -> PastedLabelEvidenceManifest {
         let leftUnknown = Set(manifest.attention.filter { $0.resolution == .leftUnknown }.map(\.item))
         let candidate = manifest.candidate
         let unknownInColumn = leftUnknownColumns(manifest)
-        let headers = candidate.headers
-        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) }
+        let chosenPerServing = columnChoice != nil
+            && candidate.headers.first { $0.headerID == manifest.storedHeaderID }?.basis == "per_serving"
+        let leftOut = Set(chosenPerServing
+            ? candidate.headers.filter { $0.basis == "per_serving" && $0.headerID != manifest.storedHeaderID }.map(\.headerID) : [])
+        let headers = candidate.headers.filter { !leftOut.contains($0.headerID) }
+        let cells = candidate.cells.filter { !unknownInColumn.contains($0.nutrient + "@" + $0.headerID) && !leftOut.contains($0.headerID) }
         let kept = Set(cells.map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) })
         let projected = PastedLabelManifest.Candidate(route: candidate.route, inputSHA256: candidate.inputSHA256, declined: candidate.declined,
             declineReasons: candidate.declineReasons, wouldMarkReady: candidate.wouldMarkReady, language: candidate.language,
@@ -55,11 +70,12 @@ public enum LabelPhotoJapanSource {
             servingsPerPack: leftUnknown.contains(PastedLabelManifest.Correction.servingsPerPack) ? nil : candidate.servingsPerPack,
             headers: headers, cells: cells, warnings: candidate.warnings)
         let conversions = manifest.conversions.filter { kept.contains(LabelPhotoManifest.cellItem(rowID: $0.sourceRowID, headerID: $0.sourceHeaderID)) }
-        return .v1(PastedLabelManifest(pastedText: "", pastedTextSHA256: manifest.image.sha256, parserVersion: PastedLabelSource.parserVersionV3,
-            gateVersion: manifest.gateVersion, arithmeticVersion: manifest.arithmeticVersion, conversionVersion: manifest.conversionVersion,
-            labelFormat: manifest.labelFormat, launchScope: manifest.launchScope, identityMapping: manifest.identityMapping,
-            candidate: projected, storedHeaderID: manifest.storedHeaderID, conversions: conversions, flagsShown: manifest.flagsShown,
-            corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand))
+        return LabelPhotoSource.pastedProjection(of: manifest.image.sha256, gateVersion: manifest.gateVersion,
+            arithmeticVersion: manifest.arithmeticVersion, conversionVersion: manifest.conversionVersion, labelFormat: manifest.labelFormat,
+            launchScope: manifest.launchScope, identityMapping: manifest.identityMapping, candidate: projected,
+            storedHeaderID: manifest.storedHeaderID, conversions: conversions, flagsShown: manifest.flagsShown,
+            corrections: manifest.corrections, warningsShown: manifest.warningsShown, name: manifest.name, brand: manifest.brand,
+            columnChoice: columnChoice)
     }
 
     /// One rule for every conversion in a column (salt to sodium, kJ to kcal): admitted only when its
@@ -285,8 +301,12 @@ public enum LabelPhotoJapanSource {
     /// servings-per-pack line is an exact count; Japan's mandatory rows are present (read or unread)
     /// and a salt row prints 食塩相当量. Script and supplement-marker checks need the frozen gate tables,
     /// which this layer cannot read, so they are not re-run on reopen (as the v1 verifier, 17.1).
-    static func checkMappingRules(_ manifest: LabelPhotoJapanManifest) throws {
+    ///
+    /// `mappingColumn` is the column the mapping treated as stored, the fixed rule's: the stored one
+    /// on a v1 record, and still the fixed rule's after a recorded switch (column choice 16.4).
+    static func checkMappingRules(_ manifest: LabelPhotoJapanManifest, mappingColumn: String? = nil) throws {
         let candidate = manifest.candidate
+        let mappingColumn = mappingColumn ?? manifest.storedHeaderID
         try checkWireRowsAccountedFor(manifest)
         for cell in candidate.cells {
             guard let exact = LabelPhotoJapanManifest.exactValue(cell.printedText, printedLabel: cell.printedLabel, nutrient: cell.nutrient),
@@ -339,7 +359,7 @@ public enum LabelPhotoJapanSource {
         for header in candidate.headers where header.basis == "per_serving" {
             let exact = LabelPhotoJapanManifest.exactServingMass(header.printedText).map { $0.number + $0.unit }
             guard header.servingConversion == exact else { throw LabelPhotoSourceError.invalidManifest("serving weight") }
-            if header.headerID == manifest.storedHeaderID, let lineQuantity {
+            if header.headerID == mappingColumn, let lineQuantity {
                 let agrees = exact.map { LabelPhotoJapanManifest.sameMass(lineQuantity, $0) } ?? false
                 guard agrees else { throw LabelPhotoSourceError.invalidManifest("serving size against its column") }
             }
@@ -444,7 +464,7 @@ public enum LabelPhotoJapanSource {
     /// J5, J6 and J8 on the stored manifest: no 糖質 row carries a nutrient, the printed-zero cells
     /// are exactly the candidate's, and named estimate rows are rows of the candidate (read or
     /// unread). A printed sodium row, even unread, means salt is never converted to sodium there.
-    static func checkJapanRecords(_ manifest: LabelPhotoJapanManifest) throws {
+    static func checkJapanRecords(_ manifest: LabelPhotoJapanManifest, mappingColumn: String? = nil) throws {
         let unread = manifest.readDetails.unreadCells
         // Structured read details: every ID admitted, each unread cell in a declared amount column,
         // once, not also a read cell, with a wire nutrient; an unread pack line only when none was read.
@@ -469,7 +489,7 @@ public enum LabelPhotoJapanSource {
               unread.allSatisfy({ !LabelPhotoJapanManifest.isToushitsu($0.printedLabel) || $0.nutrient == "unrecognised" }) else {
             throw LabelPhotoSourceError.invalidManifest("toushitsu stored")
         }
-        try checkMappingRules(manifest)
+        try checkMappingRules(manifest, mappingColumn: mappingColumn)
         guard manifest.printedZeroCells == LabelPhotoJapanManifest.printedZeroCells(manifest.candidate) else {
             throw LabelPhotoSourceError.invalidManifest("printed zero cells")
         }
@@ -495,7 +515,18 @@ public enum LabelPhotoJapanSource {
                                     attachment: AttachmentDescriptor?, capturedAt: Date, locale: LedgerText,
                                     encoder: any CanonicalEncoding, digester: any Digesting,
                                     conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodConfirmation {
-        let manifestData = try encoder.encode(manifest)
+        try confirmation(evidenceManifest: .v1(manifest), imageEvidenceID: imageEvidenceID, manifestEvidenceID: manifestEvidenceID,
+                         attachment: attachment, capturedAt: capturedAt, locale: locale, encoder: encoder, digester: digester,
+                         conversions: conversions)
+    }
+
+    /// As above for a manifest of either version: v2 when the person switched columns (16.2).
+    public static func confirmation(evidenceManifest stored: LabelPhotoJapanEvidenceManifest, imageEvidenceID: EvidenceID,
+                                    manifestEvidenceID: EvidenceID, attachment: AttachmentDescriptor?, capturedAt: Date,
+                                    locale: LedgerText, encoder: any CanonicalEncoding, digester: any Digesting,
+                                    conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodConfirmation {
+        let manifest = stored.members
+        let manifestData = try encoder.encode(stored)
         guard isCanonical(manifestData, encoder: encoder) else { throw LabelPhotoSourceError.invalidManifest("canonical bytes") }
         let manifestHash = try digester.sha256(manifestData)
         let imageHash = try SHA256Digest(manifest.image.sha256)
@@ -503,13 +534,13 @@ public enum LabelPhotoJapanSource {
             captureMethod: LedgerText(LabelPhotoSource.imageCaptureMethod), captureMethodVersion: LedgerText(manifest.image.preparationVersion),
             originalPayload: .descriptor(LedgerText(manifest.image.mediaType)), byteHash: imageHash, attachment: attachment)
         let evidence = try CaptureEvidence(evidenceID: manifestEvidenceID, kind: .packageImage, capturedAt: capturedAt, locale: locale,
-            captureMethod: LedgerText(LabelPhotoSource.manifestCaptureMethod), captureMethodVersion: LedgerText(manifest.version),
+            captureMethod: LedgerText(LabelPhotoSource.manifestCaptureMethod), captureMethodVersion: LedgerText(stored.version),
             originalPayload: .text(LedgerText(String(decoding: manifestData, as: UTF8.self))), byteHash: manifestHash)
         let release = try SourceRelease(sourceReleaseID: ExternalIdentifier(sourceID + ":" + manifestHash.value),
             sourceID: ExternalIdentifier(sourceID), releasedAt: capturedAt, artifactHash: imageHash,
-            schemaVersion: LedgerText(schemaVersion(manifest)), pipelineVersion: LedgerText(pipeline(manifest)),
+            schemaVersion: LedgerText(schemaVersion(stored)), pipelineVersion: LedgerText(pipeline(manifest)),
             licence: LedgerText(LabelPhotoSource.licence), attribution: LedgerText(LabelPhotoSource.attribution), manifestHash: manifestHash)
-        let candidate = try expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
+        let candidate = try expectedCandidate(manifest: stored, release: release, evidence: evidence, image: image,
                                               digester: digester, conversions: conversions)
         return try PopulatedFoodConfirmation(evidence: [evidence, image], sourceReleases: [release], candidates: [candidate],
             expectedIdentity: candidate.candidate.identity, expectedEdibleQuantity: candidate.candidate.edibleQuantity)
@@ -526,11 +557,13 @@ public enum LabelPhotoJapanSource {
               let evidence = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[0] }),
               let image = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[1] }),
               evidence.kind == .packageImage, evidence.captureMethod.value == LabelPhotoSource.manifestCaptureMethod,
-              evidence.captureMethodVersion.value == LabelPhotoJapanManifest.version, evidence.attachment == nil,
+              LabelPhotoJapanEvidenceManifest.isVersion(evidence.captureMethodVersion.value), evidence.attachment == nil,
               case let .text(payload) = evidence.originalPayload else { return false }
         let data = Data(payload.value.utf8)
+        // The evidence names the manifest's own version: v1 bytes never verify as v2, nor v2 as v1.
         guard let hash = try? digester.sha256(data), evidence.byteHash == hash, release.manifestHash == hash,
-              isCanonical(data, encoder: encoder), let manifest = LabelPhotoJapanManifest.decode(data),
+              isCanonical(data, encoder: encoder), let manifest = LabelPhotoJapanEvidenceManifest.decode(data),
+              manifest.version == evidence.captureMethodVersion.value,
               let expected = try? expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
                                                     digester: digester, conversions: conversions) else { return false }
         return expected == candidate
@@ -538,17 +571,19 @@ public enum LabelPhotoJapanSource {
 
     /// Canonical bytes only: a strict manifest that re-encodes to exactly itself.
     public static func isCanonical(_ data: Data, encoder: any CanonicalEncoding) -> Bool {
-        guard let manifest = LabelPhotoJapanManifest.decode(data), let encoded = try? encoder.encode(manifest) else { return false }
+        guard let manifest = LabelPhotoJapanEvidenceManifest.decode(data), let encoded = try? encoder.encode(manifest) else { return false }
         return encoded == data
     }
 
     /// The candidate a manifest yields, after checking the release, evidence and image it is bound to.
-    static func expectedCandidate(manifest: LabelPhotoJapanManifest, release: SourceRelease, evidence: CaptureEvidence, image: CaptureEvidence,
-                                  digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodCandidate {
+    static func expectedCandidate(manifest stored: LabelPhotoJapanEvidenceManifest, release: SourceRelease, evidence: CaptureEvidence,
+                                  image: CaptureEvidence, digester: any Digesting,
+                                  conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodCandidate {
+        let manifest = stored.members
         let hash = release.manifestHash
         let wire = Data(manifest.response.wireText.utf8)
         guard release.sourceID.value == sourceID, release.sourceReleaseID.value == sourceID + ":" + hash.value,
-              release.schemaVersion.value == schemaVersion(manifest),
+              release.schemaVersion.value == schemaVersion(stored),
               admittedPipelines.contains(pipeline(manifest)), release.pipelineVersion.value == pipeline(manifest),
               release.licence.value == LabelPhotoSource.licence, release.attribution.value == LabelPhotoSource.attribution,
               release.releasedAt == evidence.capturedAt, release.artifactHash.value == manifest.image.sha256,
@@ -581,11 +616,13 @@ public enum LabelPhotoJapanSource {
         guard LabelPhotoSource.admittedLocatorVersions.contains(manifest.locations.locatorVersion) else {
             throw LabelPhotoSourceError.invalidManifest("locator")
         }
-        try checkJapanRecords(manifest)
+        try checkJapanRecords(manifest, mappingColumn: stored.columnChoice == nil ? nil : PastedLabelSource.fixedRuleHeaderID(manifest.candidate))
         try checkAttention(manifest, evidence: evidence)
         try checkLeftUnknown(manifest)
         try checkEnteredConversions(manifest, checker: conversions)
-        let projected = projection(manifest)
+        try LabelPhotoSource.checkColumnChoice(stored.columnChoice, candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID,
+                                               answeredAt: manifest.response.completedAt, evidence: evidence)
+        let projected = projection(manifest, columnChoice: stored.columnChoice)
         let basis: ResolutionBasis
         do { basis = try PastedLabelSource.storedBasis(projected) } catch { throw LabelPhotoSourceError.invalidManifest("stored column") }
         guard manifest.identityMapping.isCoherent(servingBasis: basis) else { throw LabelPhotoSourceError.invalidManifest("identity") }
@@ -602,18 +639,27 @@ public enum LabelPhotoJapanSource {
             brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
     }
 
-    /// The manifest bound to a candidate through its first evidence, if it is a Japan manifest.
+    /// The manifest bound to a candidate through its first evidence, if it is a Japan manifest: its
+    /// v1 members for either version, which the frozen `label-photo-serving-japan-v1` reads
+    /// (docs/confirm-column-choice-v1.md 16.5).
     static func manifest(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> LabelPhotoJapanManifest? {
-        guard let evidence = input.evidence.first(where: { candidate.candidate.evidenceIDs.contains($0.evidenceID)
-                  && $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }),
-              case let .text(payload) = evidence.originalPayload else { return nil }
-        return LabelPhotoJapanManifest.decode(Data(payload.value.utf8))
+        evidenceManifest(input, candidate: candidate)?.members
     }
 
-    /// Whether the candidate's evidence names this route's manifest version.
+    /// The Japan manifest of either version bound to a candidate through its manifest evidence.
+    public static func evidenceManifest(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> LabelPhotoJapanEvidenceManifest? {
+        guard let evidence = input.evidence.first(where: { candidate.candidate.evidenceIDs.contains($0.evidenceID)
+                  && LabelPhotoJapanEvidenceManifest.isVersion($0.captureMethodVersion.value) }),
+              case let .text(payload) = evidence.originalPayload,
+              let manifest = LabelPhotoJapanEvidenceManifest.decode(Data(payload.value.utf8)),
+              manifest.version == evidence.captureMethodVersion.value else { return nil }
+        return manifest
+    }
+
+    /// Whether the candidate's evidence names one of this route's manifest versions.
     public static func hasJapanEvidence(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {
         input.evidence.contains { candidate.candidate.evidenceIDs.contains($0.evidenceID)
-            && $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }
+            && LabelPhotoJapanEvidenceManifest.isVersion($0.captureMethodVersion.value) }
     }
 
     /// On reopen the immutable source candidate keeps the manifest's name, brand and class.
@@ -621,7 +667,8 @@ public enum LabelPhotoJapanSource {
                                                candidate: PopulatedFoodCandidate) throws -> PopulatedFoodCandidate {
         let source = candidate.candidate
         guard source.evidenceIDs.count == 2, let evidence = input.evidence.first(where: { $0.evidenceID == source.evidenceIDs[0] }),
-              case let .text(payload) = evidence.originalPayload, let manifest = LabelPhotoJapanManifest.decode(Data(payload.value.utf8)) else {
+              case let .text(payload) = evidence.originalPayload,
+              let manifest = LabelPhotoJapanEvidenceManifest.decode(Data(payload.value.utf8))?.members else {
             throw LabelPhotoSourceError.invalidManifest("evidence")
         }
         return try PopulatedFoodCandidate(candidate: source, name: LedgerText(manifest.name),

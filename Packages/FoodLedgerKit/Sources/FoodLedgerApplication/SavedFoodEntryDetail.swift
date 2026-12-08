@@ -57,6 +57,10 @@ public struct SavedFoodEntryDetail: Sendable {
     /// A Japanese label photo's stored manifest (label-photo-ai-japan-v1, #593); nil for every
     /// other route. Its Confirm notes and detail lines arrive with the J3 presentation.
     public let labelPhotoJapan: LabelPhotoJapanManifest?
+    /// The column the person switched to on a photo entry (`label-photo-ai-v2` or
+    /// `label-photo-ai-japan-v2`, docs/confirm-column-choice-v1.md 16.2); nil for an unswitched one.
+    /// `labelPhoto` and `labelPhotoJapan` hold the manifest's members either way.
+    public let labelPhotoColumnChoice: LabelColumnChoice?
     /// The logged photo's attachment, when it is on this device (E15).
     public let labelPhotoAttachment: AttachmentDescriptor?
     /// "Fortification on the label" for a photo entry, worded as for a pasted label (#328 QA).
@@ -174,20 +178,25 @@ public struct SavedFoodEntryDetail: Sendable {
         pastedLabel = manifest
         let photoEvidence = stored.evidence.filter { stored.candidateDecision.candidate.evidenceIDs.contains($0.evidenceID) }
         if release?.sourceID.value == LabelPhotoSource.sourceID,
-           let manifestEvidence = photoEvidence.first(where: { $0.captureMethodVersion.value == LabelPhotoManifest.version }),
+           let manifestEvidence = photoEvidence.first(where: { LabelPhotoEvidenceManifest.isVersion($0.captureMethodVersion.value) }),
            case let .text(payload) = manifestEvidence.originalPayload {
-            labelPhoto = LabelPhotoManifest.decode(Data(payload.value.utf8))
+            let decoded = LabelPhotoEvidenceManifest.decode(Data(payload.value.utf8))
+            labelPhoto = decoded?.members
             labelPhotoJapan = nil
+            labelPhotoColumnChoice = decoded?.columnChoice
             labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
         } else if release?.sourceID.value == LabelPhotoSource.sourceID,
-                  let manifestEvidence = photoEvidence.first(where: { $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }),
+                  let manifestEvidence = photoEvidence.first(where: { LabelPhotoJapanEvidenceManifest.isVersion($0.captureMethodVersion.value) }),
                   case let .text(payload) = manifestEvidence.originalPayload {
+            let decoded = LabelPhotoJapanEvidenceManifest.decode(Data(payload.value.utf8))
             labelPhoto = nil
-            labelPhotoJapan = LabelPhotoJapanManifest.decode(Data(payload.value.utf8))
+            labelPhotoJapan = decoded?.members
+            labelPhotoColumnChoice = decoded?.columnChoice
             labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
         } else {
             labelPhoto = nil
             labelPhotoJapan = nil
+            labelPhotoColumnChoice = nil
             labelPhotoAttachment = nil
         }
         pastedLabelFortification = manifest.map { PastedLabelFortificationText.value(stored, manifest: $0) }
@@ -203,11 +212,13 @@ public struct SavedFoodEntryDetail: Sendable {
             : Dictionary(stored.resolutionVersion.nutrients.entries.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
         amountIsServings = FoodAmountServings.isServings(enteredUnit: enteredAmount.unit, conversion: stored.quantityConversion,
                                                          sourceID: release?.sourceID.value, basis: stored.resolution.basis)
+        let photoChoice = labelPhotoColumnChoice
         // The serving a servings amount went through: from the pasted manifest, or from a photo
         // manifest's projection onto the pasted shape (the same rule, 17.20).
         servingSize = amountIsServings && stored.quantityConversion != nil
             ? (manifest.flatMap { PastedLabelServingPolicy.storedServingSize($0, basis: stored.resolution.basis) }
-               ?? labelPhoto.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoSource.projection($0), basis: stored.resolution.basis) }
+               ?? labelPhoto.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoSource.projection($0, columnChoice: photoChoice),
+                                                                                 basis: stored.resolution.basis) }
                ?? labelPhotoJapan.flatMap { LabelPhotoServingPolicyJapan.storedServingSize($0, basis: stored.resolution.basis) })
             : nil
     }

@@ -154,9 +154,10 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
         }
     }
 
-    /// Whether any evidence is a Japanese label photo manifest (`label-photo-ai-japan-v1`).
+    /// Whether any evidence is a Japanese label photo manifest (`label-photo-ai-japan-v1`, or its
+    /// switched `label-photo-ai-japan-v2`, docs/confirm-column-choice-v1.md 16.2).
     public static func holdsJapanLabelPhoto(_ records: LedgerMutation) -> Bool {
-        records.evidence.contains { $0.captureMethodVersion.value == LabelPhotoJapanManifest.version }
+        records.evidence.contains { LabelPhotoJapanEvidenceManifest.isVersion($0.captureMethodVersion.value) }
     }
 
     /// Whether the records hold a recipe record, a recipe log binding or a mixture: a mixture

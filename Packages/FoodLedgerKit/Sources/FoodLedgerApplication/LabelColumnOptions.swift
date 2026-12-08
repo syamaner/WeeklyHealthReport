@@ -198,7 +198,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
         let isPhoto = input.sourceReleases.contains { $0.sourceReleaseID == candidate.candidate.sourceReleaseID
             && $0.sourceID.value == LabelPhotoSource.sourceID }
         guard isPhoto else { return nil }
-        if let photo = LabelPhotoServingPolicy.manifest(input, candidate: candidate) {
+        // A switched photo (16.2) reads its v2 members here: the options are of the stored candidate,
+        // and the selected column is the stored one either way.
+        if let photo = LabelPhotoSource.manifest(input, candidate: candidate)?.members {
             return LabelColumnOptions(candidate: photo.candidate, storedHeaderID: photo.storedHeaderID, storedBasis: basis,
                                       weightRule: .labelServingSize,
                                       servingSizeCorrected: photo.corrections.contains { $0.nutrient == servingSize })

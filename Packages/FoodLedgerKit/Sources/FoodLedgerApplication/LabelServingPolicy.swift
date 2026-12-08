@@ -8,7 +8,10 @@ import FoodLedgerDomain
 /// The Japanese label photo's `label-photo-serving-japan-v1` follows (docs/label-photo-ai-japan-v1.md
 /// section 5); it and v1 read disjoint manifest versions, so at most one of them applies either.
 /// Confirm, the save path, the Food Log and reopen all ask this composite, so a photo entry
-/// defaults to servings exactly as a pasted label does.
+/// defaults to servings exactly as a pasted label does. A switched Taiwan photo
+/// (`label-photo-ai-v2`, docs/confirm-column-choice-v1.md 16.5) keeps `label-photo-serving-v1`,
+/// read through `LabelPhotoSwitchedServing`; a switched Japan photo is read by the Japan method
+/// through `LabelPhotoJapanSource.manifest`, which returns v2's members.
 public enum LabelServingPolicy {
     /// Every servings method a label entry may record (append-only).
     public static let admittedVersions = PastedLabelServingPolicy.admittedVersions + [LabelPhotoServingPolicy.version,
@@ -16,23 +19,28 @@ public enum LabelServingPolicy {
 
     public static func serving(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> PositiveQuantity? {
         PastedLabelServingPolicy.serving(input, candidate: candidate) ?? LabelPhotoServingPolicy.serving(input, candidate: candidate)
+            ?? LabelPhotoSwitchedServing.serving(input, candidate: candidate)
             ?? LabelPhotoServingPolicyJapan.serving(input, candidate: candidate)
     }
 
     /// The method a servings amount is recorded under for this selection.
     public static func method(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> String? {
         if let pasted = PastedLabelServingPolicy.method(input, candidate: candidate) { return pasted }
-        if LabelPhotoServingPolicy.applies(input, candidate: candidate) { return LabelPhotoServingPolicy.version }
+        if LabelPhotoServingPolicy.applies(input, candidate: candidate) || LabelPhotoSwitchedServing.applies(input, candidate: candidate) {
+            return LabelPhotoServingPolicy.version
+        }
         return LabelPhotoServingPolicyJapan.applies(input, candidate: candidate) ? LabelPhotoServingPolicyJapan.version : nil
     }
 
     public static func servingsOnly(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {
         PastedLabelServingPolicy.servingsOnly(input, candidate: candidate) || LabelPhotoServingPolicy.servingsOnly(input, candidate: candidate)
+            || LabelPhotoSwitchedServing.servingsOnly(input, candidate: candidate)
             || LabelPhotoServingPolicyJapan.servingsOnly(input, candidate: candidate)
     }
 
     public static func wholePack(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> PastedLabelWholePack? {
         PastedLabelServingPolicy.wholePack(input, candidate: candidate) ?? LabelPhotoServingPolicy.wholePack(input, candidate: candidate)
+            ?? LabelPhotoSwitchedServing.wholePack(input, candidate: candidate)
             ?? LabelPhotoServingPolicyJapan.wholePack(input, candidate: candidate)
     }
 
@@ -40,7 +48,9 @@ public enum LabelServingPolicy {
     public static func verifies(_ stored: QuantityConversionVersion, input: PopulatedFoodConfirmation,
                                 candidate: PopulatedFoodCandidate) -> Bool {
         switch stored.methodVersion.value {
-        case LabelPhotoServingPolicy.version: LabelPhotoServingPolicy.verifies(stored, input: input, candidate: candidate)
+        case LabelPhotoServingPolicy.version:
+            LabelPhotoServingPolicy.verifies(stored, input: input, candidate: candidate)
+                || LabelPhotoSwitchedServing.verifies(stored, input: input, candidate: candidate)
         case LabelPhotoServingPolicyJapan.version: LabelPhotoServingPolicyJapan.verifies(stored, input: input, candidate: candidate)
         default: PastedLabelServingPolicy.verifies(stored, input: input, candidate: candidate)
         }
