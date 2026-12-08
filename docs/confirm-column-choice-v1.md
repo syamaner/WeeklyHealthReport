@@ -1,6 +1,6 @@
 # Confirm column choice v1 (#502)
 
-Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14). P2 implemented 8 December 2026 (the switch on pasted text, `pasted-nutrition-label-v3`; amendment in section 15). P3 implemented 8 December 2026 (the switch on the photo routes, `label-photo-ai-v2` and `label-photo-ai-japan-v2`; amendment in section 16); P4 not started.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
+Status: **accepted (owner decisions 6 December 2026). P1 implemented 7 December 2026 (read only, no persisted change; amendment in section 14). P2 implemented 8 December 2026 (the switch on pasted text, `pasted-nutrition-label-v3`; amendment in section 15). P3 implemented 8 December 2026 (the switch on the photo routes, `label-photo-ai-v2` and `label-photo-ai-japan-v2`; amendment in section 16). P4 simulator walk done 8 December 2026 (section 17); the owner's device check on real labels is outstanding.** The owner took the recommendation on all five questions (section 12; recorded on [PR 613](https://github.com/syamaner/WeeklyHealthReport/pull/613#issuecomment-7459884571)).
 Wireframe: [`designs/confirm-column-choice-v1/Confirm-read-from.html`](designs/confirm-column-choice-v1/Confirm-read-from.html) (three phone frames: default text size, after a switch, and an accessibility text size).
 
 It amends:
@@ -394,3 +394,24 @@ A switched photo entry restored onto a build from before P3 decodes, but its v2 
 ### 16.11 Freezes
 
 No pinned file changes: the v2 codecs, the dispatchers and the Taiwan servings reader are new files beside the frozen v1 codecs and policies, and `PastedLabelSource.swift` and `PastedLabelConfirmation.swift` are called, not edited. No fresh reading set is needed, because no reading, wire, prompt or rule version changes.
+
+## 17. P4 journey walk (8 December 2026)
+
+The `journey-qa` role walked Confirm in the iPhone 17 Pro simulator at main `ca6e2406`, with synthetic labels only: pasted text (a headed two-column label and an unheaded table through the basis sheet), the Taiwan label photo through the scripted transport (`-LabelPhotoRoute answer`, no network, placeholder key) and the Japan photo route. Simulator runs prove software behaviour only; they are not a device check.
+
+Passed on every route reached: "Read from" names the column and the other columns are offered; a switch with nothing to lose applies at once, and one with corrections or photo checks asks first with the section 6 copy, Cancel keeping everything; values, amount and unit follow the column; Log saves and reopening shows the chosen column with "Also on the label" and the saved footer; an unswitched save is unchanged; the photo route's Developer tools line names the switch; at the largest accessibility size the choice becomes a full-width list that wraps without truncation, as in wireframe frame 3; selection never relies on colour alone; targets are at least 44 pt; copy is British English with no emoji.
+
+One defect was fixed in this phase: the caption "1 serving = 30 g" (section 4 step 3, the section 6 copy table and wireframe frame 2) was missing. It now shows under the amount whenever the amount is in a label's servings and the serving's weight or volume is declared, with a spoken form ("1 serving is 30 grams") and the 14.6 "about" kept for an approximate printed serving size ("1 serving = about 30 g"), and hides while the amount is in grams or mL or a measured weight is being entered. It is presentation only: no stored value, manifest or rule changes. The fix was not walked again in the simulator; view-model and presentation tests cover it, and the device check will show it on screen.
+
+Not reached, and why:
+
+- A two-column Japan Confirm: the scripted Japan reply and its sample image carry one header, so the Japan route was seen with its one-column footer only. The device check covers it.
+- The Developer tools line after a pasted-text switch: the pasted reader's lines clear when the paste screen closes, and Settings cannot open over Confirm. The line is covered by the P2 presentation tests.
+- Live VoiceOver: no accessibility-tree tool for the simulator was available; the labels were checked in source.
+
+Low findings left as they are, with the reason:
+
+- The nutrition header reads "Nutrition for amount eaten / For 45 g eaten" where frame 2 shows "Nutrition for 1.5 servings (45 g)", and the guidance, Whole pack and measured weight rows sit between "Read from" and the amount field; a "Printed:" subtitle shows at the default size. These are existing Confirm layout, shared by routes outside this contract; the wireframe is design input (section 9), and moving them is a separate Confirm layout change.
+- On an unheaded label the basis sheet's Change link sits in the "From pasted label" section rather than in the "Read from" row. Section 3 says the link "stays as it is", and the existing link is where it always was; the state table's "keeps the basis sheet's Change link" is read as keeping that link, so this stands.
+- The saved entry's source line differs by route ("Read from: Per serving, 30 g" on a switched pasted entry, "From a label photo · per serving (30 g)" on a photo). Both name the column; aligning the wording is a copy follow-up, not a rule.
+- The crop screen truncates its title and buttons at the largest accessibility size. It comes before Confirm and this contract does not change it; it is recorded for a separate fix.

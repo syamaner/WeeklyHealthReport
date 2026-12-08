@@ -131,6 +131,22 @@ public enum LabelColumnText {
         }
     }
 
+    /// "1 serving = 30 g" under the amount while it is in servings and the serving weight or volume is
+    /// declared (docs/confirm-column-choice-v1.md section 4 step 3 and the section 6 copy table). An
+    /// approximate serving size keeps its "about" (14.6): "1 serving = about 30 g".
+    public static func servingWeightCaption(_ serving: PositiveQuantity, approximate: Bool = false) -> (text: String, spoken: String)? {
+        guard serving.unit == .grams || serving.unit == .millilitres else { return nil }
+        let about = approximate ? "about " : ""
+        return ("1 serving = \(about)\(amount(serving, spoken: false))", "1 serving is \(about)\(amount(serving, spoken: true))")
+    }
+
+    /// Whether the serving the amount uses is the label's approximate printed serving size (14.6),
+    /// whichever columns are printed. A serving size the person corrected or entered is exact, even to
+    /// the same number.
+    public static func servingIsApproximate(_ serving: PositiveQuantity, options: LabelColumnOptions?) -> Bool {
+        options?.approximateServing == serving
+    }
+
     static func amount(_ quantity: PositiveQuantity, spoken: Bool) -> String {
         // Significant digits, so a small positive weight is never shown as 0.
         let number = quantity.value.formatted(.number.precision(.significantDigits(1...6)).grouping(.never).locale(Locale(identifier: "en_GB")))

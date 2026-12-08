@@ -77,6 +77,41 @@ final class ConfirmReadFromPresentationTests: XCTestCase {
         XCTAssertEqual(row.footer, "This is the only column on the label.")
     }
 
+    /// The servings caption keeps "about" for an approximate printed serving size (14.6), on the
+    /// per-serving column and on a per-100 column logged in servings; a correction is exact (P4, #502).
+    func testTheServingCaptionKeepsAboutForAnApproximateServingSize() throws {
+        let about = PastedLabelManifest.Candidate.ServingSize(printedText: "Serving size about 30g", decimalText: "30", unit: "g", canonicalUnit: "g")
+        let thirty = try Self.grams(30)
+        let per100 = try Self.options([("h1", "per_100g", "Per 100g"), ("h2", "per_serving", "Per serving")], stored: "h1",
+                                      basis: .per100Grams, servingSize: about)
+        let perServing = try Self.options([("h1", "per_serving", "Per serving")], stored: "h1", basis: .perServing(thirty), servingSize: about)
+        for options in [per100, perServing] {
+            let approximate = LabelColumnText.servingIsApproximate(thirty, options: options)
+            let caption = try XCTUnwrap(LabelColumnText.servingWeightCaption(thirty, approximate: approximate))
+            XCTAssertEqual(caption.text, "1 serving = about 30 g")
+            XCTAssertEqual(caption.spoken, "1 serving is about 30 grams")
+        }
+        let candidate = PastedLabelManifest.Candidate(route: "A", inputSHA256: String(repeating: "0", count: 64), declined: false,
+            declineReasons: [], wouldMarkReady: true, language: "en", servingSize: about, servingsPerPack: nil,
+            headers: [.init(headerID: "h1", printedText: "Per serving", basis: "per_serving", servingConversion: nil)], cells: [], warnings: [])
+        let corrected = try XCTUnwrap(Options(candidate: candidate, storedHeaderID: "h1", storedBasis: .perServing(thirty),
+                                              weightRule: .labelServingSize, servingSizeCorrected: true))
+        XCTAssertFalse(LabelColumnText.servingIsApproximate(thirty, options: corrected), "a correction is exact, even to the same number")
+        // On a per-100 column the other per-serving column still prints "about", but the amount uses
+        // the person's corrected serving, so the caption is exact.
+        let twoColumns = PastedLabelManifest.Candidate(route: "A", inputSHA256: String(repeating: "0", count: 64), declined: false,
+            declineReasons: [], wouldMarkReady: true, language: "en", servingSize: about, servingsPerPack: nil,
+            headers: [.init(headerID: "h1", printedText: "Per 100g", basis: "per_100g", servingConversion: nil),
+                      .init(headerID: "h2", printedText: "Per serving", basis: "per_serving", servingConversion: nil)], cells: [], warnings: [])
+        let per100Corrected = try XCTUnwrap(Options(candidate: twoColumns, storedHeaderID: "h1", storedBasis: .per100Grams,
+                                                    weightRule: .labelServingSize, servingSizeCorrected: true))
+        XCTAssertFalse(LabelColumnText.servingIsApproximate(thirty, options: per100Corrected))
+        // A label printing only per 100 g still keeps "about" for its approximate serving size.
+        let per100Only = try Self.options([("h1", "per_100g", "Per 100g")], stored: "h1", basis: .per100Grams, servingSize: about)
+        XCTAssertTrue(LabelColumnText.servingIsApproximate(thirty, options: per100Only))
+        XCTAssertFalse(LabelColumnText.servingIsApproximate(thirty, options: nil))
+    }
+
     func testAnApproximateServingSizeIsNeverShownAsExact() throws {
         let about = PastedLabelManifest.Candidate.ServingSize(printedText: "Serving size about 30g", decimalText: "30", unit: "g", canonicalUnit: "g")
         let other = try Self.options([("h1", "per_100g", "Per 100g"), ("h2", "per_serving", "Per serving")], stored: "h1",

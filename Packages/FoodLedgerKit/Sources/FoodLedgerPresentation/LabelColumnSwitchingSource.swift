@@ -41,7 +41,8 @@ extension LabelPhotoSavedEntryText {
                                          servingSizeCorrected: manifest.corrections.contains { $0.nutrient == PastedLabelManifest.Correction.servingSize })
         } else if let manifest = detail.labelPhotoJapan {
             options = LabelColumnOptions(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID, storedBasis: detail.basis,
-                                         weightRule: .headerOwnWeight)
+                                         weightRule: .headerOwnWeight,
+                                         servingSizeCorrected: manifest.corrections.contains { $0.nutrient == PastedLabelManifest.Correction.servingSize })
         } else {
             options = nil
         }

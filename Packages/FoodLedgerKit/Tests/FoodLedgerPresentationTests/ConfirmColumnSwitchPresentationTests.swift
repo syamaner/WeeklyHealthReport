@@ -45,6 +45,27 @@ final class ConfirmColumnSwitchPresentationTests: XCTestCase {
         XCTAssertEqual(model.state.quantity.unit, .grams)
     }
 
+    /// Section 4 step 3 and the section 6 copy table: "1 serving = 30 g" under an amount in servings
+    /// when the serving weight is declared, and nothing while the amount is in grams (P4 walk, #502).
+    func test7AServingsAmountShowsTheDeclaredServingWeight() throws {
+        let (model, source, _) = try confirm()
+        XCTAssertNil(model.labelServingWeightCaption, "per 100 g in grams: no caption")
+        model.selectLabelColumn("h1", source: source)
+        let caption = try XCTUnwrap(model.labelServingWeightCaption)
+        XCTAssertEqual(caption.text, "1 serving = 30 g")
+        XCTAssertEqual(caption.spoken, "1 serving is 30 grams")
+        model.send(.setQuantity(45, .grams))
+        XCTAssertNil(model.labelServingWeightCaption, "an amount in grams needs no serving caption")
+    }
+
+    func test7AServingCaptionCoversVolumeAndSkipsAServingWithNoWeight() throws {
+        let volume = try XCTUnwrap(LabelColumnText.servingWeightCaption(try PositiveQuantity(value: 250, unit: .millilitres)))
+        XCTAssertEqual(volume.text, "1 serving = 250 mL")
+        XCTAssertEqual(volume.spoken, "1 serving is 250 millilitres")
+        XCTAssertNil(LabelColumnText.servingWeightCaption(try PositiveQuantity(value: 1, unit: .count)),
+                     "a serving with no stated weight gets no caption: nothing is invented")
+    }
+
     func test7WithCorrectionsItAsksFirstCancelKeepsAllAndConfirmRemovesThem() throws {
         let (model, source, _) = try confirm()
         XCTAssertNil(source.setValue("protein", text: "5.4", unit: "g"))
