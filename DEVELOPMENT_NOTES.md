@@ -5982,16 +5982,16 @@ Feature cost and rework: no stored format, queue model, consent rule or egress c
 
 ## WHR-620-2026-12-09: Claude Code CI timing step retry (#620)
 
-The orchestrating Claude Code session (`claude-opus-5-5`, session `a8edc589`) fixed #620 on `fix/620-ci-timing-retry`. The "Collect workflow step timings" step ran under `set -euo pipefail`, so a single GitHub API error (HTTP 502 twice on PR 619) ended the step and failed "Build and test" after every test had passed. A failed `gh api` call now counts as one unsuccessful attempt, the back-off grows from 5 to 30 seconds over five attempts, and the step still exits 1 when every attempt fails, so a missing timing record still shows. Checked locally by running the step's script against a fake `gh` that fails 0, 2, 4 and 5 times (the first three pass, the last fails as intended), plus `actionlint`. Codex review of the diff found no defects. The invariant reviewer was skipped: the change touches CI only, with no product rule, contract or egress.
+The orchestrating Claude Code session (`claude-opus-5-5`, session `a8edc589`) fixed #620 on `fix/620-ci-timing-retry`. The "Collect workflow step timings" step ran under `set -euo pipefail`, so a single GitHub API error (HTTP 502 twice on PR 619) ended the step and failed "Build and test" after every test had passed. A failed `gh api` call now counts as one unsuccessful attempt, the back-off grows from 5 to 30 seconds over five attempts, and the step still exits 1 when every attempt fails, so a missing timing record still shows. Checked locally by running the step's script against a fake `gh` that fails 0, 2, 4 and 5 times (the first three pass, the last fails as intended), plus `actionlint`. Codex review of the diff found no defects. CI then showed a second cause: after two runner-starved attempts, the third ran and `BackgroundExportDiagnosticTests.testABudgetCancelledReadDoesNotThrottleTheNextOpportunity` failed and hung until the 30-minute job limit. The test fired the fake clock before the budget's sleep was armed, so the gated read was never cancelled; the two other tests in the file already wait for the sleeper. The test now waits for it too, and opens the gate before its second call, so a failed wait fails instead of hanging (a Codex P2, folded; its re-review was clean). Twenty local runs of the diagnostic suite passed. The invariant reviewer was skipped: the change touches CI and one test only, with no product rule, contract or egress.
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Fix, local simulation and review | 860,720 (852,884) | 7,818 | 3,682 | 864,402 | **$0.31** |
+| Fix, local simulation, flaky test fix and reviews | 4,350,161 (4,321,309) | 28,766 | 15,324 | 4,365,485 | **$1.40** |
 
-Method: `phase_usage.py --format claude --since 2026-12-09T14:15:15Z --include-subagents` on the orchestrating session's transcript, read at 14:16:22Z. The cache-write tokens are part of the input figure and were all 1-hour writes. Not measured: the Codex review, which ran outside this transcript, and this row's edit, the commit, push and PR after 14:16:22Z.
+Method: `phase_usage.py --format claude --since 2026-12-09T14:15:15Z --include-subagents` on the orchestrating session's transcript, read at 16:04:44Z. The cache-write tokens are part of the input figure and were all 1-hour writes. Not measured: the three Codex reviews, which ran outside this transcript, and this row's edit, the commit and push after 16:04:44Z.
 
 Excluded: Codex usage and hosted checks.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 9 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
-Feature cost and rework: one workflow step changed; no app code, stored format or rule. No rework.
+Feature cost and rework: one workflow step and one test changed; no app code, stored format or rule. Rework was the one review fold.
