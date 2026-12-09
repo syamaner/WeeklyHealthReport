@@ -5979,3 +5979,19 @@ Excluded: Codex usage, hosted checks and a device check, which has not run.
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 9 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: no stored format, queue model, consent rule or egress change. The token provider and the binding read each gained one small, tested decision, and the coordinator one pass-through. Rework was limited to the two review folds. The re-confirm sheet still starts with both files off (owner decision P0-Q1); already stuck devices still need one re-confirm after updating.
+
+## WHR-620-2026-12-09: Claude Code CI timing step retry (#620)
+
+The orchestrating Claude Code session (`claude-opus-5-5`, session `a8edc589`) fixed #620 on `fix/620-ci-timing-retry`. The "Collect workflow step timings" step ran under `set -euo pipefail`, so a single GitHub API error (HTTP 502 twice on PR 619) ended the step and failed "Build and test" after every test had passed. A failed `gh api` call now counts as one unsuccessful attempt, the back-off grows from 5 to 30 seconds over five attempts, and the step still exits 1 when every attempt fails, so a missing timing record still shows. Checked locally by running the step's script against a fake `gh` that fails 0, 2, 4 and 5 times (the first three pass, the last fails as intended), plus `actionlint`. Codex review of the diff found no defects. The invariant reviewer was skipped: the change touches CI only, with no product rule, contract or egress.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fix, local simulation and review | 860,720 (852,884) | 7,818 | 3,682 | 864,402 | **$0.31** |
+
+Method: `phase_usage.py --format claude --since 2026-12-09T14:15:15Z --include-subagents` on the orchestrating session's transcript, read at 14:16:22Z. The cache-write tokens are part of the input figure and were all 1-hour writes. Not measured: the Codex review, which ran outside this transcript, and this row's edit, the commit, push and PR after 14:16:22Z.
+
+Excluded: Codex usage and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 9 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: one workflow step changed; no app code, stored format or rule. No rework.
