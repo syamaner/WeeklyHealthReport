@@ -641,11 +641,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for _ in 1 2 3 4 5; do
-            gh api \
+          # A failed API call (for example HTTP 502) counts as one unsuccessful
+          # attempt instead of ending the step (#620); the back-off grows each time.
+          for delay in 5 10 20 30 0; do
+            if gh api \
               "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
-              > "$RUNNER_TEMP/actions-jobs.json"
-            if jq -e '
+              > "$RUNNER_TEMP/actions-jobs.json" \
+              && jq -e '
               .jobs[]
               | select(.name == "Build and test")
               | .steps[]
@@ -654,7 +656,7 @@ jobs:
             ' "$RUNNER_TEMP/actions-jobs.json" > /dev/null; then
               exit 0
             fi
-            sleep 2
+            sleep "$delay"
           done
           echo "completed artifact-upload timing was unavailable" >&2
           exit 1

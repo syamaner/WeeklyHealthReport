@@ -517,12 +517,15 @@ final class BackgroundExportDiagnosticTests: XCTestCase {
         let gate = AsyncGate()
         harness.capture.gate = gate
         harness.diagnostic.observerCallback(initial: false, completion: DiagnosticCompletion {})
-        await waitUntil { harness.capture.captured.count == 1 }
+        // Wait for the budget's sleep too: firing before it is armed leaves the read gated for ever (#620).
+        await waitUntil { harness.capture.captured.count == 1 && harness.clock.sleeperCount == 1 }
         harness.clock.fireSleepers()
         await waitUntil { harness.store.written.count == 1 }
         XCTAssertEqual(harness.store.state?.reads, [])
 
         harness.capture.gate = nil
+        // A no-op when the budget cancelled the read; after a failed wait it lets the test fail instead of hanging.
+        gate.open()
         _ = await harness.diagnostic.opportunity(.scheduledRefresh, task: .refresh)
         XCTAssertEqual(harness.capture.captured.count, 2)
         XCTAssertEqual(harness.store.state?.reads.count, 1)
