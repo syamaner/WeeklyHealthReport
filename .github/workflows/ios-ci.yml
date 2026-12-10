@@ -521,8 +521,10 @@ jobs:
     needs: changes
     # Fail closed: only an explicit documentation-only decision skips this job.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # The suite took 17 minutes on 25 October 2026 (PR #324) and grows with the photo route.
-    timeout-minutes: 30
+    # The suite took 17 minutes on 25 October 2026 (PR #324); by December 2026 successful runs took
+    # 17 to 29 minutes, so a slow runner hit 30 with every test passing (#626). Per-test time limits
+    # in the test step stop a hung test long before this job limit.
+    timeout-minutes: 45
 
     steps:
       - name: Check out repository
@@ -598,6 +600,8 @@ jobs:
             -enableCodeCoverage YES \
             -resultBundlePath "$RUNNER_TEMP/WeeklyHealthReportTests.xcresult" \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 \
             ENABLE_DEBUG_DYLIB=NO \
             CODE_SIGNING_ALLOWED=NO
 
