@@ -5995,3 +5995,19 @@ Excluded: Codex usage and hosted checks.
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 9 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: one workflow step and one test changed; no app code, stored format or rule. Rework was the one review fold.
+
+## WHR-624-2026-12-10: Claude Code FoodLedgerKit contract tests east of UTC (#624)
+
+The orchestrating Claude Code session (`claude-opus-5-5`, session `a8edc589`) fixed #624 on `fix/jst-test-timezone`. On a machine east of UTC, 14 assertions failed in three FoodLedgerKit contract tests (two recipe tests and one Confirm enrichment export test). The tests built `FoodConfirmationService` without a calendar, so it used the device calendar, and the fixture time (22:13 UTC on 14 November 2023) is already the 15th in Tokyo. The tests now pass the calendar they already assume: the recipe fixtures' London calendar and a new UTC `LedgerFixtures.calendar` for the Open Food Facts estimate service helper. The app's device-calendar default is unchanged and correct. Evidence: the contract target passed (856 tests, 0 failures) under `TZ=Asia/Tokyo`, `America/Los_Angeles` and `Europe/London`; the verbatim FoodLedgerKit gate on this JST machine passed every contract test but had 5 failures in `FoodLabelPhotoCaptureTests`, each an `e5rtError` from the on-device Vision runtime, and that target then passed on its own (98 tests, 0 failures), as it had in two earlier full runs the same day. The boundaries gate passed. Codex review found no defects. The invariant reviewer was skipped: the change is test-only, with no product rule, contract or egress.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reproduce, fix, time-zone runs and review | 5,798,488 (5,633,125) | 165,291 | 11,585 | 5,810,073 | **$2.68** |
+
+Method: `phase_usage.py --format claude --since 2026-12-10T08:17:25Z --include-subagents` on the orchestrating session's transcript, read at 10:22:39Z. The cache-write tokens are part of the input figure and were all 1-hour writes. Not measured: the Codex review, which ran outside this transcript, and this row's edit, the commit, push and PR after 10:22:39Z.
+
+Excluded: Codex usage and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 10 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: three test files; no app code, stored format or rule. No rework.

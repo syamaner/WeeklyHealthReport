@@ -14,6 +14,11 @@ struct TestHarness {
 enum LedgerFixtures {
     static let date = Date(timeIntervalSince1970: 1_700_000_000)
     static let clock = FixedClock(value: date)
+    /// The reporting calendar for fixtures whose export or day keys use UTC, so a save's local day
+    /// does not follow the machine's time zone (22:13 UTC on `date` is already the next day in Tokyo).
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!; return calendar
+    }()
     static let encoder = FoundationCanonicalJSONEncoder()
     static let digester = SHA256Digester()
 
