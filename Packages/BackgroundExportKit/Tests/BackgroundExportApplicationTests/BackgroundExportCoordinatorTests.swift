@@ -508,6 +508,68 @@ final class BackgroundExportCoordinatorTests: XCTestCase {
         XCTAssertFalse(h.queue.storedPayloadIDs().contains("captured"))
     }
 
+    /// #628: items bound to references the replaced binding document no longer holds are retained
+    /// for checking (held) or removed (replaceable), their tracks lose `pendingOther`, items under
+    /// known references stay, and a second call changes nothing.
+    func testItemsOutsideTheKnownBindingsAreRetainedForCheckingNotLeftToBlock() async throws {
+        let h = H()
+        let held = h.queued("held", date: "2026-11-28", state: .uncertain, submittedOnce: true)
+        let captured = h.queued("captured", kind: .food)
+        let kept = h.queued("kept", date: "2026-11-26", state: .uncertain, submittedOnce: true, binding: "binding-2")
+        h.enable(items: [held, captured, kept].map { ($0.0, $0.1) },
+                 tracks: [ExportTrack(key: held.0.trackKey, block: .pendingOther)])
+        try await h.coordinator.retainItemsOutside(knownBindingRefs: ["binding-2"])
+        XCTAssertEqual(h.state.items.map(\.itemID), ["kept"])
+        XCTAssertEqual(try h.queue.retained().map(\.id), ["held"])
+        XCTAssertEqual(try h.queue.retained().map(\.origin), [.reset], "checkable, not a forgotten folder")
+        XCTAssertFalse(h.queue.storedPayloadIDs().contains("captured"))
+        XCTAssertNil(h.state.track(held.0.trackKey)?.block, "no held item is left to clear pendingOther")
+        try await h.coordinator.retainItemsOutside(knownBindingRefs: ["binding-2"])
+        XCTAssertEqual(h.state.items.map(\.itemID), ["kept"])
+        XCTAssertEqual(try h.queue.retained().map(\.id), ["held"])
+    }
+
+    /// #628: the retained item reaches "Check pending uploads", which finds it already committed
+    /// under a known binding (the same folder confirmed again).
+    func testARetainedItemFromAReplacedBindingIsResolvedByCheckPendingUploads() async throws {
+        let h = H()
+        let coordinator = BackgroundExportCoordinator(.init(
+            reader: h.reader, queue: h.queue, transfer: h.transfer, scheduler: h.scheduler, clock: h.clock,
+            calendar: { H.calendar }, randomness: h.randomness, protectedData: h.protectedData, mirror: h.mirror,
+            resetting: h.queue
+        ))
+        let held = h.queued("held", date: "2026-11-28", state: .uncertain, submittedOnce: true)
+        h.enable(items: [held])
+        try await coordinator.retainItemsOutside(knownBindingRefs: ["binding-new"])
+        // A newer capture of that day, held back by the old operation still pending in Drive.
+        let newer = h.queued("newer", date: "2026-11-28", state: .blocked, block: .pendingOther, content: 2, binding: "binding-new")
+        h.queue.seed(ExportQueueState(consent: h.state.consent, tracks: [ExportTrack(key: newer.0.trackKey, block: .pendingOther)], items: [newer.0]),
+                     payloads: [newer.0.itemID: try XCTUnwrap(newer.1)])
+        let counts = await coordinator.pendingCounts()
+        XCTAssertEqual(counts, PendingCounts(heldItems: 0, retainedToCheck: 1, retainedForgotten: 0))
+        await h.transfer.arrangePending(try XCTUnwrap(held.1), kind: .health, reportDate: "2026-11-28", committed: true)
+        let outcome = await coordinator.checkPendingUploads()
+        XCTAssertEqual(outcome, .checked(resolved: 1, unresolved: 0, notSent: 0))
+        XCTAssertNil(h.state.track(newer.0.trackKey)?.block, "the settled operation no longer holds the newer capture")
+        XCTAssertNil(h.state.items.first?.block)
+    }
+
+    /// #628: with no queue yet there is nothing to retain; a locked or unreadable queue throws.
+    func testRetainingOutsideKnownBindingsNeedsAReadableQueueOnlyWhenOneExists() async {
+        let missing = H()
+        missing.queue.setLoadFailure(.missing)
+        do { try await missing.coordinator.retainItemsOutside(knownBindingRefs: []) } catch { XCTFail("no queue is not an error: \(error)") }
+        XCTAssertEqual(missing.queue.commits, 0)
+        for failure in [QueueLoadFailure.unavailable, .corrupt] {
+            let h = H()
+            h.queue.setLoadFailure(failure)
+            do {
+                try await h.coordinator.retainItemsOutside(knownBindingRefs: [])
+                XCTFail("\(failure) should throw")
+            } catch {}
+        }
+    }
+
     // MARK: Scheduling
 
     func testARunRequestsTheNextRefreshAndAnUploadForRemainingWork() async {

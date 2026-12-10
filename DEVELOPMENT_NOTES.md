@@ -6027,3 +6027,19 @@ Excluded: Codex usage and hosted checks.
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 10 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: one workflow job changed; no app code, stored format or rule. No rework. Making the suite faster (parallel testing, cheaper rendering tests) is left as a separate change.
+
+## WHR-628-2026-12-11: Claude Code corrupt binding document recovery (#628)
+
+The orchestrating Claude Code session (`claude-opus-5-5`, session `a8edc589`) fixed #628 on `fix/628-corrupt-binding-recovery`. A corrupt background-export binding document had no way out: every run read it as `blocked(.internal)`, Retry read it again, and Turn on failed with "Unlock your iPhone and try again" because adding the binding loaded the document first. The owner chose to keep the `internal` read and repair on the person's confirmation. Turn on now retains held queue items whose binding reference the document does not hold (all of them, when it is corrupt) for "Check pending uploads", removes replaceable ones and clears their tracks' `pendingOther`, then replaces only a corrupt document (never one of another `binding_version`), writes consent and clears `internal` as well as `destination`, reporting a failed clear. A new `ExportQueueTransaction.retainedForCheck` keeps those payloads under the existing reset file name, so there is no format change, and "Check pending uploads" clears `pendingOther` for a settled retained payload's day and kind before removing it. The spec gains an amendment under 6.1. Evidence: all seven gates passed (FoodLedgerKit 856 XCTest and 145 Swift Testing, boundaries, DriveExportKit 46, BackgroundExportKit 90 plus file-queue tests after one test fix, analyze, app tests, `git diff --check`). Three rounds of blind invariant review (FAIL, FAIL, then PASS WITH CHANGES) and four Codex passes; every sound finding was fixed, including a shared port contract case for the new field.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Investigate, fix, three review rounds and gates | 31,028,873 (30,485,455) | 543,094 | 119,780 | 31,148,653 | **$12.05** |
+
+Method: `phase_usage.py --format claude --since 2026-12-10T21:02:58Z --include-subagents` on the orchestrating session's transcript, read at 2026-12-11T21:42:08Z. The cache-write tokens are part of the input figure: 264,116 were 5-minute writes and 278,978 1-hour writes. Not measured: the Codex reviews, which ran outside this transcript, and this row's edit, the commit, push and PR after 21:42:08Z.
+
+Excluded: Codex usage and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 11 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: one queue port field with both implementations and a shared contract case, a coordinator method, one binding store method and the Turn on order; no stored format change. Rework: two review rounds redesigned where orphaned held items go (first forgotten-folder retention, then checkable retention with `pendingOther` clears). Accepted Low: a readable but unwritable empty queue can let the document be replaced before the consent write fails; the next confirmation recovers. Open owner question: a document of another `binding_version` still shows the unlock message, as before.

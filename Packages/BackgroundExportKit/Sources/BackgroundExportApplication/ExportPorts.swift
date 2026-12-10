@@ -181,15 +181,20 @@ public enum QueueCommitFailure: Error, Sendable, Equatable {
 public struct ExportQueueTransaction: Sendable, Equatable {
     public let addedPayloads: [String: Data]
     public let removedPayloads: Set<String>
-    /// Payloads moved to `retained/` rather than deleted (spec 5.4 and 8.4).
+    /// Payloads moved to `retained/` rather than deleted, as having no known destination (spec 8.4).
     public let retainedPayloads: Set<String>
+    /// Payloads moved to `retained/` for "Check pending uploads" to match by content against the
+    /// known bindings, listed with origin `.reset` (#628: held items whose binding document was replaced).
+    public let retainedForCheck: Set<String>
     public let state: ExportQueueState
 
-    public init(state: ExportQueueState, addedPayloads: [String: Data] = [:], removedPayloads: Set<String> = [], retainedPayloads: Set<String> = []) {
+    public init(state: ExportQueueState, addedPayloads: [String: Data] = [:], removedPayloads: Set<String> = [], retainedPayloads: Set<String> = [],
+                retainedForCheck: Set<String> = []) {
         self.state = state
         self.addedPayloads = addedPayloads
         self.removedPayloads = removedPayloads
         self.retainedPayloads = retainedPayloads
+        self.retainedForCheck = retainedForCheck
     }
 }
 

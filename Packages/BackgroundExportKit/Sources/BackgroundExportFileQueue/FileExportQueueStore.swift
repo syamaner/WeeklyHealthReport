@@ -122,14 +122,21 @@ public final class FileExportQueueStore: ExportQueueStoring, ExportQueueResettin
                 }
                 // (1b) Retained payloads are copied into `retained/`, protected, before the state
                 // stops naming them, so a crash or failure later never loses one (review finding 4).
-                if !transaction.retainedPayloads.isEmpty {
+                if !transaction.retainedPayloads.isEmpty || !transaction.retainedForCheck.isEmpty {
                     try FileManager.default.createDirectory(at: retainedURL, withIntermediateDirectories: true)
                     try protect(retainedURL)
                     for itemID in transaction.retainedPayloads.sorted() {
                         let source = payloadURL(itemID)
                         guard FileManager.default.fileExists(atPath: source.path) else { continue }
-                        // Only a forgotten folder retains through a commit (spec 8.4).
+                        // A forgotten folder (spec 8.4): no destination to check against.
                         try write(try Data(contentsOf: source), to: forgottenURL(itemID))
+                    }
+                    for itemID in transaction.retainedForCheck.sorted() {
+                        let source = payloadURL(itemID)
+                        guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                        // A replaced binding document (#628): kept under the name a reset uses, so
+                        // "Check pending uploads" matches it against the known bindings.
+                        try write(try Data(contentsOf: source), to: payloadURL(itemID, retained: true))
                     }
                 }
                 if stage == .payloadsWritten { return }
@@ -145,7 +152,7 @@ public final class FileExportQueueStore: ExportQueueStoring, ExportQueueResettin
             // replaced, so a failure here is not a failed commit, and the next load's orphan
             // cleanup deletes what is left.
             guard !failAfterStateReplace else { return }
-            for itemID in transaction.removedPayloads.union(transaction.retainedPayloads).sorted() {
+            for itemID in transaction.removedPayloads.union(transaction.retainedPayloads).union(transaction.retainedForCheck).sorted() {
                 try? removeIfPresent(payloadURL(itemID))
             }
         }

@@ -58,6 +58,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         var added: [String: Data] = [:]
         var removed: Set<String> = []
         var retained: Set<String> = []
+        var retainedForCheck: Set<String> = []
     }
 
     private enum Loaded {
@@ -474,7 +475,17 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 case .unknown, .waiting, .blocked, .notAttempted: false
                 }
             }
-            if settled, (try? deps.resetting?.removeRetained(id: payload.id)) != nil {
+            // Its operation has settled, so a newer capture of that day and kind that it held back
+            // (`pendingOther`) may go, as when a held item resolves (#628 review). That is recorded
+            // before the payload is removed, so a failed write keeps it for the next check.
+            if settled,
+               mutate({ state in
+                   for key in Set(state.tracks.map(\.key)) where key.kind == kind && key.day.date == date {
+                       Self.clearPendingOther(&state, key: key)
+                   }
+                   return Changes()
+               }) != nil,
+               (try? deps.resetting?.removeRetained(id: payload.id)) != nil {
                 resolved += 1
             } else {
                 unresolved += 1
@@ -574,12 +585,36 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     }
 
     public func moveUnresolvedToRetained(bindingRef: String) async throws {
+        try retain(forCheck: false) { $0 == bindingRef }
+    }
+
+    /// Items whose `binding_ref` is not among `knownBindingRefs` can no longer be resolved by
+    /// reference (their binding document was replaced, #628): held items move to retained for
+    /// "Check pending uploads" to match by content against the known bindings (they may already be
+    /// in the confirmed folder), their tracks lose any `pendingOther` they held, and replaceable
+    /// ones are removed. Run before a confirmation is written, so
+    /// an automatic reconcile never meets an unknown reference and blocks the kind. Idempotent.
+    public func retainItemsOutside(knownBindingRefs: Set<String>) async throws {
+        // No queue yet (a first Turn on) holds nothing to retain.
+        if case .stop(.off) = load() { return }
+        try retain(forCheck: true) { !knownBindingRefs.contains($0) }
+    }
+
+    private func retain(forCheck: Bool, where matches: (String) -> Bool) throws {
         let result = mutate { state in
             var changes = Changes()
-            for item in state.items where item.bindingRef == bindingRef {
-                if item.slot == .held { changes.retained.insert(item.itemID) } else { changes.removed.insert(item.itemID) }
+            var heldTracks: Set<ExportTrackKey> = []
+            for item in state.items where matches(item.bindingRef) {
+                if item.slot == .held {
+                    if forCheck { changes.retainedForCheck.insert(item.itemID) } else { changes.retained.insert(item.itemID) }
+                    heldTracks.insert(item.trackKey)
+                } else {
+                    changes.removed.insert(item.itemID)
+                }
             }
-            state.items.removeAll { $0.bindingRef == bindingRef }
+            state.items.removeAll { matches($0.bindingRef) }
+            // A held item gone from the queue no longer holds its track (#628 review).
+            if forCheck { for key in heldTracks { Self.clearPendingOther(&state, key: key) } }
             return changes
         }
         if result == nil { throw QueueCommitFailure.unavailable }
@@ -1073,14 +1108,16 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         guard deps.protectedData.isAvailable, case var .state(state) = load() else { return nil }
         let original = state
         let changes = change(&state)
-        guard state != original || !changes.added.isEmpty || !changes.removed.isEmpty || !changes.retained.isEmpty else {
+        guard state != original || !changes.added.isEmpty || !changes.removed.isEmpty || !changes.retained.isEmpty
+                || !changes.retainedForCheck.isEmpty else {
             return changes
         }
         do {
             try deps.queue.commit(ExportQueueTransaction(
                 state: state, addedPayloads: changes.added,
                 removedPayloads: changes.removed.subtracting(changes.added.keys),
-                retainedPayloads: changes.retained
+                retainedPayloads: changes.retained,
+                retainedForCheck: changes.retainedForCheck
             ))
             return changes
         } catch {

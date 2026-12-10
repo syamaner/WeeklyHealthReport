@@ -39,6 +39,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private var status = Readable()
 
     private var sharedDefaults: UserDefaults?
+    private var keychain = MemoryKeychain()
 
     /// `reuse`: the same queue directory and mirror as the previous model (another build).
     private func make(offered: Bool = true, reuse: Bool = false) -> AutomaticExportSettingsModel {
@@ -50,6 +51,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
             let fresh = UserDefaults(suiteName: name)!
             addTeardownBlock { fresh.removePersistentDomain(forName: name) }
             sharedDefaults = fresh
+            keychain = MemoryKeychain()
         }
         let defaults = sharedDefaults!
         let composition = AutomaticExportComposition(
@@ -59,7 +61,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
             prepareDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) }
         )
         var counter = 0
-        composition.attachBindings(BackgroundExportBindingStore(keychain: MemoryKeychain(), newReference: { counter += 1; return "ref-\(counter)" }))
+        composition.attachBindings(BackgroundExportBindingStore(keychain: keychain, newReference: { counter += 1; return "ref-\(counter)" }))
         return AutomaticExportSettingsModel(
             composition: composition,
             binding: { [unowned self] in self.binding },
@@ -471,6 +473,28 @@ final class AutomaticExportSettingsTests: XCTestCase {
         let done = await model.turnOn(kinds: [.health], interval: .oneHour)
         XCTAssertFalse(done)
         XCTAssertEqual(model.message, AutomaticExportText.queueNeedsAttention)
+    }
+
+    /// #628: confirming automatic export again replaces a corrupt binding document, which was
+    /// otherwise a dead end ("Unlock your iPhone" on every Turn on); another version's is kept.
+    func testConfirmingAgainRepairsACorruptBindingDocumentOnly() async throws {
+        let model = make()
+        let key = BackgroundExportBindingStore.keychainKey
+        try keychain.save(Data("{".utf8), account: key)
+        let done = await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertTrue(done)
+        XCTAssertNil(model.message)
+        let record = await model.composition.coordinator.consentRecord()
+        let stored = try BackgroundExportBindingStore.decode(try XCTUnwrap(keychain.load(account: key)))
+        XCTAssertEqual(stored, [try XCTUnwrap(record?.bindingRef): .init(accountID: "account-a", folderID: "folder-a")])
+        XCTAssertEqual(model.rowDetail, .on)
+
+        let newer = Data(#"{"binding_version":2,"entries":[]}"#.utf8)
+        let other = make()
+        try keychain.save(newer, account: key)
+        let refused = await other.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(try keychain.load(account: key), newer)
     }
 
     /// B: Developer tools show the section in an offered build, or in an offer-off build only

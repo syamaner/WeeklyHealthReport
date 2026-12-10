@@ -201,6 +201,11 @@ class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, ExportQueue
                 throw QueueCommitFailure.full(limit)
             }
             storage.payloads.merge(transaction.addedPayloads) { _, new in new }
+            // Retained for checking: copied before the state changes, as the file store does (#628).
+            for id in transaction.retainedForCheck where storage.payloads[id] != nil {
+                storage.retained[id] = storage.payloads[id]
+                storage.retainedOrigins[id] = .reset
+            }
             if boundary == .payloadsWritten { return }
             storage.state = transaction.state
             storage.hasDocument = true
@@ -211,6 +216,7 @@ class InMemoryQueue: ExportQueueStoring, ExportQueueContractSubject, ExportQueue
                 storage.retainedOrigins[id] = .forgottenDestination
                 storage.payloads[id] = nil
             }
+            for id in transaction.retainedForCheck { storage.payloads[id] = nil }
             for id in transaction.removedPayloads { storage.payloads[id] = nil }
         }
     }

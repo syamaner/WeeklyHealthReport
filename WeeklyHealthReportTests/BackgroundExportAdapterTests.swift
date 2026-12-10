@@ -472,6 +472,39 @@ final class BackgroundExportAdapterTests: XCTestCase {
         }
     }
 
+    /// #628: only a person's confirmation replaces a corrupt document, and never one of another version.
+    func testAConfirmedFolderReplacesOnlyACorruptBindingDocument() throws {
+        let secure = LaneSecureStore()
+        var next = 0
+        let store = BackgroundExportBindingStore(keychain: secure, newReference: { next += 1; return "ref-\(next)" })
+        let key = BackgroundExportBindingStore.keychainKey
+
+        let corrupt = Data("not a binding document".utf8)
+        secure.setValue(corrupt, account: key)
+        XCTAssertThrowsError(try store.reference(accountID: "account-a", folderID: "folder-a"), "the ordinary path still fails closed")
+        XCTAssertEqual(secure.value(key), corrupt)
+        let confirmed = try store.confirmedReference(accountID: "account-a", folderID: "folder-a")
+        XCTAssertEqual(try store.allBindings(), [confirmed: .init(accountID: "account-a", folderID: "folder-a")])
+        _ = try store.confirmedReference(accountID: "account-a", folderID: "folder-b")
+        XCTAssertEqual(try store.confirmedReference(accountID: "account-a", folderID: "folder-a"), confirmed, "a readable document is kept")
+        XCTAssertEqual(try store.allBindings().count, 2)
+
+        let newer = Data(#"{"binding_version":2,"entries":[]}"#.utf8)
+        secure.setValue(newer, account: key)
+        XCTAssertThrowsError(try store.confirmedReference(accountID: "account-a", folderID: "folder-a")) {
+            XCTAssertEqual($0 as? BackgroundExportBindingStore.Failure, .unsupportedVersion(2))
+        }
+        XCTAssertEqual(secure.value(key), newer, "another version's document is never replaced")
+
+        secure.setValue(corrupt, account: key)
+        secure.setLockedLoads(true)
+        XCTAssertThrowsError(try store.confirmedReference(accountID: "account-a", folderID: "folder-a")) {
+            XCTAssertEqual($0 as? DailyDriveExportFailure, .protectedDataUnavailable)
+        }
+        secure.setLockedLoads(false)
+        XCTAssertEqual(secure.value(key), corrupt, "a locked Keychain replaces nothing")
+    }
+
     // MARK: Test 4b: the generation path lists, pinned
 
     func testThePinnedGenerationPathLists() {
