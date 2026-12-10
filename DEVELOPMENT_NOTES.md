@@ -6011,3 +6011,19 @@ Excluded: Codex usage and hosted checks.
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 10 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: three test files; no app code, stored format or rule. No rework.
+
+## WHR-626-2026-12-10: Claude Code Build and test time limit (#626)
+
+The orchestrating Claude Code session (`claude-opus-5-5`, session `a8edc589`) fixed #626 on `fix/626-build-and-test-time-limit`. Successful "Build and test" runs took 17 to 29 minutes across 20 recent runs against a 30-minute job limit, and on PR 625 a slow runner hit the limit with every test passing. The latest successful test step spent about 7 minutes compiling and 15 minutes running 1,095 tests. The job limit is now 45 minutes, and the test step turns on XCTest per-test time limits (`-test-timeouts-enabled YES`, 180 seconds each; the slowest test takes 64 seconds and none sets its own allowance), so a hung test fails in about 3 minutes and names itself instead of using up the job. Evidence: a temporary hanging test, run alone with a 60-second allowance, failed with "exceeded execution time allowance of 1 minute" and was then removed; `actionlint` and `git diff --check` clean. Codex review found no defects. The invariant reviewer was skipped: the change touches CI only, with no product rule, contract or egress.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Measure, fix, hang probe and review | 2,159,491 (2,148,544) | 10,925 | 6,993 | 2,166,484 | **$0.66** |
+
+Method: `phase_usage.py --format claude --since 2026-12-10T11:53:11Z --include-subagents` on the orchestrating session's transcript, read at 12:00:58Z. The cache-write tokens are part of the input figure and were all 1-hour writes. Not measured: the Codex review, which ran outside this transcript, and this row's edit, the commit, push and PR after 12:00:58Z.
+
+Excluded: Codex usage and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 10 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
+
+Feature cost and rework: one workflow job changed; no app code, stored format or rule. No rework. Making the suite faster (parallel testing, cheaper rendering tests) is left as a separate change.
