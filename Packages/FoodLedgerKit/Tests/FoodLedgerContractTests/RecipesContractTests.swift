@@ -360,7 +360,7 @@ final class RecipesContractTests: XCTestCase {
     func testAPlainWaterIngredientRowShowsItsOwnValuesAndCountsAsZeroEnergyInTheBound() throws {
         try F.forEachStore { harness, ledger, ids in
             let confirmations = FoodConfirmationService(ledger: ledger, reader: harness.reader, clock: LedgerFixtures.clock, ids: ids,
-                                                        digester: SHA256Digester())
+                                                        digester: SHA256Digester(), calendar: F.calendar)
             var water = try PlainWaterReference(digester: SHA256Digester()).state(millilitres: 250, occurredAt: LedgerFixtures.date)
             FoodConfirmationReducer.reduce(state: &water, action: .accept)
             let saved = try confirmations.save(water, operationID: LedgerFixtures.operationID(9_413_1))
@@ -436,7 +436,7 @@ final class RecipesContractTests: XCTestCase {
     func testComponentsAreExcludedFromPlainWaterRecentFoodsAndReresolution() throws {
         try F.forEachStore { harness, ledger, ids in
             let confirmations = FoodConfirmationService(ledger: ledger, reader: harness.reader, clock: LedgerFixtures.clock, ids: ids,
-                                                        digester: SHA256Digester())
+                                                        digester: SHA256Digester(), calendar: F.calendar)
             var water = try PlainWaterReference(digester: SHA256Digester()).state(millilitres: 250, occurredAt: LedgerFixtures.date)
             FoodConfirmationReducer.reduce(state: &water, action: .accept)
             let saved = try confirmations.save(water, operationID: LedgerFixtures.operationID(9_901))
@@ -496,7 +496,7 @@ final class RecipesContractTests: XCTestCase {
     func testARecipeWithAnEstimatedComponentIsLabelledAnEstimate() throws {
         try F.forEachStore { harness, ledger, ids in
             let confirmations = FoodConfirmationService(ledger: ledger, reader: harness.reader, clock: LedgerFixtures.clock, ids: ids,
-                                                        digester: SHA256Digester())
+                                                        digester: SHA256Digester(), calendar: F.calendar)
             let source = try CiqualGenericFoodSearch(ids: RecipeFixtures.SequenceIDs(start: 70_000))
             guard case let .confirmation(route) = try source.search(GenericFoodSearchRequest(text: LedgerText("dark chocolate 70%"),
                 capturedAt: LedgerFixtures.clock.now(), locale: LedgerText("en_GB"))) else { return XCTFail() }
@@ -544,7 +544,7 @@ final class RecipesContractTests: XCTestCase {
     func testAnEstimateComponentLabelsTheRecipeWhenAnotherComponentIsUnreadable() throws {
         try F.forEachStore { harness, ledger, ids in
             let confirmations = FoodConfirmationService(ledger: ledger, reader: harness.reader, clock: LedgerFixtures.clock, ids: ids,
-                                                        digester: SHA256Digester())
+                                                        digester: SHA256Digester(), calendar: F.calendar)
             guard case let .confirmation(route) = try CiqualGenericFoodSearch(ids: RecipeFixtures.SequenceIDs(start: 71_000)).search(
                 GenericFoodSearchRequest(text: LedgerText("dark chocolate 70%"), capturedAt: LedgerFixtures.clock.now(),
                                          locale: LedgerText("en_GB"))) else { return XCTFail() }
@@ -674,7 +674,7 @@ final class RecipesContractTests: XCTestCase {
     func testCorrectingAComponentThroughConfirmIsRefused() throws {
         try F.forEachStore { harness, ledger, ids in
             let confirmations = FoodConfirmationService(ledger: ledger, reader: harness.reader, clock: LedgerFixtures.clock, ids: ids,
-                                                        digester: SHA256Digester())
+                                                        digester: SHA256Digester(), calendar: F.calendar)
             var water = try PlainWaterReference(digester: SHA256Digester()).state(millilitres: 250, occurredAt: LedgerFixtures.date)
             FoodConfirmationReducer.reduce(state: &water, action: .accept)
             let saved = try confirmations.save(water, operationID: LedgerFixtures.operationID(9_406_1))

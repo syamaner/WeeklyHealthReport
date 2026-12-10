@@ -156,7 +156,7 @@ final class OpenFoodFactsEstimateContractTests: XCTestCase {
 
     static func service(_ harness: TestHarness) throws -> FoodConfirmationService {
         try FoodConfirmationService(ledger: LedgerFixtures.service(harness.committer), reader: harness.reader,
-            clock: LedgerFixtures.clock, ids: RandomLedgerIDGenerator(), digester: LedgerFixtures.digester)
+            clock: LedgerFixtures.clock, ids: RandomLedgerIDGenerator(), digester: LedgerFixtures.digester, calendar: LedgerFixtures.calendar)
     }
 
     static func state(_ input: PopulatedFoodConfirmation) -> FoodConfirmationState {
