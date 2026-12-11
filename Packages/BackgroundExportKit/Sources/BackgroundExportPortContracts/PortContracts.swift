@@ -160,6 +160,17 @@ public enum ExportQueueStoringContract {
                 violations.append(ContractViolation("retained payloads", "orphan cleanup must leave retained/ alone"))
             }
         }
+
+        // #628: payloads retained for checking follow the same rule, including across a crash
+        // after the state is replaced (copied before the state stops naming them).
+        check("retained for checking") { subject, violations in
+            try subject.store.commit(ExportQueueTransaction(state: stateOne, addedPayloads: ["item-1": first]))
+            try subject.commitInterrupted(ExportQueueTransaction(state: .empty, retainedForCheck: ["item-1"]), after: .stateReplaced)
+            _ = try subject.store.load()
+            if !subject.storedPayloadIDs().isEmpty || subject.retainedPayloadIDs() != ["item-1"] {
+                violations.append(ContractViolation("retained for checking", "a payload retained for checking survives a crash in retained/"))
+            }
+        }
         return violations
     }
 

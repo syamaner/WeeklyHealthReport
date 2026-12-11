@@ -200,7 +200,27 @@ final class AutomaticExportSettingsModel: ObservableObject {
             message = AutomaticExportText.unlockAndRetry
             return false
         }
-        guard let bindingRef = try? bindings.reference(accountID: binding.accountID, folderID: binding.folderID) else {
+        // Items under references the binding document does not hold (all of them, when it is
+        // corrupt) are retained for "Check pending uploads" before anything is written, so no
+        // automatic reconcile meets an unknown reference and blocks the kind, and a queue that
+        // cannot be written leaves the document as it was (#628). Idempotent.
+        let known: Set<String>
+        do {
+            known = Set(try bindings.allBindings().keys)
+        } catch BackgroundExportBindingStore.Failure.corrupt {
+            known = []
+        } catch {
+            message = AutomaticExportText.unlockAndRetry
+            return false
+        }
+        do {
+            try await composition.coordinator.retainItemsOutside(knownBindingRefs: known)
+        } catch {
+            let state = await composition.coordinator.status(now: now())
+            message = state == .queueNeedsAttention ? AutomaticExportText.queueNeedsAttention : AutomaticExportText.unlockAndRetry
+            return false
+        }
+        guard let bindingRef = try? bindings.confirmedReference(accountID: binding.accountID, folderID: binding.folderID) else {
             message = AutomaticExportText.unlockAndRetry
             return false
         }
@@ -227,9 +247,15 @@ final class AutomaticExportSettingsModel: ObservableObject {
         differenceDismissed = nil
         // Any confirmation clears a rebinding's destination block, on a new binding or the same
         // one (folder A to B and back, or sign out and connect the same account; review I3).
-        _ = await composition.coordinator.causeCleared(.destination)
+        let destinationCleared = await composition.coordinator.causeCleared(.destination)
+        // Like Retry, a confirmation clears `internal` (spec 4.7): a corrupt binding document it
+        // replaced is gone, and any unrelated cause blocks again on the next attempt (#628).
+        let internalCleared = await composition.coordinator.causeCleared(.internal)
         mechanisms(true)
         await refresh()
+        // The record is on, but a block the queue could not clear would still stop exports: say
+        // so rather than report a clean success; confirming again clears it (#628 review).
+        if !(destinationCleared && internalCleared) { message = AutomaticExportText.unlockAndRetry }
         return true
     }
 

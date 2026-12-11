@@ -47,6 +47,28 @@ final class BackgroundExportBindingStore: @unchecked Sendable {
         }
     }
 
+    /// The reference for a folder the person has just confirmed (#628). Like `reference`, except
+    /// that a corrupt document is replaced by one holding only this binding: the person's own
+    /// confirmation is the only way out of it, and its references are already unreadable. A
+    /// document of another version is never replaced, so a newer build's bindings survive.
+    func confirmedReference(accountID: String, folderID: String) throws -> String {
+        try lock.withLock {
+            var entries: [String: Binding]
+            do {
+                entries = try load()
+            } catch Failure.corrupt {
+                entries = [:]
+            }
+            if let existing = entries.first(where: { $0.value == Binding(accountID: accountID, folderID: folderID) }) {
+                return existing.key
+            }
+            let reference = newReference()
+            entries[reference] = Binding(accountID: accountID, folderID: folderID)
+            try save(entries)
+            return reference
+        }
+    }
+
     /// The existing reference for this account and folder, or nil. Writes nothing.
     func existingReference(accountID: String, folderID: String) throws -> String? {
         try lock.withLock {

@@ -195,6 +195,25 @@ final class FileExportQueueStoreTests: XCTestCase {
         XCTAssertEqual(subject.protection.applied.filter { $0 == "forgotten-item-1.json" }.count, 1, "retained as a forgotten folder's")
     }
 
+    /// #628: a payload retained for checking is kept under the name a reset uses, listed with
+    /// origin `.reset`, protected, and its original removed; a forgotten one keeps its own origin.
+    func testAPayloadRetainedForCheckingIsListedAsAResetOne() throws {
+        let subject = try FileQueueSubject()
+        let bytes = Data(#"{"content":1}"#.utf8)
+        let other = Data(#"{"content":2}"#.utf8)
+        let first = ExportQueueStoringContract.sampleState(itemIDs: ["item-1"], hashes: ["item-1": TestHashing().sha256(bytes)])
+        let second = ExportQueueStoringContract.sampleState(itemIDs: ["item-2"], hashes: ["item-2": TestHashing().sha256(other)])
+        try subject.store.commit(ExportQueueTransaction(state: first, addedPayloads: ["item-1": bytes]))
+        try subject.store.commit(ExportQueueTransaction(state: .empty, retainedForCheck: ["item-1"]))
+        try subject.store.commit(ExportQueueTransaction(state: second, addedPayloads: ["item-2": other]))
+        try subject.store.commit(ExportQueueTransaction(state: .empty, retainedPayloads: ["item-2"]))
+        let origins = Dictionary(uniqueKeysWithValues: try subject.file.retained().map { ($0.id, $0.origin) })
+        XCTAssertEqual(origins, ["item-1": RetainedPayloadOrigin.reset, "item-2": .forgottenDestination])
+        XCTAssertTrue(subject.protection.applied.contains("payload-item-1.json"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: subject.file.payloadURL("item-1").path), "the original is removed")
+        XCTAssertEqual(try Data(contentsOf: subject.file.payloadURL("item-1", retained: true)), bytes)
+    }
+
     func testTheGoldenHoldsOnlyTheDocumentedKeys() throws {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.fixture)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["queue_format", "queue_version", "consent", "reads", "intents", "finalised", "last_verified",
