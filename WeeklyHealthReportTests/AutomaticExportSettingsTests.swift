@@ -19,8 +19,14 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private final class MemoryKeychain: DailyDriveSecurePersisting, @unchecked Sendable {
         private let lock = NSLock()
         private var items: [String: Data] = [:]
+        var loadError: Error?
         func save(_ data: Data, account: String) throws { lock.withLock { items[account] = data } }
-        func load(account: String) throws -> Data? { lock.withLock { items[account] } }
+        func load(account: String) throws -> Data? {
+            try lock.withLock {
+                if let loadError { throw loadError }
+                return items[account]
+            }
+        }
         func delete(account: String) throws { lock.withLock { items[account] = nil } }
     }
 
@@ -494,6 +500,17 @@ final class AutomaticExportSettingsTests: XCTestCase {
         try keychain.save(newer, account: key)
         let refused = await other.turnOn(kinds: [.health], interval: .oneHour)
         XCTAssertFalse(refused)
+        XCTAssertEqual(try keychain.load(account: key), newer)
+        XCTAssertEqual(other.message, "Automatic export was set up by a newer version of the app. Update the app and try again")
+
+        // Any other failure to read the document (a locked Keychain) keeps the unlock message (#630).
+        let locked = make()
+        try keychain.save(newer, account: key)
+        keychain.loadError = DailyDriveExportFailure.protectedDataUnavailable
+        let lockedResult = await locked.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(lockedResult)
+        XCTAssertEqual(locked.message, AutomaticExportText.unlockAndRetry)
+        keychain.loadError = nil
         XCTAssertEqual(try keychain.load(account: key), newer)
     }
 
