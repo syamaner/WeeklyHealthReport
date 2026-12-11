@@ -18,6 +18,8 @@ enum AutomaticExportText {
     static let cancel = "Cancel"
     static let unlockAndRetry = "Unlock your iPhone and try again"
     static let queueNeedsAttention = "Automatic export stopped: its local queue needs attention"
+    /// Turn on over a binding document of a newer `binding_version`, never replaced (#628).
+    static let newerVersionBinding = "Automatic export was set up by a newer version of the app. Update the app and try again"
     static let choicesDiffer = "Export screen choices differ; review"
     static let review = "Review"
     static let keepEarlierChoices = "Keep the earlier choices"

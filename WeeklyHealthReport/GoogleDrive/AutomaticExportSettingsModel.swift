@@ -183,6 +183,13 @@ final class AutomaticExportSettingsModel: ObservableObject {
 
     // MARK: Consent (D12, D13)
 
+    /// A binding document of a newer `binding_version` is never replaced, so updating the app is
+    /// the only way on (#630); every other failure keeps the unlock message.
+    private static func bindingFailureMessage(_ error: Error) -> String {
+        if case BackgroundExportBindingStore.Failure.unsupportedVersion = error { return AutomaticExportText.newerVersionBinding }
+        return AutomaticExportText.unlockAndRetry
+    }
+
     /// "Turn on": prepares the queue directory, writes the record, and only then sets the mirror
     /// and starts observers and requests. Nothing is written in a build that does not offer it.
     @discardableResult
@@ -210,7 +217,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         } catch BackgroundExportBindingStore.Failure.corrupt {
             known = []
         } catch {
-            message = AutomaticExportText.unlockAndRetry
+            message = Self.bindingFailureMessage(error)
             return false
         }
         do {
@@ -220,8 +227,11 @@ final class AutomaticExportSettingsModel: ObservableObject {
             message = state == .queueNeedsAttention ? AutomaticExportText.queueNeedsAttention : AutomaticExportText.unlockAndRetry
             return false
         }
-        guard let bindingRef = try? bindings.confirmedReference(accountID: binding.accountID, folderID: binding.folderID) else {
-            message = AutomaticExportText.unlockAndRetry
+        let bindingRef: String
+        do {
+            bindingRef = try bindings.confirmedReference(accountID: binding.accountID, folderID: binding.folderID)
+        } catch {
+            message = Self.bindingFailureMessage(error)
             return false
         }
         let calendar = BackgroundExportDiagnostic.reportingCalendar()
