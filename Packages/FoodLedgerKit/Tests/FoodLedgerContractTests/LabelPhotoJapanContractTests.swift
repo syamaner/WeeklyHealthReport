@@ -603,10 +603,11 @@ final class LabelPhotoJapanContractTests: XCTestCase {
     // MARK: Test 8, archive and store
 
     func testArchiveContractFifteenOnlyWithJapanEvidenceAndLowerContractsRejectIt() throws {
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 15)
+        // UK English label photo (#632) moved the current contract to 16; Japan evidence still needs 15.
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 16)
         XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(15))
         XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(12), "contract 12 stays retired")
-        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(16))
+        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(17))
         let japan = try F.input(try F.manifest())
         let taiwan = try LabelPhotoFixtures.input(try LabelPhotoFixtures.manifest())
         var withJapan = LedgerMutation()
@@ -630,8 +631,9 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertFalse(String(decoding: taiwanBytes, as: UTF8.self).contains(#""foodContractVersion":15"#))
     }
 
-    func testTheStoreIsSchemaFifteenAndAFourteenReaderDeclinesIt() throws {
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 15)
+    func testTheStoreHoldsJapanEvidenceAndANewerSchemaIsDeclined() throws {
+        // The store moved to schema 16 with the UK label photo (#632); Japan evidence still needs contract 15.
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 16)
         _ = try service().saveLabelPhoto(state(try F.input(try F.manifest()), amount: 100, unit: .grams), imageBytes: F.imageBytes,
                                          attachmentStore: store, operationID: LedgerFixtures.operationID(9_992))
         try store.verifyIntegrity()
@@ -640,16 +642,17 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         store = nil
         let queue = try DatabaseQueue(path: directory.appendingPathComponent("food-ledger-v1.sqlite").path)
         try queue.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 15)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v15")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v15_label_photo_japan")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(2),
+                           ["v15_label_photo_japan", "v16_label_photo_uk"])
         }
         // A schema 14 reader applies the pre-migration rule (user_version above its schema) and
         // declines; this build declines the next schema the same way.
-        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 16") }
+        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 17") }
         try queue.close()
         XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
-            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(16))
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(17))
         }
     }
 }

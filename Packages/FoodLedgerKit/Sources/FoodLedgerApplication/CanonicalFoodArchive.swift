@@ -37,14 +37,15 @@ public struct CanonicalFoodNutritionSummary: Codable, Equatable, Sendable {
 }
 
 public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
-    /// The highest contract this binary reads and writes (15: Japanese label photo evidence,
+    /// The highest contract this binary reads and writes (16: UK English label photo evidence,
+    /// `label-photo-ai-uk-v1` or `-v2`; 15: Japanese label photo evidence,
     /// `label-photo-ai-japan-v1`; 14: recipes v1, recipe records, recipe
     /// log bindings or a mixture; 13: Confirm enrichment, an
     /// `openrouter_estimate` value or CE1 evidence; 12 is never written or read; 11: label photo estimates, a capture
     /// manifest citing `product_dataset_photo`; 10: approved estimates from Your food
     /// database, estimates on catalogue v2; 9: estimate layers on Open Food Facts products,
     /// off-label-estimate-v1; 8: label estimate layers).
-    public static let foodContractVersion = 15
+    public static let foodContractVersion = 16
     /// Contract 12 was reserved for assistant-pasted estimates and is never built: the store's
     /// migrations run in order, so once store 13 exists a `v12` migration cannot run (Confirm
     /// enrichment phase gate section 2.7). Every reader takes this set, never a range.
@@ -129,6 +130,11 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .recipes, in: values, debugDescription: "Empty recipes member")
         }
         self.recipes = recipes ?? RecipeMutation()
+        // UK English label photo evidence exists only from contract 16 (docs/label-photo-ai-uk-v1.md 7).
+        if foodContractVersion < 16, Self.holdsUKLabelPhoto(records) {
+            throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
+                                                   debugDescription: "UK label photo evidence below contract 16")
+        }
         // Japanese label photo evidence exists only from contract 15 (docs/label-photo-ai-japan-v1.md 7).
         if foodContractVersion < 15, Self.holdsJapanLabelPhoto(records) {
             throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
@@ -152,6 +158,12 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
                                                    debugDescription: "Confirm enrichment content below contract 13")
         }
+    }
+
+    /// Whether any evidence is a UK English label photo manifest (`label-photo-ai-uk-v1`, or its
+    /// switched `label-photo-ai-uk-v2`).
+    public static func holdsUKLabelPhoto(_ records: LedgerMutation) -> Bool {
+        records.evidence.contains { LabelPhotoUKEvidenceManifest.isVersion($0.captureMethodVersion.value) }
     }
 
     /// Whether any evidence is a Japanese label photo manifest (`label-photo-ai-japan-v1`, or its
@@ -216,6 +228,9 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
     /// record, app reference provenance or reference definition evidence.
     public static func minimumContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation(),
                                               recipes: RecipeMutation = RecipeMutation()) -> Int {
+        // Contract 16 (UK English label photo v1): checked first, before Japan's 15, so an archive
+        // holding both reports 16; the earlier rules are left as they are.
+        if holdsUKLabelPhoto(records) { return 16 }
         // Contract 15 (Japanese label photo v1): checked first; the earlier rules are left as they are.
         if holdsJapanLabelPhoto(records) { return 15 }
         // Contract 14 (recipes v1): checked first; the earlier rules are left as they are.
