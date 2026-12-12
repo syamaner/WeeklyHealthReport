@@ -351,6 +351,8 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     static let per100mlPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,])100ml(?![a-z0-9])"#)
     static let unitSpacePattern = try! NSRegularExpression(pattern: #"([0-9])\s+(g|ml)(?![a-z])"#)
     static let slashSpacePattern = try! NSRegularExpression(pattern: #"\s*/\s*"#)
+    static let preparationPattern = try! NSRegularExpression(
+        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with)(?![a-z])"#)
     static let twoBasisPattern = try! NSRegularExpression(
         pattern: #"(?<![0-9.,])100(g/(100)?ml|ml/(100)?g)(?![a-z0-9])"#)
     static let massPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,/])([0-9]+(?:\.[0-9]+)?)\s*(g|ml)(?![a-z0-9])"#)
@@ -431,6 +433,20 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
             inside?.append(character)
         }
         return found
+    }
+
+    /// U4: whether a header's printed text names a preparation (`prepared`, `made up`,
+    /// `reconstituted`, `as served`, `when prepared`, `made with`). Such a column is as prepared
+    /// whatever state the answer gave it: it is still read, but never stored and never offered.
+    public static func namesPreparation(_ text: String) -> Bool {
+        !matches(preparationPattern, normalised(text)).isEmpty
+    }
+
+    /// The state a header is treated as having: `as_prepared` when its printed text names a
+    /// preparation, else the state the answer gave it. The mapping records this state and the
+    /// verifier requires it, so as prepared is never only self-declared.
+    public static func effectiveState(printedText: String, state: String) -> String {
+        namesPreparation(printedText) ? asPrepared : state
     }
 
     /// U5: whether a header names two bases (`per 100g/ml`, `100ml/g`, or both `100g` and `100ml`).

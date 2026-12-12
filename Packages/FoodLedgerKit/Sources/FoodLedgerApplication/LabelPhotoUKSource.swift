@@ -351,6 +351,12 @@ public enum LabelPhotoUKSource {
         guard details.headerStates.map(\.headerID) == candidate.headers.map(\.headerID) else {
             throw LabelPhotoSourceError.invalidManifest("header states")
         }
+        // U4: a header whose printed text names a preparation is as prepared, never only self-declared.
+        guard zip(candidate.headers, details.headerStates).allSatisfy({ header, state in
+            state.state == LabelPhotoUKManifest.effectiveState(printedText: header.printedText, state: state.state)
+        }) else {
+            throw LabelPhotoSourceError.invalidManifest("header names a preparation")
+        }
         let prepared = details.preparedHeaderIDs
         let soldAmount = candidate.headers.filter { $0.basis != "reference_intake" && !prepared.contains($0.headerID) }
         guard !soldAmount.isEmpty, !prepared.contains(manifest.storedHeaderID) else {
@@ -372,7 +378,7 @@ public enum LabelPhotoUKSource {
                 guard LabelPhotoUKManifest.exactPer100Basis(header.printedText) == header.basis else {
                     throw LabelPhotoSourceError.invalidManifest("per 100 basis")
                 }
-            case "per_serving":
+            case "per_serving", "reference_intake":
                 guard LabelPhotoUKManifest.printedBasis(header.printedText) == nil else {
                     throw LabelPhotoSourceError.invalidManifest("per serving basis")
                 }
@@ -449,16 +455,46 @@ public enum LabelPhotoUKSource {
 
     /// Every printed labelled row of the stored answer is accounted for: no value names a column the
     /// answer never declared, and each labelled row (by the mapping's row IDs) is a read, unread or
-    /// not-declared cell in an amount column. Read from the retained wire text, whose hash the release
-    /// binds.
+    /// not-declared cell in an as-sold amount column. Each candidate header is the answer's header of
+    /// that ID, with its printed text, basis and state (as prepared when the text names a
+    /// preparation), and a header the candidate leaves out is one the mapping leaves out. Read from
+    /// the retained wire text, whose hash the release binds. (`LabelPhotoWireUK` sits in the reading
+    /// target above this layer, so the same fields are read here with `JSONSerialization`.)
     static func checkWireRowsAccountedFor(_ manifest: LabelPhotoUKManifest) throws {
         guard let object = try? JSONSerialization.jsonObject(with: Data(manifest.response.wireText.utf8)) as? [String: Any],
               let wireHeaders = object["headers"] as? [[String: Any]], let rows = object["rows"] as? [[String: Any]] else {
             throw LabelPhotoSourceError.invalidManifest("wire rows")
         }
-        let declared = Set(wireHeaders.compactMap { $0["header_id"] as? String })
-        let amount = Set(manifest.candidate.headers.filter { $0.basis != "reference_intake" }.map(\.headerID))
         let details = manifest.readDetails
+        var first: [String: [String: Any]] = [:]
+        var order: [String] = []
+        for header in wireHeaders {
+            guard let id = header["header_id"] as? String, header["printed_text"] is String, header["basis"] is String,
+                  header["state"] is String else { throw LabelPhotoSourceError.invalidManifest("wire headers") }
+            if first[id] == nil { first[id] = header; order.append(id) }
+        }
+        let states = Dictionary(details.headerStates.map { ($0.headerID, $0.state) }, uniquingKeysWith: { a, _ in a })
+        for header in manifest.candidate.headers {
+            guard let wire = first[header.headerID], let printed = wire["printed_text"] as? String, let state = wire["state"] as? String,
+                  printed == header.printedText, wire["basis"] as? String == header.basis,
+                  states[header.headerID] == LabelPhotoUKManifest.effectiveState(printedText: printed, state: state) else {
+                throw LabelPhotoSourceError.invalidManifest("header against the answer")
+            }
+        }
+        let kept = Set(manifest.candidate.headers.map(\.headerID))
+        for id in order where !kept.contains(id) {
+            guard let wire = first[id], let printed = wire["printed_text"] as? String, let basis = wire["basis"] as? String else { continue }
+            let leftOut: Bool
+            switch basis {
+            case "per_100g", "per_100ml": leftOut = LabelPhotoUKManifest.exactPer100Basis(printed) != basis
+            case "per_serving", "reference_intake": leftOut = LabelPhotoUKManifest.printedBasis(printed) != nil
+            default: leftOut = true
+            }
+            guard leftOut else { throw LabelPhotoSourceError.invalidManifest("header left out") }
+        }
+        let declared = Set(order)
+        let prepared = details.preparedHeaderIDs
+        let amount = Set(manifest.candidate.headers.filter { $0.basis != "reference_intake" && !prepared.contains($0.headerID) }.map(\.headerID))
         let accounted = Set(manifest.candidate.cells.filter { amount.contains($0.headerID) }.map(\.rowID)
                             + (details.unreadCells + details.notDeclaredCells).filter { amount.contains($0.headerID) }.map(\.rowID))
         var seen: [String: Int] = [:]

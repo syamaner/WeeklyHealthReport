@@ -80,11 +80,16 @@ public enum LabelPhotoWireMappingUK {
             headerIDs.insert(header.headerID)
             accepted.append((header, basis))
         }
+        // U4: a header whose printed text names a preparation is as prepared whatever state the answer
+        // gave it. It is kept and read (nothing printed is dropped) but never stored or offered.
+        func state(_ header: LabelPhotoWireUK.Header) -> String {
+            LabelPhotoUKManifest.effectiveState(printedText: header.printedText, state: header.state)
+        }
         let amount = accepted.filter { $0.1 != .referenceIntake }
-        if !amount.isEmpty, amount.allSatisfy({ $0.0.state == LabelPhotoUKManifest.asPrepared }) {
+        if !amount.isEmpty, amount.allSatisfy({ state($0.0) == LabelPhotoUKManifest.asPrepared }) {
             return declined(inputSHA256, LabelPhotoUKManifest.asPreparedOnly)
         }
-        let sold = amount.filter { $0.0.state != LabelPhotoUKManifest.asPrepared }
+        let sold = amount.filter { state($0.0) != LabelPhotoUKManifest.asPrepared }
         var serving = servingSize(wire.servingSizeText)
         let pack = servingsPerPack(wire.servingsPerPackText)
         let packUnread = pack == nil && !PythonText.strip(wire.servingsPerPackText).isEmpty
@@ -114,7 +119,8 @@ public enum LabelPhotoWireMappingUK {
             }
             headers.append(Parts.header(id: header.headerID, printedText: header.printedText, basis: basis,
                                         servingConversion: basis == .perServing ? quantity : nil))
-            states.append(.init(headerID: header.headerID, state: header.state))
+            if state(header) != header.state { warnings.append("header_names_preparation: " + header.headerID) }
+            states.append(.init(headerID: header.headerID, state: state(header)))
         }
         let byID = Dictionary(headers.map { ($0.headerID, $0) }, uniquingKeysWith: { first, _ in first })
         let wireHeaderIDs = Set(wire.headers.map(\.headerID))
@@ -182,8 +188,11 @@ public enum LabelPhotoWireMappingUK {
             return declined(inputSHA256, LabelPhotoUKManifest.notEnglish)
         }
         // A printed labelled row is never silently dropped: one with nothing in any amount column is an
-        // unread cell in the as-sold stored column; with no amount column at all the read declines.
-        let amountIDs = Set(headers.filter { $0.basis != .referenceIntake }.map(\.headerID))
+        // unread cell in the as-sold stored column; with no as-sold amount column the read declines.
+        // A value printed only in an as-prepared column does not account for the row: the as-sold
+        // stored column still lacks it.
+        let preparedIDs = Set(states.filter { $0.state == LabelPhotoUKManifest.asPrepared }.map(\.headerID))
+        let amountIDs = Set(headers.filter { $0.basis != .referenceIntake && !preparedIDs.contains($0.headerID) }.map(\.headerID))
         for (index, row) in wire.rows.enumerated() where !PythonText.strip(row.printedLabel).isEmpty {
             let rowID = rowIDs[index]
             let found = cells.contains { $0.rowID == rowID && amountIDs.contains($0.headerID) }

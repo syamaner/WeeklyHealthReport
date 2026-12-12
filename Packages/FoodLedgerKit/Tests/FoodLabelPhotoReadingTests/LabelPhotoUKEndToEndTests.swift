@@ -243,6 +243,58 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         XCTAssertNotNil(try confirm(linear))
     }
 
+    func testAHeaderNamingAPreparationIsAsPreparedWhateverStateTheAnswerGaveIt() throws {
+        // Review finding 1: as prepared is never only self-declared. A `Per 100g as prepared` column
+        // printed first, given state unstated or as_sold, is still read as prepared: the sold column
+        // is stored and verifies, and the prepared one is never offered.
+        for state in ["unstated", "as_sold"] {
+            let headers = [Self.header("h0", "Per 100g as prepared", "per_100g", state), Self.header("h1", "Per 100g", "per_100g")]
+            let rows = Self.standardRows(keeping: ["h1"]) { nutrient in
+                switch nutrient {
+                case "energy_kj": Self.v("h0", "200kJ")
+                case "energy_kcal": Self.v("h0", "48kcal")
+                default: Self.v("h0", "1.0g")
+                }
+            }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertTrue(reading.isUsable, "\(state): \(reading.hardDeclines)")
+            XCTAssertEqual(reading.storedHeaderID, "h1", state)
+            XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, ["h0"], state)
+            XCTAssertTrue(reading.candidate.cells.contains { $0.headerID == "h0" }, "\(state): nothing printed is dropped")
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h0", in: review), state)
+            let input = try confirm(review)
+            XCTAssertTrue(input.candidates[0].candidate.recordID.value.hasSuffix("#header=h1"), state)
+            XCTAssertTrue(verify(input), state)
+        }
+        // Each preparation wording counts; `unprepared` does not.
+        for text in ["Per 100g made up", "Per 100g reconstituted", "Per 100g as served", "Per 100g when prepared", "Per 100g made with milk"] {
+            XCTAssertTrue(UK.namesPreparation(text), text)
+        }
+        XCTAssertFalse(UK.namesPreparation("Per 100g unprepared"))
+        XCTAssertFalse(UK.namesPreparation("Per 100g"))
+    }
+
+    func testARowPrintedOnlyInAPreparedColumnIsUnreadInTheStoredColumn() throws {
+        // Review finding 2: Fibre printed only under the prepared column does not count as found in
+        // the as-sold stored column; it is an unread cell there and an attention item.
+        let headers = [Self.header("h0", "Per 100g as prepared", "per_100g", "as_prepared"), Self.header("h1", "Per 100g", "per_100g")]
+        let rows = Self.standardRows(keeping: ["h1"]).filter { !$0.contains(#""nutrient":"fibre""#) }
+            + [Self.row("Fibre", "fibre", [Self.v("h0", "2.0g")])]
+        let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+        let reading = try read(text)
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.storedHeaderID, "h1")
+        XCTAssertTrue(reading.ukDetails?.unreadCells.contains { $0.rowID == "fibre" && $0.headerID == "h1" } == true)
+        XCTAssertTrue(reading.candidate.cells.contains { $0.rowID == "fibre" && $0.headerID == "h0" }, "the prepared value is kept")
+        let review = try review(reading, wireText: text)
+        XCTAssertTrue(review.findings.items.contains { $0.id == LabelPhotoManifest.cellItem(rowID: "fibre", headerID: "h1") })
+        XCTAssertFalse(review.canLog, "Log waits for the unread fibre")
+        let input = try confirm(review, leavingUnknown: [LabelPhotoManifest.cellItem(rowID: "fibre", headerID: "h1")])
+        XCTAssertEqual(value(input, .fiber), .unknown(.notDeclared), "left unknown, never zero")
+    }
+
     func testAsPreparedColumnsAreReadNeverStoredNeverOfferedAndAsPreparedOnlyDeclines() throws {
         // A prepared per 100 column printed before the sold one: the sold one is stored.
         let headers = [Self.header("h0", "Per 100g as prepared", "per_100g", "as_prepared"), Self.header("h1", "Per 100g as sold", "per_100g")]

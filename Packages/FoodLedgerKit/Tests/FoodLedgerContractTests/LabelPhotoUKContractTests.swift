@@ -76,7 +76,7 @@ final class LabelPhotoUKContractTests: XCTestCase {
         XCTAssertNil(UK.decode(try JSONSerialization.data(withJSONObject: object)))
     }
 
-    static let manifestGoldenSHA256 = "6d34e91724bd3efae4b4fae505888ca748024126d0e5d5ad119aaa8e26d4f410"
+    static let manifestGoldenSHA256 = "ce52fcbf1145f088af3c7aae4a1030be64a6f3f154749ab8999c8a18f7ee02e0"
 
     func testTheV2ManifestAddsOnlyTheColumnChoiceAndRoundTrips() throws {
         let members = try F.manifest()
@@ -151,8 +151,10 @@ final class LabelPhotoUKContractTests: XCTestCase {
         let sold = try F.manifest(prepared: true)
         XCTAssertTrue(F.verify(try F.input(sold)))
         XCTAssertFalse(sold.attention.contains { $0.item.hasSuffix("@h0") })
-        // Storing the prepared column is refused.
-        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, storedHeaderID: "h0", conversions: [])))
+        // Storing the prepared column is refused by its own guard.
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, storedHeaderID: "h0", conversions: []))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("as prepared stored"))
+        }
         // A v2 choice naming the prepared column, or offering it, is refused; offering only h1 verifies.
         let offered = LabelColumnOptions.offeredHeaderIDs(LabelPhotoUKSource.soldCandidate(sold.candidate, details: sold.readDetails))
         XCTAssertEqual(offered, ["h1"], "offered is the as-sold projection's")
@@ -163,7 +165,45 @@ final class LabelPhotoUKContractTests: XCTestCase {
         // Header states must cover every header: a missing state is refused.
         let missing = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
                                      headerStates: [.init(headerID: "h1", state: "as_sold")])
-        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: missing)))
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: missing))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header states"))
+        }
+    }
+
+    func testHeaderStatesMustAgreeWithTheAnswerAndAPreparationWordIsAsPrepared() throws {
+        // Review finding 1. The answer called `Per 100g as prepared` unstated or as sold: the record
+        // still holds it as prepared and verifies with the sold column stored.
+        for state in ["unstated", "as_sold"] {
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true, wireText: F.wireText(prepared: true, preparedState: state)))), state)
+        }
+        // A record calling that column anything but as prepared is refused, whatever the answer said.
+        let unstated = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                      headerStates: [.init(headerID: "h0", state: "unstated"), .init(headerID: "h1", state: "as_sold")])
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: unstated,
+                                                       wireText: F.wireText(prepared: true, preparedState: "unstated")))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+        }
+        // Tamper: header states that disagree with the retained answer are refused.
+        let tampered = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                      headerStates: [.init(headerID: "h1", state: "unstated")])
+        XCTAssertThrowsError(try F.input(try F.manifest(details: tampered))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header against the answer"))
+        }
+        XCTAssertThrowsError(try F.input(try F.manifest(wireText: F.wireText(soldState: "unstated")))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header against the answer"))
+        }
+        // Tamper: a candidate that drops a column the mapping would keep is refused.
+        XCTAssertThrowsError(try F.input(try F.manifest(wireText: F.wireText(prepared: true)))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header left out"))
+        }
+    }
+
+    func testAReferenceIntakeHeaderPrintingAPer100BasisIsRefused() throws {
+        // Review finding 3: the verifier matches the mapping for reference intake headers.
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(intake: "%RI*"))))
+        XCTAssertThrowsError(try F.input(try F.manifest(intake: "%RI per 100g"))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("per serving basis"))
+        }
     }
 
     // MARK: Test 4, conversion (verifier side)
