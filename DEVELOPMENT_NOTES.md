@@ -6076,3 +6076,20 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-12T2
 Excluded: this edit, the commit and the pull request, the owner's decisions asked afterwards, the session that started this one, and hosted checks.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 13 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-13-U1: Claude Code UK English label photo core, records and contract 16 (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`) built U1 of `docs/label-photo-ai-uk-v1.md` through one implementation agent, resumed for the review fold:
+- the UK wire decoder and mapping, gate v2 `.uk` called unchanged, attention, serving policy, manifests v1 and v2, verifier, source admission before the v1 fallthrough, and food contract and store schema 16, with contract, tamper and end-to-end tests on synthetic fixtures;
+- a blind invariant review and a blind defect review (both PASS WITH CHANGES; the as-prepared state checked against preparation words and the retained answer, prepared-only rows as unread cells, the %RI basis guard, a specific refusal test), folded before the PR;
+- the validation gates by the validator role, then the FoodLedgerKit suite again after the fold.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| U1 implementation, reviews, fold and gates | 63,148,726 (61,601,381) | 1,546,705 | 287,038 | 63,435,764 | **$25.91** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-12T21:25:37Z` (UTC, from the U1 branch to the measurement before this edit; exact USD 25.9087032; 1,509,511 5-minute and 37,194 1-hour cache writes). The cache-write tokens are part of the input figure. The window also holds the owner's question about the worktree and the PR #633 merge hand-back.
+
+Excluded: this edit, the commit and the pull request, hosted checks, and any later review or merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 13 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
