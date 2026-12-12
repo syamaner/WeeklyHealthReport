@@ -6059,3 +6059,20 @@ Excluded: Codex usage and hosted checks.
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 11 December. The figure is an API-equivalent comparison under a Claude subscription, not a bill, and is not evidence of productivity or quality.
 
 Feature cost and rework: one copy string, one message helper, one test and a spec sentence; no format or rule change. Rework: one review fold (attribute placement and test).
+
+## WHR-632-2026-12-13-U0: Claude Code UK English label photo contract (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`, started from another session) wrote the U0 contract for UK English label photos (`docs/label-photo-ai-uk-v1.md`):
+- two research agents (a code map of every Taiwan and Japan assumption in the photo route, and the GB nutrition labelling rules);
+- the contract, a blind architecture gate (PASS WITH CHANGES), the folded changes, a blind re-check (PASS WITH CHANGES) and its folded changes;
+- the owner's decisions U1 to U10 and the E2 and E13 amendments listed as open questions; none decided in this window (the owner decided all ten afterwards, outside the measured window).
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| U0 contract, research, gate and re-check | 16,015,804 (15,413,667) | 601,845 | 115,547 | 16,131,351 | **$9.02** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-12T20:25:50Z` (UTC, from the session's first message to the measurement before this edit; exact USD 9.0188804; 396,907 5-minute and 204,938 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit and the pull request, the owner's decisions asked afterwards, the session that started this one, and hosted checks.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 13 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
