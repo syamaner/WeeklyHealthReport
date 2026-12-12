@@ -6065,7 +6065,7 @@ Feature cost and rework: one copy string, one message helper, one test and a spe
 Claude Code (`claude-opus-5-5`, session `21c1c5c5`, started from another session) wrote the U0 contract for UK English label photos (`docs/label-photo-ai-uk-v1.md`):
 - two research agents (a code map of every Taiwan and Japan assumption in the photo route, and the GB nutrition labelling rules);
 - the contract, a blind architecture gate (PASS WITH CHANGES), the folded changes, a blind re-check (PASS WITH CHANGES) and its folded changes;
-- the owner's decisions U1 to U10 and the E2 and E13 amendments listed as open questions; none decided in this window.
+- the owner's decisions U1 to U10 and the E2 and E13 amendments listed as open questions; none decided in this window (the owner decided all ten afterwards, outside the measured window).
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: |
