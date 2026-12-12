@@ -57,6 +57,9 @@ public struct SavedFoodEntryDetail: Sendable {
     /// A Japanese label photo's stored manifest (label-photo-ai-japan-v1, #593); nil for every
     /// other route. Its Confirm notes and detail lines arrive with the J3 presentation.
     public let labelPhotoJapan: LabelPhotoJapanManifest?
+    /// A UK English label photo's stored manifest members (label-photo-ai-uk-v1 or -v2, #632); nil for
+    /// every other route. Its detail lines and notes arrive with the U3 presentation.
+    public let labelPhotoUK: LabelPhotoUKManifest?
     /// The column the person switched to on a photo entry (`label-photo-ai-v2` or
     /// `label-photo-ai-japan-v2`, docs/confirm-column-choice-v1.md 16.2); nil for an unswitched one.
     /// `labelPhoto` and `labelPhotoJapan` hold the manifest's members either way.
@@ -183,6 +186,7 @@ public struct SavedFoodEntryDetail: Sendable {
             let decoded = LabelPhotoEvidenceManifest.decode(Data(payload.value.utf8))
             labelPhoto = decoded?.members
             labelPhotoJapan = nil
+            labelPhotoUK = nil
             labelPhotoColumnChoice = decoded?.columnChoice
             labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
         } else if release?.sourceID.value == LabelPhotoSource.sourceID,
@@ -191,17 +195,29 @@ public struct SavedFoodEntryDetail: Sendable {
             let decoded = LabelPhotoJapanEvidenceManifest.decode(Data(payload.value.utf8))
             labelPhoto = nil
             labelPhotoJapan = decoded?.members
+            labelPhotoUK = nil
+            labelPhotoColumnChoice = decoded?.columnChoice
+            labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
+        } else if release?.sourceID.value == LabelPhotoSource.sourceID,
+                  let manifestEvidence = photoEvidence.first(where: { LabelPhotoUKEvidenceManifest.isVersion($0.captureMethodVersion.value) }),
+                  case let .text(payload) = manifestEvidence.originalPayload {
+            let decoded = LabelPhotoUKEvidenceManifest.decode(Data(payload.value.utf8))
+            labelPhoto = nil
+            labelPhotoJapan = nil
+            labelPhotoUK = decoded?.members
             labelPhotoColumnChoice = decoded?.columnChoice
             labelPhotoAttachment = photoEvidence.first { $0.attachment != nil }?.attachment
         } else {
             labelPhoto = nil
             labelPhotoJapan = nil
+            labelPhotoUK = nil
             labelPhotoColumnChoice = nil
             labelPhotoAttachment = nil
         }
         pastedLabelFortification = manifest.map { PastedLabelFortificationText.value(stored, manifest: $0) }
         labelPhotoFortification = labelPhoto.map { PastedLabelFortificationText.value(stored, manifest: LabelPhotoSource.projection($0)) }
             ?? labelPhotoJapan.map { PastedLabelFortificationText.value(stored, manifest: LabelPhotoJapanSource.projection($0)) }
+            ?? labelPhotoUK.map { PastedLabelFortificationText.value(stored, manifest: LabelPhotoUKSource.projection($0)) }
         let estimate = LabelEstimateDetail(stored)
         labelEstimate = estimate
         // An estimated value is not the label's: it keeps no label origin, so it reads "Estimated".
@@ -219,7 +235,8 @@ public struct SavedFoodEntryDetail: Sendable {
             ? (manifest.flatMap { PastedLabelServingPolicy.storedServingSize($0, basis: stored.resolution.basis) }
                ?? labelPhoto.flatMap { PastedLabelServingPolicy.storedServingSize(LabelPhotoSource.projection($0, columnChoice: photoChoice),
                                                                                  basis: stored.resolution.basis) }
-               ?? labelPhotoJapan.flatMap { LabelPhotoServingPolicyJapan.storedServingSize($0, basis: stored.resolution.basis) })
+               ?? labelPhotoJapan.flatMap { LabelPhotoServingPolicyJapan.storedServingSize($0, basis: stored.resolution.basis) }
+               ?? labelPhotoUK.flatMap { LabelPhotoServingPolicyUK.storedServingSize($0, basis: stored.resolution.basis) })
             : nil
     }
 

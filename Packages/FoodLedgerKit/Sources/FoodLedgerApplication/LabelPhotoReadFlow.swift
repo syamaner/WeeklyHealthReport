@@ -48,6 +48,9 @@ public struct LabelPhotoReadFlow: Sendable {
     public func read(_ image: PreparedLabelImage, format: LabelPhotoFormat = .taiwan,
                      progress: (@Sendable (Int) -> Void)? = nil) async -> Outcome {
         if format == .japan { return await readJapan(image, progress: progress) }
+        // UK English reads are wired in U3 (docs/label-photo-ai-uk-v1.md section 12); until then a UK
+        // read fails before anything is sent and never produces a Taiwan record.
+        if format == .uk { return .failed(.failed) }
         switch await session.read(image, progress: progress) {
         case let .failed(failure):
             return .failed(failure)

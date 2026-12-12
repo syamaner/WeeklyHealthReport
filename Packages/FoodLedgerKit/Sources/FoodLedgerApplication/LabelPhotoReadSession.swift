@@ -119,6 +119,10 @@ public actor LabelPhotoReadSession {
         case .japan:
             guard let japan = japanAttempter else { return .failed(.failed) }
             attempter = japan
+        case .uk:
+            // UK reads are not wired until U3 (docs/label-photo-ai-uk-v1.md section 12): a UK read fails
+            // before anything is checked, reserved or sent.
+            return .failed(.failed)
         }
         // No suspension before this point: a concurrent tap is refused, never interleaved.
         guard !inFlight else { return .failed(.failed) }
