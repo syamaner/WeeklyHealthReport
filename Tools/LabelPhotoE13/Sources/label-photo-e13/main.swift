@@ -42,6 +42,17 @@ import LabelPhotoE13Support
 //
 //     swift run --package-path Tools/LabelPhotoE13 label-photo-e13 --format japan --cases <e13-japan-cases.json> \
 //         --out <dir outside the repository> --env-file <file with OPENROUTER_API_KEY> --stop-usd 3
+//
+// `--format uk` (docs/label-photo-ai-uk-v1.md sections 8, 11 and 12, U2) runs the UK English checks
+// the same way: the UK request (`label-photo-instruction-uk-v1`, `label-photo-wire-schema-uk-v1`), UK
+// answer validation and the U1 UK reader, with the same route, preparer, session, lock, journal and
+// confinement. Its full-run records are `e13-uk-records.jsonl` and its default total stop is $3
+// (T1, the development check); the sealed run (T4) names `--stop-usd 6`. Each record adds the UK
+// reader's outcome: decline codes or a usable reading, stored, unread and not-declared cells, the
+// as-prepared headers, attention items and conversions. Each run still needs the owner's own yes.
+//
+//     swift run --package-path Tools/LabelPhotoE13 label-photo-e13 --format uk --cases <e13-uk-cases.json> \
+//         --out <dir outside the repository> --env-file <file with OPENROUTER_API_KEY> --stop-usd 3
 
 struct Arguments {
     var cases: URL?
@@ -52,11 +63,11 @@ struct Arguments {
     var limit = Int.max
     var only: Set<String>?
     var records: String?
-    var format: LabelPhotoFormat = .taiwan
+    var format: E13Format = .taiwan
     var stopGiven = false
 
     /// The records file: the one named, or the format's full-run file.
-    var recordsName: String { records ?? fullRunRecords(format) }
+    var recordsName: String { records ?? format.fullRunRecords }
 
     static func parse(_ list: [String]) -> Arguments? {
         var arguments = Arguments()
@@ -71,11 +82,8 @@ struct Arguments {
                 guard let v = Decimal(string: value), v > 0, v <= 10 else { return nil }
                 arguments.stopUSD = v; arguments.stopGiven = true
             case "--format":
-                switch value {
-                case "taiwan": arguments.format = .taiwan
-                case "japan": arguments.format = .japan
-                default: return nil
-                }
+                guard let format = E13Format(argument: value) else { return nil }
+                arguments.format = format
             case "--pause-usd": guard let v = Decimal(string: value), v > 0 else { return nil }; arguments.pauseUSD = v
             case "--limit": guard let v = Int(value), v > 0 else { return nil }; arguments.limit = v
             case "--only":
@@ -88,17 +96,22 @@ struct Arguments {
             default: return nil
             }
         }
-        // J4: the Japan development check stops at $3 unless a lower or higher total (at most $10) is given.
-        if arguments.format == .japan, !arguments.stopGiven { arguments.stopUSD = 3 }
+        // J4 and UK T1: a development check stops at $3 unless a lower or higher total (at most $10) is
+        // given; Taiwan keeps $10.
+        if !arguments.stopGiven { arguments.stopUSD = arguments.format.defaultStopUSD }
         // A partial re-run never writes into the full run's records.
-        if arguments.only != nil, arguments.recordsName.lowercased() == fullRunRecords(arguments.format) { return nil }
+        if arguments.only != nil, arguments.recordsName.lowercased() == arguments.format.fullRunRecords { return nil }
         return arguments.cases != nil && arguments.out != nil && arguments.envFile != nil ? arguments : nil
     }
 }
 
-/// The full run's records for a format: Taiwan keeps the original name.
-func fullRunRecords(_ format: LabelPhotoFormat) -> String {
-    format == .taiwan ? "e13-records.jsonl" : "e13-japan-records.jsonl"
+/// The app's label format for a runner format.
+func labelFormat(_ format: E13Format) -> LabelPhotoFormat {
+    switch format {
+    case .taiwan: .taiwan
+    case .japan: .japan
+    case .uk: .uk
+    }
 }
 
 /// Whether two paths name the same file: by file identity when both exist (a case-insensitive
@@ -246,10 +259,12 @@ struct Record: Codable {
     var tapSeconds: Double?
     var chargedUSD: String
     var attempts: [RecordingTransport.Attempt]
-    /// `japan` on a Japan record; absent on a Taiwan one, so Taiwan records keep their bytes.
+    /// `japan` on a Japan record and `uk` on a UK one; absent on a Taiwan one, so Taiwan records keep their bytes.
     var format: String?
     /// The J1 Japan reader's outcome on the answer (Japan only).
     var japan: JapanSummary?
+    /// The U1 UK reader's outcome on the answer (UK only).
+    var uk: UKSummary?
     /// The spend journal reservation this tap settled (absent when nothing was sent).
     var reservation: String?
 }
@@ -317,6 +332,70 @@ func japanSummary(wireText: String, imageSHA256: String) -> JapanSummary {
         warnings: candidate.warnings)
 }
 
+/// What the U1 UK reader made of one answer: nothing here is stored or shown in the app.
+struct UKSummary: Codable {
+    /// `usable`, `declined` (with `declineCodes`) or `unreadable` (the answer did not decode).
+    var reading: String
+    var declineCodes: [String]
+    /// The wire language (`en` or `en_multi`).
+    var language: String?
+    var inferredFormat: String?
+    var storedHeaderID: String?
+    /// Read cells in the stored column whose nutrient is a ledger key.
+    var storedCells: Int
+    /// Printed cells the whitelist did not read (12.1), and printed `Trace`, `Tr`, dash or
+    /// "negligible" cells (U3), as item IDs.
+    var unreadCells: [String]
+    var notDeclaredCells: [String]
+    /// Headers read as prepared: read, never stored or offered (U4).
+    var preparedHeaders: [String]
+    /// The attention set the UK verifier recomputes (every value checked by the person, U2), with
+    /// every value taken as located: cells, unread cells and printed serving lines.
+    var attentionItems: [String]
+    /// `nutrient <- rule: stored text`.
+    var conversions: [String]
+    /// Gate v2 flags (a missing mandatory row is a flag, not a decline).
+    var gateFlags: [String]
+    /// Arithmetic checks that failed (a reason to look, not proof of an error).
+    var failedChecks: [String]
+    var warnings: [String]
+}
+
+func ukSummary(wireText: String, imageSHA256: String) -> UKSummary {
+    guard let reading = LabelPhotoComponents.interpreter().reading(wireText: wireText, imageSHA256: imageSHA256, format: .uk) else {
+        return UKSummary(reading: "unreadable", declineCodes: [], storedCells: 0, unreadCells: [], notDeclaredCells: [], preparedHeaders: [],
+                         attentionItems: [], conversions: [], gateFlags: [], failedChecks: [], warnings: [])
+    }
+    let candidate = reading.candidate
+    let details = reading.ukDetails ?? .empty
+    var items: [String] = []
+    if let stored = reading.storedHeaderID, reading.isUsable {
+        let cells = candidate.cells.map { cell in
+            LabelPhotoAttention.Cell(id: LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID), nutrient: cell.nutrient,
+                                     basis: cell.basis, known: true, location: .found)
+        }
+        var lines: [LabelPhotoAttention.ServingLine] = []
+        if candidate.servingSize != nil { lines.append(.init(id: PastedLabelManifest.Correction.servingSize, location: .found)) }
+        if candidate.servingsPerPack != nil || details.unreadServingsPerPack != nil {
+            lines.append(.init(id: PastedLabelManifest.Correction.servingsPerPack, location: .found))
+        }
+        items = LabelPhotoAttentionUK.items(cells: cells, itemCells: LabelPhotoAttentionUK.itemCells(candidate, details: details, storedHeaderID: stored),
+                                            unreadItems: LabelPhotoAttentionUK.unreadItems(candidate, details: details), servingLines: lines,
+                                            gateFlaggedNutrients: [], failedChecks: []).items.map(\.id)
+    }
+    return UKSummary(
+        reading: reading.isUsable ? "usable" : "declined", declineCodes: reading.hardDeclines, language: reading.language,
+        inferredFormat: reading.inferredFormat, storedHeaderID: reading.storedHeaderID,
+        storedCells: candidate.cells.filter { $0.headerID == reading.storedHeaderID && PastedLabelSource.ledgerKeys[$0.nutrient] != nil }.count,
+        unreadCells: details.unreadCells.map(\.item), notDeclaredCells: details.notDeclaredCells.map(\.item),
+        preparedHeaders: details.headerStates.filter { $0.state == LabelPhotoUKManifest.asPrepared }.map(\.headerID),
+        attentionItems: items,
+        conversions: reading.conversions.map { "\($0.nutrient) <- \($0.rule): \($0.storedText)" },
+        gateFlags: reading.gate?.flags.map { "\($0.code) \($0.concerns)" } ?? [],
+        failedChecks: reading.checks.filter { $0.status == .fail }.map { [$0.name, $0.basis, $0.nutrient, $0.child].compactMap { $0 }.joined(separator: " ") },
+        warnings: candidate.warnings)
+}
+
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(2)
@@ -325,7 +404,7 @@ func fail(_ message: String) -> Never {
 func decimal(_ text: String?) -> Decimal? { text.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) } }
 
 guard let arguments = Arguments.parse(Array(CommandLine.arguments.dropFirst())) else {
-    fail("usage: label-photo-e13 --cases FILE --out DIR --env-file FILE [--format taiwan|japan] [--stop-usd N<=10] [--pause-usd N] [--limit N] "
+    fail("usage: label-photo-e13 --cases FILE --out DIR --env-file FILE [--format taiwan|japan|uk] [--stop-usd N<=10] [--pause-usd N] [--limit N] "
         + "[--only ID,ID,... --records NAME.jsonl (not the format's full-run records)]")
 }
 let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -335,13 +414,13 @@ let outDirectory = E13Safety.resolved(arguments.out!)
 try FileManager.default.createDirectory(at: outDirectory, withIntermediateDirectories: true)
 // One runner per --out for the whole run, so no two runs admit against a stale total or interleave appends.
 guard let runLock = E13Safety.RunLock(directory: outDirectory) else { fail("another runner holds \(outDirectory.path); refusing to start") }
-let format = arguments.format
+let format = labelFormat(arguments.format)
 let recordsURL = outDirectory.appendingPathComponent(arguments.recordsName)
 if let refusal = E13Safety.recordsRefusal(records: recordsURL, out: outDirectory) { fail(refusal) }
-let fullRunURL = outDirectory.appendingPathComponent(fullRunRecords(format))
+let fullRunURL = outDirectory.appendingPathComponent(arguments.format.fullRunRecords)
 let separateRecords = !sameFile(recordsURL, fullRunURL)
-if arguments.only != nil, !separateRecords { fail("--records resolves to the full run's \(fullRunRecords(format)); choose another file") }
-let formatTag: String? = format == .japan ? "japan" : nil
+if arguments.only != nil, !separateRecords { fail("--records resolves to the full run's \(arguments.format.fullRunRecords); choose another file") }
+let formatTag: String? = arguments.format.tag
 
 let keys = EnvironmentKey(file: arguments.envFile!)
 guard let key = keys.key, FoodWebKeySyntax.isValid(key) else { fail("no well-formed OPENROUTER_API_KEY in --env-file") }
@@ -458,7 +537,11 @@ for item in cases where !done.contains(item.id) {
         record.generationID = reply.generationID; record.finishReason = reply.finishReason; record.attemptsReported = reply.attempts
         record.costUSD = reply.usage.costUSD; record.promptTokens = reply.usage.promptTokens
         record.completionTokens = reply.usage.completionTokens; record.reasoningTokens = reply.usage.reasoningTokens
-        if format == .japan { record.japan = japanSummary(wireText: reply.wireText, imageSHA256: prepared.sha256) }
+        switch format {
+        case .taiwan: break
+        case .japan: record.japan = japanSummary(wireText: reply.wireText, imageSHA256: prepared.sha256)
+        case .uk: record.uk = ukSummary(wireText: reply.wireText, imageSHA256: prepared.sha256)
+        }
     case let .failed(failure):
         record.outcome = "failed"
         record.failure = "\(failure)"
@@ -470,7 +553,7 @@ for item in cases where !done.contains(item.id) {
     append(record)
     spent = currentSpend()
     ran += 1
-    FileHandle.standardError.write(Data("\(done.count + ran)/\(cases.count) \(record.outcome) \(record.failure ?? "") \(record.japan?.reading ?? "") \(String(format: "%.1f", record.tapSeconds ?? 0)) s, spent \(spent) USD\n".utf8))
+    FileHandle.standardError.write(Data("\(done.count + ran)/\(cases.count) \(record.outcome) \(record.failure ?? "") \(record.japan?.reading ?? record.uk?.reading ?? "") \(String(format: "%.1f", record.tapSeconds ?? 0)) s, spent \(spent) USD\n".utf8))
     if record.failure == "routeUnavailable" || record.failure == "keyMissing" || record.failure == "keyRejected" {
         stopReason = "route or key failure: \(record.failure!)"
         break
