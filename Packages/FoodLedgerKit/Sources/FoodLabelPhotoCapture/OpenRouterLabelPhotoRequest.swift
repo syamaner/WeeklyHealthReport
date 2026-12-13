@@ -13,6 +13,9 @@ import Foundation
 /// section 8): Taiwan sends the v1 instruction and schema, byte for byte as before; Japan sends
 /// `label-photo-instruction-japan-v1` and `label-photo-wire-schema-japan-v1`, pinned by SHA-256
 /// the same way, with the same model, routing, provider block, `max_tokens` and reasoning limit.
+/// UK English (docs/label-photo-ai-uk-v1.md E2 as amended in section 8, U2) sends
+/// `label-photo-instruction-uk-v1` and `label-photo-wire-schema-uk-v1` the same way; Taiwan and Japan
+/// bodies are byte-identical to before.
 public struct OpenRouterLabelPhotoRequest: Sendable {
     public static let endpointURL = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
     public static let schemaName = "label_image_extraction_v1"
@@ -28,6 +31,12 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
     public static let japanWireSchemaResource = "label-photo-wire-schema-japan-v1.json"
     public static let japanInstructionSHA256 = "b45e7c69b205e347562e2fa6cd503abe93b8a41a2adf9d17ef9551f7d2e7f9cb"
     public static let japanWireSchemaSHA256 = "c1370e85018df18a5face2b1d50c5389cc71bacfe8d4cfe960e33e562b50ef8a"
+    /// The UK English resources and pins (U2). Only the person's Label choice (U3) selects them.
+    public static let ukSchemaName = LabelPhotoUKManifest.wireSchemaName
+    public static let ukInstructionResource = "label-photo-instruction-uk-v1.txt"
+    public static let ukWireSchemaResource = "label-photo-wire-schema-uk-v1.json"
+    public static let ukInstructionSHA256 = "dd7c479d4b68339ac89718b9f1d86152f1c59242f0f66579b23d624d413e4816"
+    public static let ukWireSchemaSHA256 = "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8"
 
     /// What a format sends and records: its resources, their pinned digests and versions, and the
     /// schema name. Closed: one entry per format.
@@ -52,11 +61,8 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
                      instructionSHA256: R.japanInstructionSHA256, wireSchemaSHA256: R.japanWireSchemaSHA256,
                      instructionVersion: LabelPhotoJapanManifest.instructionVersion, wireSchemaVersion: LabelPhotoJapanManifest.wireSchemaVersion)
             case .uk:
-                // The UK instruction and schema resources and their digests land with U2
-                // (docs/label-photo-ai-uk-v1.md section 12). Until then no resource of these names is
-                // bundled, so building a UK request throws `resourceMissing` and nothing is ever sent.
-                Pins(schemaName: LabelPhotoUKManifest.wireSchemaName, instructionResource: "label-photo-instruction-uk-v1.txt",
-                     wireSchemaResource: "label-photo-wire-schema-uk-v1.json", instructionSHA256: "", wireSchemaSHA256: "",
+                Pins(schemaName: R.ukSchemaName, instructionResource: R.ukInstructionResource, wireSchemaResource: R.ukWireSchemaResource,
+                     instructionSHA256: R.ukInstructionSHA256, wireSchemaSHA256: R.ukWireSchemaSHA256,
                      instructionVersion: LabelPhotoUKManifest.instructionVersion, wireSchemaVersion: LabelPhotoUKManifest.wireSchemaVersion)
             }
         }

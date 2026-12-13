@@ -10,8 +10,8 @@ import Foundation
 /// whose `finish_reason` is `stop`, carries no tool call or refusal, names the requested model
 /// (exactly, or its dated snapshot) and the pinned endpoint's provider, has a generation ID, and
 /// its message content decodes under the strict wire schema of the request's format (Taiwan under
-/// `label-photo-wire-schema-v1`, Japan under `label-photo-wire-schema-japan-v1`; neither decodes
-/// the other's answer). Anything else is a failed read with nothing shown.
+/// `label-photo-wire-schema-v1`, Japan under `label-photo-wire-schema-japan-v1`, UK English under
+/// `label-photo-wire-schema-uk-v1`; none decodes another's answer). Anything else is a failed read with nothing shown.
 public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
     public static let maximumResponseBytes = 200_000
 
@@ -56,14 +56,14 @@ public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
     // MARK: Response checks (pure)
 
     /// Whether the message content is one schema-valid answer for the format (docs/label-photo-ai-japan-v1.md
-    /// section 11, J2): the frozen v1 decoder for Taiwan, unchanged, and the Japan decoder for Japan.
+    /// section 11, J2): the frozen v1 decoder for Taiwan, unchanged, the Japan decoder for Japan and the
+    /// UK decoder for UK English (docs/label-photo-ai-uk-v1.md section 12, U2).
     static func decodes(_ content: String, format: LabelPhotoFormat) -> Bool {
         switch format {
         case .taiwan: LabelPhotoWire.decode(content) != nil
         case .japan: LabelPhotoWireJapan.decode(content) != nil
-        // UK response validation lands with U2 (docs/label-photo-ai-uk-v1.md section 12); until then no
-        // answer validates as UK, so a UK read can never succeed.
-        case .uk: false
+        // UK English (docs/label-photo-ai-uk-v1.md 10.3 test 9, U2): only the strict UK decoder.
+        case .uk: LabelPhotoWireUK.decode(content) != nil
         }
     }
 

@@ -87,7 +87,7 @@ final class ScriptedLabelPhotoJapanRouteTests: XCTestCase {
     func testEveryAnsweringScenarioServesBothFormatsAndTaiwanBytesAreUnchanged() async throws {
         let image = try ImageIOLabelImagePreparer().prepare(Self.rendered(), crop: .whole)
         for scenario in [ScriptedLabelPhotoTransport.Scenario.answer, .busyThenAnswer, .declineLanguage] {
-            // UK English (#632) has no request until U2 adds its resources, so it is never sent.
+            // UK English (#632): U2 adds the request, but the scripted UK fixture lands with U3 (contract 10.1).
             for format in [LabelPhotoFormat.taiwan, .japan] {
                 let transport = ScriptedLabelPhotoTransport(scenario: scenario)
                 let attempt = OpenRouterLabelPhotoAttempt(egress: PermittingOpenRouterEgress(), transport: transport, keys: Route.Keys(Route.key),
@@ -105,7 +105,8 @@ final class ScriptedLabelPhotoJapanRouteTests: XCTestCase {
                 XCTAssertEqual(wireText, expected, "\(scenario) \(format)")
             }
         }
-        XCTAssertThrowsError(try OpenRouterLabelPhotoRequest(format: .uk), "no UK request can be built before U2")
+        // U2 bundles the UK resources, so a UK request builds; the read session and flow still fail UK until U3.
+        XCTAssertEqual(try OpenRouterLabelPhotoRequest(format: .uk).format, .uk)
         // The Taiwan scripted answer's bytes are the ones the prefill journeys were checked against.
         XCTAssertEqual(try SHA256Digester().sha256(Data(LabelPhotoSyntheticLabel.wireText.utf8)).value,
                        try SHA256Digester().sha256(Data(OpenRouterLabelPhotoRouteTests.taiwanScriptedWireBaseline.utf8)).value)
