@@ -6093,3 +6093,20 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-12T2
 Excluded: this edit, the commit and the pull request, hosted checks, and any later review or merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 13 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-13-U2: Claude Code UK English label photo request, validation and E13 format (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`) built U2 of `docs/label-photo-ai-uk-v1.md` through one implementation agent:
+- the UK instruction and schema resources, their pins, the UK request body golden, UK-only answer validation, `--format uk` in `Tools/LabelPhotoE13`, the T1 to T4 developer tooling paragraph and contract section 12.2;
+- a blind invariant review and a blind defect review (PASS WITH CHANGES and no high or medium defect), folded before the PR: a $6 UK stop cap, UK cases refused outside a development folder, the tooling wording, and two instruction layouts (shared energy label, unit column) the U1 mapping would leave unread;
+- the app-target gates by the validator role, then the FoodLedgerKit suite again after the fold.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| U2 implementation, reviews, fold and gates | 22,046,882 (21,269,812) | 776,762 | 112,885 | 22,159,767 | **$10.55** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-13T11:07:30Z` (UTC, from the U2 branch to the measurement before this edit; exact USD 10.5540244; 724,322 5-minute and 52,440 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit and the pull request, hosted checks, the T1 run (not run; it needs the owner's yes), and any later review or merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 13 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
