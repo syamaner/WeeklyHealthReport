@@ -489,7 +489,7 @@ final class LabelEstimateStorageContractTests: XCTestCase {
     // MARK: GRDB
 
     func testMigrationFromAPopulatedV7StoreChangesOnlyLedgerMetadata() throws {
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 16)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 17)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("estimate-v8-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -522,11 +522,12 @@ final class LabelEstimateStorageContractTests: XCTestCase {
         XCTAssertEqual(try check.read { try RecipesMigrationFixture.schemaOutsideV14($0) },
                        schemaBefore, "No table, index or trigger definition changes")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(8),
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(9),
                            ["v8_label_estimate", "v9_off_label_estimate", "v10_approved_estimate", "v11_label_photo_estimate",
-                            "v13_confirm_enrichment", "v14_recipes", "v15_label_photo_japan", "v16_label_photo_uk"])
+                            "v13_confirm_enrichment", "v14_recipes", "v15_label_photo_japan", "v16_label_photo_uk",
+                            "v17_label_photo_japan_ranges"])
         }
     }
 

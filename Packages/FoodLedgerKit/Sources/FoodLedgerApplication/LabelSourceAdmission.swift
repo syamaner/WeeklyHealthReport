@@ -26,9 +26,12 @@ public enum LabelSourceAdmission {
         }
     }
 
-    /// Fails closed: the routed verifier must accept the candidate.
+    /// Fails closed: the routed verifier must accept the candidate. `replay` is the reader's Japan path, which
+    /// only a Japan v3 record (a printed range) calls (docs/label-photo-ai-japan-ranges-v1.md 7.3); without it
+    /// such a record is refused. Deliberately no default, so every caller decides.
     public static func verify(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate, encoder: any CanonicalEncoding,
-                              digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) -> Bool {
+                              digester: any Digesting, conversions: (any PastedLabelConversionChecking)?,
+                              replay: (any LabelPhotoJapanReplaying)?) -> Bool {
         switch route(input, candidate: candidate) {
         case .photo:
             // By the manifest evidence's capture method version (docs/label-photo-ai-japan-v1.md 7 and
@@ -40,7 +43,8 @@ public enum LabelSourceAdmission {
                 return LabelPhotoUKSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
             }
             return LabelPhotoJapanSource.hasJapanEvidence(input, candidate: candidate)
-                ? LabelPhotoJapanSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
+                ? LabelPhotoJapanSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions,
+                                               replay: replay)
                 : LabelPhotoSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
         case .pasted:
             return PanelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)

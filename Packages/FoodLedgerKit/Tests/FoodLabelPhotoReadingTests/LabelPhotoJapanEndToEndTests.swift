@@ -74,7 +74,8 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         let reply = LabelPhotoWireReply(wireText: wireText, model: "google/gemini-4-argon", provider: "Google", generationID: "gen-ja-e2e",
             finishReason: "stop", attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
             requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
-        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions())
+        let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions(),
+                                                  replay: LabelPhotoJapanReplay())
         var review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
         XCTAssertTrue(review.findings.items.map(\.id).contains("servings_per_pack"), "the unread line is an item")
         XCTAssertEqual(review.readNotStoredRows, ["row_5"], "decorated 糖質 is read, not stored")
@@ -103,7 +104,8 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         let ledger = FoodLedgerService(actorID: try LedgerID("00000000-0000-0000-0000-000000000900"), committer: store, clock: Clock(),
                                        encoder: encoder, digester: digester)
         let service = try FoodConfirmationService(ledger: ledger, reader: store, clock: Clock(), ids: RandomLedgerIDGenerator(),
-                                                  digester: digester, pastedLabelConversions: Conversions())
+                                                  digester: digester, pastedLabelConversions: Conversions(),
+                                                  labelPhotoReplay: LabelPhotoJapanReplay())
         var state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
         FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(2, .count))
         state.answerPendingDifferences()
@@ -386,7 +388,7 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
     func testNoServingSizeMayBeEnteredBesideAPerServingStoredColumn() throws {
         let image = try PreparedLabelImageFactory.make(bytes: imageBytes, pixelWidth: 1_200, pixelHeight: 900, jpegQuality: "0.8", digester: digester)
         let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions(),
-                                                  saltConverter: LabelPhotoJapanSaltConversion())
+                                                  saltConverter: LabelPhotoJapanSaltConversion(), replay: LabelPhotoJapanReplay())
         // (1) 1包装(約100g)当たり with 1個(20g): the line is unresolved, and 20 g may not be entered.
         let inexact = wire(serving: "1個(20g)").replacingOccurrences(of: "1袋(45g)当たり", with: "1包装(約100g)当たり")
         // (3) 1袋(45g)当たり with no serving line: no serving size may be entered.
@@ -523,7 +525,7 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
             finishReason: "stop", attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
             requestedAt: 1_700_000_600_000, completedAt: 1_700_000_610_000)
         let builder = LabelPhotoJapanConfirmation(clock: Clock(), encoder: encoder, digester: digester, conversions: Conversions(),
-                                                  saltConverter: LabelPhotoJapanSaltConversion())
+                                                  saltConverter: LabelPhotoJapanSaltConversion(), replay: LabelPhotoJapanReplay())
         var review = try builder.review(reading: reading, image: image, reply: reply, request: request, locations: locations)
         for (item, value) in entering {
             let parts = value.split(separator: " ").map(String.init)
@@ -537,7 +539,7 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
             attachment: nil, locale: LedgerText("ja_JP"))
         // canLog true implies the manifest verifies through admission.
         XCTAssertTrue(LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: encoder, digester: digester,
-                                                  conversions: Conversions()))
+                                                  conversions: Conversions(), replay: LabelPhotoJapanReplay()))
         return input
     }
 
@@ -546,7 +548,8 @@ final class LabelPhotoJapanEndToEndTests: XCTestCase {
         let ledger = FoodLedgerService(actorID: try LedgerID("00000000-0000-0000-0000-000000000900"), committer: store, clock: Clock(),
                                        encoder: encoder, digester: digester)
         let service = try FoodConfirmationService(ledger: ledger, reader: store, clock: Clock(), ids: RandomLedgerIDGenerator(),
-                                                  digester: digester, pastedLabelConversions: Conversions())
+                                                  digester: digester, pastedLabelConversions: Conversions(),
+                                                  labelPhotoReplay: LabelPhotoJapanReplay())
         var state = FoodConfirmationState(input: input, prefillSourceQuantity: false)
         FoodConfirmationReducer.reduce(state: &state, action: .setQuantity(amount, unit))
         state.answerPendingDifferences()

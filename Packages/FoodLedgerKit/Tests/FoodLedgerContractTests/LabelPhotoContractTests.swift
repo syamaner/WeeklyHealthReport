@@ -285,7 +285,8 @@ final class LabelPhotoContractTests: XCTestCase {
         for input in [photo, pasted] {
             XCTAssertTrue(LabelSourceAdmission.applies(input, candidate: input.candidates[0]))
             XCTAssertTrue(LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: LedgerFixtures.encoder,
-                                                      digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+                                                      digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions(),
+                                                      replay: UncalledJapanReplay()))
         }
         // One value naming each source: refused.
         let source = photo.candidates[0].candidate
@@ -299,7 +300,8 @@ final class LabelPhotoContractTests: XCTestCase {
             candidates: [mixedCandidate], expectedIdentity: mixed.identity, expectedEdibleQuantity: mixed.edibleQuantity)
         XCTAssertEqual(LabelSourceAdmission.route(mixedInput, candidate: mixedCandidate), .refused)
         XCTAssertFalse(LabelSourceAdmission.verify(mixedInput, candidate: mixedCandidate, encoder: LedgerFixtures.encoder,
-                                                   digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+                                                   digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions(),
+                                                   replay: UncalledJapanReplay()))
     }
 
     func testAdmittedPipelinesArePinned() {

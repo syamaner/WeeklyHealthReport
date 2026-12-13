@@ -7,6 +7,19 @@ import FoodLedgerDomain
 public protocol LabelSaltToSodiumConverting: Sendable {
     func sodium(fromSaltText decimalText: String, comparator: String, sourceHeaderID: String,
                 sourceRowID: String) -> PastedLabelManifest.Conversion?
+    /// R2 (docs/label-photo-ai-japan-ranges-v1.md section 5): a printed 食塩相当量 range converted end by
+    /// end, the lower end with `>=` (rounded down) and the upper with `<=` (rounded up), so the sodium
+    /// range is never narrower than the salt range. A separate method, so the typed-salt path above
+    /// keeps refusing `>=`. Nil when either end is not an amount.
+    func sodiumRange(lowerText: String, upperText: String, sourceHeaderID: String,
+                     sourceRowID: String) -> (lower: PastedLabelManifest.Conversion, upper: PastedLabelManifest.Conversion)?
+}
+
+extension LabelSaltToSodiumConverting {
+    /// A converter that predates printed ranges converts none: a salt range then stays unconverted and
+    /// cannot be checked (Confirm offers Enter a value and Leave unknown).
+    public func sodiumRange(lowerText: String, upperText: String, sourceHeaderID: String,
+                            sourceRowID: String) -> (lower: PastedLabelManifest.Conversion, upper: PastedLabelManifest.Conversion)? { nil }
 }
 
 /// What Confirm shows for one Japanese label photo read, and the person's resolutions so far
@@ -34,6 +47,9 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
     public internal(set) var columnChoice: LabelColumnChoice?
     /// The chosen column's own admitted conversions after a switch; nil otherwise.
     var columnConversions: [PastedLabelManifest.Conversion]?
+    /// R2 (docs/label-photo-ai-japan-ranges-v1.md): the sodium range calculated from each salt range of
+    /// the stored column whose sodium is calculated, keyed by item. Recorded only for a checked item.
+    public internal(set) var rangeConversions: [String: LabelPhotoJapanManifestV3.RangeConversion] = [:]
 
     init(reading: LabelPhotoReading, image: LabelPhotoManifest.Image, request: LabelPhotoManifest.Request,
          response: LabelPhotoManifest.Response, locations: LabelPhotoManifest.Locations, storedHeaderID: String,
@@ -149,6 +165,19 @@ public struct LabelPhotoJapanReview: Equatable, Sendable {
 // MARK: Read-only accessors for Confirm's presentation (J3)
 
 extension LabelPhotoJapanReview {
+    /// The printed ranges read (docs/label-photo-ai-japan-ranges-v1.md R4), in unread-cell order.
+    public var rangeCells: [LabelPhotoJapanManifestV3.RangeCell] { reading.japanRanges ?? [] }
+
+    /// The printed range behind an unread item, or nil.
+    public func rangeCell(_ item: String) -> LabelPhotoJapanManifestV3.RangeCell? { rangeCells.first { $0.item == item } }
+
+    /// Whether a salt range item's sodium is calculated in this review's stored column (R2).
+    public func rangeConvertsToSodium(_ item: String) -> Bool {
+        guard let range = rangeCell(item), let unread = unreadCell(item) else { return false }
+        return LabelPhotoJapanManifestV3.convertsToSodium(range, unread: unread, candidate: reading.candidate, details: details,
+                                                          storedHeaderID: storedHeaderID)
+    }
+
     /// The read cell behind an item, or nil.
     public func readCell(_ item: String) -> PastedLabelManifest.Candidate.Cell? { cell(item) }
 
@@ -186,14 +215,17 @@ public struct LabelPhotoJapanConfirmation: Sendable {
     private let conversions: (any PastedLabelConversionChecking)?
     private let saltConverter: (any LabelSaltToSodiumConverting)?
     private let columnConversions: (any PastedLabelColumnConverting)?
+    private let replay: (any LabelPhotoJapanReplaying)?
 
     /// `columnConversions` computes a switched column's conversions (docs/confirm-column-choice-v1.md
-    /// 16.1); without it no switch is offered.
+    /// 16.1); without it no switch is offered. `replay` is the reader's Japan path, which the verifier
+    /// replays for a read with a printed range (docs/label-photo-ai-japan-ranges-v1.md 7.3); without it
+    /// such a read cannot be logged (closed by default), and nothing else calls it.
     public init(clock: any LedgerClock, encoder: any CanonicalEncoding, digester: any Digesting,
                 conversions: (any PastedLabelConversionChecking)?, saltConverter: (any LabelSaltToSodiumConverting)? = nil,
-                columnConversions: (any PastedLabelColumnConverting)? = nil) {
+                columnConversions: (any PastedLabelColumnConverting)? = nil, replay: (any LabelPhotoJapanReplaying)? = nil) {
         self.clock = clock; self.encoder = encoder; self.digester = digester; self.conversions = conversions
-        self.saltConverter = saltConverter; self.columnConversions = columnConversions
+        self.saltConverter = saltConverter; self.columnConversions = columnConversions; self.replay = replay
     }
 
     private var now: Int64 { PastedLabelBasisChoice.milliseconds(clock.now()) }
@@ -226,7 +258,22 @@ public struct LabelPhotoJapanConfirmation: Sendable {
         }
         let provisional = try manifest(next, details: PastedLabelDetails(name: "provisional"), attention: [])
         next.findings = try LabelPhotoJapanSource.attention(provisional)
+        next.rangeConversions = rangeConversions(next)
         return next
+    }
+
+    /// R2: each salt range of the stored column whose sodium is calculated, through the salt port's range
+    /// method (never the typed-salt method). Empty without a converter.
+    func rangeConversions(_ review: LabelPhotoJapanReview) -> [String: LabelPhotoJapanManifestV3.RangeConversion] {
+        guard let saltConverter else { return [:] }
+        var out: [String: LabelPhotoJapanManifestV3.RangeConversion] = [:]
+        for range in review.rangeCells where review.rangeConvertsToSodium(range.item) {
+            guard let unread = review.unreadCellItem(range.item),
+                  let ends = saltConverter.sodiumRange(lowerText: range.lowerText, upperText: range.upperText,
+                                                       sourceHeaderID: unread.headerID, sourceRowID: unread.rowID) else { continue }
+            out[range.item] = .init(item: range.item, lower: ends.lower, upper: ends.upper)
+        }
+        return out
     }
 
     public func review(reading: LabelPhotoReading, image: PreparedLabelImage, reply: LabelPhotoWireReply,
@@ -250,13 +297,17 @@ public struct LabelPhotoJapanConfirmation: Sendable {
                                            findings: .init(items: [], checks: []))
         let provisional = try manifest(review, details: PastedLabelDetails(name: "provisional"), attention: [])
         let findings = try LabelPhotoJapanSource.attention(provisional)
-        return LabelPhotoJapanReview(reading: reading, image: review.image, request: request, response: response, locations: locations,
-                                     storedHeaderID: stored, flags: flags, checksFailed: failed, findings: findings)
+        var built = LabelPhotoJapanReview(reading: reading, image: review.image, request: request, response: response, locations: locations,
+                                          storedHeaderID: stored, flags: flags, checksFailed: failed, findings: findings)
+        built.rangeConversions = rangeConversions(built)
+        return built
     }
 
-    /// "Matches the photo" on one item.
+    /// "Matches the photo" on one item. On a printed range it stores the range (R5); a salt range whose
+    /// sodium is calculated needs its range conversion, so without a converter it cannot be checked.
     public func check(_ item: String, in review: LabelPhotoJapanReview) throws -> LabelPhotoJapanReview {
-        try resolve(item, .checked, correction: nil, in: review)
+        if review.rangeConvertsToSodium(item), review.rangeConversions[item] == nil { throw LabelPhotoConfirmationError.notCorrectable(item) }
+        return try resolve(item, .checked, correction: nil, in: review)
     }
 
     /// "Leave unknown": the value, and every value of its nutrient in its column, is stored unknown.
@@ -371,7 +422,12 @@ public struct LabelPhotoJapanConfirmation: Sendable {
             LabelColumnChoice(headerID: choice.headerID, offered: choice.offered,
                               at: max(review.response.completedAt, captured.map { min(choice.at, $0) } ?? choice.at))
         }
-        return LabelPhotoJapanEvidenceManifest(members, columnChoice: choice)
+        // docs/label-photo-ai-japan-ranges-v1.md 7: v3 if and only if a range was read; a range conversion is
+        // recorded only for its checked salt range.
+        let records = review.rangeCells.compactMap { range in
+            review.resolutions[range.item]?.resolution == .checked ? review.rangeConversions[range.item] : nil
+        }
+        return LabelPhotoJapanEvidenceManifest(members, columnChoice: choice, rangeCells: review.rangeCells, rangeConversions: records)
     }
 
     /// The manifest's v1 members as logged. Refused while any item is unresolved. After a switch they
@@ -430,9 +486,10 @@ public struct LabelPhotoJapanConfirmation: Sendable {
         let manifest = try evidenceManifest(review, details: details, capturedAt: now)
         let input = try LabelPhotoJapanSource.confirmation(evidenceManifest: manifest, imageEvidenceID: imageEvidenceID,
             manifestEvidenceID: manifestEvidenceID, attachment: attachment, capturedAt: now, locale: locale, encoder: encoder,
-            digester: digester, conversions: conversions)
+            digester: digester, conversions: conversions, replay: replay)
         guard let candidate = input.candidates.first,
-              LabelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions) else {
+              LabelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions,
+                                          replay: replay) else {
             throw LabelPhotoConfirmationError.notVerified
         }
         return input

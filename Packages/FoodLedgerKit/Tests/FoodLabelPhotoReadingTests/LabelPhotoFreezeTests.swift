@@ -46,6 +46,15 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLedgerApplication/LabelPhotoUKManifestV2.swift": "cc4a5a3ab293e4cf17b5657e5b54d64cceb45156927e934fad977741db8abe73",
         "Sources/FoodLedgerApplication/LabelPhotoAttentionUK.swift": "bc08140ed4dd970da7a6104be5934a2977b7e01bff04094728b4d93671b1addc",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift": "a28044e6e1deeafb6c2a95144d39c25559489e22a11c48ac487af38ce1e72c00",
+        // Japanese label photo ranges (docs/label-photo-ai-japan-ranges-v1.md section 7): mapping v2 (mapping v1
+        // plus the R4 range annotation) and the label-photo-ai-japan-v3 codec with the R4 grammar. New
+        // pins only; every pin above is unchanged.
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingJapanV2.swift": "c945995380ca194c9d9aacc77efd0f990be021d6f81e348e5591dc0676c1282f",
+        "Sources/FoodLedgerApplication/LabelPhotoJapanManifestV3.swift": "df6a61d0667f70fb1e0f306bd5663234f9ca6d0e913efcce913fee1f1bb881e9",
+        // Replay verification (ranges contract 7.3): the reader, whose Japan path a v3 record is replayed
+        // through, and the replay adapter. A change to either changes what a stored record replays to.
+        "Sources/FoodLabelPhotoReading/LabelPhotoReader.swift": "f5f49709efc271b6b9f1779ea3e75beb4499e721fc9866dbde06c0e74b095430",
+        "Sources/FoodLabelPhotoReading/LabelPhotoJapanReplay.swift": "fcbc1074efb1b482379d679f941547b2d41efdb1144a75b99b8e5bc32f388967",
     ]
 
     var packageRoot: URL {
@@ -85,6 +94,9 @@ final class LabelPhotoFreezeTests: XCTestCase {
         XCTAssertEqual(LabelPhotoAttentionJapan.version, "label-photo-attention-japan-v1")
         XCTAssertEqual(LabelPhotoJapanManifest.labelFormat, "japan_nutrition_labelling")
         XCTAssertEqual(LabelPhotoJapanManifest.locatorLanguages, ["ja-JP", "en-US"])
+        // Ranges (docs/label-photo-ai-japan-ranges-v1.md section 7).
+        XCTAssertEqual(LabelPhotoJapanManifestV3.version, "label-photo-ai-japan-v3")
+        XCTAssertEqual(LabelPhotoWireMappingJapanV2.version, "label-photo-wire-mapping-japan-v2")
     }
 
     /// Every UK version string the app will record (UK test 11).

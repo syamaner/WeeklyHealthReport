@@ -6,9 +6,11 @@ import FoodLedgerDomain
 /// same source ID and release shape (so values export as `label_checked_by_you`), its own manifest,
 /// versions, attention rule and estimate states. The stored manifest is projected onto the pasted
 /// manifest's shape (in memory only) and the frozen pasted rules derive the stored basis,
-/// nutrients, conversions and servings from it, called not copied. Verification reads the stored
-/// manifest and never re-runs the mapping, the gate or the checks. It rejects v1 evidence, and the
-/// v1 verifier rejects this route's.
+/// nutrients, conversions and servings from it, called not copied. Verification of a v1 or v2 record
+/// reads the stored manifest and never re-runs the mapping, the gate or the checks; a v3 record (a
+/// printed range) is also replayed through the reader's Japan path behind `LabelPhotoJapanReplaying`
+/// (docs/label-photo-ai-japan-ranges-v1.md 7.2 item 5 and 7.3). It rejects Taiwan v1 evidence, and the
+/// Taiwan verifier rejects this route's.
 public enum LabelPhotoJapanSource {
     public static let sourceID = LabelPhotoSource.sourceID
     /// The routes a Japan manifest may name (append-only): the route sent when Japan shipped, and
@@ -23,15 +25,20 @@ public enum LabelPhotoJapanSource {
          manifest.attentionVersion].joined(separator: ":")
     }
 
-    /// Closed and append-only: the pipelines a Japan manifest may name. Pinned by a test.
-    public static let admittedPipelines: [String] = LabelPhotoSource.admittedLocatorVersions.flatMap { locator in
-        admittedRoutes.map { route in
-            [route.version, route.model + "@" + route.endpoint, LabelPhotoJapanManifest.instructionVersion,
-             LabelPhotoJapanManifest.mappingVersion, LabelPhotoJapanManifest.gateVersion, LabelPhotoJapanManifest.arithmeticVersion,
-             LabelPhotoJapanManifest.arithmeticJurisdiction, LabelPhotoManifest.consistencyVersion, LabelPhotoJapanManifest.conversionVersion,
-             LabelPhotoJapanManifest.servingVersion, locator, LabelPhotoAttentionJapan.version].joined(separator: ":")
+    /// Closed and append-only: the pipelines a Japan manifest may name. Pinned by a test. The mapping v2
+    /// entries (docs/label-photo-ai-japan-ranges-v1.md section 7) follow the v1 ones; mapping v2 is admitted
+    /// only inside a v3 manifest and v3 only with mapping v2 (`checkRangePairing`).
+    public static let admittedPipelines: [String] = [LabelPhotoJapanManifest.mappingVersion, LabelPhotoJapanManifestV3.mappingVersion]
+        .flatMap { mapping in
+            LabelPhotoSource.admittedLocatorVersions.flatMap { locator in
+                admittedRoutes.map { route in
+                    [route.version, route.model + "@" + route.endpoint, LabelPhotoJapanManifest.instructionVersion,
+                     mapping, LabelPhotoJapanManifest.gateVersion, LabelPhotoJapanManifest.arithmeticVersion,
+                     LabelPhotoJapanManifest.arithmeticJurisdiction, LabelPhotoManifest.consistencyVersion, LabelPhotoJapanManifest.conversionVersion,
+                     LabelPhotoJapanManifest.servingVersion, locator, LabelPhotoAttentionJapan.version].joined(separator: ":")
+                }
+            }
         }
-    }
 
     /// `label-photo-ai-japan-v1:japan_nutrition_labelling`.
     public static func schemaVersion(_ manifest: LabelPhotoJapanManifest) -> String { manifest.version + ":" + manifest.labelFormat }
@@ -517,14 +524,15 @@ public enum LabelPhotoJapanSource {
                                     conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodConfirmation {
         try confirmation(evidenceManifest: .v1(manifest), imageEvidenceID: imageEvidenceID, manifestEvidenceID: manifestEvidenceID,
                          attachment: attachment, capturedAt: capturedAt, locale: locale, encoder: encoder, digester: digester,
-                         conversions: conversions)
+                         conversions: conversions, replay: nil)
     }
 
     /// As above for a manifest of either version: v2 when the person switched columns (16.2).
     public static func confirmation(evidenceManifest stored: LabelPhotoJapanEvidenceManifest, imageEvidenceID: EvidenceID,
                                     manifestEvidenceID: EvidenceID, attachment: AttachmentDescriptor?, capturedAt: Date,
                                     locale: LedgerText, encoder: any CanonicalEncoding, digester: any Digesting,
-                                    conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodConfirmation {
+                                    conversions: (any PastedLabelConversionChecking)?,
+                                    replay: (any LabelPhotoJapanReplaying)?) throws -> PopulatedFoodConfirmation {
         let manifest = stored.members
         let manifestData = try encoder.encode(stored)
         guard isCanonical(manifestData, encoder: encoder) else { throw LabelPhotoSourceError.invalidManifest("canonical bytes") }
@@ -541,16 +549,18 @@ public enum LabelPhotoJapanSource {
             schemaVersion: LedgerText(schemaVersion(stored)), pipelineVersion: LedgerText(pipeline(manifest)),
             licence: LedgerText(LabelPhotoSource.licence), attribution: LedgerText(LabelPhotoSource.attribution), manifestHash: manifestHash)
         let candidate = try expectedCandidate(manifest: stored, release: release, evidence: evidence, image: image,
-                                              digester: digester, conversions: conversions)
+                                              digester: digester, conversions: conversions, replay: replay)
         return try PopulatedFoodConfirmation(evidence: [evidence, image], sourceReleases: [release], candidates: [candidate],
             expectedIdentity: candidate.candidate.identity, expectedEdibleQuantity: candidate.candidate.edibleQuantity)
     }
 
     // MARK: Verification
 
-    /// Save and reopen verification against the stored Japan manifest.
+    /// Save and reopen verification against the stored Japan manifest. A v3 record is also replayed through
+    /// `replay` (ranges contract 7.2 item 5); without it a v3 record is refused. v1 and v2 never call it.
     public static func verify(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate, encoder: any CanonicalEncoding,
-                              digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) -> Bool {
+                              digester: any Digesting, conversions: (any PastedLabelConversionChecking)?,
+                              replay: (any LabelPhotoJapanReplaying)?) -> Bool {
         let source = candidate.candidate
         guard let release = input.sourceReleases.first(where: { $0.sourceReleaseID == source.sourceReleaseID }),
               release.sourceID.value == sourceID, source.evidenceIDs.count == 2,
@@ -565,7 +575,7 @@ public enum LabelPhotoJapanSource {
               isCanonical(data, encoder: encoder), let manifest = LabelPhotoJapanEvidenceManifest.decode(data),
               manifest.version == evidence.captureMethodVersion.value,
               let expected = try? expectedCandidate(manifest: manifest, release: release, evidence: evidence, image: image,
-                                                    digester: digester, conversions: conversions) else { return false }
+                                                    digester: digester, conversions: conversions, replay: replay) else { return false }
         return expected == candidate
     }
 
@@ -578,7 +588,8 @@ public enum LabelPhotoJapanSource {
     /// The candidate a manifest yields, after checking the release, evidence and image it is bound to.
     static func expectedCandidate(manifest stored: LabelPhotoJapanEvidenceManifest, release: SourceRelease, evidence: CaptureEvidence,
                                   image: CaptureEvidence, digester: any Digesting,
-                                  conversions: (any PastedLabelConversionChecking)?) throws -> PopulatedFoodCandidate {
+                                  conversions: (any PastedLabelConversionChecking)?,
+                                  replay: (any LabelPhotoJapanReplaying)?) throws -> PopulatedFoodCandidate {
         let manifest = stored.members
         let hash = release.manifestHash
         let wire = Data(manifest.response.wireText.utf8)
@@ -622,6 +633,9 @@ public enum LabelPhotoJapanSource {
         try checkEnteredConversions(manifest, checker: conversions)
         try LabelPhotoSource.checkColumnChoice(stored.columnChoice, candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID,
                                                answeredAt: manifest.response.completedAt, evidence: evidence)
+        try checkRangePairing(stored)
+        try checkReplay(stored, replay: replay)
+        try checkRanges(stored, checker: conversions)
         let projected = projection(manifest, columnChoice: stored.columnChoice)
         let basis: ResolutionBasis
         do { basis = try PastedLabelSource.storedBasis(projected) } catch { throw LabelPhotoSourceError.invalidManifest("stored column") }
@@ -630,13 +644,161 @@ public enum LabelPhotoJapanSource {
                                                              evidence: evidence, conversions: conversions)
         // J8: the estimate statement is kept in the manifest and shown on Confirm only; the values
         // stay panel declarations exactly as without one.
-        let nutrients = try LabelPhotoSource.relabel(pasted)
+        // Printed ranges (docs/label-photo-ai-japan-ranges-v1.md 7): added after the frozen derivation.
+        let nutrients = try rangeNutrients(try LabelPhotoSource.relabel(pasted), stored: stored, basis: basis, hash: hash,
+                                           release: release, evidence: evidence)
         let neutral = try ProviderNeutralCandidate(sourceReleaseID: release.sourceReleaseID,
             recordID: ExternalIdentifier(sourceID + ":" + hash.value + "#header=" + manifest.storedHeaderID),
             identity: manifest.identityMapping.identity, edibleQuantity: try PastedLabelSource.edibleQuantity(basis), nutrients: nutrients,
             evidenceIDs: [evidence.evidenceID, image.evidenceID])
         return try PopulatedFoodCandidate(candidate: neutral, name: LedgerText(manifest.name),
             brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
+    }
+
+    // MARK: Printed ranges (docs/label-photo-ai-japan-ranges-v1.md sections 7 and 7.2)
+
+    /// 7.2 item 5 and the pipeline rule: mapping v2 only inside v3, and v3 only with mapping v2 and at
+    /// least one range cell. v1 or v2 bytes relabelled as v3, or v3 relabelled as v1 or v2, fail here
+    /// or in the strict codecs.
+    static func checkRangePairing(_ stored: LabelPhotoJapanEvidenceManifest) throws {
+        switch stored {
+        case .v3(let manifest):
+            guard manifest.members.mappingVersion == LabelPhotoJapanManifestV3.mappingVersion, !manifest.rangeCells.isEmpty else {
+                throw LabelPhotoSourceError.invalidManifest("range pairing")
+            }
+        case .v1, .v2:
+            guard stored.members.mappingVersion == LabelPhotoJapanManifest.mappingVersion else {
+                throw LabelPhotoSourceError.invalidManifest("range pairing")
+            }
+        }
+    }
+
+    /// 7.2 item 5, v3 only: the reader's Japan path replayed on the retained wire text (whose hash the release
+    /// binds) with the image hash as input. The replay must succeed with mapping v2 and at least one range,
+    /// and the stored read must equal it exactly: the candidate (every member), the read details, the
+    /// estimate statement, the range cells, the mapping version, the flags shown and the failed checks.
+    /// Locations, conversions and the stored column stay under the existing rules, because the locator and
+    /// the person's column choice decide them. Without the port a v3 record is refused (fails closed).
+    static func checkReplay(_ stored: LabelPhotoJapanEvidenceManifest, replay: (any LabelPhotoJapanReplaying)?) throws {
+        guard case .v3 = stored else { return }
+        let manifest = stored.members
+        guard let replay, let read = replay.replayJapan(wireText: manifest.response.wireText, imageSHA256: manifest.image.sha256),
+              // A hard-declined, gate-skipped or headerless read is never confirmed (the builder refuses it).
+              read.isUsable, read.format == .japan, read.imageSHA256 == manifest.image.sha256,
+              read.versions.mapping == LabelPhotoJapanManifestV3.mappingVersion, let ranges = read.japanRanges, !ranges.isEmpty else {
+            throw LabelPhotoSourceError.invalidManifest("replay")
+        }
+        let flags = (read.gate?.flags ?? []).map { PastedLabelManifest.Flag(code: $0.code, concerns: $0.concerns) }
+        let failed = read.checks.filter { $0.status == .fail }
+            .map { LabelPhotoManifest.FailedCheck(name: $0.name, basis: $0.basis, nutrient: $0.nutrient, child: $0.child) }
+        guard manifest.candidate == read.candidate, manifest.readDetails == read.japanDetails,
+              manifest.estimateStatement == read.estimateStatement, stored.rangeCells == ranges,
+              manifest.mappingVersion == read.versions.mapping, manifest.flagsShown == flags, manifest.checksFailed == failed else {
+            throw LabelPhotoSourceError.invalidManifest("replay differs")
+        }
+    }
+
+    /// 7.2 items 3 and 4 (items 1 and 2 hold by the replay). Each range conversion names a salt range in the
+    /// stored column whose sodium is calculated, uses `>=` below and `<=` above, and passes the frozen
+    /// checker; one exists if and only if that salt range is resolved `checked`.
+    static func checkRanges(_ stored: LabelPhotoJapanEvidenceManifest, checker: (any PastedLabelConversionChecking)?) throws {
+        let manifest = stored.members
+        let ranges = stored.rangeCells, records = stored.rangeConversions
+        guard case .v3 = stored else { return }
+        let unread = Dictionary(manifest.readDetails.unreadCells.map { ($0.item, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
+        func converts(_ range: LabelPhotoJapanManifestV3.RangeCell) -> Bool {
+            guard let cell = unread[range.item] else { return false }
+            return LabelPhotoJapanManifestV3.convertsToSodium(range, unread: cell, candidate: manifest.candidate, details: manifest.readDetails,
+                                                              storedHeaderID: manifest.storedHeaderID)
+        }
+        guard Set(records.map(\.item)).count == records.count else { throw LabelPhotoSourceError.invalidManifest("range conversions") }
+        for record in records {
+            guard let range = ranges.first(where: { $0.item == record.item }), let cell = unread[record.item], converts(range),
+                  resolutions[record.item] == .checked,
+                  rangeEnd(record.lower, cell: cell, operand: range.lowerText, comparator: ">="),
+                  rangeEnd(record.upper, cell: cell, operand: range.upperText, comparator: "<="),
+                  let checker, checker.storedTextMatches(record.lower), checker.storedTextMatches(record.upper),
+                  let lower = PastedLabelSource.amount(record.lower.storedText), let upper = PastedLabelSource.amount(record.upper.storedText),
+                  lower < upper else {
+                throw LabelPhotoSourceError.invalidManifest("range conversion")
+            }
+        }
+        for range in ranges where converts(range) && resolutions[range.item] == .checked {
+            guard records.contains(where: { $0.item == range.item }) else {
+                throw LabelPhotoSourceError.invalidManifest("checked salt range without conversion")
+            }
+        }
+    }
+
+    /// One end of a salt range conversion: the frozen rule from that unread row, the end's own text and
+    /// comparator, with outward rounding.
+    static func rangeEnd(_ record: PastedLabelManifest.Conversion, cell: LabelPhotoJapanManifest.UnreadCell, operand: String,
+                         comparator: String) -> Bool {
+        record.rule == "salt_to_sodium_v1" && record.nutrient == "sodium" && record.ruleVersion == LabelPhotoJapanManifest.conversionVersion
+            && record.operandUnit == "g_salt" && record.factorText == "2.5" && record.sourceHeaderID == cell.headerID
+            && record.sourceRowID == cell.rowID && record.operandText == operand && record.comparator == comparator
+            && record.rounding == "outward"
+    }
+
+    /// Section 7, stored value: each range item resolved `checked` in the stored column sets its nutrient
+    /// to a closed two-sided bound with the label's two figures (measured, `user_verified_panel`, the
+    /// fixed reference); sodium from a salt range takes the two converted ends with the source in
+    /// `g_salt` and the `salt_to_sodium_v1` transform. The frozen rules are copied: a nutrient printed on
+    /// two rows of the column stays unknown, even when the other row was read (never that row's value),
+    /// unless the person entered or corrected it (their value is stored), and a range in another unit than
+    /// the nutrient's stays as derived (unknown).
+    static func rangeNutrients(_ nutrients: NutrientSet, stored: LabelPhotoJapanEvidenceManifest, basis: ResolutionBasis,
+                               hash: SHA256Digest, release: SourceRelease, evidence: CaptureEvidence) throws -> NutrientSet {
+        let manifest = stored.members
+        guard case .v3 = stored else { return nutrients }
+        let column = manifest.storedHeaderID
+        let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
+        var bounds: [NutrientKey: NutrientValue] = [:]
+        var printedTwice: Set<NutrientKey> = []
+        for range in stored.rangeCells where resolutions[range.item] == .checked {
+            guard let cell = manifest.readDetails.unreadCells.first(where: { $0.item == range.item }), cell.headerID == column else { continue }
+            let reference = "manifest-sha256=\(hash.value);header=\(cell.headerID);row=\(cell.rowID);literal=\(range.printedText)"
+            let key: NutrientKey, lower: String, upper: String, sourceUnit: String
+            var transforms: [NutrientTransform] = []
+            if cell.nutrient == "salt" {
+                // Salt beside printed sodium (or in another unit) has no conversion and stores nothing.
+                guard let record = stored.rangeConversions.first(where: { $0.item == range.item }) else { continue }
+                key = .sodium; lower = record.lower.storedText; upper = record.upper.storedText; sourceUnit = record.lower.operandUnit
+                transforms = [NutrientTransform(transformID: try LedgerText(record.lower.rule),
+                                                transformVersion: try LedgerText(record.lower.ruleVersion))]
+            } else {
+                guard let ledgerKey = PastedLabelSource.ledgerKeys[cell.nutrient] else { continue }
+                let printed = manifest.candidate.cells.filter { $0.headerID == column && $0.nutrient == cell.nutrient && $0.basis != "reference_intake" }
+                    .count + manifest.readDetails.unreadCells.filter { $0.headerID == column && $0.nutrient == cell.nutrient }.count
+                guard printed == 1 else { printedTwice.insert(ledgerKey); continue }
+                guard range.canonicalUnit == ledgerKey.canonicalUnit.rawValue else { continue }
+                key = ledgerKey; lower = range.lowerText; upper = range.upperText; sourceUnit = ledgerKey.canonicalUnit.rawValue
+            }
+            guard let low = PastedLabelSource.amount(lower), let high = PastedLabelSource.amount(upper),
+                  let sourceLow = PastedLabelSource.amount(range.lowerText), let sourceHigh = PastedLabelSource.amount(range.upperText),
+                  bounds[key] == nil else { throw LabelPhotoSourceError.invalidManifest("range value") }
+            let provenance = try NutrientProvenance(sourceKind: .userVerifiedPanel, sourceID: ExternalIdentifier(sourceID),
+                sourceReleaseID: release.sourceReleaseID, evidenceID: evidence.evidenceID, capturedAt: evidence.capturedAt,
+                manifestReference: LedgerText(reference), transforms: transforms)
+            let source = try SourceBoundedNutrientValue(lower: sourceLow, upper: sourceHigh, lowerClosed: true, upperClosed: true,
+                                                        unit: LedgerText(sourceUnit), basis: basis)
+            bounds[key] = .bounded(try NutrientBounds(lower: low, upper: high, lowerClosed: true, upperClosed: true, origin: .measured,
+                                                      unit: key.canonicalUnit, sourceValue: .bounded(source), provenance: [provenance]))
+        }
+        guard !bounds.isEmpty || !printedTwice.isEmpty else { return nutrients }
+        return try NutrientSet(entries: nutrients.entries.map { entry in
+            // Printed twice: a label-derived value gives way to unknown; a person's entry or correction
+            // (`manual_declaration`) is never discarded.
+            if printedTwice.contains(entry.key), bounds[entry.key] == nil,
+               !entry.value.provenance.contains(where: { $0.sourceKind == .manualDeclaration }) {
+                return try NutrientEntry(key: entry.key, value: .unknown(.noCompatibleSource))
+            }
+            guard let bound = bounds[entry.key] else { return entry }
+            // The derivation left it unknown: a range row is never a cell, and nothing else supplies it.
+            guard case .unknown = entry.value else { throw LabelPhotoSourceError.invalidManifest("range beside a value") }
+            return try NutrientEntry(key: entry.key, value: bound)
+        })
     }
 
     /// The manifest bound to a candidate through its first evidence, if it is a Japan manifest: its

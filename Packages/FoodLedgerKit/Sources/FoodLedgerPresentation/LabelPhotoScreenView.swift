@@ -161,6 +161,7 @@ public struct LabelPhotoSourceSections: View {
     @State private var correctionComparator = "="
     @State private var showsPhotoAtLargeSizes = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
 
     public init(model: LabelPhotoSourceModel, views: any LabelPhotoViewFactory, retake: (() -> Void)?) {
         self.model = model; self.views = views; self.retake = retake
@@ -184,6 +185,9 @@ public struct LabelPhotoSourceSections: View {
         .sheet(isPresented: $showsFullScreen) {
             views.fullScreenPane(model.imageBytes, focus: model.focus, done: { showsFullScreen = false })
         }
+        // A printed range's numbers follow the view's locale.
+        .onAppear { if model.displayLocale != locale { model.displayLocale = locale } }
+        .onChange(of: locale) { _, new in model.displayLocale = new }
         Section {
             Text(LabelPhotoText.honestyNote).font(.subheadline).accessibilityIdentifier("labelPhoto.honesty")
             if let summary = model.attentionSummary {
@@ -326,6 +330,7 @@ public struct LabelPhotoSourceSections: View {
         switch action {
         case .matches:
             Button { model.matches(row.id) } label: { actionLabel(row.matchesTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
+                .accessibilityLabel(row.matchesAccessibilityLabel)
                 .accessibilityIdentifier("labelPhoto.matches.\(row.id)")
         case .correct:
             Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)

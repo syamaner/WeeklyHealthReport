@@ -8,6 +8,9 @@ public enum LabelPhotoComponents {
     public static func interpreter() -> any LabelPhotoInterpreting { LabelPhotoReader() }
     /// The frozen `salt_to_sodium_v1` behind the Japan Confirm builder's port (Japan contract J7).
     public static func japanSaltConverter() -> any LabelSaltToSodiumConverting { LabelPhotoJapanSaltConversion() }
+    /// The reader's Japan path behind the verifier's replay port (ranges contract 7.3), for the two
+    /// production objects that verify a Japan record: the confirmation service and the Japan builder.
+    public static func japanReplay() -> any LabelPhotoJapanReplaying { LabelPhotoJapanReplay() }
 }
 
 /// Waits between attempts with `Task.sleep`, throwing at once on cancellation.

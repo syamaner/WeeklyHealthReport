@@ -142,7 +142,7 @@ enum LabelPhotoUKFixtures {
 
     static func verify(_ input: PopulatedFoodConfirmation) -> Bool {
         LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
-                                    conversions: GoldenPastedLabelConversions())
+                                    conversions: GoldenPastedLabelConversions(), replay: UncalledJapanReplay())
     }
 
     static func value(_ input: PopulatedFoodConfirmation, _ key: NutrientKey) -> NutrientValue? {

@@ -755,10 +755,16 @@ public final class FoodConfirmationViewModel: ObservableObject {
         Self.nutritionReview(state, totals: consumedNutrition)
     }
 
-    private static func nutritionReview(_ state: FoodConfirmationState, totals: [FoodIntakeTotal]) -> FoodNutritionReviewPresentation {
+    /// The compact review with its source values in the display `locale`.
+    public func nutritionReview(locale: Locale) -> FoodNutritionReviewPresentation {
+        Self.nutritionReview(state, totals: consumedNutrition, locale: locale)
+    }
+
+    private static func nutritionReview(_ state: FoodConfirmationState, totals: [FoodIntakeTotal],
+                                        locale: Locale = .current) -> FoodNutritionReviewPresentation {
         FoodNutritionReviewPresentation(nutrients: state.displayNutrients,
             sourceBasis: (state.correction?.identity ?? state.selectedCandidate.candidate.identity).servingBasis,
-            edibleQuantity: try? state.calculatedEdibleQuantity(), totals: totals)
+            edibleQuantity: try? state.calculatedEdibleQuantity(), totals: totals, locale: locale)
     }
 
     /// The complete consumed energy the Log button states ("Log 130 kcal"), or nil when it is
@@ -1038,10 +1044,18 @@ public final class FoodConfirmationViewModel: ObservableObject {
     }
     /// The compact nutrition section's basis line ("For 50 g eaten" on Log). Ingredient mode drops
     /// "eaten", since nothing is logged; it is also read on each nutrient row by VoiceOver.
-    public var nutritionReviewBasis: String {
-        let review = nutritionReview
+    public var nutritionReviewBasis: String { nutritionReviewBasis(locale: .current) }
+    /// The basis line from the review in the display `locale`, as its values are.
+    public func nutritionReviewBasis(locale: Locale) -> String {
+        let review = nutritionReview(locale: locale)
         guard ingredientMode != nil, review.isConsumed, review.basis.hasSuffix(" eaten") else { return review.basis }
         return String(review.basis.dropLast(" eaten".count))
+    }
+    /// What VoiceOver reads for a compact nutrition row: its name, value, estimate marking and the basis line,
+    /// all in the display `locale`.
+    public func nutritionRowAccessibilityLabel(_ row: FoodNutritionReviewPresentation.Row, value: String, estimated: Bool,
+                                               locale: Locale) -> String {
+        "\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : ""), \(nutritionReviewBasis(locale: locale))"
     }
     /// The source footer in ingredient mode: the entry is never logged, so it never points to one.
     public static let ingredientSourceFooter = "Need to correct the food itself? Choose a different match."
@@ -1094,27 +1108,32 @@ public final class FoodConfirmationViewModel: ObservableObject {
     /// A nutrient as shown on Confirm, with a calculated value through the one calculated
     /// formatter (section 3.5): whole kcal and mg with "about" for an exact amount, an outward
     /// bound for a bound, and the "Calculated" tag. `consumed` is the amount eaten when the row
-    /// shows intake; `source` true shows the stored source value. Other values are unchanged.
-    public func displayValue(_ key: NutrientKey, _ value: String, consumed: Double? = nil, source: Bool = false) -> String {
+    /// shows intake; `source` true shows the stored source value. Other values are unchanged. Calculated
+    /// numbers are in the display `locale`.
+    public func displayValue(_ key: NutrientKey, _ value: String, consumed: Double? = nil, source: Bool = false,
+                             locale: Locale = .current) -> String {
         let nutrients = state.displayNutrients
+        // A bound for the amount eaten: scaled to the amount and rounded outward exactly as the saved entry shows
+        // it (whole kcal and mg for a calculated bound), in the display locale. "Unavailable" stays only where
+        // the amount cannot scale the source. A calculated upper bound alone takes the same path (decimal scaling,
+        // never binary); an open upper end at 0 ("less than 0") stays as before, never a bound.
+        if !source, consumed == nil, let entry = nutrients.entries.first(where: { $0.key == key }), case let .bounded(bounds) = entry.value,
+           !(bounds.lower == nil && (bounds.upper ?? 0) <= 0 && !bounds.upperClosed),
+           let eaten = try? state.calculatedEdibleQuantity(),
+           let scale = FoodIntakeSummary.scale(quantity: eaten, basis: (state.correction?.identity ?? state.selectedCandidate.candidate.identity).servingBasis) {
+            let total = FoodIntakeTotal(key: key, knownAmount: nil, incompleteContributions: 1, includesEstimates: false)
+            let shown = FoodLogText.nutrient(total, stored: entry.value, scale: scale, locale: locale)
+            if shown != FoodLogText.nutrient(total, locale: locale) { return shown }
+        }
         guard let entry = nutrients.entries.first(where: { $0.key == key }), NutrientDerivation.isCalculated(entry.value) else { return value }
         let tag = NutrientOriginText.tag(.calculated(rule: ""))
         let exact: Bool = switch entry.value { case .measured, .augmented: true; default: false }
         if exact, let consumed {
-            return "\(NutrientOriginText.calculatedAmount(consumed, unit: key.canonicalUnit.rawValue, comparator: "=")) · \(tag)"
+            return "\(NutrientOriginText.calculatedAmount(consumed, unit: key.canonicalUnit.rawValue, comparator: "=", locale: locale)) · \(tag)"
         }
         if source {
-            let shown = NutrientOriginText.amount(entry.value, origin: .calculated(rule: ""))
+            let shown = NutrientOriginText.amount(entry.value, origin: .calculated(rule: ""), locale: locale)
             return shown.hasSuffix(" · \(tag)") ? shown : "\(shown) · \(tag)"
-        }
-        // A calculated upper bound for the amount eaten: the Food Log row's rule (an upper end
-        // and no lower end, scaled to the amount; "less than 0" stays unknown), shown as a bound
-        // with its end rounded up, never as unavailable, an exact amount or zero.
-        if case let .bounded(bounds) = entry.value, bounds.lower == nil, let upper = bounds.upper, upper > 0 || bounds.upperClosed,
-           let eaten = try? state.calculatedEdibleQuantity(),
-           let scale = FoodIntakeSummary.scale(quantity: eaten, basis: (state.correction?.identity ?? state.selectedCandidate.candidate.identity).servingBasis),
-           (upper * scale).isFinite {
-            return NutrientOriginText.calculatedAmount(upper * scale, unit: key.canonicalUnit.rawValue, comparator: bounds.upperClosed ? "<=" : "<")
         }
         return markingCalculated(key, value)
     }
@@ -2433,14 +2452,15 @@ public struct FoodConfirmationView: View {
     }
 
     private var compactNutritionSection: some View {
-        let review = model.nutritionReview
+        let review = model.nutritionReview(locale: locale)
         return Section(model.nutritionReviewTitle) {
-            Text(model.nutritionReviewBasis).font(.subheadline).foregroundStyle(.secondary)
+            Text(model.nutritionReviewBasis(locale: locale)).font(.subheadline).foregroundStyle(.secondary)
             ForEach(review.mainRows, id: \.key.rawValue) { row in
-                let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed)
+                let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed,
+                                               locale: locale)
                 let estimated = model.isOpenRouterEstimate(row.key)
                 LabeledContent(row.title, value: estimated ? "\(value) \(ConfirmEnrichmentText.estimatedTag)" : value)
-                    .accessibilityLabel("\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : ""), \(model.nutritionReviewBasis)")
+                    .accessibilityLabel(model.nutritionRowAccessibilityLabel(row, value: value, estimated: estimated, locale: locale))
                 openRouterEstimateControl(row.key)
             }
             if let enrichment = model.enrichment {
@@ -2455,7 +2475,8 @@ public struct FoodConfirmationView: View {
             if !review.isConsumed { Text("Source values. Enter a compatible amount to see your intake.").font(.caption) }
             DisclosureGroup("More nutrients") {
                 ForEach(review.otherRows, id: \.key.rawValue) { row in
-                    let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed)
+                    let value = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed,
+                                                   locale: locale)
                     let estimated = model.isOpenRouterEstimate(row.key)
                     LabeledContent(row.title, value: estimated ? "\(value) \(ConfirmEnrichmentText.estimatedTag)" : value)
                         .accessibilityLabel("\(row.title), \(value)\(estimated ? ", \(ConfirmEnrichmentText.estimatedSpoken)" : "")")
@@ -2493,7 +2514,7 @@ public struct FoodConfirmationView: View {
                 Text(model.sourceReferenceNote)
                     .font(.caption)
                 ForEach(model.sourceReferenceEntries, id: \.key.rawValue) { entry in
-                    let value = model.displayValue(entry.key, Self.nutrientValue(entry), source: true)
+                    let value = model.displayValue(entry.key, Self.sourceNutrientValue(entry, locale: locale), source: true, locale: locale)
                     LabeledContent(Self.nutrientLabel(entry.key), value: value)
                         .accessibilityLabel("\(Self.nutrientLabel(entry.key)), \(value)")
                 }
@@ -2505,8 +2526,8 @@ public struct FoodConfirmationView: View {
                     LabeledContent(Self.nutrientLabel(entry.key), value: total?.knownAmount.map {
                         model.displayValue(entry.key,
                             "\(Self.number($0)) \(entry.key.canonicalUnit.rawValue)\(total?.includesEstimates == true ? " estimated" : "")",
-                            consumed: $0)
-                    } ?? model.displayValue(entry.key, "Unavailable"))
+                            consumed: $0, locale: locale)
+                    } ?? model.displayValue(entry.key, "Unavailable", locale: locale))
                 }
                 Text("Unknown values remain unknown. Bounds remain intervals and are never shown as exact amounts. Unavailable consumed values require a supported amount conversion and an exact source value.")
                     .font(.caption)
@@ -2789,13 +2810,18 @@ public struct FoodConfirmationView: View {
         FoodConfirmationViewModel.nutrientLabel(value)
     }
 
-    private static func nutrientValue(_ entry: NutrientEntry) -> String {
+    /// A source value in Source details: a bound's ends rounded outward (`FoodLogText.outward`), so a
+    /// bound never narrows or collapses ("0–0.002 g bounded", never "0.001–0.001 g").
+    public static func sourceNutrientValue(_ entry: NutrientEntry, locale: Locale = .current) -> String {
+        func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...3)).locale(locale)) }
         switch entry.value {
-        case let .measured(value): "\(number(value.amount)) \(value.unit.rawValue) measured"
-        case let .augmented(value): "\(number(value.amount)) \(value.unit.rawValue) augmented"
+        case let .measured(value): return "\(number(value.amount)) \(value.unit.rawValue) measured"
+        case let .augmented(value): return "\(number(value.amount)) \(value.unit.rawValue) augmented"
         case let .bounded(value):
-            "\(value.lower.map(number) ?? "open")–\(value.upper.map(number) ?? "open") \(value.unit.rawValue) bounded"
-        case let .unknown(reason): FoodLogText.unknownNutrient(reason)
+            let lower = value.lower.map { number(FoodLogText.outward($0, up: false) ?? $0) } ?? "open"
+            let upper = value.upper.map { number(FoodLogText.outward($0, up: true) ?? $0) } ?? "open"
+            return "\(lower)–\(upper) \(value.unit.rawValue) bounded"
+        case let .unknown(reason): return FoodLogText.unknownNutrient(reason)
         }
     }
 

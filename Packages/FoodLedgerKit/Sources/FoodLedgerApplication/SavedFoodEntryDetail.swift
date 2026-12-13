@@ -73,6 +73,8 @@ public struct SavedFoodEntryDetail: Sendable {
     /// A pasted label's stored values by key, so a bound can be shown as a bound ("Less than
     /// 0.5 g per 100 g") rather than as an unknown consumed amount. Empty for other routes.
     public let pastedLabelValues: [NutrientKey: NutrientValue]
+    /// Every stored value by key, on any route, so the saved entry can show a bound as a bound.
+    public let storedValues: [NutrientKey: NutrientValue]
     /// The entered amount is a pasted label's servings (#93), not units.
     public let amountIsServings: Bool
     /// The serving size those servings went through and its origin; nil when they carry no
@@ -224,6 +226,8 @@ public struct SavedFoodEntryDetail: Sendable {
         let estimated = Set(estimate?.estimatedKeys ?? [])
         valueOrigins = (manifest.map { PastedLabelValueOrigins.origins(stored.resolutionVersion.nutrients, manifest: $0) } ?? [:])
             .filter { !estimated.contains($0.key) }
+        storedValues = Dictionary(stored.resolutionVersion.nutrients.entries.map { ($0.key, $0.value) },
+                                  uniquingKeysWith: { first, _ in first })
         pastedLabelValues = manifest == nil ? [:]
             : Dictionary(stored.resolutionVersion.nutrients.entries.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
         amountIsServings = FoodAmountServings.isServings(enteredUnit: enteredAmount.unit, conversion: stored.quantityConversion,

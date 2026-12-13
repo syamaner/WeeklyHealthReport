@@ -537,12 +537,13 @@ final class PastedLabelContractTests: XCTestCase {
         let check = try DatabaseQueue(path: database.path)
         XCTAssertEqual(try Self.schema(check), schemaBefore, "No table, index or trigger definition changes")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
             // GRDB's own migration log records the metadata migrations (v7, v8, then v9).
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(9),
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(10),
                            ["v7_pasted_label", "v8_label_estimate", "v9_off_label_estimate", "v10_approved_estimate",
-                            "v11_label_photo_estimate", "v13_confirm_enrichment", "v14_recipes", "v15_label_photo_japan", "v16_label_photo_uk"])
+                            "v11_label_photo_estimate", "v13_confirm_enrichment", "v14_recipes", "v15_label_photo_japan", "v16_label_photo_uk",
+                            "v17_label_photo_japan_ranges"])
         }
     }
 

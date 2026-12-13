@@ -39,6 +39,9 @@ public struct LabelPhotoReading: Equatable, Sendable {
     /// What the UK mapping read beyond the candidate's shape (not-declared and unread cells, header
     /// states, an unread pack line); nil on a Taiwan or Japan read (docs/label-photo-ai-uk-v1.md 5).
     public let ukDetails: LabelPhotoUKManifest.ReadDetails?
+    /// The printed ranges mapping v2 read (docs/label-photo-ai-japan-ranges-v1.md R4); nil on a Taiwan
+    /// read, empty on a Japan read with none.
+    public let japanRanges: [LabelPhotoJapanManifestV3.RangeCell]?
     /// The wire language as the model reported it. The frozen candidate type has no `ja`, so a
     /// Japan read records the wire string here and in the candidate projection.
     public var language: String { candidate.language }
@@ -59,8 +62,10 @@ public struct LabelPhotoReading: Equatable, Sendable {
                 checks: [LabelReading.Check], conversions: [PastedLabelManifest.Conversion], storedHeaderID: String?,
                 versions: Versions, format: LabelPhotoFormat = .taiwan,
                 estimateStatement: LabelPhotoJapanManifest.EstimateStatement? = nil,
-                japanDetails: LabelPhotoJapanManifest.ReadDetails? = nil, ukDetails: LabelPhotoUKManifest.ReadDetails? = nil) {
+                japanDetails: LabelPhotoJapanManifest.ReadDetails? = nil, ukDetails: LabelPhotoUKManifest.ReadDetails? = nil,
+                japanRanges: [LabelPhotoJapanManifestV3.RangeCell]? = nil) {
         self.format = format; self.estimateStatement = estimateStatement; self.japanDetails = japanDetails; self.ukDetails = ukDetails
+        self.japanRanges = japanRanges
         self.imageSHA256 = imageSHA256; self.candidate = candidate; self.inferredFormat = inferredFormat; self.gate = gate
         self.checks = checks; self.conversions = conversions; self.storedHeaderID = storedHeaderID; self.versions = versions
     }
@@ -110,4 +115,13 @@ extension LabelPhotoInterpreting {
     public func reading(wireText: String, imageSHA256: String, format: LabelPhotoFormat) -> LabelPhotoReading? {
         format == .taiwan ? reading(wireText: wireText, imageSHA256: imageSHA256) : nil
     }
+}
+
+/// Consumer-owned port (docs/label-photo-ai-japan-ranges-v1.md 7.2 item 5 and 7.3): the reader's Japan path
+/// replayed on a stored answer, so the Japan verifier can check a `label-photo-ai-japan-v3` record against
+/// exactly what the reader makes of its retained wire text. Its only production conformer delegates to
+/// `LabelPhotoReader().reading(wireText:imageSHA256:format: .japan)` (`FoodLabelPhotoReading`), which this
+/// layer cannot import. Nil when the text is not one schema-valid Japan answer. Only v3 records call it.
+public protocol LabelPhotoJapanReplaying: Sendable {
+    func replayJapan(wireText: String, imageSHA256: String) -> LabelPhotoReading?
 }

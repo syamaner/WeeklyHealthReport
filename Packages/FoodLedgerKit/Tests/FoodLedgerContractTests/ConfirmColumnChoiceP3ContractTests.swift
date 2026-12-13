@@ -46,7 +46,7 @@ final class ConfirmColumnChoiceP3ContractTests: XCTestCase {
 
     private static func verifies(_ input: PopulatedFoodConfirmation) -> Bool {
         LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
-                                    conversions: P.Conversions())
+                                    conversions: P.Conversions(), replay: UncalledJapanReplay())
     }
 
     private static func payload(_ input: PopulatedFoodConfirmation) throws -> String {
@@ -380,7 +380,8 @@ final class ConfirmColumnChoiceP3ContractTests: XCTestCase {
 
     func test5ManifestV2RoundTripsByteForByteAndTheVersionListsAreAppendOnly() throws {
         XCTAssertEqual(LabelPhotoEvidenceManifest.versions, ["label-photo-ai-v1", "label-photo-ai-v2"])
-        XCTAssertEqual(LabelPhotoJapanEvidenceManifest.versions, ["label-photo-ai-japan-v1", "label-photo-ai-japan-v2"])
+        // Append-only: v3 (docs/label-photo-ai-japan-ranges-v1.md) follows v2.
+        XCTAssertEqual(LabelPhotoJapanEvidenceManifest.versions, ["label-photo-ai-japan-v1", "label-photo-ai-japan-v2", "label-photo-ai-japan-v3"])
         let taiwan = Data(try Self.payload(Self.taiwanLog(Self.switchedTaiwan())).utf8)
         let japan = Data(try Self.payload(Self.japanLog(Self.switchedJapan())).utf8)
         let decodedTaiwan = try XCTUnwrap(LabelPhotoEvidenceManifest.decode(taiwan))

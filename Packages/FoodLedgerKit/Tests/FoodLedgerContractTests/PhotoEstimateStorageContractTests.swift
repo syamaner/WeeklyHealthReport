@@ -14,8 +14,8 @@ final class PhotoEstimateStorageContractTests: XCTestCase {
     static let digest = String(repeating: "e", count: 64)
 
     func testVersionsAllocatedByThePhaseGate() {
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 16)
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 16)
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 17)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 17)
         XCTAssertEqual(FoodDailyExportDocument.photoEstimatesSchemaVersion, 5)
         XCTAssertEqual(FoodDailyExportDocument.estimatesSchemaVersion, 3)
         XCTAssertEqual(FoodDailyExportDocument.schemaVersion, 2)
@@ -96,10 +96,10 @@ final class PhotoEstimateStorageContractTests: XCTestCase {
         let after = try ApprovedEstimateStorageContractTests.tableRows(check)
         XCTAssertEqual(Set(before.keys.filter { before[$0] != after[$0] }), ["ledger_metadata"], "Only ledger_metadata may change")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
             XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last,
-                           "v16_label_photo_uk")
+                           "v17_label_photo_japan_ranges")
         }
     }
 

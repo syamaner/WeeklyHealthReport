@@ -17,21 +17,25 @@ public struct FoodNutritionReviewPresentation: Equatable, Sendable {
     public let isConsumed: Bool
     public let includesEstimates: Bool
 
-    public init(nutrients: NutrientSet, sourceBasis: ResolutionBasis, edibleQuantity: PositiveQuantity?, totals: [FoodIntakeTotal]) {
+    /// `locale` formats the source values (a bound's ends), as the display locale of the screen showing them.
+    public init(nutrients: NutrientSet, sourceBasis: ResolutionBasis, edibleQuantity: PositiveQuantity?, totals: [FoodIntakeTotal],
+                locale: Locale = .current) {
         let compatible = edibleQuantity.map { Self.compatible($0.unit, with: sourceBasis) } ?? false
         isConsumed = compatible
         title = compatible ? "Nutrition for amount eaten" : "Nutrition"
-        basis = compatible ? "For \(Self.number(edibleQuantity!.value)) \(FoodAmountNoun.unit(edibleQuantity!.unit, value: edibleQuantity!.value)) eaten" : Self.basisLabel(sourceBasis)
+        basis = compatible
+            ? "For \(Self.number(edibleQuantity!.value, locale: locale)) \(FoodAmountNoun.unit(edibleQuantity!.unit, value: edibleQuantity!.value)) eaten"
+            : Self.basisLabel(sourceBasis, locale: locale)
         includesEstimates = compatible && totals.contains { $0.includesEstimates }
         let rows = NutrientKey.allCases.map { key in
             let entry = nutrients.entries.first { $0.key == key }
             let value: String
             if compatible {
                 if let amount = totals.first(where: { $0.key == key })?.knownAmount {
-                    value = Self.consumedValue(amount, key: key)
+                    value = Self.consumedValue(amount, key: key, locale: locale)
                 } else if let entry, case .bounded = entry.value { value = "Unavailable · source is bounded" }
                 else { value = Self.unknownValue }
-            } else { value = entry.map(Self.sourceValue) ?? Self.unknownValue }
+            } else { value = entry.map { Self.sourceValue($0, locale: locale) } ?? Self.unknownValue }
             return Row(key: key, title: Self.label(key), value: value)
         }
         mainRows = Self.mainKeys.compactMap { key in rows.first { $0.key == key } }
@@ -83,13 +87,17 @@ public struct FoodNutritionReviewPresentation: Equatable, Sendable {
         case .caffeine: "Caffeine"
         }
     }
-    public static func sourceValue(_ entry: NutrientEntry) -> String {
+    public static func sourceValue(_ entry: NutrientEntry, locale: Locale = .current) -> String {
         switch entry.value {
-        case let .measured(value), let .augmented(value): "\(number(value.amount)) \(value.unit.rawValue)"
+        case let .measured(value), let .augmented(value): "\(number(value.amount, locale: locale)) \(value.unit.rawValue)"
+        // A bound's ends rounded outward at three places (lower down, upper up), as Source details show them,
+        // so the shown bound never narrows and nearly equal ends never cross.
         case let .bounded(value):
-            if let lower = value.lower, let upper = value.upper { "\(value.lowerClosed ? "[" : "(")\(number(lower))–\(number(upper))\(value.upperClosed ? "]" : ")") \(value.unit.rawValue)" }
-            else if let upper = value.upper { "\(value.upperClosed ? "≤" : "<") \(number(upper)) \(value.unit.rawValue)" }
-            else if let lower = value.lower { "\(value.lowerClosed ? "≥" : ">") \(number(lower)) \(value.unit.rawValue)" }
+            if let lower = value.lower, let upper = value.upper {
+                "\(value.lowerClosed ? "[" : "(")\(boundEnd(lower, up: false, locale: locale))–\(boundEnd(upper, up: true, locale: locale))\(value.upperClosed ? "]" : ")") \(value.unit.rawValue)"
+            }
+            else if let upper = value.upper { "\(value.upperClosed ? "≤" : "<") \(boundEnd(upper, up: true, locale: locale)) \(value.unit.rawValue)" }
+            else if let lower = value.lower { "\(value.lowerClosed ? "≥" : ">") \(boundEnd(lower, up: false, locale: locale)) \(value.unit.rawValue)" }
             else { "Bounded · see source" }
         case .unknown: unknownValue
         }
@@ -98,21 +106,24 @@ public struct FoodNutritionReviewPresentation: Equatable, Sendable {
     public static let unknownValue = "Unknown"
     /// The amount eaten in the shared display format: whole kcal, other units to one decimal.
     /// A positive amount too small to show is "Less than 0.1 g", never a zero.
-    public static func consumedValue(_ amount: Double, key: NutrientKey) -> String {
+    public static func consumedValue(_ amount: Double, key: NutrientKey, locale: Locale = .current) -> String {
         FoodDisplayNumber.capitalisedFirst(key == .energyConsumed
-            ? FoodDisplayNumber.energy(amount)
-            : FoodDisplayNumber.quantity(amount, unit: key.canonicalUnit.rawValue))
+            ? FoodDisplayNumber.energy(amount, locale: locale)
+            : FoodDisplayNumber.quantity(amount, unit: key.canonicalUnit.rawValue, locale: locale))
     }
-    public static func number(_ value: Double) -> String {
-        value.formatted(.number.precision(.significantDigits(1...6)))
+    static func boundEnd(_ value: Double, up: Bool, locale: Locale) -> String {
+        (FoodDisplayNumber.outward(value, up: up) ?? value).formatted(.number.precision(.fractionLength(0...3)).locale(locale))
     }
-    public static func basisLabel(_ basis: ResolutionBasis) -> String {
+    public static func number(_ value: Double, locale: Locale = .current) -> String {
+        value.formatted(.number.precision(.significantDigits(1...6)).locale(locale))
+    }
+    public static func basisLabel(_ basis: ResolutionBasis, locale: Locale = .current) -> String {
         switch basis {
         case .per100Grams: "Per 100 g"
         case .per100Millilitres: "Per 100 mL"
-        case let .perServing(q): "Per serving (\(number(q.value)) \(FoodAmountNoun.unit(q.unit, value: q.value)))"
-        case let .perUnit(q): "Per unit (\(number(q.value)) \(FoodAmountNoun.unit(q.unit, value: q.value)))"
-        case let .named(name, q): "\(name.value) (\(number(q.value)) \(FoodAmountNoun.unit(q.unit, value: q.value)))"
+        case let .perServing(q): "Per serving (\(number(q.value, locale: locale)) \(FoodAmountNoun.unit(q.unit, value: q.value)))"
+        case let .perUnit(q): "Per unit (\(number(q.value, locale: locale)) \(FoodAmountNoun.unit(q.unit, value: q.value)))"
+        case let .named(name, q): "\(name.value) (\(number(q.value, locale: locale)) \(FoodAmountNoun.unit(q.unit, value: q.value)))"
         case .unknown: "Source basis not provided"
         }
     }

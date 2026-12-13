@@ -522,6 +522,45 @@ final class LabelPhotoCompositionTests: XCTestCase {
         XCTAssertEqual(values(reopened.state.selectedCandidate.candidate.nutrients), values(source.input.candidates[0].candidate.nutrients))
     }
 
+    /// Replay verification at the composition root (docs/label-photo-ai-japan-ranges-v1.md 7.3): the scripted
+    /// ranged Japanese label read through the real flow gives a `label-photo-ai-japan-v3` record, which the
+    /// composed Japan builder verifies at Confirm and the composed service at Log, reopen and re-log, each by
+    /// replaying the reader's Japan path. Without that wiring each of these fails closed.
+    func testARangedJapaneseLabelVerifiesThroughTheComposedReplayAtLogReopenAndRelog() async throws {
+        let (root, _) = try makeRoot(route: "answer-ranges", switchOn: true)
+        let model = try XCTUnwrap(root.labelPhotoScreenModel())
+        model.setJapaneseLabel(true)
+        model.choose(try XCTUnwrap(root.labelPhotoSample))
+        model.useCrop(.whole)
+        model.name = "Synthetic ranged crackers"
+        await model.refresh()
+        XCTAssertTrue(model.canRead, "\(String(describing: model.blocker))")
+        model.readTapped()
+        let deadline = Date().addingTimeInterval(20)
+        while model.confirmSource == nil, Date() < deadline {
+            if case .failed = model.phase { break }
+            if case .declined = model.phase { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let source = try XCTUnwrap(model.confirmSource, "\(model.phase)")
+        let review = try XCTUnwrap(source.japanReview)
+        XCTAssertEqual(review.rangeCells.map(\.item), ["fibre@h1", "salt@h1"])
+        let confirm = root.labelPhotoConfirmationModel(source, entryDay: nil)
+        for row in (source.rows + source.servingRows).filter(\.isAttentionItem) {
+            source.matches(row.id)
+            XCTAssertNil(source.actionFailure, "the composed builder verifies the v3 record: \(row.id)")
+        }
+        XCTAssertTrue(source.canLog)
+        XCTAssertEqual(LabelPhotoJapanSource.evidenceManifest(source.input, candidate: source.input.candidates[0])?.version,
+                       LabelPhotoJapanManifestV3.version)
+        confirm.answerLabelFortification(.no)
+        confirm.send(.setQuantity(50, .grams))
+        confirm.log()
+        let saved = try XCTUnwrap(confirm.savedResult, confirm.blockedReason ?? "\(confirm.state.phase)")
+        XCTAssertNotNil(try root.model(reopening: saved.logItem.logItemID), "the composed service replays the record on reopen")
+        XCTAssertNotNil(try root.model(relogging: saved.logItem.logItemID), "and on re-log")
+    }
+
     /// Confirm column choice P3 (docs/confirm-column-choice-v1.md 16.8, test 11 for a photo) below the
     /// UI: the scripted two-column label read through the real flow, switched to the per-serving
     /// column on Confirm through the composition root's builder, checked, logged as

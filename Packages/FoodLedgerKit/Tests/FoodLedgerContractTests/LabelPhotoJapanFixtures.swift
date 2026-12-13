@@ -147,7 +147,7 @@ enum LabelPhotoJapanFixtures {
 
     static func verify(_ input: PopulatedFoodConfirmation) -> Bool {
         LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester,
-                                    conversions: GoldenPastedLabelConversions())
+                                    conversions: GoldenPastedLabelConversions(), replay: UncalledJapanReplay())
     }
 
     /// The input with the manifest evidence's text replaced and every hash rebound to it, so only a

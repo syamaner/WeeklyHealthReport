@@ -192,7 +192,9 @@ final class FoodLedgerCompositionRoot {
             calendar: confirmationCalendar,
             pastedLabelConversions: pastedLabelConversions,
             portionGuides: guides,
-            estimateRecords: recordLookup
+            estimateRecords: recordLookup,
+            // The reader's Japan path, replayed to verify a Japanese label photo entry with a printed range.
+            labelPhotoReplay: LabelPhotoComponents.japanReplay()
         )
         favourites = try FavouritesService(ledger: ledger, reader: store, confirmations: confirmations,
             clock: confirmationClock, ids: ids, digester: SHA256Digester(), calendar: confirmationCalendar)
@@ -1994,7 +1996,7 @@ extension FoodLedgerCompositionRoot {
     var labelPhotoJapanBuilder: LabelPhotoJapanConfirmation {
         LabelPhotoJapanConfirmation(clock: confirmationClock, encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(),
                                     conversions: NutritionLabelConversionChecker(), saltConverter: LabelPhotoComponents.japanSaltConverter(),
-                                    columnConversions: NutritionLabelConversionChecker())
+                                    columnConversions: NutritionLabelConversionChecker(), replay: LabelPhotoComponents.japanReplay())
     }
 
     /// The Label photo screen's model, or nil when the route is off.
@@ -2151,7 +2153,9 @@ extension FoodLedgerCompositionRoot {
     @MainActor var labelPhotoSample: Data? {
         guard case .fake = labelPhotoMode else { return nil }
         if labelPhotoJapanesePreference.isOn {
-            return LabelPhotoSyntheticRenderer.jpeg(lines: LabelPhotoSyntheticJapaneseLabel.lines, fontName: LabelPhotoSyntheticRenderer.japaneseFont)
+            // `-LabelPhotoRoute answer-ranges` shows the Japanese label printing ranges (ranges contract section 11).
+            let lines = labelPhotoMode == .fake(.answerRanges) ? LabelPhotoSyntheticJapaneseRangedLabel.lines : LabelPhotoSyntheticJapaneseLabel.lines
+            return LabelPhotoSyntheticRenderer.jpeg(lines: lines, fontName: LabelPhotoSyntheticRenderer.japaneseFont)
         }
         return LabelPhotoSyntheticRenderer.jpeg(lines: LabelPhotoSyntheticLabel.lines)
     }

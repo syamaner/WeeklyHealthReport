@@ -129,8 +129,14 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         try confirm(try review(try read(text), wireText: text), entering: entering, leavingUnknown: leavingUnknown)
     }
 
+    /// Through admission with a spy replay port: a UK record never calls the Japan replay port
+    /// (docs/label-photo-ai-japan-ranges-v1.md 7.3).
     func verify(_ input: PopulatedFoodConfirmation) -> Bool {
-        LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: encoder, digester: digester, conversions: Conversions())
+        let spy = SpyLabelPhotoJapanReplay()
+        let verified = LabelSourceAdmission.verify(input, candidate: input.candidates[0], encoder: encoder, digester: digester,
+                                                   conversions: Conversions(), replay: spy)
+        XCTAssertEqual(spy.calls, 0, "a UK record never calls the Japan replay port")
+        return verified
     }
 
     func save(_ input: PopulatedFoodConfirmation, amount: Double = 100, unit: QuantityUnit = .grams) throws -> (FoodConfirmationService, StoredFoodConfirmation) {

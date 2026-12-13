@@ -181,6 +181,56 @@ public enum LabelPhotoText {
     /// "Matches the photo" on a printed but unread value: there is no read value to match, so the
     /// person says they have seen it; it resolves as checked and stays unknown.
     public static let seenOnPhoto = "Seen on the photo"
+    /// A printed range (docs/label-photo-ai-japan-ranges-v1.md section 6): "Label prints a range: 0.5 to 1.2 g".
+    public static func rangePrinted(lower: String, upper: String, unit: String, locale: Locale = .current) -> String {
+        "Label prints a range: \(rangeNumber(lower, locale: locale)) to \(rangeNumber(upper, locale: locale)) \(unit)"
+    }
+    /// A printed range end in the display locale, to exactly the decimals the label prints ("1.0" stays one
+    /// decimal), so it is never rounded; text that is not a plain decimal is shown as printed.
+    static func rangeNumber(_ text: String, locale: Locale) -> String {
+        guard let value = Double(text) else { return text }
+        let decimals = text.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0
+        return FoodDisplayNumber.amount(value, fraction: decimals...decimals, locale: locale)
+    }
+    /// VoiceOver's reading of a printed range: "between 0.5 and 1.2 grams".
+    public static func rangeSpoken(lower: String, upper: String, unit: String, locale: Locale = .current) -> String {
+        "between \(rangeNumber(lower, locale: locale)) and \(rangeNumber(upper, locale: locale)) \(spokenUnit(unit))"
+    }
+    /// The sodium range calculated from a printed salt range, in whole mg rounded outward: "Sodium 49 to 228 mg · Calculated".
+    public static func rangeCalculatedSodium(lower: String, upper: String) -> String {
+        "Sodium \(lower) to \(upper) mg · Calculated"
+    }
+    public static func rangeCalculatedSodiumSpoken(lower: String, upper: String) -> String {
+        "sodium between \(lower) and \(upper) milligrams, calculated"
+    }
+    /// The check action once a range row was corrected or entered: it names the range it restores, with
+    /// both ends ("Use the label's range: 0.5 to 1.2 g"), and a salt range's calculated sodium range.
+    public static func useLabelRange(lower: String, upper: String, unit: String, sodium: (lower: String, upper: String)?,
+                                     locale: Locale = .current) -> String {
+        "Use the label's range: \(rangeNumber(lower, locale: locale)) to \(rangeNumber(upper, locale: locale)) \(unit)"
+            + (sodium.map { " · " + rangeCalculatedSodium(lower: $0.lower, upper: $0.upper) } ?? "")
+    }
+    public static func useLabelRangeSpoken(lower: String, upper: String, unit: String, sodium: (lower: String, upper: String)?,
+                                           locale: Locale = .current) -> String {
+        "Use the label's range, " + rangeSpoken(lower: lower, upper: upper, unit: unit, locale: locale)
+            + (sodium.map { "; " + rangeCalculatedSodiumSpoken(lower: $0.lower, upper: $0.upper) } ?? "")
+    }
+    /// A checked range that still stores nothing: the nutrient is printed on two rows, or the range is
+    /// not in the nutrient's unit (the frozen rules for a single value).
+    public static let rangeStaysUnknown = "Stays unknown: printed on two rows or in another unit"
+    /// A checked range whose nutrient the person entered on another row: the entry is what is stored.
+    public static let rangeOtherRowEntered = "Not stored: your value on the other row is stored"
+    static func spokenUnit(_ unit: String) -> String {
+        switch unit {
+        case "g": "grams"
+        case "mg": "milligrams"
+        case "µg": "micrograms"
+        case "kcal": "kilocalories"
+        case "kJ": "kilojoules"
+        case "ml": "millilitres"
+        default: unit
+        }
+    }
     /// J8 for named rows none of which can be named (kept to the rows scope, never the whole table).
     public static let estimateSomeRows = "The label says some of these values are estimates."
     public static let japaneseLayout = "Japanese label"

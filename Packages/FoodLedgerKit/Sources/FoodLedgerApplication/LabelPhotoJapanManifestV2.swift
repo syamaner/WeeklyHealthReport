@@ -122,20 +122,31 @@ extension LabelPhotoJapanManifest {
     }
 }
 
-/// A stored Japanese label photo manifest of either version (docs/confirm-column-choice-v1.md 16.2),
-/// read by its `version` member: v1 through the frozen codec, v2 through `LabelPhotoJapanManifestV2`.
+/// A stored Japanese label photo manifest of any version (docs/confirm-column-choice-v1.md 16.2 and
+/// docs/label-photo-ai-japan-ranges-v1.md 7), read by its `version` member: v1 through the frozen
+/// codec, v2 through `LabelPhotoJapanManifestV2`, v3 through `LabelPhotoJapanManifestV3`.
 public enum LabelPhotoJapanEvidenceManifest: Equatable, Sendable, Encodable {
     case v1(LabelPhotoJapanManifest)
     case v2(LabelPhotoJapanManifestV2)
+    case v3(LabelPhotoJapanManifestV3)
 
     /// The capture-method versions this route writes and reads, in order. Append-only.
-    public static let versions = [LabelPhotoJapanManifest.version, LabelPhotoJapanManifestV2.version]
+    public static let versions = [LabelPhotoJapanManifest.version, LabelPhotoJapanManifestV2.version, LabelPhotoJapanManifestV3.version]
 
     public static func isVersion(_ version: String) -> Bool { versions.contains(version) }
 
     /// The v1 manifest when there is no choice, else v2: v2 is written only on a switch.
     public init(_ members: LabelPhotoJapanManifest, columnChoice: LabelColumnChoice?) {
         self = columnChoice.map { .v2(LabelPhotoJapanManifestV2(members: members, columnChoice: $0)) } ?? .v1(members)
+    }
+
+    /// v3 if and only if a range was read (it then also carries any column choice, with the members'
+    /// mapping version set to mapping v2); otherwise exactly v1 or v2 as before.
+    public init(_ members: LabelPhotoJapanManifest, columnChoice: LabelColumnChoice?, rangeCells: [LabelPhotoJapanManifestV3.RangeCell],
+                rangeConversions: [LabelPhotoJapanManifestV3.RangeConversion]) {
+        guard !rangeCells.isEmpty else { self.init(members, columnChoice: columnChoice); return }
+        self = .v3(LabelPhotoJapanManifestV3(members: members.withMappingVersion(LabelPhotoJapanManifestV3.mappingVersion),
+                                             columnChoice: columnChoice, rangeCells: rangeCells, rangeConversions: rangeConversions))
     }
 
     /// Stored manifest bytes decoded strictly by their version; nil otherwise.
@@ -146,6 +157,7 @@ public enum LabelPhotoJapanEvidenceManifest: Equatable, Sendable, Encodable {
         switch probe.version {
         case LabelPhotoJapanManifest.version: return LabelPhotoJapanManifest.decode(data).map(Self.v1)
         case LabelPhotoJapanManifestV2.version: return (try? decoder.decode(LabelPhotoJapanManifestV2.self, from: data)).map(Self.v2)
+        case LabelPhotoJapanManifestV3.version: return (try? decoder.decode(LabelPhotoJapanManifestV3.self, from: data)).map(Self.v3)
         default: return nil
         }
     }
@@ -154,11 +166,20 @@ public enum LabelPhotoJapanEvidenceManifest: Equatable, Sendable, Encodable {
         switch self {
         case let .v1(manifest): try manifest.encode(to: encoder)
         case let .v2(manifest): try manifest.encode(to: encoder)
+        case let .v3(manifest): try manifest.encode(to: encoder)
         }
     }
 
-    public var version: String { switch self { case let .v1(m): m.version; case let .v2(m): m.version } }
+    public var version: String { switch self { case let .v1(m): m.version; case let .v2(m): m.version; case let .v3(m): m.version } }
     /// The Japan v1 members, which every rule of the route reads.
-    public var members: LabelPhotoJapanManifest { switch self { case let .v1(m): m; case let .v2(m): m.members } }
-    public var columnChoice: LabelColumnChoice? { switch self { case .v1: nil; case let .v2(m): m.columnChoice } }
+    public var members: LabelPhotoJapanManifest {
+        switch self { case let .v1(m): m; case let .v2(m): m.members; case let .v3(m): m.members }
+    }
+    public var columnChoice: LabelColumnChoice? {
+        switch self { case .v1: nil; case let .v2(m): m.columnChoice; case let .v3(m): m.columnChoice }
+    }
+    /// The printed ranges read (v3 only; empty otherwise).
+    public var rangeCells: [LabelPhotoJapanManifestV3.RangeCell] { if case let .v3(m) = self { m.rangeCells } else { [] } }
+    /// The sodium ranges calculated from salt ranges (v3 only; empty otherwise).
+    public var rangeConversions: [LabelPhotoJapanManifestV3.RangeConversion] { if case let .v3(m) = self { m.rangeConversions } else { [] } }
 }
