@@ -1122,7 +1122,9 @@ public final class FoodConfirmationViewModel: ObservableObject {
            let eaten = try? state.calculatedEdibleQuantity(),
            let scale = FoodIntakeSummary.scale(quantity: eaten, basis: (state.correction?.identity ?? state.selectedCandidate.candidate.identity).servingBasis) {
             let total = FoodIntakeTotal(key: key, knownAmount: nil, incompleteContributions: 1, includesEstimates: false)
-            let shown = FoodLogText.nutrient(total, stored: entry.value, scale: scale, locale: locale)
+            // An Open Food Facts product bound carries the same marking as on the saved entry.
+            let shown = FoodLogText.nutrient(total, stored: entry.value, scale: scale,
+                                             openFoodFacts: OpenFoodFactsValues.isProductValue(entry.value), locale: locale)
             if shown != FoodLogText.nutrient(total, locale: locale) { return shown }
         }
         guard let entry = nutrients.entries.first(where: { $0.key == key }), NutrientDerivation.isCalculated(entry.value) else { return value }
