@@ -122,6 +122,14 @@ extension FoodLedgerGRDBStore {
             try db.execute(sql: "UPDATE ledger_metadata SET value = 'food-ledger-v15' WHERE key = 'schema_identity'")
             try db.execute(sql: "PRAGMA user_version = 15")
         }
+        migrator.registerMigration("v16_label_photo_uk") { db in
+            // UK English label photo (docs/label-photo-ai-uk-v1.md section 7, food contract 16): new
+            // inline evidence method versions, in existing columns.
+            // Metadata only: no table is created and no immutable row is rewritten. Older binaries
+            // decline schema 16 instead of reading evidence they cannot verify.
+            try db.execute(sql: "UPDATE ledger_metadata SET value = 'food-ledger-v16' WHERE key = 'schema_identity'")
+            try db.execute(sql: "PRAGMA user_version = 16")
+        }
         return migrator
     }
 

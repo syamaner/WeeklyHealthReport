@@ -51,6 +51,13 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
                 Pins(schemaName: R.japanSchemaName, instructionResource: R.japanInstructionResource, wireSchemaResource: R.japanWireSchemaResource,
                      instructionSHA256: R.japanInstructionSHA256, wireSchemaSHA256: R.japanWireSchemaSHA256,
                      instructionVersion: LabelPhotoJapanManifest.instructionVersion, wireSchemaVersion: LabelPhotoJapanManifest.wireSchemaVersion)
+            case .uk:
+                // The UK instruction and schema resources and their digests land with U2
+                // (docs/label-photo-ai-uk-v1.md section 12). Until then no resource of these names is
+                // bundled, so building a UK request throws `resourceMissing` and nothing is ever sent.
+                Pins(schemaName: LabelPhotoUKManifest.wireSchemaName, instructionResource: "label-photo-instruction-uk-v1.txt",
+                     wireSchemaResource: "label-photo-wire-schema-uk-v1.json", instructionSHA256: "", wireSchemaSHA256: "",
+                     instructionVersion: LabelPhotoUKManifest.instructionVersion, wireSchemaVersion: LabelPhotoUKManifest.wireSchemaVersion)
             }
         }
     }

@@ -31,10 +31,14 @@ public enum LabelSourceAdmission {
                               digester: any Digesting, conversions: (any PastedLabelConversionChecking)?) -> Bool {
         switch route(input, candidate: candidate) {
         case .photo:
-            // By the manifest evidence's capture method version (docs/label-photo-ai-japan-v1.md 7):
-            // Japan evidence goes to the Japan verifier only, anything else to the v1 verifier, and
-            // each refuses the other's manifest.
+            // By the manifest evidence's capture method version (docs/label-photo-ai-japan-v1.md 7 and
+            // docs/label-photo-ai-uk-v1.md 7): UK evidence (v1 and v2) goes to the UK verifier only, then
+            // Japan evidence to the Japan verifier only, both before the v1 fallthrough; each verifier
+            // refuses the others' manifests.
             guard photoValuesNameOnlyThisRelease(input, candidate: candidate) else { return false }
+            if LabelPhotoUKSource.hasUKEvidence(input, candidate: candidate) {
+                return LabelPhotoUKSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
+            }
             return LabelPhotoJapanSource.hasJapanEvidence(input, candidate: candidate)
                 ? LabelPhotoJapanSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)
                 : LabelPhotoSource.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions)

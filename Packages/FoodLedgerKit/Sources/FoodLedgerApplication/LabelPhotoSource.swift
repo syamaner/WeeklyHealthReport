@@ -421,6 +421,10 @@ public enum LabelPhotoSource {
     /// immutable source candidate keeps the manifest's name, brand and class.
     public static func restoredSourceCandidate(_ input: PopulatedFoodConfirmation,
                                                candidate: PopulatedFoodCandidate) throws -> PopulatedFoodCandidate {
+        // A UK label photo (label-photo-ai-uk-v1 or -v2) restores through its own manifest.
+        if LabelPhotoUKSource.hasUKEvidence(input, candidate: candidate) {
+            return try LabelPhotoUKSource.restoredSourceCandidate(input, candidate: candidate)
+        }
         // A Japanese label photo (label-photo-ai-japan-v1) restores through its own manifest.
         if LabelPhotoJapanSource.hasJapanEvidence(input, candidate: candidate) {
             return try LabelPhotoJapanSource.restoredSourceCandidate(input, candidate: candidate)
@@ -435,11 +439,12 @@ public enum LabelPhotoSource {
             brand: manifest.brand.map { try LedgerText($0) }, itemClass: manifest.identityMapping.itemClass)
     }
 
-    /// Whether the input carries photo evidence (any record of the route, Taiwan or Japan). The
+    /// Whether the input carries photo evidence (any record of the route, Taiwan, Japan or UK). The
     /// route's capture-method versions are this route's own, never a pasted one.
     public static func hasPhotoEvidence(_ input: PopulatedFoodConfirmation, candidate: PopulatedFoodCandidate) -> Bool {
         input.evidence.contains { candidate.candidate.evidenceIDs.contains($0.evidenceID)
-            && ([LabelPhotoManifest.preparationVersion] + LabelPhotoEvidenceManifest.versions + LabelPhotoJapanEvidenceManifest.versions)
+            && ([LabelPhotoManifest.preparationVersion] + LabelPhotoEvidenceManifest.versions + LabelPhotoJapanEvidenceManifest.versions
+                + LabelPhotoUKEvidenceManifest.versions)
                 .contains($0.captureMethodVersion.value) }
     }
 

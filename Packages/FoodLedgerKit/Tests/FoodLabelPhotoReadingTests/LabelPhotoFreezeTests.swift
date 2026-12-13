@@ -1,6 +1,7 @@
 import CryptoKit
 import FoodLabelPhotoReading
 import FoodLedgerApplication
+import NutritionLabelParsing
 import XCTest
 
 /// Photo freeze (docs/label-photo-ai-prefill-v1.md 17.8, L3): the files that define a version the
@@ -36,6 +37,15 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // label-photo-wire-schema-japan-v1, the bytes the Japan request pins and sends. Additive only.
         "Sources/FoodLabelPhotoCapture/Resources/label-photo-instruction-japan-v1.txt": "b45e7c69b205e347562e2fa6cd503abe93b8a41a2adf9d17ef9551f7d2e7f9cb",
         "Sources/FoodLabelPhotoCapture/Resources/label-photo-wire-schema-japan-v1.json": "c1370e85018df18a5face2b1d50c5389cc71bacfe8d4cfe960e33e562b50ef8a",
+        // UK English label photo U1 (#632, docs/label-photo-ai-uk-v1.md 10.3 test 11): the UK wire
+        // schema and mapping, the label-photo-ai-uk-v1 and -v2 codecs, attention and serving. Additive
+        // only; the UK instruction and schema resources are pinned with U2.
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireUK.swift": "9741b549574ef6313c9bf4c4c14f5b16be0bd5d7b09fa6e541c6c2a94c932824",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingUK.swift": "788542302633e5b15b8b378f7fd1d62fa6293e46aeb7c890d93756301b055c25",
+        "Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift": "0e5e3ff30e093361fb03c2552c34d4ed9578f9c0adfcf45e73bcbc4856d2b74c",
+        "Sources/FoodLedgerApplication/LabelPhotoUKManifestV2.swift": "cc4a5a3ab293e4cf17b5657e5b54d64cceb45156927e934fad977741db8abe73",
+        "Sources/FoodLedgerApplication/LabelPhotoAttentionUK.swift": "bc08140ed4dd970da7a6104be5934a2977b7e01bff04094728b4d93671b1addc",
+        "Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift": "a28044e6e1deeafb6c2a95144d39c25559489e22a11c48ac487af38ce1e72c00",
     ]
 
     var packageRoot: URL {
@@ -75,6 +85,30 @@ final class LabelPhotoFreezeTests: XCTestCase {
         XCTAssertEqual(LabelPhotoAttentionJapan.version, "label-photo-attention-japan-v1")
         XCTAssertEqual(LabelPhotoJapanManifest.labelFormat, "japan_nutrition_labelling")
         XCTAssertEqual(LabelPhotoJapanManifest.locatorLanguages, ["ja-JP", "en-US"])
+    }
+
+    /// Every UK version string the app will record (UK test 11).
+    func testUKVersionsArePinned() {
+        XCTAssertEqual(LabelPhotoUKManifest.version, "label-photo-ai-uk-v1")
+        XCTAssertEqual(LabelPhotoUKManifestV2.version, "label-photo-ai-uk-v2")
+        XCTAssertEqual(LabelPhotoUKEvidenceManifest.versions, ["label-photo-ai-uk-v1", "label-photo-ai-uk-v2"])
+        XCTAssertEqual(LabelPhotoWireUK.schemaVersion, "label-photo-wire-schema-uk-v1")
+        XCTAssertEqual(LabelPhotoUKManifest.wireSchemaName, "label_image_extraction_uk_v1")
+        XCTAssertEqual(LabelPhotoWireMappingUK.version, "label-photo-wire-mapping-uk-v1")
+        XCTAssertEqual(LabelPhotoUKManifest.instructionVersion, "label-photo-instruction-uk-v1")
+        XCTAssertEqual(LabelPhotoUKManifest.gateVersion, "label-capture-decline-gate-v2")
+        XCTAssertEqual(LabelPhotoUKManifest.gateVersion, LabelDeclineGate.version, "the frozen gate v2, called unchanged")
+        XCTAssertEqual(LabelPhotoUKManifest.arithmeticVersion, "label-arithmetic-checks-v2")
+        XCTAssertEqual(LabelPhotoUKManifest.arithmeticJurisdiction, "uk")
+        XCTAssertEqual(LabelPhotoUKManifest.conversionVersion, "pasted-label-conversions-v1")
+        XCTAssertEqual(LabelPhotoServingPolicyUK.version, "label-photo-serving-uk-v1")
+        XCTAssertEqual(LabelPhotoAttentionUK.version, "label-photo-attention-uk-v1")
+        XCTAssertEqual(LabelPhotoUKManifest.labelFormat, "uk_nutrition_declaration")
+        XCTAssertEqual(LabelPhotoUKManifest.launchScope, ["uk_nutrition_declaration"])
+        XCTAssertEqual(LabelPhotoFormat.uk.rawValue, "uk_nutrition_declaration")
+        XCTAssertEqual(LabelPhotoUKManifest.locatorLanguages, ["en-US"])
+        XCTAssertEqual(LabelPhotoUKManifest.wireLanguages, ["en", "en_multi"])
+        XCTAssertEqual(LabelPhotoReader.ukVersions.mapping, "label-photo-wire-mapping-uk-v1")
     }
 
     static func sha256(_ data: Data) -> String {

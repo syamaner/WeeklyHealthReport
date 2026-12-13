@@ -61,6 +61,9 @@ public struct OpenRouterLabelPhotoAttempt: LabelPhotoAttempting {
         switch format {
         case .taiwan: LabelPhotoWire.decode(content) != nil
         case .japan: LabelPhotoWireJapan.decode(content) != nil
+        // UK response validation lands with U2 (docs/label-photo-ai-uk-v1.md section 12); until then no
+        // answer validates as UK, so a UK read can never succeed.
+        case .uk: false
         }
     }
 

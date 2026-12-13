@@ -15,6 +15,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
         case labelServingSize
         /// The Japanese label photo: the header's own exact weight only, never a serving line's.
         case headerOwnWeight
+        /// The UK label photo: the header's own exact weight under the UK rule
+        /// (docs/label-photo-ai-uk-v1.md section 5), never a serving line's.
+        case ukHeaderOwnWeight
     }
 
     /// Why a per-serving column has no declared weight (5.3).
@@ -178,6 +181,9 @@ public struct LabelColumnOptions: Equatable, Sendable {
         case .headerOwnWeight:
             let own = LabelPhotoJapanSource.storedServingWeight(candidate: candidate, storedHeaderID: header.headerID)
             return PastedLabelSource.servingQuantity(own).map(ServingWeight.stated) ?? .notStated(.notRead)
+        case .ukHeaderOwnWeight:
+            let own = LabelPhotoUKSource.storedServingWeight(candidate: candidate, storedHeaderID: header.headerID)
+            return PastedLabelSource.servingQuantity(own).map(ServingWeight.stated) ?? .notStated(.notRead)
         case .labelServingSize:
             let size = PastedLabelSource.servingQuantity(candidate.servingSize)
             guard let size else { return .notStated(.notRead) }
@@ -227,6 +233,15 @@ public struct LabelColumnOptions: Equatable, Sendable {
                                       weightRule: .headerOwnWeight,
                                       servingSizeCorrected: japan.corrections.contains { $0.nutrient == servingSize },
                                       startingHeaderID: PastedLabelSource.fixedRuleHeaderID(japan.candidate))
+        }
+        // UK (docs/label-photo-ai-uk-v1.md U4): the options are the as-sold projection's, so an
+        // as-prepared column is never an option.
+        if let uk = LabelPhotoUKSource.manifest(input, candidate: candidate) {
+            let sold = LabelPhotoUKSource.soldCandidate(uk.candidate, details: uk.readDetails)
+            return LabelColumnOptions(candidate: sold, storedHeaderID: uk.storedHeaderID, storedBasis: basis,
+                                      weightRule: .ukHeaderOwnWeight,
+                                      servingSizeCorrected: uk.corrections.contains { $0.nutrient == servingSize },
+                                      startingHeaderID: PastedLabelSource.fixedRuleHeaderID(sold))
         }
         return nil
     }

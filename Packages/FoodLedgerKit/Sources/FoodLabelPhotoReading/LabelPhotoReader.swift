@@ -16,6 +16,10 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
     /// The Japan read's versions (docs/label-photo-ai-japan-v1.md section 7).
     public static let japanVersions = LabelPhotoReading.Versions(mapping: LabelPhotoWireMappingJapan.version, gate: JapanLabelGate.version,
                                                                  arithmetic: LabelArithmeticChecksV2.version, conversion: PastedLabelConversions.version)
+    /// The UK read's versions (docs/label-photo-ai-uk-v1.md section 7): the frozen gate v2, called
+    /// with the UK format.
+    public static let ukVersions = LabelPhotoReading.Versions(mapping: LabelPhotoWireMappingUK.version, gate: LabelDeclineGate.version,
+                                                              arithmetic: LabelArithmeticChecksV2.version, conversion: PastedLabelConversions.version)
     /// The Taiwan-branch decline for a candidate printing Japanese row words (Japan invariant 2).
     public static let japaneseLabelSigns = "japanese_label_signs"
     /// Japanese row words a Taiwan 營養標示 never prints: 相当量 (食塩相当量) or its normalised 相當量,
@@ -37,7 +41,47 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
         case .japan:
             guard let wire = LabelPhotoWireJapan.decode(wireText) else { return nil }
             return japanReading(LabelPhotoWireMappingJapan.map(wire, inputSHA256: imageSHA256), language: wire.language)
+        case .uk:
+            guard let wire = LabelPhotoWireUK.decode(wireText) else { return nil }
+            return ukReading(LabelPhotoWireMappingUK.map(wire, inputSHA256: imageSHA256), language: wire.language)
         }
+    }
+
+    /// The UK read (docs/label-photo-ai-uk-v1.md sections 4, 5 and 9): format inference, gate v2 with
+    /// the UK format, `label-arithmetic-checks-v2` under the UK jurisdiction and the frozen
+    /// conversions, each called on the as-sold projection (U4), with the UK conversion-admission rule
+    /// filtering the conversions. A UK read whose candidate infers anything but `.uk` declines
+    /// (`hardDeclines`), so it never produces a Taiwan record. The reading's candidate keeps every
+    /// header, as-prepared ones included, with the wire language string (U6).
+    func ukReading(_ mapped: LabelPhotoWireMappingUK.Result, language: String) -> LabelPhotoReading {
+        let candidate = mapped.candidate
+        let sold = LabelPhotoWireMappingUK.soldCandidate(candidate, details: mapped.details)
+        let format = LabelFormatInference.infer(sold)
+        var gate: LabelReading.Gate?
+        var checks: [LabelReading.Check] = []
+        var conversions: [PastedLabelManifest.Conversion] = []
+        let storedHeaderID = candidate.declined ? nil : PastedLabelStoredColumn.headerID(for: sold)
+        let full = Self.candidate(candidate)
+        if !candidate.declined, format == .uk {
+            let report = LabelDeclineGate.apply(sold, format: .uk).report
+            gate = LabelReading.Gate(format: LabelGateFormat.uk.rawValue, skipped: report.skipped?.rawValue,
+                                     hardDeclines: report.hardDeclineCodes, flags: Self.flags(report, candidate: sold))
+            let amountBases = sold.headers.filter { $0.basis != .referenceIntake }.map(\.basis.rawValue)
+            checks = LabelArithmeticChecksV2.check(LabelArithmeticTable(sold, format: .uk), amountBases: amountBases).checks.map(Self.check)
+            if let storedHeaderID {
+                conversions = PastedLabelConversions.conversions(for: sold, storedHeaderID: storedHeaderID)
+                    .filter { LabelPhotoUKSource.conversionAdmitted(target: $0.record.nutrient, headerID: storedHeaderID,
+                                                                   candidate: full, details: mapped.details) }
+                    .map { Self.conversion($0.record) }
+            }
+        }
+        let projected = PastedLabelManifest.Candidate(route: full.route, inputSHA256: full.inputSHA256, declined: full.declined,
+            declineReasons: full.declineReasons, wouldMarkReady: full.wouldMarkReady, language: language,
+            servingSize: full.servingSize, servingsPerPack: full.servingsPerPack, headers: full.headers, cells: full.cells,
+            warnings: full.warnings)
+        return LabelPhotoReading(imageSHA256: candidate.inputSHA256, candidate: projected, inferredFormat: format.rawValue,
+                                 gate: gate, checks: checks, conversions: conversions, storedHeaderID: storedHeaderID,
+                                 versions: Self.ukVersions, format: .uk, ukDetails: mapped.details)
     }
 
     func japanReading(_ mapped: LabelPhotoWireMappingJapan.Result, language: String) -> LabelPhotoReading {
