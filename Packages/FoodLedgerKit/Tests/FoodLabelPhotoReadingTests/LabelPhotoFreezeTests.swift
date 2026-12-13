@@ -39,7 +39,7 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLabelPhotoCapture/Resources/label-photo-wire-schema-japan-v1.json": "c1370e85018df18a5face2b1d50c5389cc71bacfe8d4cfe960e33e562b50ef8a",
         // UK English label photo U1 (#632, docs/label-photo-ai-uk-v1.md 10.3 test 11): the UK wire
         // schema and mapping, the label-photo-ai-uk-v1 and -v2 codecs, attention and serving. Additive
-        // only; the UK instruction and schema resources are pinned with U2.
+        // only; the UK instruction and schema resources are pinned with U2, below.
         "Sources/FoodLabelPhotoReading/LabelPhotoWireUK.swift": "9741b549574ef6313c9bf4c4c14f5b16be0bd5d7b09fa6e541c6c2a94c932824",
         "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingUK.swift": "788542302633e5b15b8b378f7fd1d62fa6293e46aeb7c890d93756301b055c25",
         "Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift": "0e5e3ff30e093361fb03c2552c34d4ed9578f9c0adfcf45e73bcbc4856d2b74c",
@@ -55,6 +55,10 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // through, and the replay adapter. A change to either changes what a stored record replays to.
         "Sources/FoodLabelPhotoReading/LabelPhotoReader.swift": "f5f49709efc271b6b9f1779ea3e75beb4499e721fc9866dbde06c0e74b095430",
         "Sources/FoodLabelPhotoReading/LabelPhotoJapanReplay.swift": "fcbc1074efb1b482379d679f941547b2d41efdb1144a75b99b8e5bc32f388967",
+        // UK English label photo U2 (#632, section 12 U2): label-photo-instruction-uk-v1 and
+        // label-photo-wire-schema-uk-v1, the bytes the UK request pins and sends. Additive only.
+        "Sources/FoodLabelPhotoCapture/Resources/label-photo-instruction-uk-v1.txt": "b2ec06184e3eace5499335bcf2f9a09304e7137c0082f16d7ec2b816147b6be7",
+        "Sources/FoodLabelPhotoCapture/Resources/label-photo-wire-schema-uk-v1.json": "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8",
     ]
 
     var packageRoot: URL {
