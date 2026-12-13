@@ -625,4 +625,3 @@ final class LabelPhotoJapanRangePresentationTests: XCTestCase {
         XCTAssertEqual(shown.text, "Label prints a range: 0.5 to 1.2 g", "no 'printed on two rows' note")
     }
 }
-
