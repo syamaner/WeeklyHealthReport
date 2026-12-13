@@ -133,6 +133,9 @@ CODE_READ_DOCS = {
     # Cited by the UK English label photo wire, mapping, records, verifier, request, attempt,
     # read session and their tests (#632).
     "docs/label-photo-ai-uk-v1.md",
+    # Cited by the Japanese label range grammar, mapping v2, manifest v3, replay, verifier, Confirm
+    # copy and their tests (#636).
+    "docs/label-photo-ai-japan-ranges-v1.md",
     # Cited by the OpenRouter consent gate, its request sites, the Settings section and tests (#551).
     "docs/openrouter-single-consent-v1-amendment.md",
     # Cited by the shared first-use key step, the journeys that call it and their tests (#586).
