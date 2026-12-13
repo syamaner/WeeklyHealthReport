@@ -99,6 +99,8 @@ struct Arguments {
         // J4 and UK T1: a development check stops at $3 unless a lower or higher total (at most $10) is
         // given; Taiwan keeps $10.
         if !arguments.stopGiven { arguments.stopUSD = arguments.format.defaultStopUSD }
+        // A named stop never exceeds the format's approved maximum (UK: $6).
+        guard arguments.stopUSD <= arguments.format.maximumStopUSD else { return nil }
         // A partial re-run never writes into the full run's records.
         if arguments.only != nil, arguments.recordsName.lowercased() == arguments.format.fullRunRecords { return nil }
         return arguments.cases != nil && arguments.out != nil && arguments.envFile != nil ? arguments : nil
@@ -429,6 +431,10 @@ let allCases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: argu
 if let only = arguments.only {
     let unknown = only.subtracting(allCases.map(\.id))
     guard unknown.isEmpty else { fail("--only names \(unknown.count) id(s) not in --cases: \(unknown.sorted().joined(separator: ", "))") }
+}
+let outsideDevelopment = allCases.filter { !arguments.format.admitsCasePath($0.path) }
+guard outsideDevelopment.isEmpty else {
+    fail("\(outsideDevelopment.count) case(s) lie outside a development folder; UK cases are refused there until the U4 freeze guard")
 }
 let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) } } ?? allCases
 var done = Set<String>()
