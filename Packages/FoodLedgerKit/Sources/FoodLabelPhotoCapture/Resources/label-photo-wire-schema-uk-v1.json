@@ -1,0 +1,53 @@
+{
+  "$comment": "label-photo-wire-schema-uk-v1 (docs/label-photo-ai-uk-v1.md sections 3, 7 and 12.2). The structural projection of LabelPhotoWireUK, which is the single source of truth: the v1 members, language exactly en or en_multi, a state on every header and a declared kind on every value. No union-bearing parameters: absent values use the explicit string unknown instead of null. The decoder also admits no header_id that is empty or holds a control, format or line or paragraph separator character, or @.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["declined", "decline_reasons", "language", "serving_size_text", "servings_per_pack_text", "headers", "rows"],
+  "properties": {
+    "declined": {"type": "boolean"},
+    "decline_reasons": {"type": "array", "items": {"type": "string"}},
+    "language": {"type": "string", "enum": ["en", "en_multi"]},
+    "serving_size_text": {"type": "string", "description": "Printed portion line exactly, or unknown"},
+    "servings_per_pack_text": {"type": "string", "description": "Printed portions per pack line exactly, or unknown"},
+    "headers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["header_id", "printed_text", "basis", "state"],
+        "properties": {
+          "header_id": {"type": "string"},
+          "printed_text": {"type": "string"},
+          "basis": {"type": "string", "enum": ["per_100g", "per_100ml", "per_serving", "reference_intake"]},
+          "state": {"type": "string", "enum": ["as_sold", "as_prepared", "unstated"]}
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["printed_label", "nutrient", "parent_nutrient", "values"],
+        "properties": {
+          "printed_label": {"type": "string"},
+          "nutrient": {"type": "string", "enum": ["energy_kj", "energy_kcal", "fat", "saturates", "trans_fat", "carbohydrate", "sugars", "added_sugars", "fibre", "protein", "salt", "sodium", "unrecognised"]},
+          "parent_nutrient": {"type": "string", "description": "Nutrient of the row this row is printed under, or none"},
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["header_id", "printed_text", "declared"],
+              "properties": {
+                "header_id": {"type": "string"},
+                "printed_text": {"type": "string", "description": "Exactly as printed, including comparator, qualifier and unit, or unknown when not legible"},
+                "declared": {"type": "string", "enum": ["value", "bound", "not_declared"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
