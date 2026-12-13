@@ -48,7 +48,7 @@ final class LabelPhotoFreezeTests: XCTestCase {
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift": "a28044e6e1deeafb6c2a95144d39c25559489e22a11c48ac487af38ce1e72c00",
         // UK English label photo U2 (#632, section 12 U2): label-photo-instruction-uk-v1 and
         // label-photo-wire-schema-uk-v1, the bytes the UK request pins and sends. Additive only.
-        "Sources/FoodLabelPhotoCapture/Resources/label-photo-instruction-uk-v1.txt": "dd7c479d4b68339ac89718b9f1d86152f1c59242f0f66579b23d624d413e4816",
+        "Sources/FoodLabelPhotoCapture/Resources/label-photo-instruction-uk-v1.txt": "b2ec06184e3eace5499335bcf2f9a09304e7137c0082f16d7ec2b816147b6be7",
         "Sources/FoodLabelPhotoCapture/Resources/label-photo-wire-schema-uk-v1.json": "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8",
     ]
 

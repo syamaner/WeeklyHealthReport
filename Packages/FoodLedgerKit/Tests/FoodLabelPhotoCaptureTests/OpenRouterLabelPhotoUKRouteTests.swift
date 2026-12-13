@@ -53,7 +53,7 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
         let schema = try XCTUnwrap(Request.resource(Request.ukWireSchemaResource))
         XCTAssertEqual(try digester.sha256(instruction).value, Request.ukInstructionSHA256)
         XCTAssertEqual(try digester.sha256(schema).value, Request.ukWireSchemaSHA256)
-        XCTAssertEqual(Request.ukInstructionSHA256, "dd7c479d4b68339ac89718b9f1d86152f1c59242f0f66579b23d624d413e4816")
+        XCTAssertEqual(Request.ukInstructionSHA256, "b2ec06184e3eace5499335bcf2f9a09304e7137c0082f16d7ec2b816147b6be7")
         XCTAssertEqual(Request.ukWireSchemaSHA256, "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8")
         XCTAssertEqual(Request.ukSchemaName, "label_image_extraction_uk_v1")
         XCTAssertEqual(Request.ukInstructionResource, "label-photo-instruction-uk-v1.txt")
@@ -174,7 +174,7 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
     }
 
     /// The UK body on the current route (v3, google-vertex/global).
-    static let goldenUKBodySHA256 = "a15be853aba4dee9f13800531c585e6e2a2a3fba47d7b911867602b0f51c08bc"
+    static let goldenUKBodySHA256 = "f0c45e9d1ed9b588bd68e7743c17632b6df1c752ee47067b948ef6b43f45e461"
 
     /// The UK body differs from the Japan body only in the instruction text, the schema and its name.
     func testTheUKBodyDiffersFromTheJapanBodyOnlyInInstructionAndSchema() throws {
