@@ -61,6 +61,8 @@ public enum LabelPhotoWireMappingUK {
                 headerLeftOut = true
                 continue
             }
+            // The first header with an ID owns it, accepted or not, as the verifier reads it.
+            headerIDs.insert(header.headerID)
             guard let basis = LabelBasis(rawValue: header.basis) else { continue }
             let printed = LabelPhotoUKManifest.printedBasis(header.printedText)
             switch basis {
@@ -77,7 +79,6 @@ public enum LabelPhotoWireMappingUK {
                     continue
                 }
             }
-            headerIDs.insert(header.headerID)
             accepted.append((header, basis))
         }
         // U4: a header whose printed text names a preparation is as prepared whatever state the answer

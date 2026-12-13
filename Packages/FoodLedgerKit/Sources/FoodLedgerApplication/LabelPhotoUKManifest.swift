@@ -352,7 +352,7 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     static let unitSpacePattern = try! NSRegularExpression(pattern: #"([0-9])\s+(g|ml)(?![a-z])"#)
     static let slashSpacePattern = try! NSRegularExpression(pattern: #"\s*/\s*"#)
     static let preparationPattern = try! NSRegularExpression(
-        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with)(?![a-z])"#)
+        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|diluted|cooked|as consumed|rehydrated)(?![a-z])"#)
     static let twoBasisPattern = try! NSRegularExpression(
         pattern: #"(?<![0-9.,])100(g/(100)?ml|ml/(100)?g)(?![a-z0-9])"#)
     static let massPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,/])([0-9]+(?:\.[0-9]+)?)\s*(g|ml)(?![a-z0-9])"#)

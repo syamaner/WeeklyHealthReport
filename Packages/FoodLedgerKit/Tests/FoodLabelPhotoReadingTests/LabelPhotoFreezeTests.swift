@@ -41,8 +41,8 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // schema and mapping, the label-photo-ai-uk-v1 and -v2 codecs, attention and serving. Additive
         // only; the UK instruction and schema resources are pinned with U2.
         "Sources/FoodLabelPhotoReading/LabelPhotoWireUK.swift": "9741b549574ef6313c9bf4c4c14f5b16be0bd5d7b09fa6e541c6c2a94c932824",
-        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingUK.swift": "a14303dee5a012e6ad55087fd89688325de67390e0f32e77795a6a158c93bab4",
-        "Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift": "9656aaf216f58ac75fb8e6a78956fb87ec7a3359b2f2136f615aa3bbded66faf",
+        "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingUK.swift": "788542302633e5b15b8b378f7fd1d62fa6293e46aeb7c890d93756301b055c25",
+        "Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift": "0e5e3ff30e093361fb03c2552c34d4ed9578f9c0adfcf45e73bcbc4856d2b74c",
         "Sources/FoodLedgerApplication/LabelPhotoUKManifestV2.swift": "cc4a5a3ab293e4cf17b5657e5b54d64cceb45156927e934fad977741db8abe73",
         "Sources/FoodLedgerApplication/LabelPhotoAttentionUK.swift": "bc08140ed4dd970da7a6104be5934a2977b7e01bff04094728b4d93671b1addc",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift": "a28044e6e1deeafb6c2a95144d39c25559489e22a11c48ac487af38ce1e72c00",

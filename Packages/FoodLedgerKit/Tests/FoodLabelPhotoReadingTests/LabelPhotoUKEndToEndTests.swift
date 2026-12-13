@@ -269,11 +269,25 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
             XCTAssertTrue(verify(input), state)
         }
         // Each preparation wording counts; `unprepared` does not.
-        for text in ["Per 100g made up", "Per 100g reconstituted", "Per 100g as served", "Per 100g when prepared", "Per 100g made with milk"] {
+        for text in ["Per 100g made up", "Per 100g reconstituted", "Per 100g as served", "Per 100g when prepared", "Per 100g made with milk",
+                     "Per 100ml diluted", "Per 100g cooked", "Per 100g as consumed", "Per 100g rehydrated"] {
             XCTAssertTrue(UK.namesPreparation(text), text)
         }
         XCTAssertFalse(UK.namesPreparation("Per 100g unprepared"))
+        XCTAssertFalse(UK.namesPreparation("Per 100g uncooked"))
         XCTAssertFalse(UK.namesPreparation("Per 100g"))
+    }
+
+    func testTheFirstHeaderWithAnIDOwnsItEvenWhenItIsLeftOut() throws {
+        // Fold review finding: a left-out header still owns its ID, so a later header with the same
+        // ID is a duplicate, as the verifier reads the answer, and the stored record verifies.
+        let headers = [Self.header("h0", "Per 100ml", "per_100g"), Self.header("h0", "Per 100g", "per_100g"), Self.header("h1", "Per 100g", "per_100g")]
+        let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: Self.standardRows(keeping: ["h1"]))
+        let reading = try read(text)
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.storedHeaderID, "h1")
+        XCTAssertFalse(reading.candidate.headers.contains { $0.headerID == "h0" })
+        XCTAssertTrue(verify(try confirm(try review(reading, wireText: text))))
     }
 
     func testARowPrintedOnlyInAPreparedColumnIsUnreadInTheStoredColumn() throws {
