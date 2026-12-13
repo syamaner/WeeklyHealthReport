@@ -29,6 +29,20 @@ public enum FoodDisplayNumber {
             : "\(amount(value, locale: locale)) \(unit)"
     }
 
+    /// One end of a bound rounded strictly outward at `digits` places (a lower end down, an upper end up),
+    /// after an optional scale, in decimal arithmetic so no binary error moves it inward. A positive upper
+    /// end is at least one step, so it never shows as 0. Nil only when the end has no decimal form.
+    public static func outward(_ value: Double, up: Bool, digits: Int = 3, scale: Double = 1) -> Double? {
+        let posix = Locale(identifier: "en_US_POSIX")
+        guard value.isFinite, scale.isFinite, let end = Decimal(string: "\(value)", locale: posix),
+              let factor = Decimal(string: "\(scale)", locale: posix) else { return nil }
+        var product = end * factor, result = Decimal()
+        NSDecimalRound(&result, &product, digits, up ? .up : .down)
+        let rounded = NSDecimalNumber(decimal: result).doubleValue
+        let step = pow(10, -Double(digits))
+        return up && value > 0 && rounded < step ? step : rounded
+    }
+
     /// The same text starting a sentence or a value: "Less than 0.1 g".
     public static func capitalisedFirst(_ text: String) -> String {
         text.prefix(1).uppercased() + text.dropFirst()

@@ -259,6 +259,18 @@ extension OpenFoodFactsEstimatePresentationTests {
         return (try XCTUnwrap(model.savedResult, model.blockedReason ?? ""), store, service)
     }
 
+    /// Confirm's amount-eaten row marks an Open Food Facts bound as the saved entry does, never as a
+    /// generic estimate: 25 g of a product with sugar below 0.5 g per 100 g.
+    func testConfirmMarksAnOpenFoodFactsBoundAsTheSavedEntryDoes() throws {
+        let model = FoodConfirmationViewModel(state: FoodConfirmationState(input: try Self.input(bounds: [.sugar: ("<", 0.5)]),
+                                                                           prefillSourceQuantity: false), now: { F.now }) { _ in
+            throw CancellationError()
+        }
+        model.send(.setQuantity(25, .grams))
+        let posix = Locale(identifier: "en_US_POSIX")
+        XCTAssertEqual(model.displayValue(.sugar, "Unavailable", locale: posix), "Less than 0.125 g · Open Food Facts estimate")
+    }
+
     private static func total(_ key: NutrientKey, _ detail: SavedFoodEntryDetail) throws -> FoodIntakeTotal {
         guard case let .calculated(totals) = detail.nutrition else { throw XCTSkip("no totals") }
         return try XCTUnwrap(totals.first { $0.key == key })

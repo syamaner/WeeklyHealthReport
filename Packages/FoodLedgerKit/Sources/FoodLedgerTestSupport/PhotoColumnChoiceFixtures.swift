@@ -198,9 +198,10 @@ public enum PhotoColumnChoiceFixtures {
             format: .japan, estimateStatement: J.EstimateStatement.none, japanDetails: .empty)
     }
 
-    public static func japanBuilder(_ clock: Clock = Clock(), switches: Bool = true) -> LabelPhotoJapanConfirmation {
+    public static func japanBuilder(_ clock: Clock = Clock(), switches: Bool = true,
+                                    replay: (any LabelPhotoJapanReplaying)? = nil) -> LabelPhotoJapanConfirmation {
         LabelPhotoJapanConfirmation(clock: clock, encoder: encoder, digester: digester, conversions: Conversions(),
-                                    columnConversions: switches ? Conversions() : nil)
+                                    columnConversions: switches ? Conversions() : nil, replay: replay)
     }
 
     public static func japanReview(_ candidate: PastedLabelManifest.Candidate = japanCandidate(),

@@ -416,8 +416,11 @@ public struct LabelPhotoUKConfirmation: Sendable {
         let input = try LabelPhotoUKSource.confirmation(evidenceManifest: manifest, imageEvidenceID: imageEvidenceID,
             manifestEvidenceID: manifestEvidenceID, attachment: attachment, capturedAt: now, locale: locale, encoder: encoder,
             digester: digester, conversions: conversions)
+        // A UK record is routed to the UK verifier and never calls the Japan replay port
+        // (docs/label-photo-ai-japan-ranges-v1.md 7.3), so none is passed.
         guard let candidate = input.candidates.first,
-              LabelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions) else {
+              LabelSourceAdmission.verify(input, candidate: candidate, encoder: encoder, digester: digester, conversions: conversions,
+                                          replay: nil) else {
             throw LabelPhotoConfirmationError.notVerified
         }
         return input

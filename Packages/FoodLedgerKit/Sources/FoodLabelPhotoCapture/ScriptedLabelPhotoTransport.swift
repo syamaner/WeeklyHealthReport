@@ -73,6 +73,34 @@ public enum LabelPhotoSyntheticJapaneseLabel {
         #"{"declined":true,"decline_reasons":["unsupported_language"],"language":"unknown","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[],"rows":[],"estimate_statement":{"scope":"none","rows":[]}}"#
 }
 
+/// The synthetic Japanese label printing ranges (docs/label-photo-ai-japan-ranges-v1.md section 11):
+/// read with the Japanese label switch on under the `answer-ranges` scenario. Rendered on device from
+/// `lines`; never a real photo. One 100g当たり column with the five mandatory rows, 食物繊維 printed as
+/// 0.5～1.2g and 食塩相当量 as 0.3～0.6g with no sodium row, so Confirm shows two range rows and a sodium
+/// range of 120 to 240 mg calculated under `salt_to_sodium_v1`. The scripted answer reads every value
+/// as printed.
+public enum LabelPhotoSyntheticJapaneseRangedLabel {
+    public static let lines: [[String]] = [
+        ["栄養成分表示"],
+        ["", "100g当たり"],
+        ["エネルギー", "250kcal"],
+        ["たんぱく質", "5.2g"],
+        ["脂質", "10.1g"],
+        ["炭水化物", "34.6g"],
+        ["食物繊維", "0.5～1.2g"],
+        ["食塩相当量", "0.3～0.6g"],
+    ]
+
+    /// The wire answer, under `label-photo-wire-schema-japan-v1`, the scripted model gives for the label.
+    public static let wireText: String = {
+        let row = LabelPhotoSyntheticJapaneseLabel.row
+        let rows = [row("エネルギー", "energy_kcal", "250kcal", "none"), row("たんぱく質", "protein", "5.2g", "none"),
+                    row("脂質", "fat", "10.1g", "none"), row("炭水化物", "carbohydrate", "34.6g", "none"),
+                    row("食物繊維", "fibre", "0.5～1.2g", "carbohydrate"), row("食塩相当量", "salt", "0.3～0.6g", "none")]
+        return #"{"declined":false,"decline_reasons":[],"language":"ja","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[{"header_id":"h1","printed_text":"100g当たり","basis":"per_100g"}],"rows":["# + rows.joined(separator: ",") + #"],"estimate_statement":{"scope":"none","rows":[]}}"#
+    }()
+}
+
 /// A transport that never touches the network (L4: the route stays off until L5). It answers the
 /// catalogue check and each image request from a script, for the simulator journeys selected by a
 /// launch argument. It records nothing it is sent beyond a count. Every scenario serves both
@@ -92,6 +120,9 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
         case routeUnavailable = "route-unavailable"
         /// Waits until cancelled: Reading with Cancel.
         case slow
+        /// As `answer`, but a Japan request is answered with the ranged Japanese label
+        /// (docs/label-photo-ai-japan-ranges-v1.md); a Taiwan request with the Taiwan bytes, unchanged.
+        case answerRanges = "answer-ranges"
     }
 
     public let scenario: Scenario
@@ -107,6 +138,7 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
         let wireText = japan ? LabelPhotoSyntheticJapaneseLabel.wireText : LabelPhotoSyntheticLabel.wireText
         switch scenario {
         case .answer: return Self.reply(Self.answer(wireText))
+        case .answerRanges: return Self.reply(Self.answer(japan ? LabelPhotoSyntheticJapaneseRangedLabel.wireText : wireText))
         case .busyThenAnswer:
             if attempt == 1 { return Self.reply(status: 503, ["error": ["code": 503, "message": "busy"]], headers: ["Retry-After": "1"]) }
             return Self.reply(Self.answer(wireText))

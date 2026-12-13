@@ -14,8 +14,8 @@ final class ApprovedEstimateStorageContractTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/fixtures")
 
     func testFoodContractTenAndSchemaTen() {
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 16)
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 16)
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 17)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 17)
         // An archive or store holding no estimate keeps the contract-6 floor and so its bytes.
         XCTAssertEqual(CanonicalFoodProjection.exportFloorContractVersion, 6)
         XCTAssertEqual(CanonicalFoodProjection.minimumContractVersion(for: LedgerMutation()), 1)
@@ -64,9 +64,9 @@ final class ApprovedEstimateStorageContractTests: XCTestCase {
         XCTAssertEqual(try check.read { try RecipesMigrationFixture.schemaOutsideV14($0) },
                        schemaBefore, "No table, index or trigger definition changes")
         try check.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v16_label_photo_uk")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").last, "v17_label_photo_japan_ranges")
         }
         // A contract 9 binary applies the pre-migration rule (user_version above its schema 9) and
         // declines this store: `unknownSchema(10)` there, shown here with the next number.

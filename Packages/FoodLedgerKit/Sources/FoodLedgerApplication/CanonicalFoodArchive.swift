@@ -37,7 +37,8 @@ public struct CanonicalFoodNutritionSummary: Codable, Equatable, Sendable {
 }
 
 public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
-    /// The highest contract this binary reads and writes (16: UK English label photo evidence,
+    /// The highest contract this binary reads and writes (17: Japanese label photo evidence with a
+    /// printed range, `label-photo-ai-japan-v3`; 16: UK English label photo evidence,
     /// `label-photo-ai-uk-v1` or `-v2`; 15: Japanese label photo evidence,
     /// `label-photo-ai-japan-v1`; 14: recipes v1, recipe records, recipe
     /// log bindings or a mixture; 13: Confirm enrichment, an
@@ -45,7 +46,7 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
     /// manifest citing `product_dataset_photo`; 10: approved estimates from Your food
     /// database, estimates on catalogue v2; 9: estimate layers on Open Food Facts products,
     /// off-label-estimate-v1; 8: label estimate layers).
-    public static let foodContractVersion = 16
+    public static let foodContractVersion = 17
     /// Contract 12 was reserved for assistant-pasted estimates and is never built: the store's
     /// migrations run in order, so once store 13 exists a `v12` migration cannot run (Confirm
     /// enrichment phase gate section 2.7). Every reader takes this set, never a range.
@@ -130,6 +131,12 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .recipes, in: values, debugDescription: "Empty recipes member")
         }
         self.recipes = recipes ?? RecipeMutation()
+        // Japanese label photo evidence with a printed range exists only from contract 17
+        // (docs/label-photo-ai-japan-ranges-v1.md 7.1), so a contract 16 binary declines such an archive.
+        if foodContractVersion < 17, Self.holdsJapanLabelPhotoRanges(records) {
+            throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
+                                                   debugDescription: "Japanese label photo range evidence below contract 17")
+        }
         // UK English label photo evidence exists only from contract 16 (docs/label-photo-ai-uk-v1.md 7).
         if foodContractVersion < 16, Self.holdsUKLabelPhoto(records) {
             throw DecodingError.dataCorruptedError(forKey: .foodContractVersion, in: values,
@@ -170,6 +177,12 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
     /// switched `label-photo-ai-japan-v2`, docs/confirm-column-choice-v1.md 16.2).
     public static func holdsJapanLabelPhoto(_ records: LedgerMutation) -> Bool {
         records.evidence.contains { LabelPhotoJapanEvidenceManifest.isVersion($0.captureMethodVersion.value) }
+    }
+
+    /// Whether any evidence is a Japanese label photo manifest recording a printed range
+    /// (`label-photo-ai-japan-v3`, docs/label-photo-ai-japan-ranges-v1.md 7.1).
+    public static func holdsJapanLabelPhotoRanges(_ records: LedgerMutation) -> Bool {
+        records.evidence.contains { $0.captureMethodVersion.value == LabelPhotoJapanManifestV3.version }
     }
 
     /// Whether the records hold a recipe record, a recipe log binding or a mixture: a mixture
@@ -228,6 +241,9 @@ public struct CanonicalFoodProjection: Codable, Equatable, Sendable {
     /// record, app reference provenance or reference definition evidence.
     public static func minimumContractVersion(for records: LedgerMutation, favourites: FavouriteMutation = FavouriteMutation(),
                                               recipes: RecipeMutation = RecipeMutation()) -> Int {
+        // Contract 17 (Japanese label photo ranges v1): checked first, before UK's 16 and Japan's 15 (whose
+        // rule also holds for v3 evidence); the earlier rules are left as they are.
+        if holdsJapanLabelPhotoRanges(records) { return 17 }
         // Contract 16 (UK English label photo v1): checked first, before Japan's 15, so an archive
         // holding both reports 16; the earlier rules are left as they are.
         if holdsUKLabelPhoto(records) { return 16 }

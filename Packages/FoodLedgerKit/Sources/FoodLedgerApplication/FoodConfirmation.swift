@@ -605,6 +605,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
     private let pastedLabelConversions: (any PastedLabelConversionChecking)?
     private let portionGuides: (any FoodEdibleWeightGuideProviding)?
     private let estimateRecords: (any GenericRecordNutrientLookup)?
+    private let labelPhotoReplay: (any LabelPhotoJapanReplaying)?
 
     /// `estimateRecords` reads the bundled records that approved estimates cite (estimates on
     /// catalogue v2 section 3.2). Without it every composition estimate is withheld as unreadable
@@ -613,6 +614,9 @@ public final class FoodConfirmationService: @unchecked Sendable {
     /// it, a pasted-label entry with a calculated value fails verification (closed by default).
     /// `portionGuides` resolves a selected count portion guide size at save; without it a new
     /// guide save fails closed (count-portion-estimate-v1, C9).
+    /// `labelPhotoReplay` replays the reader's Japan path for a Japanese label photo entry with a printed
+    /// range (docs/label-photo-ai-japan-ranges-v1.md 7.3) at save, reopen, relog, the estimate flag and
+    /// recovery. Without it such an entry fails verification (closed by default); no other entry calls it.
     public init(
         ledger: FoodLedgerService,
         reader: any FoodConfirmationReading,
@@ -623,9 +627,11 @@ public final class FoodConfirmationService: @unchecked Sendable {
         encoder: any CanonicalEncoding = FoundationCanonicalJSONEncoder(),
         pastedLabelConversions: (any PastedLabelConversionChecking)? = nil,
         portionGuides: (any FoodEdibleWeightGuideProviding)? = nil,
-        estimateRecords: (any GenericRecordNutrientLookup)? = nil
+        estimateRecords: (any GenericRecordNutrientLookup)? = nil,
+        labelPhotoReplay: (any LabelPhotoJapanReplaying)? = nil
     ) {
         self.estimateRecords = estimateRecords
+        self.labelPhotoReplay = labelPhotoReplay
         self.pastedLabelConversions = pastedLabelConversions
         self.portionGuides = portionGuides
         self.ledger = ledger
@@ -841,7 +847,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
                 expected = selected.candidate.nutrients
             }
             guard LabelSourceAdmission.verify(state.input, candidate: selected, encoder: encoder, digester: digester,
-                                              conversions: pastedLabelConversions),
+                                              conversions: pastedLabelConversions, replay: labelPhotoReplay),
                   identity.servingBasis == selected.candidate.identity.servingBasis,
                   (state.correction?.nutrients ?? state.reopened?.resolutionVersion.nutrients ?? selected.candidate.nutrients) == expected else {
                 throw FoodConfirmationSaveError.invalidPastedLabelSource
@@ -1513,7 +1519,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
             // The label photo route, verified against its stored manifest, never re-read.
             guard let restored = try? LabelPhotoSource.restoredSourceCandidate(input, candidate: input.candidates[0]),
                   LabelSourceAdmission.verify(input, candidate: restored, encoder: encoder, digester: digester,
-                                              conversions: pastedLabelConversions),
+                                              conversions: pastedLabelConversions, replay: labelPhotoReplay),
                   saved.resolutionVersion.nutrients == (try LabelEstimateLayer.expectedNutrients(saved, label: restored)),
                   saved.productVersion.identity.servingBasis == restored.candidate.identity.servingBasis else {
                 throw FoodLedgerStoreError.integrityFailure("label photo manifest does not match the retained candidate")
@@ -1525,7 +1531,7 @@ public final class FoodConfirmationService: @unchecked Sendable {
             // name, brand and class are restored from the manifest, not from the saved product.
             guard let restored = try? PastedLabelSource.restoredSourceCandidate(input, candidate: input.candidates[0]),
                   LabelSourceAdmission.verify(input, candidate: restored, encoder: encoder, digester: digester,
-                                              conversions: pastedLabelConversions),
+                                              conversions: pastedLabelConversions, replay: labelPhotoReplay),
                   saved.resolutionVersion.nutrients == (try LabelEstimateLayer.expectedNutrients(saved, label: restored)),
                   saved.productVersion.identity.servingBasis == restored.candidate.identity.servingBasis else {
                 throw FoodLedgerStoreError.integrityFailure("pasted label manifest does not match the retained candidate")

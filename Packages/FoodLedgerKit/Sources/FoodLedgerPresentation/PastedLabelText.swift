@@ -409,27 +409,34 @@ public enum NutrientOriginText {
     /// A stored value as shown beside its origin: "5.2 g", "Less than 0.5 g", "More than 3 g", "about 371 kcal",
     /// "Less than 40 mg · Calculated". Calculated kcal and mg are shown to a whole number: an exact
     /// value half away from zero with "about"; a bound rounded outward (an upper end up) so the
-    /// shown bound still contains the printed one, tagged "Calculated". Unknown is never zero.
-    public static func amount(_ value: NutrientValue, origin: NutrientValueOrigin) -> String {
+    /// shown bound still contains the printed one, tagged "Calculated"; every other bound end is rounded
+    /// outward at three places (`FoodLogText.outward`), so a bound never narrows. Unknown is never zero.
+    public static func amount(_ value: NutrientValue, origin: NutrientValueOrigin, locale: Locale = .current) -> String {
         let calculated: Bool = if case .calculated = origin { true } else { false }
         switch value {
         case let .measured(exact), let .augmented(exact):
-            if calculated { return calculatedAmount(exact.amount, unit: exact.unit.rawValue, comparator: "=") }
-            return "\(FoodDisplayNumber.amount(exact.amount, fraction: 0...3)) \(exact.unit.rawValue)"
+            if calculated { return calculatedAmount(exact.amount, unit: exact.unit.rawValue, comparator: "=", locale: locale) }
+            return "\(FoodDisplayNumber.amount(exact.amount, fraction: 0...3, locale: locale)) \(exact.unit.rawValue)"
         case let .bounded(bounds):
             let unit = bounds.unit.rawValue
             if let upper = bounds.upper, bounds.lower == nil {
-                if calculated { return calculatedAmount(upper, unit: unit, comparator: bounds.upperClosed ? "<=" : "<") }
-                let number = FoodDisplayNumber.amount(upper, fraction: 0...3)
+                if calculated { return calculatedAmount(upper, unit: unit, comparator: bounds.upperClosed ? "<=" : "<", locale: locale) }
+                let number = FoodDisplayNumber.amount(FoodLogText.outward(upper, up: true) ?? upper, fraction: 0...3, locale: locale)
                 return bounds.upperClosed ? "\(number) \(unit) or less" : "Less than \(number) \(unit)"
             }
             if let lower = bounds.lower, bounds.upper == nil, !calculated {
                 // A lower bound only (Open Food Facts ">3"): "More than 3 g", "3 g or more".
-                let number = FoodDisplayNumber.amount(lower, fraction: 0...3)
+                let number = FoodDisplayNumber.amount(FoodLogText.outward(lower, up: false) ?? lower, fraction: 0...3, locale: locale)
                 return bounds.lowerClosed ? "\(number) \(unit) or more" : "More than \(number) \(unit)"
             }
-            let lower = bounds.lower.map { FoodDisplayNumber.amount($0, fraction: 0...3) } ?? "?"
-            let upper = bounds.upper.map { FoodDisplayNumber.amount($0, fraction: 0...3) } ?? "?"
+            // A calculated kcal or mg range is whole, rounded outward, as the photo row shows it.
+            let digits = calculated && (unit == "kcal" || unit == "mg") ? 0 : 3
+            let lower = bounds.lower.map {
+                FoodDisplayNumber.amount(FoodLogText.outward($0, up: false, digits: digits) ?? $0, fraction: 0...digits, locale: locale)
+            } ?? "?"
+            let upper = bounds.upper.map {
+                FoodDisplayNumber.amount(FoodLogText.outward($0, up: true, digits: digits) ?? $0, fraction: 0...digits, locale: locale)
+            } ?? "?"
             return "\(lower) to \(upper) \(unit)" + (calculated ? " · \(tag(origin))" : "")
         case .unknown:
             if case let .unknown(reason) = origin { return tag(.unknown(reason)) }
@@ -438,16 +445,16 @@ public enum NutrientOriginText {
     }
 
     /// The one display of a calculated amount (section 3.5), shared by Confirm and the report.
-    public static func calculatedAmount(_ amount: Double, unit: String, comparator: String) -> String {
+    public static func calculatedAmount(_ amount: Double, unit: String, comparator: String, locale: Locale = .current) -> String {
         let whole = unit == "kcal" || unit == "mg"
         switch comparator {
         case "<", "<=":
-            let shown = whole ? FoodDisplayNumber.amount(amount.rounded(.up), fraction: 0...0) : FoodDisplayNumber.amount(amount, fraction: 0...3)
+            let shown = whole ? FoodDisplayNumber.amount(amount.rounded(.up), fraction: 0...0, locale: locale) : FoodDisplayNumber.amount(amount, fraction: 0...3, locale: locale)
             let text = comparator == "<" ? "Less than \(shown) \(unit)" : "\(shown) \(unit) or less"
             return "\(text) · \(tag(.calculated(rule: "")))"
         default:
-            let shown = whole ? FoodDisplayNumber.amount(amount.rounded(.toNearestOrAwayFromZero), fraction: 0...0)
-                : FoodDisplayNumber.amount(amount, fraction: 0...3)
+            let shown = whole ? FoodDisplayNumber.amount(amount.rounded(.toNearestOrAwayFromZero), fraction: 0...0, locale: locale)
+                : FoodDisplayNumber.amount(amount, fraction: 0...3, locale: locale)
             return "about \(shown) \(unit)"
         }
     }
@@ -494,28 +501,35 @@ public enum PastedLabelSavedEntryText {
         isLabel ? decisions.filter { $0.facet != .fortification } : decisions
     }
 
-    /// "about 555 kcal · Calculated", "12 g · Corrected by you", or the plain value.
-    public static func value(_ total: FoodIntakeTotal, detail: SavedFoodEntryDetail) -> String {
+    /// "about 555 kcal · Calculated", "12 g · Corrected by you", or the plain value, with its numbers in the
+    /// display `locale`.
+    public static func value(_ total: FoodIntakeTotal, detail: SavedFoodEntryDetail, locale: Locale = .current) -> String {
         let plain = FoodLogText.nutrient(total, augmented: detail.augmentedKeys.contains(total.key),
-                                         openFoodFacts: detail.openFoodFactsKeys.contains(total.key))
+                                         openFoodFacts: detail.openFoodFactsKeys.contains(total.key), locale: locale)
         guard total.knownAmount != nil else {
             // An estimated bound stays a bound, marked as the estimate (#383), never "Unknown".
             if let value = detail.labelEstimate?.estimatedValues[total.key],
-               let bound = LabelEstimateSavedEntryText.boundedValue(value, basis: detail.basis) { return bound }
+               let bound = LabelEstimateSavedEntryText.boundedValue(value, basis: detail.basis, locale: locale) { return bound }
             // An Open Food Facts bound ("<0.5 g") stays a bound for the stored basis, marked as
             // the product's estimate (docs/off-values-label-v1.md rule 3), never "Unknown".
             if let value = detail.openFoodFactsBounds[total.key],
                let bound = LabelEstimateSavedEntryText.boundedValue(value, basis: detail.basis,
-                                                                    marking: FoodLogText.openFoodFactsValue) { return bound }
+                                                                    marking: FoodLogText.openFoodFactsValue, locale: locale) { return bound }
             // Bounds stay bounds: a bound has no consumed amount, so it is shown as stored for
             // the label's basis ("Less than 0.5 g per 100 g · Printed"), never as unknown or zero.
             guard let value = detail.pastedLabelValues[total.key], case .bounded = value,
-                  let origin = detail.valueOrigins[total.key] else { return plain }
+                  let origin = detail.valueOrigins[total.key] else {
+                // Any other stored bound (a label photo's range or 未満) stays a bound, scaled to the amount.
+                return FoodLogText.nutrient(total, stored: detail.storedValues[total.key],
+                                            scale: FoodIntakeSummary.scale(quantity: detail.edibleQuantity, basis: detail.basis),
+                                            augmented: detail.augmentedKeys.contains(total.key),
+                                            openFoodFacts: detail.openFoodFactsKeys.contains(total.key), locale: locale)
+            }
             let basis = detail.pastedLabel.flatMap { manifest in
                 manifest.candidate.headers.first { $0.headerID == manifest.storedHeaderID }.map { PastedLabelText.basisLabel($0.basis) }
             } ?? ""
             let tag = " · \(NutrientOriginText.tag(origin))"
-            var amount = NutrientOriginText.amount(value, origin: origin)
+            var amount = NutrientOriginText.amount(value, origin: origin, locale: locale)
             if amount.hasSuffix(tag) { amount.removeLast(tag.count) }
             return "\(amount) \(basis)\(tag)"
         }

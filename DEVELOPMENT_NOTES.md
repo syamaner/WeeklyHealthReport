@@ -6110,3 +6110,22 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-13T1
 Excluded: this edit, the commit and the pull request, hosted checks, the T1 run (not run; it needs the owner's yes), and any later review or merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 13 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-636-2026-12-14-J7: Claude Code Japanese label ranges, replay verification and contract 17 (#636)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) built `docs/label-photo-ai-japan-ranges-v1.md` through implementation agents, resumed for each fold:
+- the contract and its two architecture gates, then the replay amendment (section 7.3) and its gate (PASS WITH CHANGES, seven changes applied);
+- mapping v2, manifest v3, the R4 range grammar, the source and verifier with replay through an injected port, the Confirm range item and its restore action, outward rounding and display locale on Confirm and the saved entry, and food contract and store schema 17 after UK's 16, with contract, replay, tamper and presentation tests on synthetic fixtures and an opt-in local check over the stored J4 responses;
+- blind invariant reviews (the last at the merge with main, PASS WITH CHANGES, one Low folded), a journey QA walk in the simulator (8 of 8), the validation gates, and the merges with main for UK contract 16 and U2.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| J7 ranges contract, implementation, reviews, folds and gates | 265,958,357 (255,064,548) | 10,890,841 | 916,613 | 266,874,970 | **$126.00** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-12T08:08:24Z` (UTC, from the start of the ranges contract to the measurement before this edit at 2026-12-13T20:37:37Z; exact USD 126.0039046; 10,159,955 5-minute and 730,886 1-hour cache writes). The cache-write tokens are part of the input figure. The window also holds the owner's ordering decision with the UK session and the Codex CLI update.
+
+Codex reviews (`gpt-6.3-astra`, one resumed session `01a26c18`, six rounds ending in PASS): 12,198,601 input (11,971,840 cached) and 23,963 output tokens, whole session. Not priced: no official rate for this model is recorded in this ledger. The earlier `gpt-6-astra` review rounds ran in other Codex sessions and are unmeasured.
+
+Excluded: this edit, the commit and the pull request, the app test run after this measurement, hosted checks, the device check, and any later review or merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 14 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

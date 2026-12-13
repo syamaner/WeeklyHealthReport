@@ -9,6 +9,8 @@ struct SavedFoodEntryView: View {
     @StateObject private var model: SavedFoodEntryViewModel
     /// Save as favourite from the saved entry (owner decision A); nil hides it.
     @StateObject private var favourites: FavouriteSaveModelBox
+    /// The display locale the saved values' numbers are formatted in, as on Confirm.
+    @Environment(\.locale) private var locale
     private let calendar: Calendar
     private let now: () -> Date
     /// The logged label photo's bytes, read from the protected attachments directory.
@@ -222,12 +224,12 @@ struct SavedFoodEntryView: View {
             Section("Nutrition") {
                 ForEach(FoodLogDayContent.entryFlagKeys, id: \.rawValue) { key in
                     if let total = totals.first(where: { $0.key == key }) {
-                        LabeledContent(FoodLogText.label(key), value: PastedLabelSavedEntryText.value(total, detail: detail))
+                        LabeledContent(FoodLogText.label(key), value: PastedLabelSavedEntryText.value(total, detail: detail, locale: locale))
                     }
                 }
                 DisclosureGroup("All nutrients") {
                     ForEach(totals.filter { !FoodLogDayContent.entryFlagKeys.contains($0.key) }, id: \.key.rawValue) { total in
-                        LabeledContent(FoodLogText.label(total.key), value: PastedLabelSavedEntryText.value(total, detail: detail))
+                        LabeledContent(FoodLogText.label(total.key), value: PastedLabelSavedEntryText.value(total, detail: detail, locale: locale))
                     }
                 }
             }

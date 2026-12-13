@@ -156,7 +156,7 @@ final class GRDBFailureTests: XCTestCase {
             let queue = try DatabaseQueue(path: database.path)
             try queue.read { db in
                 XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), FoodLedgerGRDBStore.schemaVersion)
-                XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
+                XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
         }
         }
     }
@@ -184,14 +184,14 @@ final class GRDBFailureTests: XCTestCase {
         _ = try FoodLedgerGRDBStore.temporary(directory: directory)
         let queue = try DatabaseQueue(path: database.path)
         try queue.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
         }
         // A schema-6 binary applies the same pre-migration rule (user_version > its schemaVersion),
         // so it throws unknownSchema(7) for this store: simulate it by presenting this build with the next schema.
-        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 17") }
+        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 18") }
         XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
-            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(17))
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(18))
         }
     }
 

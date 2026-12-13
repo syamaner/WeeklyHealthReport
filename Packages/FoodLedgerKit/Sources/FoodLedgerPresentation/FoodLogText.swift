@@ -372,6 +372,43 @@ public enum FoodLogText {
         switch unit { case .grams: "g"; case .millilitres: "mL"; case .count: FoodAmountNoun.countUnitLabel }
     }
 
+    /// One end of a bound rounded strictly outward at `digits` places (a lower end down, an upper end up),
+    /// after an optional scale, in decimal arithmetic so no binary error moves it inward. A positive upper
+    /// end is at least one step, so it never shows as 0. Nil only when the end has no decimal form.
+    public static func outward(_ value: Double, up: Bool, digits: Int = 3, scale: Double = 1) -> Double? {
+        FoodDisplayNumber.outward(value, up: up, digits: digits, scale: scale)
+    }
+
+    /// A consumed value with its stored value: a stored bound stays a bound, scaled to the logged
+    /// amount as an exact value is ("0.25 to 0.6 g", "Less than 0.25 g", "120 to 240 mg · Calculated" for
+    /// a calculated one), through the shared bound display. The scaled ends are rounded outward at the
+    /// shown precision (lower down, upper up; whole kcal and mg for a calculated bound), so the shown bound
+    /// never narrows, and an upper end never shows as 0. An augmented bound is marked "Estimated" as an
+    /// augmented exact value is. Anything else, or an unscalable amount, is `nutrient(_:)`. Display only:
+    /// the day total keeps its known-minimum rule.
+    public static func nutrient(_ total: FoodIntakeTotal, stored: NutrientValue?, scale: Double?, augmented: Bool = false,
+                                openFoodFacts: Bool = false, locale: Locale = .current) -> String {
+        guard total.knownAmount == nil, case let .bounded(bounds)? = stored, let scale, scale.isFinite, scale > 0 else {
+            return nutrient(total, augmented: augmented, openFoodFacts: openFoodFacts, locale: locale)
+        }
+        // Only an allow-listed calculation (the domain's rule) is calculated; a unit conversion is not.
+        let rule = bounds.provenance.lazy.flatMap(\.transforms).first(where: NutrientDerivation.calculatedTransform)?.transformID.value
+        // Strictly outward at the shown step (0.001, or whole kcal and mg for a calculated bound); an upper end
+        // is at least one step.
+        let digits = rule != nil && (bounds.unit == .kilocalories || bounds.unit == .milligrams) ? 0 : 3
+        guard let scaled = try? NutrientBounds(lower: bounds.lower.flatMap { outward($0, up: false, digits: digits, scale: scale) },
+                                               upper: bounds.upper.flatMap { outward($0, up: true, digits: digits, scale: scale) },
+                                               lowerClosed: bounds.lowerClosed, upperClosed: bounds.upperClosed, origin: bounds.origin,
+                                               unit: bounds.unit, sourceValue: bounds.sourceValue, provenance: bounds.provenance),
+              (bounds.lower == nil) == (scaled.lower == nil), (bounds.upper == nil) == (scaled.upper == nil) else {
+            return nutrient(total, augmented: augmented, openFoodFacts: openFoodFacts, locale: locale)
+        }
+        let origin: NutrientValueOrigin = rule.map { .calculated(rule: $0) } ?? .printed
+        let text = NutrientOriginText.amount(.bounded(scaled), origin: origin, locale: locale)
+        if openFoodFacts { return "\(text) · \(openFoodFactsValue)" }
+        return augmented || bounds.origin == .augmented ? "\(text) · Estimated" : text
+    }
+
     /// "Unknown" for unknown, bounded or unscalable values; "Estimated" only beside a value the
     /// source augmented. A whole-entry estimate (an estimated weight) is stated once in the header.
     public static func nutrient(_ total: FoodIntakeTotal, augmented: Bool = false, openFoodFacts: Bool = false,

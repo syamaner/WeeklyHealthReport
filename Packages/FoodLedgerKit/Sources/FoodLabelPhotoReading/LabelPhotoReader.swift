@@ -20,6 +20,9 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
     /// with the UK format.
     public static let ukVersions = LabelPhotoReading.Versions(mapping: LabelPhotoWireMappingUK.version, gate: LabelDeclineGate.version,
                                                               arithmetic: LabelArithmeticChecksV2.version, conversion: PastedLabelConversions.version)
+    /// A Japan read with a printed range (docs/label-photo-ai-japan-ranges-v1.md section 7): mapping v2.
+    public static let japanRangeVersions = LabelPhotoReading.Versions(mapping: LabelPhotoWireMappingJapanV2.version, gate: JapanLabelGate.version,
+                                                                      arithmetic: LabelArithmeticChecksV2.version, conversion: PastedLabelConversions.version)
     /// The Taiwan-branch decline for a candidate printing Japanese row words (Japan invariant 2).
     public static let japaneseLabelSigns = "japanese_label_signs"
     /// Japanese row words a Taiwan 營養標示 never prints: 相当量 (食塩相当量) or its normalised 相當量,
@@ -40,7 +43,9 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
         case .taiwan: return reading(wireText: wireText, imageSHA256: imageSHA256)
         case .japan:
             guard let wire = LabelPhotoWireJapan.decode(wireText) else { return nil }
-            return japanReading(LabelPhotoWireMappingJapan.map(wire, inputSHA256: imageSHA256), language: wire.language)
+            // Mapping v2: mapping v1 unchanged plus the range annotation (ranges contract section 5).
+            let mapped = LabelPhotoWireMappingJapanV2.map(wire, inputSHA256: imageSHA256)
+            return japanReading(mapped.v1, language: wire.language, ranges: mapped.rangeCells)
         case .uk:
             guard let wire = LabelPhotoWireUK.decode(wireText) else { return nil }
             return ukReading(LabelPhotoWireMappingUK.map(wire, inputSHA256: imageSHA256), language: wire.language)
@@ -84,7 +89,8 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
                                  versions: Self.ukVersions, format: .uk, ukDetails: mapped.details)
     }
 
-    func japanReading(_ mapped: LabelPhotoWireMappingJapan.Result, language: String) -> LabelPhotoReading {
+    func japanReading(_ mapped: LabelPhotoWireMappingJapan.Result, language: String,
+                      ranges: [LabelPhotoJapanManifestV3.RangeCell] = []) -> LabelPhotoReading {
         let candidate = mapped.candidate
         var gate: LabelReading.Gate?
         var checks: [LabelReading.Check] = []
@@ -120,8 +126,8 @@ public struct LabelPhotoReader: LabelPhotoInterpreting {
             warnings: projected.warnings)
         return LabelPhotoReading(imageSHA256: candidate.inputSHA256, candidate: projected, inferredFormat: LabelPhotoFormat.japan.rawValue,
                                  gate: gate, checks: checks, conversions: conversions, storedHeaderID: storedHeaderID,
-                                 versions: Self.japanVersions, format: .japan, estimateStatement: mapped.estimateStatement,
-                                 japanDetails: mapped.details)
+                                 versions: ranges.isEmpty ? Self.japanVersions : Self.japanRangeVersions, format: .japan,
+                                 estimateStatement: mapped.estimateStatement, japanDetails: mapped.details, japanRanges: ranges)
     }
 
     /// Whether a candidate's printed text holds a Japanese row word (after NFKC).

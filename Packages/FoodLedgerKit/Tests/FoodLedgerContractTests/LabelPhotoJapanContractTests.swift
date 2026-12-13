@@ -88,12 +88,14 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         XCTAssertEqual(LabelSourceAdmission.route(japan, candidate: japan.candidates[0]), .photo)
         XCTAssertTrue(F.verify(japan))
         XCTAssertTrue(LabelPhotoJapanSource.verify(japan, candidate: japan.candidates[0], encoder: LedgerFixtures.encoder,
-                                                   digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+                                                   digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions(),
+                                                   replay: UncalledJapanReplay()))
         XCTAssertTrue(F.verify(taiwan), "Taiwan evidence still verifies through admission")
         XCTAssertFalse(LabelPhotoSource.verify(japan, candidate: japan.candidates[0], encoder: LedgerFixtures.encoder,
                                                digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
         XCTAssertFalse(LabelPhotoJapanSource.verify(taiwan, candidate: taiwan.candidates[0], encoder: LedgerFixtures.encoder,
-                                                    digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions()))
+                                                    digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions(),
+                                                    replay: UncalledJapanReplay()))
         // Cross-relabel both ways: the evidence's method version names the other route.
         func relabelled(_ input: PopulatedFoodConfirmation, as version: String) throws -> PopulatedFoodConfirmation {
             let old = input.evidence[0]
@@ -124,6 +126,13 @@ final class LabelPhotoJapanContractTests: XCTestCase {
                 + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
             // Route v3 (label-photo-ai-prefill-v1.md 17.23), appended: the global endpoint after the US tag was delisted.
             "label-photo-ai-route-v3:google/gemini-4-argon@google-vertex/global:label-photo-instruction-japan-v1:label-photo-wire-mapping-japan-v1:"
+                + "label-capture-decline-gate-japan-v1:label-arithmetic-checks-v2:taiwan:label-photo-serving-consistency-v1:"
+                + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
+            // Mapping v2 (label-photo-ai-japan-ranges-v1.md section 7), appended after every v1 entry: same routes.
+            "label-photo-ai-route-v2:google/gemini-4-argon@google-vertex/us:label-photo-instruction-japan-v1:label-photo-wire-mapping-japan-v2:"
+                + "label-capture-decline-gate-japan-v1:label-arithmetic-checks-v2:taiwan:label-photo-serving-consistency-v1:"
+                + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
+            "label-photo-ai-route-v3:google/gemini-4-argon@google-vertex/global:label-photo-instruction-japan-v1:label-photo-wire-mapping-japan-v2:"
                 + "label-capture-decline-gate-japan-v1:label-arithmetic-checks-v2:taiwan:label-photo-serving-consistency-v1:"
                 + "pasted-label-conversions-v1:label-photo-serving-japan-v1:label-photo-vision-locate-v3:label-photo-attention-japan-v1",
         ])
@@ -603,11 +612,14 @@ final class LabelPhotoJapanContractTests: XCTestCase {
     // MARK: Test 8, archive and store
 
     func testArchiveContractFifteenOnlyWithJapanEvidenceAndLowerContractsRejectIt() throws {
-        // UK English label photo (#632) moved the current contract to 16; Japan evidence still needs 15.
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 16)
+        // UK English label photo (#632) moved the current contract to 16 and Japanese label ranges to 17;
+        // Japan evidence still needs 15.
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 17)
         XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(15))
         XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(12), "contract 12 stays retired")
-        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(17))
+        XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(16), "contract 16: UK English label photo")
+        XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(17), "contract 17: Japanese label ranges")
+        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(18))
         let japan = try F.input(try F.manifest())
         let taiwan = try LabelPhotoFixtures.input(try LabelPhotoFixtures.manifest())
         var withJapan = LedgerMutation()
@@ -632,8 +644,9 @@ final class LabelPhotoJapanContractTests: XCTestCase {
     }
 
     func testTheStoreHoldsJapanEvidenceAndANewerSchemaIsDeclined() throws {
-        // The store moved to schema 16 with the UK label photo (#632); Japan evidence still needs contract 15.
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 16)
+        // The store moved to schema 16 with the UK label photo (#632) and to 17 with Japanese label ranges
+        // (docs/label-photo-ai-japan-ranges-v1.md 7.1); v1 Japan evidence still needs only contract 15.
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 17)
         _ = try service().saveLabelPhoto(state(try F.input(try F.manifest()), amount: 100, unit: .grams), imageBytes: F.imageBytes,
                                          attachmentStore: store, operationID: LedgerFixtures.operationID(9_992))
         try store.verifyIntegrity()
@@ -642,17 +655,17 @@ final class LabelPhotoJapanContractTests: XCTestCase {
         store = nil
         let queue = try DatabaseQueue(path: directory.appendingPathComponent("food-ledger-v1.sqlite").path)
         try queue.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(2),
-                           ["v15_label_photo_japan", "v16_label_photo_uk"])
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(3),
+                           ["v15_label_photo_japan", "v16_label_photo_uk", "v17_label_photo_japan_ranges"])
         }
-        // A schema 14 reader applies the pre-migration rule (user_version above its schema) and
+        // A schema 15 reader applies the pre-migration rule (user_version above its schema) and
         // declines; this build declines the next schema the same way.
-        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 17") }
+        try queue.write { db in try db.execute(sql: "PRAGMA user_version = 18") }
         try queue.close()
         XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
-            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(17))
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(18))
         }
     }
 }

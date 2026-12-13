@@ -104,7 +104,7 @@ final class LabelPhotoUKContractTests: XCTestCase {
         let args = (encoder: LedgerFixtures.encoder, digester: LedgerFixtures.digester, conversions: GoldenPastedLabelConversions())
         XCTAssertFalse(LabelPhotoSource.verify(uk, candidate: uk.candidates[0], encoder: args.encoder, digester: args.digester, conversions: args.conversions))
         XCTAssertFalse(LabelPhotoJapanSource.verify(uk, candidate: uk.candidates[0], encoder: args.encoder, digester: args.digester,
-                                                    conversions: args.conversions))
+                                                    conversions: args.conversions, replay: UncalledJapanReplay()))
         XCTAssertFalse(LabelPhotoUKSource.verify(japan, candidate: japan.candidates[0], encoder: args.encoder, digester: args.digester,
                                                  conversions: args.conversions))
         XCTAssertFalse(LabelPhotoUKSource.verify(taiwan, candidate: taiwan.candidates[0], encoder: args.encoder, digester: args.digester,
@@ -233,10 +233,10 @@ final class LabelPhotoUKContractTests: XCTestCase {
     // MARK: Test 8, archive and store
 
     func testArchiveContractSixteenOnlyWithUKEvidenceCheckedBeforeJapan() throws {
-        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 16)
+        XCTAssertEqual(CanonicalFoodProjection.foodContractVersion, 17)
         XCTAssertTrue(CanonicalFoodProjection.isAcceptedFoodContract(16))
         XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(12), "contract 12 stays retired")
-        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(17))
+        XCTAssertFalse(CanonicalFoodProjection.isAcceptedFoodContract(18))
         let uk = try F.input(try F.manifest())
         let japan = try LabelPhotoJapanFixtures.input(try LabelPhotoJapanFixtures.manifest())
         var withUK = LedgerMutation()
@@ -265,7 +265,7 @@ final class LabelPhotoUKContractTests: XCTestCase {
     }
 
     func testTheStoreIsSchemaSixteenTheMigrationIsMetadataOnlyAndAFifteenReaderDeclinesIt() throws {
-        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 16)
+        XCTAssertEqual(FoodLedgerGRDBStore.schemaVersion, 17)
         _ = try service().saveLabelPhoto(state(try F.input(try F.manifest())), imageBytes: F.imageBytes, attachmentStore: store,
                                          operationID: LedgerFixtures.operationID(9_994))
         try store.verifyIntegrity()
@@ -275,12 +275,13 @@ final class LabelPhotoUKContractTests: XCTestCase {
         let path = directory.appendingPathComponent("food-ledger-v1.sqlite").path
         let queue = try DatabaseQueue(path: path)
         try queue.read { db in
-            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 16)
-            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v16")
-            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(2),
-                           ["v15_label_photo_japan", "v16_label_photo_uk"])
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 17)
+            XCTAssertEqual(try String.fetchOne(db, sql: "SELECT value FROM ledger_metadata WHERE key = 'schema_identity'"), "food-ledger-v17")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid").suffix(3),
+                           ["v15_label_photo_japan", "v16_label_photo_uk", "v17_label_photo_japan_ranges"])
         }
-        // Undo v16 and migrate again: only ledger_metadata changes, every other row keeps its bytes.
+        // Undo v16 (and the metadata-only v17 after it) and migrate again: only ledger_metadata changes,
+        // every other row keeps its bytes.
         func rows(_ db: Database) throws -> [String: [String]] {
             var out: [String: [String]] = [:]
             for table in try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name") {
@@ -289,7 +290,7 @@ final class LabelPhotoUKContractTests: XCTestCase {
             return out
         }
         try queue.write { db in
-            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v16_label_photo_uk'")
+            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier IN ('v16_label_photo_uk', 'v17_label_photo_japan_ranges')")
             try db.execute(sql: "UPDATE ledger_metadata SET value = 'food-ledger-v15' WHERE key = 'schema_identity'")
             try db.execute(sql: "PRAGMA user_version = 15")
         }
@@ -305,10 +306,10 @@ final class LabelPhotoUKContractTests: XCTestCase {
                        "only the migration log and ledger_metadata change")
         // A schema 15 reader applies the pre-migration rule (user_version above its schema) and declines;
         // this build declines the next schema the same way.
-        try check.write { db in try db.execute(sql: "PRAGMA user_version = 17") }
+        try check.write { db in try db.execute(sql: "PRAGMA user_version = 18") }
         try check.close()
         XCTAssertThrowsError(try FoodLedgerGRDBStore.temporary(directory: directory)) {
-            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(17))
+            XCTAssertEqual($0 as? FoodLedgerStoreError, .unknownSchema(18))
         }
     }
 }

@@ -61,9 +61,16 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         /// The wording of the `.matches` action: "Matches the photo", or for a printed but unread
         /// value, which has no read value to match, "Seen on the photo" (resolved as checked, still unknown).
         public var matchesTitle: String = LabelPhotoText.matchesPhoto
+        /// What VoiceOver reads for the `.matches` action when it differs from its title: a range it restores
+        /// is read "between 0.5 and 1.2 grams".
+        public var matchesSpoken: String? = nil
+        public var matchesAccessibilityLabel: String { matchesSpoken ?? matchesTitle }
+        /// What VoiceOver reads for the value when it differs from the text shown: a printed range is
+        /// read "between 0.5 and 1.2 grams" (docs/label-photo-ai-japan-ranges-v1.md section 6).
+        public var spokenValue: String? = nil
 
         public var accessibilityLabel: String {
-            [title, column.isEmpty ? nil : column, value, state.text].compactMap { $0 }.joined(separator: ", ")
+            [title, column.isEmpty ? nil : column, spokenValue ?? value, state.text].compactMap { $0 }.joined(separator: ", ")
         }
         public var showOnPhotoLabel: String { LabelPhotoText.showOnPhoto(row: title, column: column.isEmpty ? value : column) }
     }
@@ -90,6 +97,8 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     @Published private var backing: Backing
     @Published public private(set) var input: PopulatedFoodConfirmation
     @Published public private(set) var focus: LabelPhotoFocus?
+    /// The locale numbers on Confirm are shown in (a printed range's ends); the view sets its own.
+    @Published public var displayLocale: Locale = .current
     @Published public private(set) var details: PastedLabelDetails
     /// Why the last action could not be applied, or nil.
     @Published public private(set) var actionFailure: String?
@@ -263,7 +272,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             for cell in candidate.cells where cell.headerID == header.headerID {
                 let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
                 let correction = review.corrections.first { $0.rowID == cell.rowID && $0.headerID == cell.headerID }
-                let value = correction.map { Self.text($0.corrected) } ?? cell.printedText
+                let value = correction.map { Self.text($0.corrected, locale: displayLocale) } ?? cell.printedText
                 let state = state(item, in: review, finding: byItem[item], location: locations[item]?.status)
                 let attention = byItem[item] != nil
                 var actions: [Action] = attention ? [.matches] : []
@@ -295,7 +304,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 && LabelPhotoConfirmation.servingSizeNotAttributable(review)
             if (id == PastedLabelManifest.Correction.servingSize || printed == nil) && !unattributable { actions.append(.correct) }
             if attention { actions.append(.leaveUnknown) }
-            return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected) } ?? printed ?? "",
+            return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed ?? "",
                        state: state(id, in: review, finding: byItem[id], location: locations[id]?.status), isAttentionItem: attention,
                        actions: actions, unit: unit)
         }
@@ -331,7 +340,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let unit = conversion.flatMap { PastedLabelSource.ledgerKeys[$0.nutrient]?.canonicalUnit.rawValue } ?? cell.canonicalUnit
                 let correctsAs = conversion.map { LabelPhotoText.calculated(target: $0.nutrient, source: cell.nutrient) }
                 let shownTitle = correction != nil ? (correctsAs ?? title) : title
-                rows.append(Row(id: item, title: shownTitle, column: column, value: correction.map { Self.text($0.corrected) } ?? cell.printedText,
+                rows.append(Row(id: item, title: shownTitle, column: column, value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? cell.printedText,
                                 state: japanState(item, in: review), isAttentionItem: true, actions: actions, unit: unit,
                                 correctsAs: correctsAs))
             }
@@ -339,6 +348,17 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let column = LabelPhotoText.column(columns[unread.headerID] ?? "")
                 let title = Self.title(unread.nutrient, printed: unread.printedLabel)
                 guard items.contains(unread.item) else {
+                    // A printed range that is no item (salt beside printed sodium): the label's range, read but not stored.
+                    if let range = review.rangeCell(unread.item) {
+                        var row = Row(id: unread.item, title: title, column: column,
+                                      value: LabelPhotoText.rangePrinted(lower: range.lowerText, upper: range.upperText, unit: range.canonicalUnit,
+                                                                         locale: displayLocale),
+                                      state: .notStored, isAttentionItem: false, actions: [], unit: "")
+                        row.spokenValue = LabelPhotoText.rangeSpoken(lower: range.lowerText, upper: range.upperText, unit: range.canonicalUnit,
+                                                                     locale: displayLocale)
+                        rows.append(row)
+                        continue
+                    }
                     rows.append(Row(id: unread.item, title: title, column: column, value: LabelPhotoText.notRead(printed: unread.printedValue),
                                     state: .notStored, isAttentionItem: false, actions: [], unit: ""))
                     continue
@@ -349,13 +369,88 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 actions.append(.leaveUnknown)
                 // Salt entered for an unread 食塩相当量 is in grams (J7); any other value in its ledger unit.
                 let unit = unread.nutrient == "salt" ? "g" : (PastedLabelSource.ledgerKeys[unread.nutrient]?.canonicalUnit.rawValue ?? "g")
-                let value = review.enteredConversions[unread.item].map { "\($0.operandText) g" }
-                    ?? correction.map { Self.text($0.corrected) } ?? LabelPhotoText.notRead(printed: unread.printedValue)
-                rows.append(Row(id: unread.item, title: title, column: column, value: value, state: japanState(unread.item, in: review),
-                                isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.seenOnPhoto))
+                // A printed range (ranges contract R5) in the stored column: shown as the label prints it; checking it
+                // stores the range. In another column it is shown as v1 shows that column's unread cells (section 6).
+                if let range = review.rangeCell(unread.item), unread.headerID == review.storedHeaderID,
+                   review.enteredConversions[unread.item] == nil, correction == nil {
+                    // A salt range whose sodium is calculated cannot be checked without the conversion.
+                    if review.rangeConvertsToSodium(unread.item), review.rangeConversions[unread.item] == nil {
+                        actions.removeAll { $0 == .matches }
+                    }
+                    let shown = Self.rangeValue(range, unread: unread, in: review, locale: displayLocale)
+                    var row = Row(id: unread.item, title: title, column: column, value: shown.text, state: japanState(unread.item, in: review),
+                                  isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.matchesPhoto)
+                    row.spokenValue = shown.spoken
+                    rows.append(row)
+                    continue
+                }
+                // Entered salt in the display locale, at the precision typed; the stored operand is unchanged.
+                let value = review.enteredConversions[unread.item].map { "\(LabelPhotoText.rangeNumber($0.operandText, locale: displayLocale)) g" }
+                    ?? correction.map { Self.text($0.corrected, locale: displayLocale) } ?? LabelPhotoText.notRead(printed: unread.printedValue)
+                let restoresRange = review.rangeCell(unread.item) != nil && unread.headerID == review.storedHeaderID
+                if restoresRange, review.rangeConvertsToSodium(unread.item), review.rangeConversions[unread.item] == nil {
+                    actions.removeAll { $0 == .matches }
+                }
+                var row = Row(id: unread.item, title: title, column: column, value: value, state: japanState(unread.item, in: review),
+                              isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.seenOnPhoto)
+                // A corrected or entered printed range in the stored column: checking it restores the label's range,
+                // so the action names that range with both ends (and a salt range's calculated sodium), never
+                // restoring it unseen. Without the conversion a salt range cannot be checked at all.
+                if let range = review.rangeCell(unread.item), unread.headerID == review.storedHeaderID {
+                    let sodium = review.rangeConversions[unread.item].flatMap { Self.wholeSodium($0, locale: displayLocale) }
+                    row.matchesTitle = LabelPhotoText.useLabelRange(lower: range.lowerText, upper: range.upperText, unit: range.canonicalUnit,
+                                                                    sodium: sodium, locale: displayLocale)
+                    row.matchesSpoken = LabelPhotoText.useLabelRangeSpoken(lower: range.lowerText, upper: range.upperText,
+                                                                           unit: range.canonicalUnit, sodium: sodium, locale: displayLocale)
+                }
+                rows.append(row)
             }
         }
         return rows
+    }
+
+    /// A calculated sodium range's ends in whole mg, rounded outward, as the saved entry shows a calculated
+    /// sodium bound.
+    static func wholeSodium(_ sodium: LabelPhotoJapanManifestV3.RangeConversion, locale: Locale) -> (lower: String, upper: String)? {
+        guard let low = Double(sodium.lower.storedText), let high = Double(sodium.upper.storedText) else { return nil }
+        return (FoodDisplayNumber.amount(FoodLogText.outward(low, up: false, digits: 0) ?? low, fraction: 0...0, locale: locale),
+                FoodDisplayNumber.amount(FoodLogText.outward(high, up: true, digits: 0) ?? high, fraction: 0...0, locale: locale))
+    }
+
+    /// A printed range row's value and its spoken form: the label's range, a calculated sodium range for
+    /// a salt range whose sodium is calculated, and, once checked in the stored column, a note when the
+    /// range still stores nothing (the nutrient is printed on two rows, or the range is in another unit).
+    static func rangeValue(_ range: LabelPhotoJapanManifestV3.RangeCell, unread: LabelPhotoJapanManifest.UnreadCell,
+                           in review: LabelPhotoJapanReview, locale: Locale = .current) -> (text: String, spoken: String) {
+        var text = LabelPhotoText.rangePrinted(lower: range.lowerText, upper: range.upperText, unit: range.canonicalUnit, locale: locale)
+        var spoken = LabelPhotoText.rangeSpoken(lower: range.lowerText, upper: range.upperText, unit: range.canonicalUnit, locale: locale)
+        // The calculated sodium only while the salt range can still store it (not left unknown).
+        let resolution = review.resolutions[range.item]?.resolution
+        if let conversion = review.rangeConversions[range.item], resolution == nil || resolution == .checked,
+           let sodium = wholeSodium(conversion, locale: locale) {
+            text += " · " + LabelPhotoText.rangeCalculatedSodium(lower: sodium.lower, upper: sodium.upper)
+            spoken += "; " + LabelPhotoText.rangeCalculatedSodiumSpoken(lower: sodium.lower, upper: sodium.upper)
+        }
+        guard review.resolutions[range.item]?.resolution == .checked, unread.headerID == review.storedHeaderID else { return (text, spoken) }
+        let stores: Bool
+        if unread.nutrient == "salt" {
+            stores = review.rangeConversions[range.item] != nil
+        } else {
+            // As storage counts them: a reference-intake cell is no printed amount row.
+            let rows = review.reading.candidate.cells.filter {
+                $0.headerID == unread.headerID && $0.nutrient == unread.nutrient && $0.basis != "reference_intake"
+            }.count
+                + review.details.unreadCells.filter { $0.headerID == unread.headerID && $0.nutrient == unread.nutrient }.count
+            stores = rows == 1 && PastedLabelSource.ledgerKeys[unread.nutrient]?.canonicalUnit.rawValue == range.canonicalUnit
+        }
+        guard !stores else { return (text, spoken) }
+        // Printed twice, but the person entered or corrected the other row: their value is stored.
+        let others = review.reading.candidate.cells.filter { $0.headerID == unread.headerID && $0.nutrient == unread.nutrient }
+            .map { LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID) }
+            + review.details.unreadCells.filter { $0.headerID == unread.headerID && $0.nutrient == unread.nutrient }.map(\.item)
+        let note = unread.nutrient != "salt" && others.contains { $0 != range.item && review.correction(for: $0) != nil }
+            ? LabelPhotoText.rangeOtherRowEntered : LabelPhotoText.rangeStaysUnknown
+        return (text + " · " + note, spoken + ". " + note)
     }
 
     private func japanServingRows(_ review: LabelPhotoJapanReview) -> [Row] {
@@ -378,7 +473,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             var actions: [Action] = attention ? [.matches] : []
             if editable { actions.append(.correct) }
             if attention { actions.append(.leaveUnknown) }
-            return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected) } ?? printed ?? "",
+            return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed ?? "",
                        state: attention ? japanState(id, in: review) : (correction == nil ? .found : .entered), isAttentionItem: attention,
                        actions: actions, unit: unit,
                        matchesTitle: unread ? LabelPhotoText.seenOnPhoto : LabelPhotoText.matchesPhoto)
@@ -442,9 +537,11 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         return .flagged
     }
 
-    static func text(_ value: PastedLabelManifest.Correction.Value) -> String {
+    /// An entered or corrected value as shown: its number in the display `locale` at the precision typed
+    /// ("0.80" is "0,80" in German). Display only; the stored text is unchanged.
+    static func text(_ value: PastedLabelManifest.Correction.Value, locale: Locale = .current) -> String {
         let comparator = value.comparator == "=" ? "" : value.comparator + " "
-        return comparator + value.decimalText + (value.unit == "count" ? "" : " " + value.unit)
+        return comparator + LabelPhotoText.rangeNumber(value.decimalText, locale: locale) + (value.unit == "count" ? "" : " " + value.unit)
     }
 
     nonisolated static let titles: [String: String] = [

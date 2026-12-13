@@ -882,6 +882,77 @@ final class FoodConfirmationPresentationTests: XCTestCase {
         XCTAssertFalse(model.nutritionReview.isConsumed)
         XCTAssertThrowsError(try model.state.calculatedEdibleQuantity())
     }
+    /// M2: the compact review's source value rounds a bound's ends outward (lower down, upper up), so two
+    /// nearly equal ends never show the lower end above the stored upper end.
+    func testTheCompactSourceValueRoundsABoundOutward() throws {
+        var state = try fixtureState(boundedProtein: true, proteinEnds: (0.12345671, 0.12345672))
+        state.quantity = FoodQuantityDraft()
+        let model = FoodConfirmationViewModel(state: state) { _ in throw CocoaError(.fileWriteUnknown) }
+        let review = model.nutritionReview
+        XCTAssertFalse(review.isConsumed, "no compatible consumed quantity")
+        let row = try XCTUnwrap(review.mainRows.first { $0.key == .protein })
+        let shown = model.displayValue(row.key, row.value, consumed: model.consumedAmount(row.key, review), source: !review.isConsumed)
+        XCTAssertEqual(shown, "[0.123–0.124) g")
+    }
+    /// Fix round 9, L1: the compact basis line, its VoiceOver text and the consumed amounts use the display
+    /// locale, as the values do (system en_GB, display de_DE, a 12.5 g serving).
+    func testTheCompactBasisAndConsumedAmountsUseTheDisplayLocale() throws {
+        let de = Locale(identifier: "de_DE")
+        let serving = ResolutionBasis.perServing(try PositiveQuantity(value: 12.5, unit: .grams))
+        var state = try fixtureState(basis: serving, knownProtein: true)
+        state.quantity = FoodQuantityDraft()
+        let model = FoodConfirmationViewModel(state: state) { _ in throw CocoaError(.fileWriteUnknown) }
+        XCTAssertEqual(model.nutritionReviewBasis(locale: de), "Per serving (12,5 g)")
+        XCTAssertEqual(model.nutritionReview(locale: de).basis, "Per serving (12,5 g)")
+        let protein = try XCTUnwrap(model.nutritionReview(locale: de).mainRows.first { $0.key == .protein })
+        XCTAssertEqual(model.nutritionRowAccessibilityLabel(protein, value: "8 g", estimated: false, locale: de), "Protein, 8 g, Per serving (12,5 g)")
+
+        model.send(.setQuantity(18.75, .grams))
+        let review = model.nutritionReview(locale: de)
+        XCTAssertTrue(review.isConsumed)
+        XCTAssertEqual(model.nutritionReviewBasis(locale: de), "For 18,75 g eaten")
+        let consumed = try XCTUnwrap(review.mainRows.first { $0.key == .protein })
+        XCTAssertEqual(consumed.value, "12 g", "8 g per 12.5 g serving, 18.75 g eaten")
+        XCTAssertEqual(model.nutritionRowAccessibilityLabel(consumed, value: consumed.value, estimated: false, locale: de),
+                       "Protein, 12 g, For 18,75 g eaten")
+        XCTAssertEqual(FoodNutritionReviewPresentation.consumedValue(12.5, key: .protein, locale: de), "12,5 g")
+        XCTAssertEqual(FoodNutritionReviewPresentation.consumedValue(0.01, key: .protein, locale: de), "Less than 0,1 g")
+    }
+
+    /// Fix round 11, M1: a calculated upper bound alone, scaled to the amount eaten, goes through the saved
+    /// entry's own formatter (decimal scaling, outward rounding), so Confirm and the saved entry show the same
+    /// text at integer rounding boundaries.
+    func testACalculatedUpperBoundScalesAsTheSavedEntryDoes() throws {
+        let salt = [NutrientTransform(transformID: try LedgerText("salt_to_sodium_v1"), transformVersion: try LedgerText("pasted-label-conversions-v1"))]
+        let per100 = ResolutionBasis.per100Grams
+        let serving30 = ResolutionBasis.perServing(try PositiveQuantity(value: 30, unit: .grams))
+        let cases: [(upper: Double, closed: Bool, basis: ResolutionBasis, eaten: Double, expected: String)] = [
+            (100, false, per100, 7, "Less than 7 mg · Calculated"),      // 100 × 0.07 is 7.000000000000001 in binary
+            (15, true, serving30, 2, "2 mg or less · Calculated"),         // 15 × 2 / 30, rounded up in decimal
+            (50, false, per100, 30, "Less than 15 mg · Calculated"),
+            (120, true, per100, 35, "42 mg or less · Calculated"),
+            (0.4, false, per100, 50, "Less than 1 mg · Calculated"),
+        ]
+        for (upper, closed, basis, eaten, expected) in cases {
+            let stored = try LabelPhotoJapanRangePresentationTests.savedBound(nil, upper, closed: closed, unit: .milligrams, sourceUnit: "g_salt",
+                                                                              transforms: salt)
+            var state = try fixtureState(basis: basis, sodium: stored)
+            state.quantity = FoodQuantityDraft()
+            let model = FoodConfirmationViewModel(state: state) { _ in throw CocoaError(.fileWriteUnknown) }
+            model.send(.setQuantity(eaten, .grams))
+            let review = model.nutritionReview(locale: Locale(identifier: "en_GB"))
+            XCTAssertTrue(review.isConsumed, "\(upper) \(eaten)")
+            let row = try XCTUnwrap((review.mainRows + review.otherRows).first { $0.key == .sodium })
+            let confirm = model.displayValue(.sodium, row.value, consumed: model.consumedAmount(.sodium, review), source: false,
+                                             locale: Locale(identifier: "en_GB"))
+            let scale = try XCTUnwrap(FoodIntakeSummary.scale(quantity: try PositiveQuantity(value: eaten, unit: .grams), basis: basis))
+            let saved = FoodLogText.nutrient(FoodIntakeTotal(key: .sodium, knownAmount: nil, incompleteContributions: 1, includesEstimates: false),
+                                             stored: stored, scale: scale, locale: Locale(identifier: "en_GB"))
+            XCTAssertEqual(confirm, saved, "\(upper) mg, \(eaten) g eaten: Confirm and the saved entry agree")
+            XCTAssertEqual(saved, expected, "\(upper) mg, \(eaten) g eaten")
+        }
+    }
+
     func testBoundsAndSmallKnownValuesRemainHonest() throws {
         var state = try fixtureState(boundedProtein: true)
         state.quantity = FoodQuantityDraft()
@@ -915,7 +986,8 @@ final class FoodConfirmationPresentationTests: XCTestCase {
         }
     }
 
-    private func fixtureState(basis: ResolutionBasis = .per100Grams, knownProtein: Bool = false, boundedProtein: Bool = false) throws -> FoodConfirmationState {
+    private func fixtureState(basis: ResolutionBasis = .per100Grams, knownProtein: Bool = false, boundedProtein: Bool = false,
+                              proteinEnds: (lower: Double, upper: Double) = (1, 2), sodium: NutrientValue? = nil) throws -> FoodConfirmationState {
         let evidenceID = try EvidenceID("00000000-0000-0000-0000-000000000001")
         let releaseID = try ExternalIdentifier("synthetic:presentation-v1")
         let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -952,12 +1024,13 @@ final class FoodConfirmationPresentationTests: XCTestCase {
             sourceValue: .exact(SourceExactNutrientValue(amount: 8, unit: LedgerText("g"), basis: basis)),
             provenance: [NutrientProvenance(sourceKind: .genericCompositionDataset,
                 sourceID: ExternalIdentifier("synthetic"), sourceReleaseID: releaseID, recordID: ExternalIdentifier("record:1"))])
-        let bounds = try NutrientBounds(lower: 1, upper: 2, lowerClosed: true, upperClosed: false,
+        let bounds = try NutrientBounds(lower: proteinEnds.lower, upper: proteinEnds.upper, lowerClosed: true, upperClosed: false,
             origin: .augmented, unit: .grams,
-            sourceValue: .bounded(SourceBoundedNutrientValue(lower: 1, upper: 2, lowerClosed: true, upperClosed: false,
+            sourceValue: .bounded(SourceBoundedNutrientValue(lower: proteinEnds.lower, upper: proteinEnds.upper, lowerClosed: true, upperClosed: false,
                 unit: LedgerText("g"), basis: basis)), provenance: protein.provenance)
         let nutrients = try NutrientSet(entries: NutrientKey.allCases.map {
-            try NutrientEntry(key: $0, value: $0 == .protein && boundedProtein ? .bounded(bounds) : knownProtein && $0 == .protein ? .augmented(protein) : .unknown(.notDeclared))
+            if $0 == .sodium, let sodium { return try NutrientEntry(key: $0, value: sodium) }
+            return try NutrientEntry(key: $0, value: $0 == .protein && boundedProtein ? .bounded(bounds) : knownProtein && $0 == .protein ? .augmented(protein) : .unknown(.notDeclared))
         })
         let quantity = try PositiveQuantity(value: 100, unit: .grams)
         let candidate = try PopulatedFoodCandidate(
