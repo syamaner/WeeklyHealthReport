@@ -122,9 +122,9 @@ final class LabelPhotoPolishPresentationTests: XCTestCase {
         let unresolved = try row(source, "salt@h1")
         XCTAssertEqual(unresolved.state, .toCheck)
         XCTAssertEqual(unresolved.trailingValue, "0.6g")
-        XCTAssertEqual(unresolved.note, "Stored as sodium 240 mg · Calculated")
-        XCTAssertEqual(unresolved.secondaryLines, ["Stored as sodium 240 mg · Calculated"])
-        XCTAssertTrue(unresolved.accessibilityLabel.hasSuffix("Stored as sodium 240 mg · Calculated"), unresolved.accessibilityLabel)
+        XCTAssertEqual(unresolved.note, "Would be stored as sodium 240 mg · Calculated", "nothing is stored before it is resolved")
+        XCTAssertEqual(unresolved.secondaryLines, ["Would be stored as sodium 240 mg · Calculated"])
+        XCTAssertTrue(unresolved.accessibilityLabel.hasSuffix("Would be stored as sodium 240 mg · Calculated"), unresolved.accessibilityLabel)
 
         source.matches("salt@h1")
         let checked = try row(source, "salt@h1")
@@ -149,7 +149,15 @@ final class LabelPhotoPolishPresentationTests: XCTestCase {
             sourceHeaderID: "h1", sourceRowID: "salt", operandText: "0.5", operandUnit: "g_salt", factorText: "2.5",
             intermediateText: "200.000000", storedText: "200.0", comparator: "<")
         let calculated = LabelPhotoSourceModel.calculatedValue(record, locale: Locale(identifier: "en_GB"))
-        XCTAssertEqual(calculated.map(LabelPhotoText.storedAs), "Stored as sodium less than 200 mg · Calculated")
+        XCTAssertEqual(calculated.map { LabelPhotoText.storedAs($0) }, "Stored as sodium less than 200 mg · Calculated")
+        XCTAssertEqual(calculated.map { LabelPhotoText.storedAs($0, resolved: false) }, "Would be stored as sodium less than 200 mg · Calculated")
+    }
+
+    func testAStoredEnergyNamesItsUnitOnce() {
+        let energy: LabelPhotoText.CalculatedValue = (name: "Energy (kcal)", amount: "1,046", unit: "kcal", comparator: nil)
+        XCTAssertEqual(LabelPhotoText.storedAs(energy), "Stored as energy 1,046 kcal · Calculated")
+        XCTAssertEqual(LabelPhotoText.storedAs(name: "Energy (kcal)", value: "1,050 kcal"), "Stored as energy 1,050 kcal")
+        XCTAssertEqual(LabelPhotoText.storedName("Sodium"), "sodium")
     }
 
     // MARK: L3 and L4, the value dialog and an entered not-declared row
@@ -172,6 +180,18 @@ final class LabelPhotoPolishPresentationTests: XCTestCase {
         // The prefill follows the display locale; the stored text is unchanged.
         source.displayLocale = Locale(identifier: "de_DE")
         XCTAssertEqual(try row(source, "fibre@h1").correctionPrefill, "1,25")
+        // Never a grouping separator: the dialog reads a comma as a decimal mark, so "1,500" would store 1.5.
+        let en = Locale(identifier: "en_GB"), de = Locale(identifier: "de_DE")
+        XCTAssertEqual(LabelPhotoText.editableNumber("1500", locale: en), "1500")
+        XCTAssertEqual(LabelPhotoText.editableNumber("1500", locale: de), "1500")
+        XCTAssertEqual(LabelPhotoText.editableNumber("1200.5", locale: en), "1200.5")
+        XCTAssertEqual(LabelPhotoText.editableNumber("1200.5", locale: de), "1200,5")
+        source.displayLocale = en
+        XCTAssertNil(source.correct("fibre@h1", text: "12.5"))
+        XCTAssertEqual(try row(source, "fibre@h1").correctionPrefill, "12.5")
+        // Putting the prefill back unchanged stores the same value.
+        XCTAssertNil(source.correct("fibre@h1", text: try row(source, "fibre@h1").correctionPrefill))
+        XCTAssertEqual(try row(source, "fibre@h1").trailingValue, "12.5 g")
 
         // A correction of a read value keeps "Correct value" and opens empty.
         let protein = try row(source, "protein@h1")
@@ -245,7 +265,8 @@ final class LabelPhotoPolishPresentationTests: XCTestCase {
     func testTheTaiwanLabelFooterFollowsTheOtherLabelsPattern() {
         XCTAssertEqual(LabelPhotoText.taiwanLabelFooter,
                        "The photo is read with instructions for Traditional Chinese nutrition labels (營養標示) in the Taiwan layout. "
-                       + "Before you can log, you check each value not found on the photo or flagged, and each group of values that does not add up.")
+                       + "Before you can log, you check each value not found on the photo or flagged, and each group of values that does not add up. "
+                       + "Values found on the photo are still yours to check.")
         for footer in [LabelPhotoText.taiwanLabelFooter, LabelPhotoText.japaneseLabelFooter, LabelPhotoText.ukLabelFooter] {
             XCTAssertTrue(footer.hasPrefix("The photo is read with instructions for "), footer)
             XCTAssertFalse(footer.contains("\u{2014}"), footer)

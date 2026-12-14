@@ -139,7 +139,7 @@ public enum LabelPhotoText {
     /// Taiwan resolves values by exception: a value found on the photo needs no check of its own, while a
     /// value not found or flagged is checked on its row, and values a cross-check finds do not add up are
     /// checked together with "I've checked them".
-    public static let taiwanLabelFooter = "The photo is read with instructions for Traditional Chinese nutrition labels (營養標示) in the Taiwan layout. Before you can log, you check each value not found on the photo or flagged, and each group of values that does not add up."
+    public static let taiwanLabelFooter = "The photo is read with instructions for Traditional Chinese nutrition labels (營養標示) in the Taiwan layout. Before you can log, you check each value not found on the photo or flagged, and each group of values that does not add up. Values found on the photo are still yours to check."
     public static let japaneseLabelFooter = "The photo is read with instructions for Japanese nutrition labels (栄養成分表示), and you check every value against the photo before you can log."
     public static let ukLabelFooter = "The photo is read with instructions for UK nutrition labels in English, and you check every value against the photo before you can log."
     public static let declinedJapaneseSigns = "This looks like a Japanese label. Choose Japanese as the label, then read again."
@@ -400,13 +400,27 @@ public enum LabelPhotoText {
     public static func labelPrinted(_ printed: String) -> String { "Label: \(printed)" }
     /// The nutrient a UK salt or kJ row is stored as, calculated from the label's value: "Stored as
     /// sodium 240 mg · Calculated", or a bound in words ("Stored as sodium less than 4 mg · Calculated").
-    public static func storedAs(_ calculated: CalculatedValue) -> String {
-        let name = calculated.name.prefix(1).lowercased() + calculated.name.dropFirst()
-        return "Stored as \(name) \(boundWords(calculated.comparator))\(calculated.amount) \(calculated.unit) · Calculated"
+    /// Before the row is resolved nothing is stored yet, so it reads "Would be stored as …".
+    public static func storedAs(_ calculated: CalculatedValue, resolved: Bool = true) -> String {
+        "\(resolved ? "Stored as" : "Would be stored as") \(storedName(calculated.name)) \(boundWords(calculated.comparator))\(calculated.amount) \(calculated.unit) · Calculated"
     }
     /// As `storedAs`, for the person's own value on a corrected row: not calculated, so no tag.
     public static func storedAs(name: String, value: String) -> String {
-        "Stored as \(name.prefix(1).lowercased() + name.dropFirst()) \(value)"
+        "Stored as \(storedName(name)) \(value)"
+    }
+    /// A nutrient title inside the stored line: lower case, without a unit in brackets, since the
+    /// value carries its unit ("Energy (kcal)" reads "energy 1,046 kcal", not "energy (kcal) 1,046 kcal").
+    static func storedName(_ title: String) -> String {
+        var name = title
+        if name.hasSuffix(")"), let open = name.range(of: " (", options: .backwards) { name = String(name[..<open.lowerBound]) }
+        return name.prefix(1).lowercased() + name.dropFirst()
+    }
+    /// A person's own value put back in the value dialog: the stored decimal text with only the
+    /// display locale's decimal mark, and never a grouping separator, which the dialog would read
+    /// as a decimal mark ("1500" stays "1500", not "1,500", which would come back as 1.5).
+    static func editableNumber(_ text: String, locale: Locale) -> String {
+        guard Double(text) != nil else { return text }
+        return text.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
     }
     public static let correctSave = "Use this value"
     public static func showOnPhoto(row: String, column: String) -> String { "Show \(row), \(column) on the photo" }

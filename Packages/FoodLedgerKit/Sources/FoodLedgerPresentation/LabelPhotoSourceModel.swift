@@ -650,7 +650,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                         row.note = LabelPhotoText.storedAs(name: Self.title(conversion.nutrient, printed: conversion.nutrient),
                                                            value: Self.text(correction.corrected, locale: displayLocale))
                     } else if let calculated {
-                        row.note = LabelPhotoText.storedAs(calculated)
+                        row.note = LabelPhotoText.storedAs(calculated, resolved: state != .toCheck)
                     }
                 }
                 rows.append(row)
@@ -696,11 +696,11 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 row.correctTitle = correction == nil ? LabelPhotoText.enterValue : LabelPhotoText.changeValue
                 row.leaveUnknownTitle = LabelPhotoText.removeValue
                 // Once the person entered a value, the row still says what the label printed, and Change my
-                // value opens with their value (salt as entered, in grams) in the display locale.
+                // value opens with their value (salt as entered, in grams) with the display locale's decimal mark.
                 if let correction {
                     row.note = LabelPhotoText.labelPrinted(printed)
                     let entered = review.enteredConversions[cell.item]?.operandText ?? correction.corrected.decimalText
-                    row.correctionPrefill = LabelPhotoText.rangeNumber(entered, locale: displayLocale)
+                    row.correctionPrefill = LabelPhotoText.editableNumber(entered, locale: displayLocale)
                 }
                 rows.append(row)
             }
