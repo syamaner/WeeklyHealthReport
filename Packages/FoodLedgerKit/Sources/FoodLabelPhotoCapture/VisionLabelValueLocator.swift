@@ -9,13 +9,16 @@ import Vision
 /// network. Recognition: revision 3, accurate, language correction off. The Taiwan locator runs
 /// with `zh-Hant` and `en-US` (those the running revision supports); a locator made with an
 /// explicit language set (the Japan one, `ja-JP` and `en-US`, docs/label-photo-ai-japan-v1.md
-/// section 7) fails closed when the running revision does not support every one of them, because
-/// the Japan verifier requires the recorded languages to be exactly that set.
+/// section 7; the UK English one, exactly `en-US`, docs/label-photo-ai-uk-v1.md section 5) fails
+/// closed when the running revision does not support every one of them, because the Japan and UK
+/// verifiers require the recorded languages to be exactly that set.
 public struct VisionLabelValueLocator: LabelValueLocating {
     public static let revision = VNRecognizeTextRequestRevision3
     public static let languages = ["zh-Hant", "en-US"]
     /// The Vision languages of a Japanese label read: the Japan manifest's pinned set.
     public static let japanLanguages = LabelPhotoJapanManifest.locatorLanguages
+    /// The Vision languages of a UK English label read: the UK manifest's pinned set, exactly `en-US`.
+    public static let ukLanguages = LabelPhotoUKManifest.locatorLanguages
 
     public enum LocatorError: Error, Equatable {
         /// A language of an explicit set is not supported by the running Vision revision.
@@ -33,6 +36,9 @@ public struct VisionLabelValueLocator: LabelValueLocating {
 
     /// The Japanese label locator (`ja-JP`, `en-US`).
     public static var japan: VisionLabelValueLocator { VisionLabelValueLocator(languages: japanLanguages) }
+
+    /// The UK English label locator (exactly `en-US`, strict).
+    public static var uk: VisionLabelValueLocator { VisionLabelValueLocator(languages: ukLanguages) }
 
     public func locate(_ image: PreparedLabelImage, candidate: PastedLabelManifest.Candidate) async throws -> LabelPhotoManifest.Locations {
         try Self.locate(image.bytes, candidate: candidate, languages: requested, strict: strict)

@@ -6129,3 +6129,24 @@ Codex reviews (`gpt-6.3-astra`, one resumed session `01a26c18`, six rounds endin
 Excluded: this edit, the commit and the pull request, the app test run after this measurement, hosted checks, the device check, and any later review or merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 14 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-14-U3: Claude Code UK English Label choice, wiring, Confirm and T1 (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`) built U3 of `docs/label-photo-ai-uk-v1.md` through one implementation agent, resumed after two network errors and for each review fold:
+- the Label choice replacing the Japanese label switch, with its preference migration and Debug seeds; UK reads wired through the read session, flow and composition root with the `en-US` locator; the UK Confirm rows, notes and decline copy; entering and removing a value for a not-declared cell; a scripted synthetic UK label; the reworded label photo egress row; contract sections 12.3 and 12.4;
+- a blind invariant review (PASS WITH CHANGES) and a blind defect review (no high or medium defect), then five Codex review rounds ending in PASS, each folded: not-declared cells re-derived from the retained answer, explicit restore and remove actions, distinguishable serving columns, kept comparators, and header rules for added ingredients, adult reference columns and whitespace;
+- the T1 development check and its two-photo re-run (section 12.4), and the validation gates at each fold, run by the implementation agent.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| U3 implementation, T1, reviews, folds and gates | 116,725,192 (112,499,728) | 4,224,242 | 385,910 | 117,111,102 | **$53.69** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-13T21:46:32Z` (UTC, from the U3 branch to the measurement before this edit at 2026-12-14T10:38:06Z; exact USD 53.6882696; 3,442,900 5-minute and 781,342 1-hour cache writes). The cache-write tokens are part of the input figure. The window also holds the merge of PR #635 and its handover.
+
+Codex reviews (`gpt-6.3-astra`, one resumed session `01a27371`, five rounds ending in PASS): each round reported between 104,106 and 202,657 tokens used. Not priced: no official rate for this model is recorded in this ledger.
+
+T1 route spend (OpenRouter, the approved label photo route, not agent usage): $0.674192 for 22 requests.
+
+Excluded: this edit, the commit and the push, hosted checks, simulator journey QA (not run), and any later review or merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 14 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

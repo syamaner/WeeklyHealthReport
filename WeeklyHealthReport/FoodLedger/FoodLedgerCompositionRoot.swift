@@ -50,8 +50,9 @@ final class FoodLedgerCompositionRoot {
     let openRouterConsent: OpenRouterConsentPreference
     /// The Confirm enrichment feature switch (docs/confirm-enrichment-openrouter-v1.md section 9).
     let confirmEnrichmentPreference: ConfirmEnrichmentPreference
-    /// The label photo screen's Japanese label switch (docs/label-photo-ai-japan-v1.md J3), per device.
-    let labelPhotoJapanesePreference: LabelPhotoJapanesePreference
+    /// The label photo screen's Label choice (docs/label-photo-ai-uk-v1.md U1, replacing the Japan J3
+    /// switch), per device.
+    let labelPhotoLabelPreference: LabelPhotoLabelPreference
     /// Confirm enrichment's app session (phase gate section 6): the live branch in every build, with the
     /// composed gate, the live adapters and the file cache and day record; in a Debug build
     /// `-ConfirmEnrichmentRoute scripted` builds the scripted branch instead, with its own gate, adapters,
@@ -114,9 +115,9 @@ final class FoodLedgerCompositionRoot {
         let enrichmentPreference = ConfirmEnrichmentPreference(defaults: userDefaults, domainName: openRouterConsentDomain)
         ConfirmEnrichmentSeed.apply(userDefaults, preference: enrichmentPreference)
         confirmEnrichmentPreference = enrichmentPreference
-        let japanesePreference = LabelPhotoJapanesePreference(defaults: userDefaults, domainName: openRouterConsentDomain)
-        LabelPhotoJapaneseSeed.apply(userDefaults, preference: japanesePreference)
-        labelPhotoJapanesePreference = japanesePreference
+        let labelPreference = LabelPhotoLabelPreference(defaults: userDefaults, domainName: openRouterConsentDomain)
+        LabelPhotoLabelSeed.apply(userDefaults, preference: labelPreference)
+        labelPhotoLabelPreference = labelPreference
         self.confirmationClock = confirmationClock
         self.confirmationCalendar = confirmationCalendar
         let applicationSupport = try fileManager.url(
@@ -1973,15 +1974,20 @@ extension FoodLedgerCompositionRoot {
             // Japan instruction and schema (E2 as amended), in the same session and allowance.
             let japanAttempt = OpenRouterLabelPhotoAttempt(egress: consent, transport: transport, keys: keys,
                                                            request: try OpenRouterLabelPhotoRequest(format: .japan))
+            // The UK English read (docs/label-photo-ai-uk-v1.md U3): the same route, transport, key and gate,
+            // with the UK instruction and schema (E2 as amended), in the same session, allowance and day record.
+            let ukAttempt = OpenRouterLabelPhotoAttempt(egress: consent, transport: transport, keys: keys,
+                                                        request: try OpenRouterLabelPhotoRequest(format: .uk))
             let session = LabelPhotoReadSession(egress: consent,
                 checker: OpenRouterLabelRouteChecker(egress: consent, transport: transport, clock: clock, reasoningBilledSeparately: reasoningBilledSeparately),
                 attempter: attempt,
                 ledger: FileLabelPhotoSpendLedger(url: ledgerURL), keys: keys, clock: clock, calendar: calendar,
                 sleeper: TaskLabelPhotoSleeper(), jitter: { Double.random(in: 0...1) }, tapIDs: { UUID().uuidString },
-                reasoningBilledSeparately: reasoningBilledSeparately, japanAttempter: japanAttempt)
+                reasoningBilledSeparately: reasoningBilledSeparately, japanAttempter: japanAttempt, ukAttempter: ukAttempt)
             return LabelPhotoReadFlow(preparer: ImageIOLabelImagePreparer(), session: session,
                 interpreter: LabelPhotoComponents.interpreter(), locator: VisionLabelValueLocator(), builder: labelPhotoBuilder,
-                japanLocator: VisionLabelValueLocator.japan, japanBuilder: labelPhotoJapanBuilder)
+                japanLocator: VisionLabelValueLocator.japan, japanBuilder: labelPhotoJapanBuilder,
+                ukLocator: VisionLabelValueLocator.uk, ukBuilder: labelPhotoUKBuilder)
         }
     }
 
@@ -1999,13 +2005,22 @@ extension FoodLedgerCompositionRoot {
                                     columnConversions: NutritionLabelConversionChecker(), replay: LabelPhotoComponents.japanReplay())
     }
 
+    /// The UK English label photo Confirm builder (docs/label-photo-ai-uk-v1.md U3): the conversion checker,
+    /// the frozen `salt_to_sodium_v1` behind the salt port (exactly the UK legal factor, section 4) and the
+    /// column converter for a switch between as-sold columns (U4).
+    var labelPhotoUKBuilder: LabelPhotoUKConfirmation {
+        LabelPhotoUKConfirmation(clock: confirmationClock, encoder: FoundationCanonicalJSONEncoder(), digester: SHA256Digester(),
+                                 conversions: NutritionLabelConversionChecker(), saltConverter: LabelPhotoComponents.ukSaltConverter(),
+                                 columnConversions: NutritionLabelConversionChecker())
+    }
+
     /// The Label photo screen's model, or nil when the route is off.
     @MainActor
     func labelPhotoScreenModel(locale: Locale = .current) -> LabelPhotoScreenModel? {
         let mode = labelPhotoMode
         guard let flow = labelPhotoFlow(mode: mode) else { return nil }
-        let defaults = userDefaults, builder = labelPhotoBuilder, japanBuilder = labelPhotoJapanBuilder, ids = ids
-        let japanese = labelPhotoJapanesePreference
+        let defaults = userDefaults, builder = labelPhotoBuilder, japanBuilder = labelPhotoJapanBuilder, ukBuilder = labelPhotoUKBuilder, ids = ids
+        let label = labelPhotoLabelPreference
         let identifier = locale.identifier.isEmpty ? "und" : locale.identifier
         let keyArgument = defaults.string(forKey: "LabelPhotoKey")
         let live = mode == .live, credentials = webDiscovery, consent = openRouterConsent
@@ -2057,8 +2072,13 @@ extension FoodLedgerCompositionRoot {
                     imageEvidenceID: ids.makeID(EvidenceTag.self), manifestEvidenceID: ids.makeID(EvidenceTag.self),
                     locale: LedgerText(identifier))
             },
-            japaneseLabel: { japanese.isOn },
-            setJapaneseLabel: { japanese.isOn = $0 }))
+            makeUKConfirm: { review, image, details in
+                try LabelPhotoSourceModel(ukReview: review, imageBytes: image.bytes, details: details, builder: ukBuilder,
+                    imageEvidenceID: ids.makeID(EvidenceTag.self), manifestEvidenceID: ids.makeID(EvidenceTag.self),
+                    locale: LedgerText(identifier))
+            },
+            labelFormat: { label.format },
+            setLabelFormat: { label.format = $0 }))
     }
 
     /// The read closure's decision (O1.2), pure: switch off refuses as `.notPermitted`, a missing key
@@ -2147,24 +2167,29 @@ extension FoodLedgerCompositionRoot {
         return FileManager.default.contents(atPath: url.path)
     }
 
-    /// The fake route's photo source yields the rendered synthetic label (17.19): the Japanese one
-    /// while the Japanese label switch is on (J3), the Taiwan one otherwise. The live route uses only
-    /// the real camera and photo library.
+    /// The fake route's photo source yields the rendered synthetic label (17.19) for the Label chosen
+    /// now: the Japanese one (J3), the UK English one (UK U3, test 12; drawn by the app, never an Open
+    /// Food Facts image) or the Taiwan one. The live route uses only the real camera and photo library.
     @MainActor var labelPhotoSample: Data? {
         guard case .fake = labelPhotoMode else { return nil }
-        if labelPhotoJapanesePreference.isOn {
+        switch labelPhotoLabelPreference.format {
+        case .japan:
             // `-LabelPhotoRoute answer-ranges` shows the Japanese label printing ranges (ranges contract section 11).
             let lines = labelPhotoMode == .fake(.answerRanges) ? LabelPhotoSyntheticJapaneseRangedLabel.lines : LabelPhotoSyntheticJapaneseLabel.lines
             return LabelPhotoSyntheticRenderer.jpeg(lines: lines, fontName: LabelPhotoSyntheticRenderer.japaneseFont)
+        case .uk:
+            return LabelPhotoSyntheticRenderer.jpeg(lines: LabelPhotoSyntheticUKLabel.lines, fontName: LabelPhotoSyntheticRenderer.ukFont,
+                                                    layout: LabelPhotoSyntheticRenderer.ukLayout)
+        case .taiwan:
+            return LabelPhotoSyntheticRenderer.jpeg(lines: LabelPhotoSyntheticLabel.lines)
         }
-        return LabelPhotoSyntheticRenderer.jpeg(lines: LabelPhotoSyntheticLabel.lines)
     }
 }
 
 /// `FoodLabelPhotoUI`'s views behind presentation's factory port (17.2).
 struct AppLabelPhotoViews: LabelPhotoViewFactory {
     /// The fake route's sample photo, asked each time the buttons are drawn so it follows the
-    /// Japanese label switch (J3); nil on the live route.
+    /// Label choice (UK U1); nil on the live route.
     let sample: @MainActor () -> Data?
 
     @MainActor init(root: FoodLedgerCompositionRoot) {

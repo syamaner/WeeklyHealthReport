@@ -276,12 +276,165 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         }
         // Each preparation wording counts; `unprepared` does not.
         for text in ["Per 100g made up", "Per 100g reconstituted", "Per 100g as served", "Per 100g when prepared", "Per 100g made with milk",
-                     "Per 100ml diluted", "Per 100g cooked", "Per 100g as consumed", "Per 100g rehydrated"] {
+                     "Per 100ml diluted", "Per 100g cooked", "Per 100g rehydrated",
+                     "per 100g as consumed (made up with milk)", "Per 100g as consumed when prepared"] {
             XCTAssertTrue(UK.namesPreparation(text), text)
         }
+        // "As consumed" alone is as eaten, as sold (T1 fold, 12.3).
+        XCTAssertFalse(UK.namesPreparation("Per 100g as Consumed"))
+        XCTAssertFalse(UK.namesPreparation("Per 100g as consumed"))
+        XCTAssertTrue(UK.namesPreparation("Per 100g as consumed with milk"))
+        XCTAssertTrue(UK.namesPreparation("per 30g serving (with 125ml of semi-skimmed milk)"))
+        XCTAssertFalse(UK.namesPreparation("Per 100g without additions"), "`with` is a whole word")
         XCTAssertFalse(UK.namesPreparation("Per 100g unprepared"))
         XCTAssertFalse(UK.namesPreparation("Per 100g uncooked"))
         XCTAssertFalse(UK.namesPreparation("Per 100g"))
+    }
+
+    func testAsConsumedAloneStoresAndPairedWithAPreparationStaysPrepared() throws {
+        // T1 fold (12.3): a choc ice's "Per 100g as Consumed" is the product as eaten, so it stores and verifies.
+        let text = Self.wire(serving: "unknown", pack: "unknown", headers: [Self.header("h1", "Per 100g as Consumed", "per_100g", "as_sold")],
+                             rows: Self.standardRows(keeping: ["h1"]))
+        let reading = try read(text)
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.storedHeaderID, "h1")
+        XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, [])
+        XCTAssertTrue(verify(try confirm(try review(reading, wireText: text))))
+        // Paired with a preparation or an added ingredient (Codex round 2 fold: a whole-word `with`) it is
+        // as prepared whatever state the answer gave it: never stored or offered; the sold column stores.
+        for (printed, state) in ["per 100g as consumed (made up with milk)", "Per 100g as consumed with milk"]
+            .flatMap({ text in ["as_sold", "as_prepared", "unstated"].map { (text, $0) } }) {
+            let headers = [Self.header("h0", printed, "per_100g", state), Self.header("h1", "Per 100g", "per_100g")]
+            let rows = Self.standardRows(keeping: ["h1"]) { nutrient in
+                switch nutrient {
+                case "energy_kj": Self.v("h0", "300kJ")
+                case "energy_kcal": Self.v("h0", "72kcal")
+                default: Self.v("h0", "2.0g")
+                }
+            }
+            let paired = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let preparedReading = try read(paired)
+            XCTAssertEqual(preparedReading.storedHeaderID, "h1", "\(printed) \(state)")
+            XCTAssertEqual(preparedReading.ukDetails?.preparedHeaderIDs, ["h0"], "\(printed) \(state)")
+            let preparedReview = try review(preparedReading, wireText: paired)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h0", in: preparedReview), "\(printed) \(state): never offered")
+            XCTAssertTrue(verify(try confirm(preparedReview)), "\(printed) \(state)")
+            // As the only amount column it is never stored: the read declines as prepared only.
+            let alone = Self.wire(serving: "unknown", pack: "unknown", headers: [Self.header("h0", printed, "per_100g", state)],
+                                  rows: Self.standardRows(keeping: []) { _ in Self.v("h0", "2.0g") })
+            XCTAssertEqual(try read(alone).hardDeclines, [UK.asPreparedOnly], "\(printed) \(state)")
+        }
+        // A portion served with milk stays prepared; the per 100g column stores.
+        let served = [Self.header("h1", "Per 100g", "per_100g"),
+                      Self.header("h2", "per 30g serving (with 125ml of semi-skimmed milk)", "per_serving", "as_sold")]
+        let servedText = Self.wire(serving: "30g", pack: "unknown", headers: served,
+                                   rows: Self.standardRows(keeping: ["h1"]) { _ in Self.v("h2", "3.0g") })
+        let servedReading = try read(servedText)
+        XCTAssertEqual(servedReading.storedHeaderID, "h1")
+        XCTAssertEqual(servedReading.ukDetails?.preparedHeaderIDs, ["h2"])
+        XCTAssertTrue(verify(try confirm(try review(servedReading, wireText: servedText))))
+    }
+
+    func testAPlusJoiningAnAddedQuantityIsAsPreparedWhateverTheAnswerSaid() throws {
+        // Codex round 3 fold: "Per serving (30g + 125ml semi-skimmed milk)" is never stored or offered.
+        let plus = "Per serving (30g + 125ml semi-skimmed milk)"
+        for state in ["as_sold", "as_prepared", "unstated"] {
+            let headers = [Self.header("h1", "Per 100g", "per_100g"), Self.header("h2", plus, "per_serving", state)]
+            let rows = Self.standardRows(keeping: ["h1"]) { _ in Self.v("h2", "3.0g") }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertEqual(reading.storedHeaderID, "h1", state)
+            XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, ["h2"], state)
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h2", in: review), "\(state): never offered")
+            XCTAssertTrue(verify(try confirm(review)), state)
+        }
+        XCTAssertTrue(UK.namesPreparation(plus))
+        XCTAssertTrue(UK.namesPreparation("Per 100g+milk"))
+        // Ordinary headers still read as sold.
+        for text in ["Per 100g", "per biscuit (12.5g)", "1/2 pack (150g)", "Per 30g serving", "Per 100ml", "%RI*"] {
+            XCTAssertFalse(UK.namesPreparation(text), text)
+        }
+    }
+
+    func testAnAdultReferenceAmountsColumnIsLeftOutAndPercentRIIsStillRead() throws {
+        // Codex round 3 fold: a column of an adult's reference amounts given an amount basis is left out,
+        // its values unread and never stored or offered; the product's %RI column is read as before (U5).
+        for (printed, basis) in [("Reference intake of an average adult", "per_serving"), ("Adult RI", "per_100g"), ("RI*", "per_serving")] {
+            let headers = [Self.header("h1", "Per 100g", "per_100g"), Self.header("h3", "%RI*", "reference_intake", "unstated"),
+                           Self.header("h4", printed, basis)]
+            let rows = Self.standardRows(keeping: ["h1", "h3"]) { nutrient in
+                Self.v("h4", nutrient == "energy_kj" ? "8400kJ" : nutrient == "energy_kcal" ? "2000kcal" : "70g")
+            }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertTrue(reading.isUsable, "\(printed): \(reading.hardDeclines)")
+            XCTAssertEqual(reading.storedHeaderID, "h1", printed)
+            XCTAssertEqual(reading.candidate.headers.map(\.headerID), ["h1", "h3"], printed)
+            XCTAssertTrue(reading.candidate.warnings.contains("reference_amounts_column: h4"), printed)
+            XCTAssertFalse(reading.candidate.cells.contains { $0.headerID == "h4" }, printed)
+            XCTAssertTrue(reading.candidate.cells.contains { $0.headerID == "h3" && $0.canonicalUnit == "%" }, "\(printed): %RI still read")
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h4", in: review), printed)
+            XCTAssertTrue(verify(try confirm(review)), printed)
+        }
+        XCTAssertTrue(UK.isAdultReferenceAmountColumn(printedText: "Reference intake of an average adult", basis: "per_serving"))
+        XCTAssertFalse(UK.isAdultReferenceAmountColumn(printedText: "%RI*", basis: "reference_intake"), "U5: %RI stays reference intake")
+        for text in ["Per 100g", "per biscuit (12.5g)", "1/2 pack (150g)", "Per 30g serving", "Per portion (rich tea)"] {
+            XCTAssertFalse(UK.isAdultReferenceAmountColumn(printedText: text, basis: "per_serving"), text)
+        }
+    }
+
+    func testHeaderWordRulesTolerateLineBreaksAndRepeatedSpaces() throws {
+        // Codex round 4 fold: any run of spaces, tabs or line breaks between words counts, in both rules.
+        for (printed, basis, prepared) in [("Reference\nIntake of an average adult", "per_serving", false),
+                                           ("Reference   intake", "per_serving", false), ("Adult\tRI", "per_100g", false),
+                                           ("Per 100g made\nup", "per_100g", true), ("Per 100g when   prepared", "per_100g", true),
+                                           ("Per 100g as\r\nserved", "per_100g", true), ("Per 100g made\t with milk", "per_100g", true)] {
+            let wireText = printed.replacingOccurrences(of: "\n", with: #"\n"#).replacingOccurrences(of: "\t", with: #"\t"#)
+                .replacingOccurrences(of: "\r", with: #"\r"#)
+            let headers = [Self.header("h0", wireText, basis, "as_sold"), Self.header("h1", "Per 100g", "per_100g")]
+            let rows = Self.standardRows(keeping: ["h1"]) { nutrient in
+                Self.v("h0", nutrient == "energy_kj" ? "8400kJ" : nutrient == "energy_kcal" ? "2000kcal" : "70g")
+            }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertEqual(reading.storedHeaderID, "h1", printed)
+            if prepared {
+                XCTAssertTrue(UK.namesPreparation(printed), printed)
+                XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, ["h0"], printed)
+            } else {
+                XCTAssertTrue(UK.isAdultReferenceAmountColumn(printedText: printed, basis: basis), printed)
+                XCTAssertEqual(reading.candidate.headers.map(\.headerID), ["h1"], printed)
+            }
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h0", in: review), printed)
+            XCTAssertTrue(verify(try confirm(review)), printed)
+        }
+    }
+
+    func testConservativeHeaderExclusionsFailClosed() throws {
+        // Codex round 4 fold (12.3): these headings may be ordinary product columns, but the rules leave them
+        // out or treat them as prepared; another column is stored instead, or, alone, the read declines.
+        for (printed, prepared) in [("Per serving 3+ years (30g)", true), ("Per adult portion (30g)", false),
+                                    ("Per portion (2 biscuits + filling)", true)] {
+            let headers = [Self.header("h1", "Per 100g", "per_100g"), Self.header("h2", printed, "per_serving")]
+            let rows = Self.standardRows(keeping: ["h1"]) { _ in Self.v("h2", "3.0g") }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertEqual(reading.storedHeaderID, "h1", printed)
+            XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, prepared ? ["h2"] : [], printed)
+            XCTAssertEqual(reading.candidate.headers.contains { $0.headerID == "h2" }, prepared, printed)
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h2", in: review), printed)
+            XCTAssertTrue(verify(try confirm(review)), printed)
+            let alone = Self.wire(serving: "unknown", pack: "unknown", headers: [Self.header("h2", printed, "per_serving")],
+                                  rows: Self.standardRows(keeping: []) { _ in Self.v("h2", "3.0g") })
+            XCTAssertFalse(try read(alone).isUsable, "\(printed): alone, the read declines")
+        }
+        // "Per portion (rich tea)" stays an ordinary portion column.
+        XCTAssertFalse(UK.namesPreparation("Per portion (rich tea)"))
+        XCTAssertFalse(UK.isAdultReferenceAmountColumn(printedText: "Per portion (rich tea)", basis: "per_serving"))
     }
 
     func testTheFirstHeaderWithAnIDOwnsItEvenWhenItIsLeftOut() throws {

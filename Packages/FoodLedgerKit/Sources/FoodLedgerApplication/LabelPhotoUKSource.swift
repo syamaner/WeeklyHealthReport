@@ -220,9 +220,30 @@ public enum LabelPhotoUKSource {
         try checkCorrectionBindings(manifest)
     }
 
+    /// Whether the person may enter a value for a not-declared cell (U3 implementation note, 12.3): it is
+    /// in the stored column (as sold), it is the only row of its nutrient printed there (read, unread or
+    /// not declared), and its nutrient is a ledger key, or salt when the UK conversion admission lets
+    /// sodium be calculated from it. The builder and the verifier ask this one rule.
+    public static func notDeclaredEntryAllowed(_ item: String, candidate: PastedLabelManifest.Candidate,
+                                               details: LabelPhotoUKManifest.ReadDetails, storedHeaderID: String) -> Bool {
+        guard let cell = details.notDeclaredCells.first(where: { $0.item == item }), cell.headerID == storedHeaderID,
+              !details.preparedHeaderIDs.contains(cell.headerID) else { return false }
+        let printed = candidate.cells.filter { $0.headerID == cell.headerID && $0.nutrient == cell.nutrient && $0.basis != "reference_intake" }.count
+            + details.unreadCells.filter { $0.headerID == cell.headerID && $0.nutrient == cell.nutrient }.count
+            + details.notDeclaredCells.filter { $0.headerID == cell.headerID && $0.nutrient == cell.nutrient }.count
+        guard printed == 1 else { return false }
+        if cell.nutrient == "salt" {
+            return conversionAdmitted(target: "sodium", headerID: cell.headerID, candidate: candidate, details: details)
+        }
+        return PastedLabelSource.ledgerKeys[cell.nutrient] != nil
+    }
+
     /// Every correction is bound, by `correction_items`, to exactly one item and agrees with it (the
     /// Japan rule): a read cell's names that cell; an unread cell's is an entry of its nutrient (sodium
-    /// for an unread salt row) in its column; a serving line's names the line.
+    /// for an unread salt row) in its column; a serving line's names the line. A not-declared cell is no
+    /// item, but the person may enter a value for it (12.3): its entry names that nutrient (sodium for
+    /// salt) in the stored column, under `notDeclaredEntryAllowed`, with no resolution, and nothing else
+    /// supplies that nutrient there.
     static func checkCorrectionBindings(_ manifest: LabelPhotoUKManifest) throws {
         guard manifest.correctionItems.count == manifest.corrections.count,
               Set(manifest.correctionItems).count == manifest.correctionItems.count else {
@@ -234,7 +255,20 @@ public enum LabelPhotoUKSource {
         let unread = Dictionary(manifest.readDetails.unreadCells.map { ($0.item, $0) }, uniquingKeysWith: { first, _ in first })
         let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
         let lines = [PastedLabelManifest.Correction.servingSize, PastedLabelManifest.Correction.servingsPerPack]
+        let notDeclared = Dictionary(manifest.readDetails.notDeclaredCells.map { ($0.item, $0) }, uniquingKeysWith: { first, _ in first })
         for (item, correction) in zip(manifest.correctionItems, manifest.corrections) {
+            if cells[item] == nil, unread[item] == nil, let cell = notDeclared[item] {
+                let others = zip(manifest.correctionItems, manifest.corrections).contains {
+                    $0.0 != item && $0.1.nutrient == correction.nutrient && $0.1.headerID == correction.headerID
+                }
+                guard resolutions[item] == nil, correction.kind == .entered, correction.rowID == nil, correction.recognised == nil,
+                      correction.headerID == manifest.storedHeaderID, correction.nutrient == enteredNutrient(cell), !others,
+                      notDeclaredEntryAllowed(item, candidate: manifest.candidate, details: manifest.readDetails,
+                                              storedHeaderID: manifest.storedHeaderID) else {
+                    throw LabelPhotoSourceError.invalidManifest("not declared entry")
+                }
+                continue
+            }
             let agrees: Bool
             if lines.contains(item) {
                 agrees = correction.nutrient == item && correction.rowID == nil
@@ -306,6 +340,7 @@ public enum LabelPhotoUKSource {
     /// (read, unread or not declared) in the column, bound to exactly one entered sodium correction.
     static func checkEnteredConversions(_ manifest: LabelPhotoUKManifest, checker: (any PastedLabelConversionChecking)?) throws {
         let unread = manifest.readDetails.unreadCells
+        let notDeclared = manifest.readDetails.notDeclaredCells
         let resolutions = Dictionary(manifest.attention.map { ($0.item, $0.resolution) }, uniquingKeysWith: { first, _ in first })
         var sources: Set<String> = []
         for record in manifest.enteredConversions {
@@ -316,8 +351,10 @@ public enum LabelPhotoUKSource {
                 && $0.1.headerID == column }
             guard sources.insert(item).inserted, record.rule == "salt_to_sodium_v1", record.nutrient == "sodium",
                   record.ruleVersion == LabelPhotoUKManifest.conversionVersion, record.operandUnit == "g_salt", record.factorText == "2.5",
-                  column == manifest.storedHeaderID, unread.contains(where: { $0.item == item && $0.nutrient == "salt" }),
-                  resolutions[item] == .entered,
+                  column == manifest.storedHeaderID,
+                  // An unread salt cell the person resolved as entered, or a not-declared salt cell (no item, 12.3).
+                  (unread.contains(where: { $0.item == item && $0.nutrient == "salt" }) && resolutions[item] == .entered)
+                    || (notDeclared.contains(where: { $0.item == item && $0.nutrient == "salt" }) && resolutions[item] == nil),
                   conversionAdmitted(target: "sodium", headerID: column, candidate: manifest.candidate, details: manifest.readDetails),
                   !manifest.conversions.contains(where: { $0.nutrient == "sodium" && $0.sourceHeaderID == column }),
                   let checker, checker.storedTextMatches(record),
@@ -328,6 +365,9 @@ public enum LabelPhotoUKSource {
             }
         }
         for cell in unread where cell.nutrient == "salt" && resolutions[cell.item] == .entered {
+            guard sources.contains(cell.item) else { throw LabelPhotoSourceError.invalidManifest("entered salt without conversion") }
+        }
+        for cell in notDeclared where cell.nutrient == "salt" && manifest.correctionItems.contains(cell.item) {
             guard sources.contains(cell.item) else { throw LabelPhotoSourceError.invalidManifest("entered salt without conversion") }
         }
     }
@@ -373,6 +413,9 @@ public enum LabelPhotoUKSource {
         }
         for header in candidate.headers {
             guard !LabelPhotoUKManifest.namesTwoBases(header.printedText) else { throw LabelPhotoSourceError.invalidManifest("two bases") }
+            guard !LabelPhotoUKManifest.isAdultReferenceAmountColumn(printedText: header.printedText, basis: header.basis) else {
+                throw LabelPhotoSourceError.invalidManifest("adult reference column")
+            }
             switch header.basis {
             case "per_100g", "per_100ml":
                 guard LabelPhotoUKManifest.exactPer100Basis(header.printedText) == header.basis else {
@@ -484,12 +527,13 @@ public enum LabelPhotoUKSource {
         let kept = Set(manifest.candidate.headers.map(\.headerID))
         for id in order where !kept.contains(id) {
             guard let wire = first[id], let printed = wire["printed_text"] as? String, let basis = wire["basis"] as? String else { continue }
-            let leftOut: Bool
+            var leftOut: Bool
             switch basis {
             case "per_100g", "per_100ml": leftOut = LabelPhotoUKManifest.exactPer100Basis(printed) != basis
             case "per_serving", "reference_intake": leftOut = LabelPhotoUKManifest.printedBasis(printed) != nil
             default: leftOut = true
             }
+            leftOut = leftOut || LabelPhotoUKManifest.isAdultReferenceAmountColumn(printedText: printed, basis: basis)
             guard leftOut else { throw LabelPhotoSourceError.invalidManifest("header left out") }
         }
         let declared = Set(order)
@@ -498,6 +542,10 @@ public enum LabelPhotoUKSource {
         let accounted = Set(manifest.candidate.cells.filter { amount.contains($0.headerID) }.map(\.rowID)
                             + (details.unreadCells + details.notDeclaredCells).filter { amount.contains($0.headerID) }.map(\.rowID))
         var seen: [String: Int] = [:]
+        // The not-declared cells the mapping makes from this answer (12.3, Codex review fold): a labelled
+        // row's value declared `not_declared` whose text is a not-declared form, in a kept amount column.
+        let candidateBases = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
+        var notDeclared: [LabelPhotoUKManifest.Cell] = []
         for (index, row) in rows.enumerated() {
             guard let label = row["printed_label"] as? String, let nutrient = row["nutrient"] as? String,
                   let values = row["values"] as? [[String: Any]] else { throw LabelPhotoSourceError.invalidManifest("wire rows") }
@@ -509,7 +557,17 @@ public enum LabelPhotoUKSource {
             let rowID = seen[base] == 1 ? base : "\(base)_\(seen[base]!)"
             let printed = !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard !printed || accounted.contains(rowID) else { throw LabelPhotoSourceError.invalidManifest("printed row not accounted for") }
+            guard printed else { continue }
+            for value in values {
+                guard value["declared"] as? String == "not_declared", let headerID = value["header_id"] as? String,
+                      let text = value["printed_text"] as? String, LabelPhotoUKManifest.isNotDeclared(text),
+                      let basis = candidateBases[headerID], basis != "reference_intake" else { continue }
+                notDeclared.append(.init(rowID: rowID, headerID: headerID, nutrient: nutrient, printedLabel: label, printedValue: text))
+            }
         }
+        // Exactly those, in answer order: a not-declared cell (and so any entry bound to one) is never
+        // invented, relabelled, given other text or taken from a value the answer declared.
+        guard details.notDeclaredCells == notDeclared else { throw LabelPhotoSourceError.invalidManifest("not declared cells against the answer") }
     }
 
     // MARK: Building

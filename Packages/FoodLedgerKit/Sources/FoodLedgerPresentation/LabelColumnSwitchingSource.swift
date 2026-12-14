@@ -43,6 +43,12 @@ extension LabelPhotoSavedEntryText {
             options = LabelColumnOptions(candidate: manifest.candidate, storedHeaderID: manifest.storedHeaderID, storedBasis: detail.basis,
                                          weightRule: .headerOwnWeight,
                                          servingSizeCorrected: manifest.corrections.contains { $0.nutrient == PastedLabelManifest.Correction.servingSize })
+        } else if let manifest = detail.labelPhotoUK {
+            // The as-sold projection's columns (U4), as Confirm offered them.
+            options = LabelColumnOptions(candidate: LabelPhotoUKSource.soldCandidate(manifest.candidate, details: manifest.readDetails),
+                                         storedHeaderID: manifest.storedHeaderID, storedBasis: detail.basis,
+                                         weightRule: .ukHeaderOwnWeight,
+                                         servingSizeCorrected: manifest.corrections.contains { $0.nutrient == PastedLabelManifest.Correction.servingSize })
         } else {
             options = nil
         }

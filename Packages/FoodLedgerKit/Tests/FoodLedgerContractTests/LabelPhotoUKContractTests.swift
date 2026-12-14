@@ -198,6 +198,78 @@ final class LabelPhotoUKContractTests: XCTestCase {
         }
     }
 
+    func testAPlusHeaderIsAsPreparedAndAnAdultReferenceColumnIsNeverKept() throws {
+        // Codex round 3 fold: a `+` joining an added quantity is as prepared whatever the answer said (the
+        // fixture's prepared column is per 100g; the per-serving form is in the end-to-end tests).
+        let plus = "Per 100g + semi-skimmed milk"
+        for state in ["as_sold", "as_prepared", "unstated"] {
+            let wire = F.wireText(prepared: true, preparedState: state, madeText: plus)
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true, wireText: wire, madeText: plus))), state)
+            XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, storedHeaderID: "h0", conversions: [], wireText: wire,
+                                                           madeText: plus)), state)
+        }
+        let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                         headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold,
+            wireText: F.wireText(prepared: true, preparedState: "as_sold", madeText: plus), madeText: plus))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+        }
+        // An adult reference amounts column given an amount basis: left out of the answer it verifies ...
+        let adult = #"{"header_id":"h4","printed_text":"Reference intake of an average adult","basis":"per_serving","state":"as_sold"}"#
+        let withAdult = F.wireText().replacingOccurrences(of: #"],"rows":["#, with: "," + adult + #"],"rows":["#)
+        XCTAssertNotEqual(withAdult, F.wireText())
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(wireText: withAdult))))
+        // ... and a record that keeps one is refused, whatever its state.
+        let kept = "Reference intake of an average adult"
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, wireText: F.wireText(prepared: true, madeText: kept), madeText: kept))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("adult reference column"))
+        }
+    }
+
+    func testTheVerifierReadsHeaderWordsAcrossLineBreaksAndRepeatedSpaces() throws {
+        // Codex round 4 fold: a heading split by a line break or repeated spaces is read as the mapping reads it.
+        for made in ["Per 100g made\nup", "Per 100g when   prepared"] {
+            let wire = F.wireText(prepared: true, preparedState: "as_sold", madeText: made.replacingOccurrences(of: "\n", with: #"\n"#))
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true, wireText: wire, madeText: made))), made)
+            let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                             headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
+            XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold, wireText: wire, madeText: made))) {
+                XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+            }
+        }
+        for heading in [#"Reference\nIntake of an average adult"#, "Reference   intake"] {
+            let adult = #"{"header_id":"h4","printed_text":""# + heading + #"","basis":"per_serving","state":"as_sold"}"#
+            let withAdult = F.wireText().replacingOccurrences(of: #"],"rows":["#, with: "," + adult + #"],"rows":["#)
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(wireText: withAdult))), heading)
+        }
+        let kept = "Reference\nIntake"
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true,
+            wireText: F.wireText(prepared: true, madeText: #"Reference\nIntake"#), madeText: kept))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("adult reference column"))
+        }
+    }
+
+    func testAsConsumedAloneIsAsSoldAndPairedWithAPreparationIsAsPrepared() throws {
+        // T1 fold (12.3): "Per 100g as Consumed" is the product as eaten; stored as sold, it verifies.
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(soldText: "Per 100g as Consumed"))))
+        // Paired with a preparation or an added ingredient (Codex round 2 fold) the column is as prepared
+        // whatever the answer said: the sold one stores, storing it is refused, and calling it sold is refused.
+        for paired in ["per 100g as consumed (made up with milk)", "Per 100g as consumed with milk"] {
+            for state in ["as_sold", "as_prepared", "unstated"] {
+                let wire = F.wireText(prepared: true, preparedState: state, madeText: paired)
+                XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true, wireText: wire, madeText: paired))), "\(paired) \(state)")
+                XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, storedHeaderID: "h0", conversions: [], wireText: wire,
+                                                               madeText: paired)), "\(paired) \(state)")
+            }
+            let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                             headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
+            XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold,
+                wireText: F.wireText(prepared: true, preparedState: "as_sold", madeText: paired), madeText: paired))) {
+                XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+            }
+        }
+    }
+
     func testAReferenceIntakeHeaderPrintingAPer100BasisIsRefused() throws {
         // Review finding 3: the verifier matches the mapping for reference intake headers.
         XCTAssertTrue(F.verify(try F.input(try F.manifest(intake: "%RI*"))))
@@ -214,9 +286,13 @@ final class LabelPhotoUKContractTests: XCTestCase {
         details = UK.ReadDetails(unreadCells: [], notDeclaredCells: details.notDeclaredCells
             + [.init(rowID: "sodium", headerID: "h1", nutrient: "sodium", printedLabel: "Sodium", printedValue: "Trace")],
             unreadServingsPerPack: nil, headerStates: details.headerStates)
-        XCTAssertThrowsError(try F.input(try F.manifest(details: details)))
+        // The retained answer prints that row too (the not-declared cells are re-derived from it, 12.3).
+        let base = F.wireText()
+        let wire = String(base.dropLast(2))
+            + #",{"printed_label":"Sodium","nutrient":"sodium","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"Trace","declared":"not_declared"}]}]}"#
+        XCTAssertThrowsError(try F.input(try F.manifest(details: details, wireText: wire)))
         // Without the conversion the same record verifies and sodium stays unknown.
-        let input = try F.input(try F.manifest(details: details, conversions: []))
+        let input = try F.input(try F.manifest(details: details, conversions: [], wireText: wire))
         XCTAssertTrue(F.verify(input))
         XCTAssertEqual(F.value(input, .sodium), .unknown(.notDeclared))
         // With the conversion admitted, sodium is 240 mg from salt at 2.5, and it survives save and reopen.

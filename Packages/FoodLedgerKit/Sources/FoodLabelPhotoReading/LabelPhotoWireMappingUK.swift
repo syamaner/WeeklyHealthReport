@@ -64,6 +64,12 @@ public enum LabelPhotoWireMappingUK {
             // The first header with an ID owns it, accepted or not, as the verifier reads it.
             headerIDs.insert(header.headerID)
             guard let basis = LabelBasis(rawValue: header.basis) else { continue }
+            // Codex round 3 fold: an adult reference amounts column given an amount basis is left out.
+            if LabelPhotoUKManifest.isAdultReferenceAmountColumn(printedText: header.printedText, basis: header.basis) {
+                warnings.append("reference_amounts_column: \(header.headerID)")
+                headerLeftOut = true
+                continue
+            }
             let printed = LabelPhotoUKManifest.printedBasis(header.printedText)
             switch basis {
             case .per100g, .per100ml:

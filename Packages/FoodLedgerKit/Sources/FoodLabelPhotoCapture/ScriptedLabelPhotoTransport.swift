@@ -36,7 +36,7 @@ public enum LabelPhotoSyntheticLabel {
         #"{"declined":true,"decline_reasons":["unsupported_language"],"language":"unknown","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[],"rows":[]}"#
 }
 
-/// The synthetic Japanese label the fake route reads with the Japanese label switch on
+/// The synthetic Japanese label the fake route reads with Japanese chosen as the label
 /// (docs/label-photo-ai-japan-v1.md J3, contract test 11). Rendered on device by the UI target
 /// from `lines`; never a real photo. One 1食(80g)当たり column with the five mandatory rows, a
 /// printed 0 (脂質, J6), a 糖質 row (read, not stored, J5), 食塩相当量 only (sodium converted under
@@ -74,7 +74,7 @@ public enum LabelPhotoSyntheticJapaneseLabel {
 }
 
 /// The synthetic Japanese label printing ranges (docs/label-photo-ai-japan-ranges-v1.md section 11):
-/// read with the Japanese label switch on under the `answer-ranges` scenario. Rendered on device from
+/// read with Japanese chosen as the label under the `answer-ranges` scenario. Rendered on device from
 /// `lines`; never a real photo. One 100g当たり column with the five mandatory rows, 食物繊維 printed as
 /// 0.5～1.2g and 食塩相当量 as 0.3～0.6g with no sodium row, so Confirm shows two range rows and a sodium
 /// range of 120 to 240 mg calculated under `salt_to_sodium_v1`. The scripted answer reads every value
@@ -101,11 +101,65 @@ public enum LabelPhotoSyntheticJapaneseRangedLabel {
     }()
 }
 
+/// The synthetic UK English label the fake route reads with UK English chosen as the label
+/// (docs/label-photo-ai-uk-v1.md U3, contract test 12). Rendered on device by the UI target from
+/// `lines` in a Latin face; never a real photo, and no Open Food Facts image (those are CC BY-SA 3.0).
+/// Per 100g, per 30g serving and %RI columns, kJ and kcal, a printed 0 for saturates (the U3 zero
+/// note), `<0.5g` sugars (an upper bound), `Trace` fibre (not declared, which the person may enter)
+/// and salt only (sodium calculated under `salt_to_sodium_v1`). The scripted answer reads every
+/// value as printed, under `label-photo-wire-schema-uk-v1`.
+public enum LabelPhotoSyntheticUKLabel {
+    /// The printed table, one line per row: label, then each column's value.
+    public static let lines: [[String]] = [
+        ["Nutrition"],
+        ["Typical values", "Per 100g", "Per 30g serving", "%RI*"],
+        ["Energy", "1046kJ", "314kJ"],
+        ["", "250kcal", "75kcal", "4%"],
+        ["Fat", "10.1g", "3.0g", "4%"],
+        ["of which saturates", "0g", "0g", "0%"],
+        ["Carbohydrate", "34.6g", "10.4g", "4%"],
+        ["of which sugars", "<0.5g", "<0.5g", "<1%"],
+        ["Fibre", "Trace", "Trace"],
+        ["Protein", "5.2g", "1.6g", "3%"],
+        ["Salt", "0.60g", "0.18g", "3%"],
+        ["*Reference intake of an average adult"],
+        ["This pack contains 4 servings"],
+    ]
+
+    static func row(_ label: String, _ nutrient: String, _ values: [(String, String, String)], parent: String = "none") -> String {
+        let cells = values.map { #"{"header_id":"\#($0.0)","printed_text":"\#($0.1)","declared":"\#($0.2)"}"# }
+        return #"{"printed_label":"\#(label)","nutrient":"\#(nutrient)","parent_nutrient":"\#(parent)","values":[\#(cells.joined(separator: ","))]}"#
+    }
+
+    /// The wire answer, under `label-photo-wire-schema-uk-v1`, the scripted model gives for the label.
+    public static let wireText: String = {
+        let rows = [
+            row("Energy", "energy_kj", [("h1", "1046kJ", "value"), ("h2", "314kJ", "value")]),
+            row("Energy", "energy_kcal", [("h1", "250kcal", "value"), ("h2", "75kcal", "value"), ("h3", "4%", "value")]),
+            row("Fat", "fat", [("h1", "10.1g", "value"), ("h2", "3.0g", "value"), ("h3", "4%", "value")]),
+            row("of which saturates", "saturates", [("h1", "0g", "value"), ("h2", "0g", "value"), ("h3", "0%", "value")], parent: "fat"),
+            row("Carbohydrate", "carbohydrate", [("h1", "34.6g", "value"), ("h2", "10.4g", "value"), ("h3", "4%", "value")]),
+            row("of which sugars", "sugars", [("h1", "<0.5g", "bound"), ("h2", "<0.5g", "bound"), ("h3", "<1%", "bound")],
+                parent: "carbohydrate"),
+            row("Fibre", "fibre", [("h1", "Trace", "not_declared"), ("h2", "Trace", "not_declared")]),
+            row("Protein", "protein", [("h1", "5.2g", "value"), ("h2", "1.6g", "value"), ("h3", "3%", "value")]),
+            row("Salt", "salt", [("h1", "0.60g", "value"), ("h2", "0.18g", "value"), ("h3", "3%", "value")]),
+        ]
+        let headers = #"[{"header_id":"h1","printed_text":"Per 100g","basis":"per_100g","state":"as_sold"},{"header_id":"h2","printed_text":"Per 30g serving","basis":"per_serving","state":"as_sold"},{"header_id":"h3","printed_text":"%RI*","basis":"reference_intake","state":"unstated"}]"#
+        return #"{"declined":false,"decline_reasons":[],"language":"en","serving_size_text":"unknown","servings_per_pack_text":"This pack contains 4 servings","headers":"# + headers + #","rows":["# + rows.joined(separator: ",") + "]}"
+    }()
+
+    /// A model decline for a label whose rows are not in English, under the UK schema.
+    public static let languageDeclineWireText =
+        #"{"declined":true,"decline_reasons":["not_english"],"language":"en","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[],"rows":[]}"#
+}
+
 /// A transport that never touches the network (L4: the route stays off until L5). It answers the
 /// catalogue check and each image request from a script, for the simulator journeys selected by a
-/// launch argument. It records nothing it is sent beyond a count. Every scenario serves both
-/// formats: a request whose schema is the Japan one (`label_image_extraction_japan_v1`) is
-/// answered with the Japanese label's wire text; every other request with the Taiwan bytes, unchanged.
+/// launch argument. It records nothing it is sent beyond a count. Every scenario serves every
+/// format: a request whose schema is the Japan one (`label_image_extraction_japan_v1`) is answered
+/// with the Japanese label's wire text, one whose schema is the UK one (`label_image_extraction_uk_v1`)
+/// with the UK English label's; every other request with the Taiwan bytes, unchanged.
 public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unchecked Sendable {
     public enum Scenario: String, CaseIterable, Sendable {
         /// Two values not found on the photo.
@@ -134,8 +188,8 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
     public func send(_ request: LabelPhotoHTTPRequest, timeout: TimeInterval, maximumBodyBytes: Int) async throws -> LabelPhotoHTTPResponse {
         if request.method == "GET" { return try catalogue(request) }
         let attempt: Int = lock.withLock { imageRequests += 1; return imageRequests }
-        let japan = Self.isJapan(request)
-        let wireText = japan ? LabelPhotoSyntheticJapaneseLabel.wireText : LabelPhotoSyntheticLabel.wireText
+        let japan = Self.isJapan(request), uk = Self.isUK(request)
+        let wireText = japan ? LabelPhotoSyntheticJapaneseLabel.wireText : uk ? LabelPhotoSyntheticUKLabel.wireText : LabelPhotoSyntheticLabel.wireText
         switch scenario {
         case .answer: return Self.reply(Self.answer(wireText))
         case .answerRanges: return Self.reply(Self.answer(japan ? LabelPhotoSyntheticJapaneseRangedLabel.wireText : wireText))
@@ -144,7 +198,8 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
             return Self.reply(Self.answer(wireText))
         case .declineLanguage:
             return Self.reply(Self.answer(japan ? LabelPhotoSyntheticJapaneseLabel.languageDeclineWireText
-                                                : LabelPhotoSyntheticLabel.languageDeclineWireText))
+                                          : uk ? LabelPhotoSyntheticUKLabel.languageDeclineWireText
+                                          : LabelPhotoSyntheticLabel.languageDeclineWireText))
         case .timeout: throw LabelPhotoTransportError.timedOut
         case .keyRejected: return Self.reply(status: 401, ["error": ["code": 401, "message": "no"]])
         case .quota: return Self.reply(status: 429, ["error": ["code": 429, "message": "quota"]])
@@ -157,10 +212,15 @@ public final class ScriptedLabelPhotoTransport: LabelPhotoHTTPTransporting, @unc
     }
 
     /// Whether the request asks for the Japan schema, read from its body's schema name.
-    static func isJapan(_ request: LabelPhotoHTTPRequest) -> Bool {
+    static func isJapan(_ request: LabelPhotoHTTPRequest) -> Bool { schemaName(request) == OpenRouterLabelPhotoRequest.japanSchemaName }
+
+    /// Whether the request asks for the UK English schema, read from its body's schema name.
+    static func isUK(_ request: LabelPhotoHTTPRequest) -> Bool { schemaName(request) == OpenRouterLabelPhotoRequest.ukSchemaName }
+
+    static func schemaName(_ request: LabelPhotoHTTPRequest) -> String? {
         guard let body = request.body, let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-              let format = object["response_format"] as? [String: Any], let schema = format["json_schema"] as? [String: Any] else { return false }
-        return schema["name"] as? String == OpenRouterLabelPhotoRequest.japanSchemaName
+              let format = object["response_format"] as? [String: Any], let schema = format["json_schema"] as? [String: Any] else { return nil }
+        return schema["name"] as? String
     }
 
     func catalogue(_ request: LabelPhotoHTTPRequest) throws -> LabelPhotoHTTPResponse {

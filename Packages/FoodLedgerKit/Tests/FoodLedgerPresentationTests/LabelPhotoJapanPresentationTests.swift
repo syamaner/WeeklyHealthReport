@@ -305,30 +305,30 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
 
     func testEveryJapanCodeHasItsOwnSentence() {
         XCTAssertEqual(LabelPhotoText.declines(["japanese_label_signs"]),
-                       ["This looks like a Japanese label. Turn on Japanese label, then read again."], "the Taiwan branch suggests the switch")
+                       ["This looks like a Japanese label. Choose Japanese as the label, then read again."], "the Taiwan branch suggests the choice")
         let codes = ["unsupported_script", "not_a_food_nutrition_panel", "japanese_required_row_missing", "japanese_script_missing",
                      "unsupported_language", "duplicate_values", "value_for_undeclared_column", "row_without_column"]
         var seen: Set<String> = []
         for code in codes {
-            let sentences = LabelPhotoText.declines([code], japaneseLabel: true)
+            let sentences = LabelPhotoText.declines([code], format: .japan)
             XCTAssertEqual(sentences.count, 1, code)
             XCTAssertNotEqual(sentences.first, LabelPhotoText.failedUnusable, code)
             XCTAssertTrue(seen.insert(sentences[0]).inserted, "\(code) has a sentence of its own")
         }
-        XCTAssertEqual(LabelPhotoText.declines(["not_japanese"], japaneseLabel: true), [LabelPhotoText.declinedNotJapanese],
+        XCTAssertEqual(LabelPhotoText.declines(["not_japanese"], format: .japan), [LabelPhotoText.declinedNotJapanese],
                        "the model's own decline under the Japan instruction")
-        XCTAssertEqual(LabelPhotoText.declines(["no_nutrition_table"], japaneseLabel: true), [LabelPhotoText.declinedNoTable])
-        XCTAssertEqual(LabelPhotoText.declines(["japanese_script_missing"], japaneseLabel: true),
-                       ["This does not look like a Japanese label. Turn off Japanese label for other labels, then read again."])
-        let language = LabelPhotoText.declines(["unsupported_language"], japaneseLabel: true)[0]
-        XCTAssertTrue(language.contains("Japanese"), "with the switch on, the language sentence does not name only Taiwan and English")
-        // With the switch off, the shared copy is unchanged.
-        XCTAssertEqual(LabelPhotoText.declines(["unsupported_language"]), LabelPhotoText.declines(["unsupported_language"], japaneseLabel: false))
+        XCTAssertEqual(LabelPhotoText.declines(["no_nutrition_table"], format: .japan), [LabelPhotoText.declinedNoTable])
+        XCTAssertEqual(LabelPhotoText.declines(["japanese_script_missing"], format: .japan),
+                       ["This does not look like a Japanese label. Choose another label for other labels, then read again."])
+        let language = LabelPhotoText.declines(["unsupported_language"], format: .japan)[0]
+        XCTAssertTrue(language.contains("Japanese"), "with Japanese chosen, the language sentence does not name only Taiwan and English")
+        // With Taiwan chosen, the shared copy is unchanged.
+        XCTAssertEqual(LabelPhotoText.declines(["unsupported_language"]), LabelPhotoText.declines(["unsupported_language"], format: .taiwan))
         XCTAssertFalse(LabelPhotoText.declines(["unsupported_language"])[0].contains("Japanese"))
     }
 
     func testJapanCopyHasNoEmDashOrMedicalWording() {
-        let copy = [LabelPhotoText.japaneseLabelToggle, LabelPhotoText.japaneseLabelHint, LabelPhotoText.japaneseLabelFooter,
+        let copy = [LabelPhotoText.labelChoiceTitle, LabelPhotoText.labelChoiceHint, LabelPhotoText.japaneseLabelFooter,
                     LabelPhotoText.japaneseSummary, LabelPhotoText.toCheck, LabelPhotoText.readNotStored, LabelPhotoText.japaneseZeroNote,
                     LabelPhotoText.estimateWholeTable, LabelPhotoText.sodiumFromSalt, LabelPhotoText.declinedJapaneseSigns,
                     LabelPhotoText.declinedJapaneseScript, LabelPhotoText.declinedJapaneseRowMissing, LabelPhotoText.declinedNotJapanese,
@@ -354,17 +354,17 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
                                                 "Fat, per 100 g: Checked by you", "Carbohydrate, per 100 g: Checked by you",
                                                 "Salt, per 100 g: Checked by you"])
         XCTAssertEqual(Array(lines.dropFirst(5)), [LabelPhotoText.japaneseZeroNote, LabelPhotoText.estimateWholeTable])
-        XCTAssertEqual(FoodLogText.source(family: .otherSource, basis: .per100Grams, isPlainWater: false, isLabelPhoto: true, japaneseLabel: true),
+        XCTAssertEqual(FoodLogText.source(family: .otherSource, basis: .per100Grams, isPlainWater: false, isLabelPhoto: true, labelFormat: .japan),
                        "From a label photo · per 100 g · Japanese label")
         XCTAssertEqual(FoodLogText.source(family: .otherSource, basis: .per100Grams, isPlainWater: false, isLabelPhoto: true),
                        "From a label photo · per 100 g · Traditional Chinese, Taiwan layout", "Taiwan unchanged")
     }
 
-    // MARK: The Japanese label switch (J3)
+    // MARK: The Label choice (UK U1, replacing the Japan J3 switch)
 
     final class Switch {
-        var stored = false
-        var writes: [Bool] = []
+        var stored: LabelPhotoFormat = .taiwan
+        var writes: [LabelPhotoFormat] = []
         /// The Name and Brand each Japan Confirm was built with.
         var japanDetails: [PastedLabelDetails] = []
     }
@@ -386,7 +386,7 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
             status: { script.status }, keyState: { script.key }, isOnline: { script.online }, consentOn: { script.consented },
             makeConfirm: { _, _, _ in taiwan },
             makeJapanConfirm: { _, _, details in store.japanDetails.append(details); return try japanSource ?? self.source() },
-            japaneseLabel: { store.stored }, setJapaneseLabel: { store.stored = $0; store.writes.append($0) }))
+            labelFormat: { store.stored }, setLabelFormat: { store.stored = $0; store.writes.append($0) }))
     }
 
     func ready(_ model: LabelPhotoScreenModel) async {
@@ -405,7 +405,7 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         let script = Base.Script(); script.consented = true
         script.outcome = .declined(["unsupported_language"])
         let model = try screen(script, switch: Switch())
-        XCTAssertFalse(model.japaneseLabel)
+        XCTAssertEqual(model.labelFormat, .taiwan)
         XCTAssertEqual(model.format, .taiwan)
         await ready(model)
         model.readTapped()
@@ -419,7 +419,7 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         let script = Base.Script(); script.consented = true
         let japan = try source()
         script.outcome = .japanReview(try review())
-        let store = Switch(); store.stored = true
+        let store = Switch(); store.stored = .japan
         let model = try screen(script, switch: store, japanSource: japan)
         model.choose(Data([1])); model.useCrop(.whole)
         await model.refresh()
@@ -441,19 +441,19 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         script.outcome = .japanReview(try review())
         let store = Switch()
         let model = try screen(script, switch: store, japanSource: japan)
-        model.setJapaneseLabel(true)
-        XCTAssertTrue(model.japaneseLabel)
-        XCTAssertEqual(store.writes, [true], "written through to the device preference")
-        XCTAssertTrue(try screen(script, switch: store).japaneseLabel, "a new screen reads it back")
+        model.setLabelFormat(.japan)
+        XCTAssertEqual(model.labelFormat, .japan)
+        XCTAssertEqual(store.writes, [.japan], "written through to the device preference")
+        XCTAssertEqual(try screen(script, switch: store).labelFormat, .japan, "a new screen reads it back")
         await ready(model)
         model.readTapped()
         try await waitUntil { model.confirmSource != nil }
         XCTAssertEqual(script.formats, [.japan])
         XCTAssertTrue(model.confirmSource === japan, "a Japan review opens the Japan Confirm")
         XCTAssertTrue(model.confirmSource?.isJapaneseLabel == true)
-        model.setJapaneseLabel(false)
-        XCTAssertEqual(store.writes, [true, false])
-        XCTAssertFalse(store.stored)
+        model.setLabelFormat(.taiwan)
+        XCTAssertEqual(store.writes, [.japan, .taiwan])
+        XCTAssertEqual(store.stored, .taiwan)
     }
 
     func testTogglingClearsADeclineAndIsRefusedWhileBusy() async throws {
@@ -464,21 +464,22 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         await ready(model)
         model.readTapped()
         try await waitUntil { !model.isBusy && script.reads == 1 }
-        XCTAssertEqual(model.phase, .declined(["This looks like a Japanese label. Turn on Japanese label, then read again."]))
-        model.setJapaneseLabel(true)
+        XCTAssertEqual(model.phase, .declined(["This looks like a Japanese label. Choose Japanese as the label, then read again."]))
+        model.setLabelFormat(.japan)
         XCTAssertEqual(model.phase, .editing, "the decline was for the other format")
         // Declines of a Japan read use the Japan sentences.
         script.outcome = .declined(["japanese_script_missing"])
         model.readTapped()
         try await waitUntil { !model.isBusy && script.reads == 2 }
         XCTAssertEqual(model.phase, .declined([LabelPhotoText.declinedNotJapanese]))
-        // While a read is under way the switch does not move.
+        // While a read is under way the choice does not move (UK test 10).
         script.hold = true
         model.readTapped()
         try await waitUntil { model.isBusy }
-        model.setJapaneseLabel(false)
-        XCTAssertTrue(model.japaneseLabel)
-        XCTAssertEqual(store.writes, [true])
+        model.setLabelFormat(.taiwan)
+        model.setLabelFormat(.uk)
+        XCTAssertEqual(model.labelFormat, .japan)
+        XCTAssertEqual(store.writes, [.japan])
         model.cancel()
         try await waitUntil { !model.isBusy }
     }
@@ -490,8 +491,8 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
         let model = LabelPhotoScreenModel(environment: .init(
             prepare: { _, _ in .success(Base.image) }, read: { _, _, _ in script.outcome }, status: { script.status },
             keyState: { script.key }, isOnline: { script.online }, consentOn: { script.consented }, makeConfirm: { _, _, _ in taiwan }))
-        XCTAssertFalse(model.japaneseLabel, "the default reader is off")
-        model.setJapaneseLabel(true)
+        XCTAssertEqual(model.labelFormat, .taiwan, "the default reader is Taiwan")
+        model.setLabelFormat(.japan)
         await ready(model)
         model.readTapped()
         try await waitUntil { !model.isBusy && model.phase != .reading }

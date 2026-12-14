@@ -6,6 +6,8 @@ Status: **contract, egress amendment and architecture gate, 2 December 2026; imp
 
 **Amendment, 8 December 2026 ([Confirm column choice v1](confirm-column-choice-v1.md) section 16, in force with #502 P3).** The person may switch the stored column to another printed amount column on Confirm. A switch writes `label-photo-ai-japan-v2`: the `label-photo-ai-japan-v1` members unchanged plus `column_choice`, verified by projecting onto a pasted `pasted-nutrition-label-v3` that carries the choice. A chosen per-serving column keeps rule A (its header's own exact weight, else per 1 count, never a serving line's), the serving line's mapping check stays against the fixed rule's column, and unread cells stay in the column the mapping put them in. A switch resets the photo checks: every resolution, correction, entry and entered salt conversion is cleared and the attention set is recomputed for the new column; nothing is read again or sent. An unswitched save writes `label-photo-ai-japan-v1` byte for byte as before, and `label-photo-serving-japan-v1` is unchanged. Japan v2 evidence raises the food contract to 15, as v1 does.
 
+**Amendment, 14 December 2026 ([UK English v1](label-photo-ai-uk-v1.md) U1, in force with #632 U3).** The "Japanese label" switch (J3) is replaced by a "Label" choice on the label photo screen with three values (Taiwan, Japanese, UK English), remembered per device. An existing switch value of on reads as Japanese, so no one's setting changes; Taiwan stays the default. Where this contract says the switch is on, read: Japanese is chosen. The Japan instruction, schema, records and verifier are unchanged.
+
 ## 1. Problem
 
 The owner travels to Japan in December 2026. Today every label route declines a Japanese label:
