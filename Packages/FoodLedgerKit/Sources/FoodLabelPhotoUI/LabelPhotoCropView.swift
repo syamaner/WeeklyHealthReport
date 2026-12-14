@@ -15,6 +15,7 @@ public struct LabelPhotoCropView: View {
     @State private var turns: Int
     @State private var dragStart: CGRect?
     @State private var pinchStart: CGRect?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init(photo: Data, initial: LabelCropRect, use: @escaping (LabelCropRect) -> Void, cancel: @escaping () -> Void) {
         image = UIImage(data: photo)
@@ -52,9 +53,15 @@ public struct LabelPhotoCropView: View {
             HStack {
                 Button("Cancel", action: cancel).frame(minHeight: 44)
                 Spacer()
-                Button { turns = (turns + 1) % 4 } label: { Label("Rotate", systemImage: "rotate.right") }
-                    .frame(minHeight: 44)
-                    .accessibilityValue("\(turns * 90) degrees")
+                // At accessibility sizes the three buttons cannot share a line with words, and "Rotate" would
+                // break mid-word, so it shows its icon alone (VoiceOver still reads "Rotate").
+                Button { turns = (turns + 1) % 4 } label: {
+                    Label("Rotate", systemImage: "rotate.right")
+                        .labelStyle(RotateLabelStyle(iconOnly: dynamicTypeSize.isAccessibilitySize))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Rotate")
+                .accessibilityValue("\(turns * 90) degrees")
                 Spacer()
                 Button("Use crop") {
                     if let crop = LabelCropRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height, quarterTurns: turns) {
@@ -67,6 +74,18 @@ public struct LabelPhotoCropView: View {
             .padding(.horizontal)
         }
         .padding(.vertical)
+    }
+
+    /// Title and icon, or the icon alone at accessibility text sizes; the title stays the accessibility label.
+    private struct RotateLabelStyle: LabelStyle {
+        let iconOnly: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            if iconOnly {
+                configuration.icon
+            } else {
+                Label(configuration).lineLimit(1).fixedSize()
+            }
+        }
     }
 
     /// The crop frame in view space. The crop is kept in upright-photo space; the display is
