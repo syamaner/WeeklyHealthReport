@@ -294,7 +294,11 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     public var sourceLine: String {
         let candidate = reading.candidate, stored = storedHeaderID
         let header = candidate.headers.first { $0.headerID == stored }
-        return LabelPhotoText.sourceLine(basis: LabelPhotoText.column(header?.basis ?? "per_100g"), format: labelFormat)
+        // A UK label names its column apart from another of the same basis (Codex review fold).
+        let ukName: String? = if case let .uk(review, _) = backing {
+            LabelPhotoText.ukColumnNames(candidate.headers, prepared: review.preparedHeaderIDs)[stored]
+        } else { nil }
+        return LabelPhotoText.sourceLine(basis: ukName ?? LabelPhotoText.column(header?.basis ?? "per_100g"), format: labelFormat)
     }
 
     private var reading: LabelPhotoReading {
@@ -576,9 +580,10 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         let columns = Dictionary(candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
         let items = Set(review.findings.items.map(\.id))
         let prepared = review.preparedHeaderIDs
+        let names = LabelPhotoText.ukColumnNames(candidate.headers, prepared: review.preparedHeaderIDs)
         var rows: [Row] = []
         for header in candidate.headers {
-            let column = LabelPhotoText.column(columns[header.headerID] ?? header.basis)
+            let column = names[header.headerID] ?? LabelPhotoText.column(columns[header.headerID] ?? header.basis)
             let isPrepared = prepared.contains(header.headerID)
             for cell in candidate.cells where cell.headerID == header.headerID {
                 let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
@@ -602,9 +607,21 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let unit = conversion.flatMap { PastedLabelSource.ledgerKeys[$0.nutrient]?.canonicalUnit.rawValue } ?? cell.canonicalUnit
                 let correctsAs = conversion.map { LabelPhotoText.ukCalculated(target: $0.nutrient, source: cell.nutrient) }
                 let shownTitle = correction != nil ? (correctsAs ?? title) : title
-                rows.append(Row(id: item, title: shownTitle, column: column,
-                                value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? cell.printedText,
-                                state: ukState(item, in: review), isAttentionItem: true, actions: actions, unit: unit, correctsAs: correctsAs))
+                var row = Row(id: item, title: shownTitle, column: column,
+                              value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? cell.printedText,
+                              state: ukState(item, in: review), isAttentionItem: true, actions: actions, unit: unit, correctsAs: correctsAs)
+                // A corrected value: checking it restores the label's reading (Codex review fold), so the
+                // action names that reading, and the value calculated from it, instead of "Matches the photo".
+                if correction != nil {
+                    let calculated = conversion.flatMap { record -> (name: String, amount: String, unit: String)? in
+                        guard let amount = Double(record.storedText), let key = PastedLabelSource.ledgerKeys[record.nutrient] else { return nil }
+                        return (Self.title(record.nutrient, printed: record.nutrient),
+                                FoodDisplayNumber.amount(amount, fraction: 0...1, locale: displayLocale), key.canonicalUnit.rawValue)
+                    }
+                    row.matchesTitle = LabelPhotoText.useLabelValue(cell.printedText, calculated: calculated)
+                    row.matchesSpoken = LabelPhotoText.useLabelValueSpoken(cell.printedText, calculated: calculated)
+                }
+                rows.append(row)
             }
             for unread in review.details.unreadCells where unread.headerID == header.headerID {
                 let title = Self.title(unread.nutrient, printed: unread.printedLabel)
@@ -619,7 +636,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 actions.append(.leaveUnknown)
                 // Salt entered for an unread salt row is in grams (stored as calculated sodium); any other value in its ledger unit.
                 let unit = unread.nutrient == "salt" ? "g" : (PastedLabelSource.ledgerKeys[unread.nutrient]?.canonicalUnit.rawValue ?? "g")
-                let value = review.enteredConversions[unread.item].map { "\(LabelPhotoText.rangeNumber($0.operandText, locale: displayLocale)) g" }
+                let value = review.enteredConversions[unread.item].map { Self.enteredSalt($0, locale: displayLocale) }
                     ?? correction.map { Self.text($0.corrected, locale: displayLocale) } ?? LabelPhotoText.notRead(printed: unread.printedValue)
                 rows.append(Row(id: unread.item, title: title, column: column, value: value, state: ukState(unread.item, in: review),
                                 isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.seenOnPhoto))
@@ -636,7 +653,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let unit = review.entryUnit(forNotDeclared: cell.item) ?? ""
                 var actions: [Action] = review.acceptsEntry(forNotDeclared: cell.item) ? [.correct] : []
                 if correction != nil { actions.append(.leaveUnknown) }
-                let value = review.enteredConversions[cell.item].map { "\(LabelPhotoText.rangeNumber($0.operandText, locale: displayLocale)) g" }
+                let value = review.enteredConversions[cell.item].map { Self.enteredSalt($0, locale: displayLocale) }
                     ?? correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed
                 // Salt is entered in grams, as printed; what is stored is the sodium calculated from it.
                 var row = Row(id: cell.item, title: title, column: column, value: value, state: correction == nil ? .notDeclared : .entered,
@@ -740,6 +757,12 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
 
     /// An entered or corrected value as shown: its number in the display `locale` at the precision typed
     /// ("0.80" is "0,80" in German). Display only; the stored text is unchanged.
+    /// The salt a person entered for a UK row, as entered: its comparator kept, so a bound is never
+    /// shown as an exact amount (Codex review fold).
+    static func enteredSalt(_ record: PastedLabelManifest.Conversion, locale: Locale) -> String {
+        text(.init(decimalText: record.operandText, unit: "g", comparator: record.comparator ?? "="), locale: locale)
+    }
+
     static func text(_ value: PastedLabelManifest.Correction.Value, locale: Locale = .current) -> String {
         let comparator = value.comparator == "=" ? "" : value.comparator + " "
         return comparator + LabelPhotoText.rangeNumber(value.decimalText, locale: locale) + (value.unit == "count" ? "" : " " + value.unit)

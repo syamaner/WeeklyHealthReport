@@ -298,6 +298,15 @@ public enum LabelPhotoText {
         "Use the label's range: \(rangeNumber(lower, locale: locale)) to \(rangeNumber(upper, locale: locale)) \(unit)"
             + (sodium.map { " · " + rangeCalculatedSodium(lower: $0.lower, upper: $0.upper) } ?? "")
     }
+    /// UK (Codex review fold): the check action once a read UK value was corrected. Checking it restores
+    /// the label's reading, so the action says so, with the value as printed and any value calculated from
+    /// it ("Use the label's value: 0.6g · Sodium 240 mg · Calculated"); never a silent "Matches the photo".
+    public static func useLabelValue(_ printed: String, calculated: (name: String, amount: String, unit: String)?) -> String {
+        "Use the label's value: \(printed)" + (calculated.map { " · \($0.name) \($0.amount) \($0.unit) · Calculated" } ?? "")
+    }
+    public static func useLabelValueSpoken(_ printed: String, calculated: (name: String, amount: String, unit: String)?) -> String {
+        "Use the label's value, \(printed)" + (calculated.map { "; \($0.name.lowercased()) \($0.amount) \(spokenUnit($0.unit)), calculated" } ?? "")
+    }
     public static func useLabelRangeSpoken(lower: String, upper: String, unit: String, sodium: (lower: String, upper: String)?,
                                            locale: Locale = .current) -> String {
         "Use the label's range, " + rangeSpoken(lower: lower, upper: upper, unit: unit, locale: locale)
@@ -425,6 +434,25 @@ public enum LabelPhotoText {
         default: "reference intake"
         }
     }
+
+    /// A UK label's column names (12.3, Codex review fold): the basis alone when no other column shares
+    /// it, otherwise the basis with the column's own portion weight ("per serving (12.5g)"), or its printed
+    /// heading when the weight does not tell them apart ("per serving (Per biscuit)"), so two portion
+    /// columns are never both read "per serving". As-prepared columns are named by their basis and
+    /// counted with no other column: their rows already say "As prepared, not stored".
+    public static func ukColumnNames(_ headers: [PastedLabelManifest.Candidate.Header], prepared: Set<String>) -> [String: String] {
+        var names: [String: String] = [:]
+        let byBasis = Dictionary(grouping: headers.filter { !prepared.contains($0.headerID) }, by: \.basis)
+        for header in headers where names[header.headerID] == nil {
+            let base = column(header.basis)
+            let peers = prepared.contains(header.headerID) ? [] : byBasis[header.basis] ?? []
+            guard peers.count > 1 else { names[header.headerID] = base; continue }
+            let weights = peers.compactMap(\.servingConversion)
+            let weight = header.servingConversion.flatMap { own in weights.filter { $0 == own }.count == 1 ? own : nil }
+            names[header.headerID] = "\(base) (\(weight ?? header.printedText))"
+        }
+        return names
+    }
 }
 
 /// A logged label photo on its saved entry (7.3, "Saved entry and Developer tools").
@@ -532,6 +560,7 @@ extension LabelPhotoSavedEntryText {
     /// not-declared value the person entered, then the U3 zero note where a stored cell printed 0.
     public static func ukStateLines(_ manifest: LabelPhotoUKManifest, estimatedKeys: [NutrientKey] = []) -> [String] {
         let columns = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
+        let names = LabelPhotoText.ukColumnNames(manifest.candidate.headers, prepared: manifest.readDetails.preparedHeaderIDs)
         var titles: [String: String] = [:]
         var nutrients: [String: String] = [:]
         for cell in manifest.candidate.cells {
@@ -541,12 +570,12 @@ extension LabelPhotoSavedEntryText {
                 .flatMap { $0.rowID == cell.rowID && $0.nutrient != cell.nutrient ? $0.nutrient : nil }
             let name = converted.map { LabelPhotoText.ukCalculated(target: $0, source: cell.nutrient) }
                 ?? LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel)
-            titles[item] = name + ", " + LabelPhotoText.column(columns[cell.headerID] ?? cell.basis)
+            titles[item] = name + ", " + (names[cell.headerID] ?? LabelPhotoText.column(columns[cell.headerID] ?? cell.basis))
             nutrients[item] = converted ?? cell.nutrient
         }
         for unread in manifest.readDetails.unreadCells where titles[unread.item] == nil {
             titles[unread.item] = LabelPhotoSourceModel.title(unread.nutrient, printed: unread.printedLabel) + ", "
-                + LabelPhotoText.column(columns[unread.headerID] ?? "")
+                + (names[unread.headerID] ?? LabelPhotoText.column(columns[unread.headerID] ?? ""))
             nutrients[unread.item] = unread.nutrient
         }
         let estimated = Set(estimatedKeys)
@@ -557,7 +586,7 @@ extension LabelPhotoSavedEntryText {
         }
         for cell in manifest.readDetails.notDeclaredCells where manifest.correctionItems.contains(cell.item) {
             lines.append(LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel) + ", "
-                         + LabelPhotoText.column(columns[cell.headerID] ?? "") + ": " + LabelPhotoText.notDeclared + ", "
+                         + (names[cell.headerID] ?? LabelPhotoText.column(columns[cell.headerID] ?? "")) + ": " + LabelPhotoText.notDeclared + ", "
                          + LabelPhotoText.enteredByYou.lowercased())
         }
         if LabelPhotoText.showsUKZeroNote(manifest.printedZeroCells, storedHeaderID: manifest.storedHeaderID) {

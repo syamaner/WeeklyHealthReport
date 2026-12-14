@@ -41,11 +41,12 @@ extension LabelPhotoUKEndToEndTests {
 
     func rebuilt(_ m: LabelPhotoUKManifest, corrections: [PastedLabelManifest.Correction]? = nil, correctionItems: [String]? = nil,
                  attention: [LabelPhotoUKManifest.Attention]? = nil,
-                 enteredConversions: [PastedLabelManifest.Conversion]? = nil) -> LabelPhotoUKManifest {
+                 enteredConversions: [PastedLabelManifest.Conversion]? = nil,
+                 readDetails: LabelPhotoUKManifest.ReadDetails? = nil) -> LabelPhotoUKManifest {
         LabelPhotoUKManifest(image: m.image, request: m.request, response: m.response, identityMapping: m.identityMapping, candidate: m.candidate,
                              locations: m.locations, storedHeaderID: m.storedHeaderID, conversions: m.conversions, flagsShown: m.flagsShown,
                              checksFailed: m.checksFailed, corrections: corrections ?? m.corrections, attention: attention ?? m.attention,
-                             enteredConversions: enteredConversions ?? m.enteredConversions, readDetails: m.readDetails,
+                             enteredConversions: enteredConversions ?? m.enteredConversions, readDetails: readDetails ?? m.readDetails,
                              correctionItems: correctionItems ?? m.correctionItems, name: m.name, brand: m.brand)
     }
 
@@ -110,5 +111,89 @@ extension LabelPhotoUKEndToEndTests {
                                       correctionItems: salt.correctionItems + salt.correctionItems)), "one sodium per column")
         // Entered salt with its conversion removed.
         XCTAssertTrue(refused(rebuilt(salt, enteredConversions: [])), "entered salt needs its conversion")
+    }
+
+    // MARK: Not-declared cells against the retained answer (Codex review fold)
+
+    func details(_ m: LabelPhotoUKManifest, notDeclared: [LabelPhotoUKManifest.Cell],
+                 unread: [LabelPhotoUKManifest.Cell]? = nil) -> LabelPhotoUKManifest.ReadDetails {
+        .init(unreadCells: unread ?? m.readDetails.unreadCells, notDeclaredCells: notDeclared,
+              unreadServingsPerPack: m.readDetails.unreadServingsPerPack, headerStates: m.readDetails.headerStates)
+    }
+
+    func fibreEntry(_ m: LabelPhotoUKManifest) -> PastedLabelManifest.Correction {
+        PastedLabelManifest.Correction(kind: .entered, nutrient: "fibre", rowID: nil, headerID: "h1", recognised: nil,
+                                       corrected: .init(decimalText: "1.2", unit: "g", comparator: "="),
+                                       at: Date(timeIntervalSince1970: TimeInterval(m.response.completedAt) / 1_000 + 1))
+    }
+
+    func testANotDeclaredCellTheAnswerNeverPrintedIsRefused() throws {
+        // No fibre row in the answer at all; the forger adds a Trace cell, an entry and its binding.
+        let noFibre = Self.standard.replacingOccurrences(
+            of: #"{"printed_label":"Fibre","nutrient":"fibre","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"Trace","declared":"not_declared"},{"header_id":"h2","printed_text":"Trace","declared":"not_declared"}]},"#, with: "")
+        XCTAssertNotEqual(noFibre, Self.standard)
+        let honest = try confirmedManifest(try review(try read(noFibre), wireText: noFibre))
+        XCTAssertFalse(refused(honest))
+        XCTAssertTrue(honest.readDetails.notDeclaredCells.isEmpty)
+        let invented = LabelPhotoUKManifest.Cell(rowID: "fibre", headerID: "h1", nutrient: "fibre", printedLabel: "Fibre", printedValue: "Trace")
+        XCTAssertTrue(refused(rebuilt(honest, corrections: [fibreEntry(honest)], correctionItems: ["fibre@h1"],
+                                      readDetails: details(honest, notDeclared: [invented]))), "an invented cell, answer unchanged")
+        XCTAssertTrue(refused(rebuilt(honest, readDetails: details(honest, notDeclared: [invented]))), "even with no entry bound to it")
+    }
+
+    func testANotDeclaredCellMustMatchTheAnswersTextAndLabel() throws {
+        let fibre = try confirmedManifest(try entered(Self.standard, "fibre@h1", "1.2"))
+        let cells = fibre.readDetails.notDeclaredCells
+        XCTAssertEqual(cells.map(\.item), ["fibre@h1", "fibre@h2"])
+        let otherText = cells.map { LabelPhotoUKManifest.Cell(rowID: $0.rowID, headerID: $0.headerID, nutrient: $0.nutrient,
+                                                               printedLabel: $0.printedLabel, printedValue: $0.headerID == "h1" ? "Tr" : $0.printedValue) }
+        XCTAssertTrue(refused(rebuilt(fibre, readDetails: details(fibre, notDeclared: otherText))), "printed text must match the answer")
+        let otherLabel = cells.map { LabelPhotoUKManifest.Cell(rowID: $0.rowID, headerID: $0.headerID, nutrient: $0.nutrient,
+                                                                printedLabel: "Dietary fibre", printedValue: $0.printedValue) }
+        XCTAssertTrue(refused(rebuilt(fibre, readDetails: details(fibre, notDeclared: otherLabel))), "the row label must match the answer")
+        XCTAssertTrue(refused(rebuilt(fibre, readDetails: details(fibre, notDeclared: Array(cells.prefix(1))))), "none may be dropped")
+    }
+
+    func testACellTheAnswerDeclaredAsAValueCannotBeMadeNotDeclared() throws {
+        // `Trace` declared as a value is unread (U1), an item to check; the forger recasts it as not declared.
+        let asValue = Self.standard.replacingOccurrences(of: #""printed_text":"Trace","declared":"not_declared"},{"header_id":"h2""#,
+                                                         with: #""printed_text":"Trace","declared":"value"},{"header_id":"h2""#)
+        XCTAssertNotEqual(asValue, Self.standard)
+        let reading = try read(asValue)
+        XCTAssertEqual(reading.ukDetails?.unreadCells.map(\.item), ["fibre@h1"])
+        let honest = try confirmedManifest(try review(reading, wireText: asValue))
+        XCTAssertFalse(refused(honest))
+        let unread = honest.readDetails.unreadCells
+        let forged = rebuilt(honest, corrections: [fibreEntry(honest)], correctionItems: ["fibre@h1"],
+                             attention: honest.attention.filter { $0.item != "fibre@h1" },
+                             readDetails: details(honest, notDeclared: unread + honest.readDetails.notDeclaredCells, unread: []))
+        XCTAssertTrue(refused(forged), "the answer declared it a value")
+    }
+
+    // MARK: Removal (Codex review fold)
+
+    func testARemovedEntryLeavesNoCorrectionOrConversionAfterSaveAndReopen() throws {
+        for (text, item, decimal, key) in [(Self.standard, "fibre@h1", "1.2", NutrientKey.fiber), (Self.traceSalt, "salt@h1", "0.6", .sodium)] {
+            let removed = try builder().removeEntry(notDeclared: item, in: try entered(text, item, decimal))
+            let input = try confirm(removed)
+            XCTAssertEqual(value(input, key), .unknown(.notDeclared), item)
+            let (service, saved) = try save(input)
+            let reopened = try XCTUnwrap(try service.reopen(logItemID: saved.logItem.logItemID))
+            XCTAssertTrue(verify(reopened.input), item)
+            let manifest = try XCTUnwrap(LabelPhotoUKSource.evidenceManifest(reopened.input, candidate: reopened.input.candidates[0])).members
+            XCTAssertTrue(manifest.corrections.isEmpty, "\(item): the entry is gone")
+            XCTAssertTrue(manifest.correctionItems.isEmpty, item)
+            XCTAssertTrue(manifest.enteredConversions.isEmpty, "\(item): and any conversion from it")
+            XCTAssertEqual(value(reopened.input, key), .unknown(.notDeclared), item)
+        }
+    }
+
+    func testAnEnteredSaltBoundKeepsItsComparator() throws {
+        let review = try builder().enter(notDeclared: "salt@h1", value: .init(decimalText: "0.5", unit: "g", comparator: "<"),
+                                         in: try self.review(try read(Self.traceSalt), wireText: Self.traceSalt))
+        let manifest = try confirmedManifest(review)
+        XCTAssertEqual(manifest.enteredConversions.first?.comparator, "<")
+        XCTAssertEqual(manifest.corrections.first?.corrected.comparator, "<")
+        XCTAssertFalse(refused(manifest))
     }
 }

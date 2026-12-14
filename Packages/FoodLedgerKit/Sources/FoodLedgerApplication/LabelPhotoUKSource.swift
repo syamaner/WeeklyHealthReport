@@ -538,6 +538,10 @@ public enum LabelPhotoUKSource {
         let accounted = Set(manifest.candidate.cells.filter { amount.contains($0.headerID) }.map(\.rowID)
                             + (details.unreadCells + details.notDeclaredCells).filter { amount.contains($0.headerID) }.map(\.rowID))
         var seen: [String: Int] = [:]
+        // The not-declared cells the mapping makes from this answer (12.3, Codex review fold): a labelled
+        // row's value declared `not_declared` whose text is a not-declared form, in a kept amount column.
+        let candidateBases = Dictionary(manifest.candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
+        var notDeclared: [LabelPhotoUKManifest.Cell] = []
         for (index, row) in rows.enumerated() {
             guard let label = row["printed_label"] as? String, let nutrient = row["nutrient"] as? String,
                   let values = row["values"] as? [[String: Any]] else { throw LabelPhotoSourceError.invalidManifest("wire rows") }
@@ -549,7 +553,17 @@ public enum LabelPhotoUKSource {
             let rowID = seen[base] == 1 ? base : "\(base)_\(seen[base]!)"
             let printed = !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard !printed || accounted.contains(rowID) else { throw LabelPhotoSourceError.invalidManifest("printed row not accounted for") }
+            guard printed else { continue }
+            for value in values {
+                guard value["declared"] as? String == "not_declared", let headerID = value["header_id"] as? String,
+                      let text = value["printed_text"] as? String, LabelPhotoUKManifest.isNotDeclared(text),
+                      let basis = candidateBases[headerID], basis != "reference_intake" else { continue }
+                notDeclared.append(.init(rowID: rowID, headerID: headerID, nutrient: nutrient, printedLabel: label, printedValue: text))
+            }
         }
+        // Exactly those, in answer order: a not-declared cell (and so any entry bound to one) is never
+        // invented, relabelled, given other text or taken from a value the answer declared.
+        guard details.notDeclaredCells == notDeclared else { throw LabelPhotoSourceError.invalidManifest("not declared cells against the answer") }
     }
 
     // MARK: Building

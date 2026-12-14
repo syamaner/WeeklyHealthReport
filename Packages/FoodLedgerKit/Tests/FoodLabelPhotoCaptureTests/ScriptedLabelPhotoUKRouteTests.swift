@@ -156,7 +156,7 @@ final class ScriptedLabelPhotoUKRouteTests: XCTestCase {
             imageEvidenceID: try LedgerID("00000000-0000-4000-8000-000000063211"),
             manifestEvidenceID: try LedgerID("00000000-0000-4000-8000-000000063210"), attachment: nil, locale: LedgerText("en_GB"))
         let fibre = try XCTUnwrap(input.candidates[0].candidate.nutrients.entries.first { $0.key == .fiber }?.value)
-        if case .measured = fibre { XCTFail("Trace is never a stored value: \(fibre)") }
+        XCTAssertEqual(fibre, .unknown(.notDeclared), "Trace is unknown, never zero and never a stored value")
     }
 
     func testTaiwanAndJapanReadsOnTheSameFlowAreUnchanged() async throws {

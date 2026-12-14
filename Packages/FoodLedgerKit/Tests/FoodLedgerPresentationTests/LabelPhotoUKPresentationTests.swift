@@ -254,6 +254,81 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
         XCTAssertEqual(protein.leaveUnknownAccessibilityLabel, protein.leaveUnknownTitle)
     }
 
+    /// Codex review fold: on a corrected UK value, checking restores the label's reading, so the action
+    /// names it (and the sodium calculated from salt); an uncorrected value keeps "Matches the photo".
+    func testACorrectedUKValuesCheckActionNamesTheLabelsReading() throws {
+        let model = try source()
+        XCTAssertEqual(model.rows.first { $0.id == "protein@h1" }?.matchesTitle, "Matches the photo")
+        XCTAssertNil(model.correct("protein@h1", text: "5.4"))
+        let protein = try XCTUnwrap(model.rows.first { $0.id == "protein@h1" })
+        XCTAssertEqual(protein.matchesTitle, "Use the label's value: 5.2g")
+        XCTAssertEqual(protein.matchesAccessibilityLabel, "Use the label's value, 5.2g")
+        XCTAssertNil(model.correct("salt@h1", text: "236"))
+        let salt = try XCTUnwrap(model.rows.first { $0.id == "salt@h1" })
+        XCTAssertEqual(salt.matchesTitle, "Use the label's value: 0.6g · Sodium 240 mg · Calculated")
+        XCTAssertEqual(salt.matchesAccessibilityLabel, "Use the label's value, 0.6g; sodium 240 milligrams, calculated")
+        model.matches("protein@h1")
+        let restored = try XCTUnwrap(model.rows.first { $0.id == "protein@h1" })
+        XCTAssertEqual(restored.value, "5.2g", "the label's reading is restored")
+        XCTAssertEqual(restored.state, .checked)
+        XCTAssertEqual(restored.matchesTitle, "Matches the photo")
+        // Japan keeps its wording: a corrected Japanese value still reads "Matches the photo".
+        let japan = try Japan().source()
+        XCTAssertNil(japan.correct("protein@h1", text: "5.4"))
+        XCTAssertEqual(japan.rows.first { $0.id == "protein@h1" }?.matchesTitle, "Matches the photo")
+    }
+
+    /// Codex review fold: two portion columns are never both read "per serving"; the weight, or the
+    /// printed heading, tells them apart, on Confirm and on the saved entry.
+    func testColumnsSharingABasisAreNamedApart() throws {
+        typealias Header = PastedLabelManifest.Candidate.Header
+        let headers: [Header] = [.init(headerID: "h1", printedText: "Per 100g", basis: "per_100g", servingConversion: nil),
+                                 .init(headerID: "h2", printedText: "Per biscuit (12.5g)", basis: "per_serving", servingConversion: "12.5g"),
+                                 .init(headerID: "h3", printedText: "Per 2 biscuits (25g)", basis: "per_serving", servingConversion: "25g"),
+                                 .init(headerID: "h4", printedText: "Per 100g as prepared", basis: "per_100g", servingConversion: nil)]
+        XCTAssertEqual(LabelPhotoText.ukColumnNames(headers, prepared: ["h4"]),
+                       ["h1": "per 100 g", "h2": "per serving (12.5g)", "h3": "per serving (25g)", "h4": "per 100 g"])
+        let unweighed: [Header] = [.init(headerID: "h2", printedText: "Per biscuit", basis: "per_serving", servingConversion: nil),
+                                   .init(headerID: "h3", printedText: "Per bar", basis: "per_serving", servingConversion: nil)]
+        XCTAssertEqual(LabelPhotoText.ukColumnNames(unweighed, prepared: []), ["h2": "per serving (Per biscuit)", "h3": "per serving (Per bar)"])
+        let sameWeight: [Header] = [.init(headerID: "h2", printedText: "Per biscuit (12.5g)", basis: "per_serving", servingConversion: "12.5g"),
+                                    .init(headerID: "h3", printedText: "Per piece (12.5g)", basis: "per_serving", servingConversion: "12.5g")]
+        XCTAssertEqual(LabelPhotoText.ukColumnNames(sameWeight, prepared: []),
+                       ["h2": "per serving (Per biscuit (12.5g))", "h3": "per serving (Per piece (12.5g))"])
+        // The saved entry's lines use the same names.
+        var review = try review()
+        for item in review.unresolved { review = try builder.check(item, in: review) }
+        let m = try builder.manifest(review, details: PastedLabelDetails(name: "Synthetic oat biscuits", brand: nil, fortification: .no))
+        let candidate = PastedLabelManifest.Candidate(route: m.candidate.route, inputSHA256: m.candidate.inputSHA256, declined: false,
+            declineReasons: [], wouldMarkReady: true, language: "en", servingSize: nil, servingsPerPack: nil, headers: Array(headers.prefix(3)),
+            cells: [Self.cell("fat", "fat", "Fat", "10.1g", "10.1", "g"),
+                    Self.cell("fat", "fat", "Fat", "1.3g", "1.3", "g", header: "h2", basis: "per_serving", serving: "12.5g"),
+                    Self.cell("fat", "fat", "Fat", "2.5g", "2.5", "g", header: "h3", basis: "per_serving", serving: "25g")], warnings: [])
+        let at = m.attention[0].at
+        let shown = LabelPhotoUKManifest(image: m.image, request: m.request, response: m.response, identityMapping: m.identityMapping,
+            candidate: candidate, locations: m.locations, storedHeaderID: "h1", conversions: [], flagsShown: [], checksFailed: [], corrections: [],
+            attention: ["fat@h1", "fat@h2", "fat@h3"].map { .init(item: $0, reasons: [.unevaluatedLocale], resolution: .checked, at: at) },
+            readDetails: .init(unreadCells: [], notDeclaredCells: [], unreadServingsPerPack: nil,
+                               headerStates: ["h1", "h2", "h3"].map { .init(headerID: $0, state: "as_sold") }),
+            correctionItems: [], name: m.name, brand: m.brand)
+        XCTAssertEqual(LabelPhotoSavedEntryText.ukStateLines(shown), ["Fat, per 100 g: Checked by you", "Fat, per serving (12.5g): Checked by you",
+                                                                      "Fat, per serving (25g): Checked by you"])
+    }
+
+    /// Codex review fold: entered salt keeps its comparator when shown, so a bound is never an amount.
+    func testEnteredSaltKeepsItsComparator() {
+        func record(_ comparator: String?) -> PastedLabelManifest.Conversion {
+            .init(nutrient: "sodium", rule: "salt_to_sodium_v1", ruleVersion: "pasted-label-conversions-v1", sourceHeaderID: "h1",
+                  sourceRowID: "salt", operandText: "0.5", operandUnit: "g_salt", factorText: "2.5", intermediateText: "200.000000",
+                  storedText: "200.0", comparator: comparator)
+        }
+        let locale = Locale(identifier: "en_GB")
+        XCTAssertEqual(LabelPhotoSourceModel.enteredSalt(record("<"), locale: locale), "< 0.5 g")
+        XCTAssertEqual(LabelPhotoSourceModel.enteredSalt(record("<="), locale: locale), "<= 0.5 g")
+        XCTAssertEqual(LabelPhotoSourceModel.enteredSalt(record(nil), locale: locale), "0.5 g")
+        XCTAssertEqual(LabelPhotoSourceModel.enteredSalt(record("="), locale: locale), "0.5 g")
+    }
+
     // MARK: Decline copy and the Label choice copy (U1, section 6)
 
     func testEveryUKCodeHasItsOwnSentenceAndTaiwanCopyIsUnchanged() {
@@ -272,8 +347,8 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
         XCTAssertEqual(LabelPhotoText.declines(["not_a_food_nutrition_panel"], format: .uk), [LabelPhotoText.declinedSupplement])
         XCTAssertEqual(LabelPhotoText.declines(["no_nutrition_table"], format: .uk), [LabelPhotoText.declinedNoTable])
         // The UK sentences never reach a Taiwan or Japan read.
-        XCTAssertEqual(LabelPhotoText.declines(["as_prepared_only"]), LabelPhotoText.declines(["as_prepared_only"], format: .taiwan))
-        XCTAssertNotEqual(LabelPhotoText.declines(["layout_not_supported"]), [LabelPhotoText.declinedNotUK])
+        XCTAssertEqual(LabelPhotoText.declines(["as_prepared_only"]), ["The app could not read the table in this photo. Crop to one nutrition table, then try again."])
+        XCTAssertEqual(LabelPhotoText.declines(["layout_not_supported"]), ["The app cannot read this label layout yet. It reads Traditional Chinese (Taiwan layout) labels."])
         XCTAssertNotEqual(LabelPhotoText.declines(["unsupported_language"], format: .japan), [LabelPhotoText.declinedUKLanguage])
     }
 

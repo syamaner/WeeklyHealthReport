@@ -214,9 +214,13 @@ final class LabelPhotoUKContractTests: XCTestCase {
         details = UK.ReadDetails(unreadCells: [], notDeclaredCells: details.notDeclaredCells
             + [.init(rowID: "sodium", headerID: "h1", nutrient: "sodium", printedLabel: "Sodium", printedValue: "Trace")],
             unreadServingsPerPack: nil, headerStates: details.headerStates)
-        XCTAssertThrowsError(try F.input(try F.manifest(details: details)))
+        // The retained answer prints that row too (the not-declared cells are re-derived from it, 12.3).
+        let base = F.wireText()
+        let wire = String(base.dropLast(2))
+            + #",{"printed_label":"Sodium","nutrient":"sodium","parent_nutrient":"none","values":[{"header_id":"h1","printed_text":"Trace","declared":"not_declared"}]}]}"#
+        XCTAssertThrowsError(try F.input(try F.manifest(details: details, wireText: wire)))
         // Without the conversion the same record verifies and sodium stays unknown.
-        let input = try F.input(try F.manifest(details: details, conversions: []))
+        let input = try F.input(try F.manifest(details: details, conversions: [], wireText: wire))
         XCTAssertTrue(F.verify(input))
         XCTAssertEqual(F.value(input, .sodium), .unknown(.notDeclared))
         // With the conversion admitted, sodium is 240 mg from salt at 2.5, and it survives save and reopen.
