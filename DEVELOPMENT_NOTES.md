@@ -6150,3 +6150,20 @@ T1 route spend (OpenRouter, the approved label photo route, not agent usage): $0
 Excluded: this edit, the commit and the push, hosted checks, simulator journey QA (not run), and any later review or merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 14 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-14-U3P: Claude Code label photo Confirm polish after the U3 walk-through (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`) fixed the findings of the U3 simulator walk-through through one implementation agent:
+- Confirm's Source footer on the label photo routes no longer points to the pasted route's Edit label text; a saved entry marks calculated values as Confirm does; the UK stored-column salt row says what it is, or would be, stored as;
+- clearer decline, retry and value dialog copy, Change my value prefilled, the printed value kept as a secondary line on entered and left-unknown rows, a single Try again after a failure, an icon-only Rotate at accessibility sizes, and a Taiwan footer in the Japanese and UK pattern;
+- a blind invariant review (PASS WITH CHANGES) and a blind defect review, which both found that the prefill could read a value of 1000 or more back a thousand times smaller; that and three Lows were folded; a simulator re-check of every fixed screen passed.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Polish implementation, reviews, simulator re-check, folds and gates | 43,982,298 (42,932,282) | 1,049,428 | 155,452 | 44,137,750 | **$17.10** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-14T12:34:01Z` (UTC, from this branch to the measurement before this edit at 2026-12-14T13:18Z; exact USD 17.1037394; 996,511 5-minute and 52,917 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: the U3 walk-through and merge before the window, this edit, the last two gates, the commit and the push, hosted checks, and any later review or merge. No route spend: the simulator used only the scripted route.
+
+Pricing: as the U3 row above (rates recorded on 29 November 2026, not rechecked on 14 December). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
