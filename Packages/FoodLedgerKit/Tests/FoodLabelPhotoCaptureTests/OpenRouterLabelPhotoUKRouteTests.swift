@@ -53,7 +53,7 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
         let schema = try XCTUnwrap(Request.resource(Request.ukWireSchemaResource))
         XCTAssertEqual(try digester.sha256(instruction).value, Request.ukInstructionSHA256)
         XCTAssertEqual(try digester.sha256(schema).value, Request.ukWireSchemaSHA256)
-        XCTAssertEqual(Request.ukInstructionSHA256, "949e400bbcd3d447ee3ddc48d885eb20e17137c469935a912ca5f8416ce0367e")
+        XCTAssertEqual(Request.ukInstructionSHA256, "d52b27b51f424160211fc98f94e5d5363ac52d50911731a80a6f5e30192df879")
         XCTAssertEqual(Request.ukWireSchemaSHA256, "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8")
         XCTAssertEqual(Request.ukSchemaName, "label_image_extraction_uk_v1")
         XCTAssertEqual(Request.ukInstructionResource, "label-photo-instruction-uk-v1.txt")
@@ -98,8 +98,10 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
                        "per 30g serving", "1/2 pack (150g)", "per biscuit (12.5g)", "as_prepared", "as_sold", "unstated",
                        "made up", "reconstituted", "of which saturates", "of which sugars", "Salt is salt", "Sodium, when printed, is sodium",
                        "Fibre", "polyols and starch", "as unrecognised", "never leave out a printed row", "Do not copy a separate vitamins and minerals table",
-                       "vitamin and mineral rows", "Do not copy a reference intake column", "they are not ledger nutrients",
-                       "as consumed with no other preparation named", "as consumed together with a preparation", "negligible amounts",
+                       "vitamin and mineral rows", "they are not ledger nutrients", "its %RI column included",
+                       "the only columns not copied are those of a separate vitamins and minerals table",
+                       "as consumed with no preparation and nothing added named", "as consumed together with a preparation or an added ingredient",
+                       "Per 100g as consumed with milk", "per 30g serving with 125ml of semi-skimmed milk", "negligible amounts",
                        "Reference intake of an average adult", "running text", "Write \"unknown\"", "Do not guess",
                        "language en", "en_multi", "English row labels", "no_nutrition_table", "not_english", "multiple_panels",
                        "unrecognised_basis", "values_not_bound", "Do not report a confidence score"] {
@@ -176,7 +178,7 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
     }
 
     /// The UK body on the current route (v3, google-vertex/global).
-    static let goldenUKBodySHA256 = "cb3ec02380e364b0a1d481fd5fccf3f61e1f35985cc90829f52b1ade4d77339d"
+    static let goldenUKBodySHA256 = "d1fc06d1a9c60b5f1846b7d886b98120fd892dd2e03d8c174e4c49b8cb19ee94"
 
     /// The UK body differs from the Japan body only in the instruction text, the schema and its name.
     func testTheUKBodyDiffersFromTheJapanBodyOnlyInInstructionAndSchema() throws {

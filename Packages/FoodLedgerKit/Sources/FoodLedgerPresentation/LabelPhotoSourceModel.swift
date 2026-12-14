@@ -613,10 +613,14 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 // A corrected value: checking it restores the label's reading (Codex review fold), so the
                 // action names that reading, and the value calculated from it, instead of "Matches the photo".
                 if correction != nil {
-                    let calculated = conversion.flatMap { record -> (name: String, amount: String, unit: String)? in
+                    let calculated = conversion.flatMap { record -> LabelPhotoText.CalculatedValue? in
                         guard let amount = Double(record.storedText), let key = PastedLabelSource.ledgerKeys[record.nutrient] else { return nil }
-                        return (Self.title(record.nutrient, printed: record.nutrient),
-                                FoodDisplayNumber.amount(amount, fraction: 0...1, locale: displayLocale), key.canonicalUnit.rawValue)
+                        // A bound is rounded outward to a whole number, so the shown bound still holds the printed one.
+                        let bounded = record.comparator.map { $0 != "=" } ?? false
+                        let shown = bounded ? FoodDisplayNumber.amount(amount.rounded(.up), fraction: 0...0, locale: displayLocale)
+                            : FoodDisplayNumber.amount(amount, fraction: 0...1, locale: displayLocale)
+                        return (Self.title(record.nutrient, printed: record.nutrient), shown, key.canonicalUnit.rawValue,
+                                bounded ? record.comparator : nil)
                     }
                     row.matchesTitle = LabelPhotoText.useLabelValue(cell.printedText, calculated: calculated)
                     row.matchesSpoken = LabelPhotoText.useLabelValueSpoken(cell.printedText, calculated: calculated)
@@ -638,8 +642,11 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let unit = unread.nutrient == "salt" ? "g" : (PastedLabelSource.ledgerKeys[unread.nutrient]?.canonicalUnit.rawValue ?? "g")
                 let value = review.enteredConversions[unread.item].map { Self.enteredSalt($0, locale: displayLocale) }
                     ?? correction.map { Self.text($0.corrected, locale: displayLocale) } ?? LabelPhotoText.notRead(printed: unread.printedValue)
+                // With a value the person entered, "Seen on the photo" clears it (the label printed nothing
+                // readable), so it says so plainly (Codex round 2 fold).
+                let matchesTitle = correction != nil ? LabelPhotoText.removeValue : LabelPhotoText.seenOnPhoto
                 rows.append(Row(id: unread.item, title: title, column: column, value: value, state: ukState(unread.item, in: review),
-                                isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.seenOnPhoto))
+                                isAttentionItem: true, actions: actions, unit: unit, matchesTitle: matchesTitle))
             }
             for cell in review.notDeclaredCells where cell.headerID == header.headerID {
                 let title = Self.title(cell.nutrient, printed: cell.printedLabel)
@@ -685,9 +692,17 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             var actions: [Action] = attention ? [.matches] : []
             if editable { actions.append(.correct) }
             if attention { actions.append(.leaveUnknown) }
-            return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed ?? "",
-                       state: attention ? ukState(id, in: review) : (correction == nil ? .found : .entered), isAttentionItem: attention,
-                       actions: actions, unit: unit, matchesTitle: unread ? LabelPhotoText.seenOnPhoto : LabelPhotoText.matchesPhoto)
+            // A corrected serving line: checking it restores the printed line, so the action names it
+            // ("Use the label's value: 30g"); a corrected unread line clears the value (Codex round 2 fold).
+            let printedUnread = id == PastedLabelManifest.Correction.servingsPerPack && candidate.servingsPerPack == nil
+                && review.details.unreadServingsPerPack != nil
+            let matchesTitle = correction == nil ? (unread ? LabelPhotoText.seenOnPhoto : LabelPhotoText.matchesPhoto)
+                : printedUnread ? LabelPhotoText.removeValue : LabelPhotoText.useLabelValue(printed ?? "", calculated: nil)
+            var row = Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed ?? "",
+                          state: attention ? ukState(id, in: review) : (correction == nil ? .found : .entered), isAttentionItem: attention,
+                          actions: actions, unit: unit, matchesTitle: matchesTitle)
+            if correction != nil, !printedUnread, let printed { row.matchesSpoken = LabelPhotoText.useLabelValueSpoken(printed, calculated: nil) }
+            return row
         }
     }
 

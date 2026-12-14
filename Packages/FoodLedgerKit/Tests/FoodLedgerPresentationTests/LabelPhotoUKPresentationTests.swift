@@ -101,10 +101,20 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
               requestedAt: 1_792_899_900_000, completedAt: 1_792_899_910_000)
     }
 
+    /// The fixture conversions, plus sodium calculated from a bounded salt (`<0.5g`).
+    struct FixtureConversions: PastedLabelConversionChecking {
+        func storedTextMatches(_ record: PastedLabelManifest.Conversion) -> Bool {
+            Japan.FixtureConversions().storedTextMatches(record) || record == LabelPhotoUKPresentationTests.boundedSodium
+        }
+    }
+    nonisolated static let boundedSodium = PastedLabelManifest.Conversion(nutrient: "sodium", rule: "salt_to_sodium_v1",
+        ruleVersion: "pasted-label-conversions-v1", sourceHeaderID: "h1", sourceRowID: "salt", operandText: "0.5", operandUnit: "g_salt",
+        factorText: "2.5", intermediateText: "200.000000", storedText: "200.0", comparator: "<", rounding: "outward")
+
     let clock = Base.Clock()
     var builder: LabelPhotoUKConfirmation {
         LabelPhotoUKConfirmation(clock: clock, encoder: FoundationCanonicalJSONEncoder(), digester: Base.digester,
-                                 conversions: Japan.FixtureConversions())
+                                 conversions: FixtureConversions())
     }
 
     func review(zeroElsewhere: Bool = false) throws -> LabelPhotoUKReview {
@@ -276,6 +286,91 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
         let japan = try Japan().source()
         XCTAssertNil(japan.correct("protein@h1", text: "5.4"))
         XCTAssertEqual(japan.rows.first { $0.id == "protein@h1" }?.matchesTitle, "Matches the photo")
+    }
+
+    /// A variant of the fixture review: other cells or conversions, printed serving lines and unread cells.
+    func variant(cells: [PastedLabelManifest.Candidate.Cell]? = nil, conversions: [PastedLabelManifest.Conversion]? = nil,
+                 servingSize: PastedLabelManifest.Candidate.ServingSize? = nil, unread: [UK.Cell] = [],
+                 unreadServingsPerPack: String? = nil) throws -> LabelPhotoSourceModel {
+        let base = Self.candidate()
+        let candidate = PastedLabelManifest.Candidate(route: base.route, inputSHA256: base.inputSHA256, declined: false, declineReasons: [],
+            wouldMarkReady: true, language: "en", servingSize: servingSize, servingsPerPack: nil, headers: base.headers,
+            cells: cells ?? base.cells, warnings: base.warnings)
+        let details = UK.ReadDetails(unreadCells: unread, notDeclaredCells: [Self.fibre], unreadServingsPerPack: unreadServingsPerPack,
+                                     headerStates: Self.details().headerStates)
+        let r = Self.reading()
+        let reading = LabelPhotoReading(imageSHA256: r.imageSHA256, candidate: candidate, inferredFormat: r.inferredFormat, gate: r.gate,
+            checks: [], conversions: conversions ?? r.conversions, storedHeaderID: "h1", versions: r.versions, format: .uk, ukDetails: details)
+        // The answer and the locations follow the variant: a bounded salt, an unread sugars row, the serving lines.
+        var wire = Self.wireText()
+        if candidate.cells.contains(where: { $0.nutrient == "salt" && $0.comparator == "<" }) {
+            wire = wire.replacingOccurrences(of: #""printed_text":"0.6g","declared":"value""#, with: #""printed_text":"<0.5g","declared":"bound""#)
+        }
+        for cell in unread {
+            wire = String(wire.dropLast(2)) + #",{"printed_label":"\#(cell.printedLabel)","nutrient":"\#(cell.nutrient)","parent_nutrient":"carbohydrate","values":[{"header_id":"h1","printed_text":"\#(cell.printedValue)","declared":"value"}]}]}"#
+        }
+        if let servingSize { wire = wire.replacingOccurrences(of: #""serving_size_text":"unknown""#, with: #""serving_size_text":"\#(servingSize.printedText)""#) }
+        if let unreadServingsPerPack {
+            wire = wire.replacingOccurrences(of: #""servings_per_pack_text":"unknown""#, with: #""servings_per_pack_text":"\#(unreadServingsPerPack)""#)
+        }
+        let reply = Self.reply()
+        let shownReply = LabelPhotoWireReply(wireText: wire, model: reply.model, provider: reply.provider, generationID: reply.generationID,
+            finishReason: reply.finishReason, attempts: reply.attempts, usage: reply.usage, requestedAt: reply.requestedAt, completedAt: reply.completedAt)
+        let base0 = Self.locations()
+        var records = candidate.cells.map { LabelPhotoManifest.Location(item: LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID),
+                                                                                status: .found, region: base0.records[0].region) }
+        if servingSize != nil { records.append(.init(item: PastedLabelManifest.Correction.servingSize, status: .notFound, region: nil)) }
+        if unreadServingsPerPack != nil { records.append(.init(item: PastedLabelManifest.Correction.servingsPerPack, status: .notFound, region: nil)) }
+        let locations = LabelPhotoManifest.Locations(locatorVersion: base0.locatorVersion, visionRevision: base0.visionRevision,
+                                                     languages: base0.languages, records: records)
+        return try source(try builder.review(reading: reading, image: Base.image, reply: shownReply, request: Self.request(),
+                                             locations: locations))
+    }
+
+    /// Codex round 2 fold: sodium calculated from a bounded salt keeps its bound in the restore action,
+    /// rounded outward, on screen and in VoiceOver.
+    func testTheRestoreActionKeepsACalculatedBound() throws {
+        let bounded = Self.cells().map { $0.nutrient == "salt" && $0.headerID == "h1"
+            ? PastedLabelManifest.Candidate.Cell(rowID: "salt", parentRowID: nil, nutrient: "salt", printedLabel: "Salt", headerID: "h1",
+                                                 basis: "per_100g", printedText: "<0.5g", comparator: "<", decimalText: "0.5", unit: "g",
+                                                 canonicalUnit: "g", servingConversion: "not_applicable") : $0 }
+        let model = try variant(cells: bounded, conversions: [Self.boundedSodium])
+        XCTAssertNil(model.correct("salt@h1", text: "150"))
+        let salt = try XCTUnwrap(model.rows.first { $0.id == "salt@h1" })
+        XCTAssertEqual(salt.matchesTitle, "Use the label's value: <0.5g · Sodium less than 200 mg · Calculated")
+        XCTAssertEqual(salt.matchesAccessibilityLabel, "Use the label's value, <0.5g; sodium less than 200 milligrams, calculated")
+    }
+
+    /// Codex round 2 fold: on UK rows a corrected serving line names the printed line it restores, and on a
+    /// printed but unread value the person entered, the action that clears it says so.
+    func testUKRestoreAndClearActionsSayWhatTheyDo() throws {
+        let sugars = UK.Cell(rowID: "sugars", headerID: "h1", nutrient: "sugars", printedLabel: "of which sugars", printedValue: "approx 1g")
+        let model = try variant(servingSize: .init(printedText: "30g", decimalText: "30", unit: "g", canonicalUnit: "g"), unread: [sugars],
+                                unreadServingsPerPack: "about 5")
+        let serving = try XCTUnwrap(model.servingRows.first { $0.id == PastedLabelManifest.Correction.servingSize })
+        XCTAssertEqual(serving.matchesTitle, "Matches the photo")
+        XCTAssertNil(model.correct(PastedLabelManifest.Correction.servingSize, text: "35"))
+        let corrected = try XCTUnwrap(model.servingRows.first { $0.id == PastedLabelManifest.Correction.servingSize })
+        XCTAssertEqual(corrected.value, "35 g")
+        XCTAssertEqual(corrected.matchesTitle, "Use the label's value: 30g")
+        XCTAssertEqual(corrected.matchesAccessibilityLabel, "Use the label's value, 30g")
+        model.matches(PastedLabelManifest.Correction.servingSize)
+        XCTAssertEqual(model.servingRows.first { $0.id == PastedLabelManifest.Correction.servingSize }?.value, "30g", "the printed line is restored")
+
+        XCTAssertEqual(model.rows.first { $0.id == "sugars@h1" }?.matchesTitle, "Seen on the photo")
+        XCTAssertNil(model.correct("sugars@h1", text: "1.0"))
+        let entered = try XCTUnwrap(model.rows.first { $0.id == "sugars@h1" })
+        XCTAssertEqual(entered.value, "1.0 g")
+        XCTAssertEqual(entered.matchesTitle, "Remove my value")
+        model.matches("sugars@h1")
+        let cleared = try XCTUnwrap(model.rows.first { $0.id == "sugars@h1" })
+        XCTAssertEqual(cleared.value, "Not read: approx 1g", "the entered value is gone; the row stays unknown")
+        XCTAssertEqual(cleared.matchesTitle, "Seen on the photo")
+
+        let pack = PastedLabelManifest.Correction.servingsPerPack
+        XCTAssertEqual(model.servingRows.first { $0.id == pack }?.matchesTitle, "Seen on the photo")
+        XCTAssertNil(model.correct(pack, text: "5"))
+        XCTAssertEqual(model.servingRows.first { $0.id == pack }?.matchesTitle, "Remove my value")
     }
 
     /// Codex review fold: two portion columns are never both read "per serving"; the weight, or the

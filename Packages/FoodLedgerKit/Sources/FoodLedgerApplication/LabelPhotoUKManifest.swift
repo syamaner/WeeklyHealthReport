@@ -353,9 +353,11 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     static let slashSpacePattern = try! NSRegularExpression(pattern: #"\s*/\s*"#)
     /// The preparation wordings (U4). "As consumed" alone means as eaten, which is as sold (T1 fold,
     /// 12.3), so it is not one of them; paired with one of them ("as consumed, made up with milk") the
-    /// header is still as prepared through that word.
+    /// header is still as prepared through that word. A whole-word `with` names an added ingredient
+    /// ("as consumed with milk", "with 125ml of semi-skimmed milk"), so it counts as a preparation too
+    /// (Codex round 2 fold): when in doubt a column is never stored.
     static let preparationPattern = try! NSRegularExpression(
-        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|diluted|cooked|rehydrated)(?![a-z])"#)
+        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|with|diluted|cooked|rehydrated)(?![a-z])"#)
     static let twoBasisPattern = try! NSRegularExpression(
         pattern: #"(?<![0-9.,])100(g/(100)?ml|ml/(100)?g)(?![a-z0-9])"#)
     static let massPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,/])([0-9]+(?:\.[0-9]+)?)\s*(g|ml)(?![a-z0-9])"#)
@@ -439,7 +441,8 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     }
 
     /// U4: whether a header's printed text names a preparation (`prepared`, `made up`,
-    /// `reconstituted`, `as served`, `when prepared`, `made with`). Such a column is as prepared
+    /// `reconstituted`, `as served`, `when prepared`, `made with`, `diluted`, `cooked`, `rehydrated`)
+    /// or an added ingredient (a whole-word `with`). Such a column is as prepared
     /// whatever state the answer gave it: it is still read, but never stored and never offered.
     public static func namesPreparation(_ text: String) -> Bool {
         !matches(preparationPattern, normalised(text)).isEmpty

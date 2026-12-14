@@ -201,17 +201,21 @@ final class LabelPhotoUKContractTests: XCTestCase {
     func testAsConsumedAloneIsAsSoldAndPairedWithAPreparationIsAsPrepared() throws {
         // T1 fold (12.3): "Per 100g as Consumed" is the product as eaten; stored as sold, it verifies.
         XCTAssertTrue(F.verify(try F.input(try F.manifest(soldText: "Per 100g as Consumed"))))
-        // Paired with a preparation, the column is as prepared whatever the answer said, and the sold one stores.
-        let paired = "per 100g as consumed (made up with milk)"
-        for state in ["as_sold", "unstated"] {
-            XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true,
-                wireText: F.wireText(prepared: true, preparedState: state, madeText: paired), madeText: paired))), state)
-        }
-        let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
-                                         headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
-        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold,
-                                                       wireText: F.wireText(prepared: true, preparedState: "as_sold", madeText: paired), madeText: paired))) {
-            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+        // Paired with a preparation or an added ingredient (Codex round 2 fold) the column is as prepared
+        // whatever the answer said: the sold one stores, storing it is refused, and calling it sold is refused.
+        for paired in ["per 100g as consumed (made up with milk)", "Per 100g as consumed with milk"] {
+            for state in ["as_sold", "as_prepared", "unstated"] {
+                let wire = F.wireText(prepared: true, preparedState: state, madeText: paired)
+                XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true, wireText: wire, madeText: paired))), "\(paired) \(state)")
+                XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, storedHeaderID: "h0", conversions: [], wireText: wire,
+                                                               madeText: paired)), "\(paired) \(state)")
+            }
+            let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                             headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
+            XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold,
+                wireText: F.wireText(prepared: true, preparedState: "as_sold", madeText: paired), madeText: paired))) {
+                XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+            }
         }
     }
 

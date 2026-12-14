@@ -283,6 +283,9 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         // "As consumed" alone is as eaten, as sold (T1 fold, 12.3).
         XCTAssertFalse(UK.namesPreparation("Per 100g as Consumed"))
         XCTAssertFalse(UK.namesPreparation("Per 100g as consumed"))
+        XCTAssertTrue(UK.namesPreparation("Per 100g as consumed with milk"))
+        XCTAssertTrue(UK.namesPreparation("per 30g serving (with 125ml of semi-skimmed milk)"))
+        XCTAssertFalse(UK.namesPreparation("Per 100g without additions"), "`with` is a whole word")
         XCTAssertFalse(UK.namesPreparation("Per 100g unprepared"))
         XCTAssertFalse(UK.namesPreparation("Per 100g uncooked"))
         XCTAssertFalse(UK.namesPreparation("Per 100g"))
@@ -297,9 +300,11 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         XCTAssertEqual(reading.storedHeaderID, "h1")
         XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, [])
         XCTAssertTrue(verify(try confirm(try review(reading, wireText: text))))
-        // Paired with a preparation it is as prepared whatever state the answer gave it: the sold column stores.
-        for state in ["as_sold", "unstated"] {
-            let headers = [Self.header("h0", "per 100g as consumed (made up with milk)", "per_100g", state), Self.header("h1", "Per 100g", "per_100g")]
+        // Paired with a preparation or an added ingredient (Codex round 2 fold: a whole-word `with`) it is
+        // as prepared whatever state the answer gave it: never stored or offered; the sold column stores.
+        for (printed, state) in ["per 100g as consumed (made up with milk)", "Per 100g as consumed with milk"]
+            .flatMap({ text in ["as_sold", "as_prepared", "unstated"].map { (text, $0) } }) {
+            let headers = [Self.header("h0", printed, "per_100g", state), Self.header("h1", "Per 100g", "per_100g")]
             let rows = Self.standardRows(keeping: ["h1"]) { nutrient in
                 switch nutrient {
                 case "energy_kj": Self.v("h0", "300kJ")
@@ -309,11 +314,25 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
             }
             let paired = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
             let preparedReading = try read(paired)
-            XCTAssertEqual(preparedReading.storedHeaderID, "h1", state)
-            XCTAssertEqual(preparedReading.ukDetails?.preparedHeaderIDs, ["h0"], state)
-            let input = try confirm(try review(preparedReading, wireText: paired))
-            XCTAssertTrue(verify(input), state)
+            XCTAssertEqual(preparedReading.storedHeaderID, "h1", "\(printed) \(state)")
+            XCTAssertEqual(preparedReading.ukDetails?.preparedHeaderIDs, ["h0"], "\(printed) \(state)")
+            let preparedReview = try review(preparedReading, wireText: paired)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h0", in: preparedReview), "\(printed) \(state): never offered")
+            XCTAssertTrue(verify(try confirm(preparedReview)), "\(printed) \(state)")
+            // As the only amount column it is never stored: the read declines as prepared only.
+            let alone = Self.wire(serving: "unknown", pack: "unknown", headers: [Self.header("h0", printed, "per_100g", state)],
+                                  rows: Self.standardRows(keeping: []) { _ in Self.v("h0", "2.0g") })
+            XCTAssertEqual(try read(alone).hardDeclines, [UK.asPreparedOnly], "\(printed) \(state)")
         }
+        // A portion served with milk stays prepared; the per 100g column stores.
+        let served = [Self.header("h1", "Per 100g", "per_100g"),
+                      Self.header("h2", "per 30g serving (with 125ml of semi-skimmed milk)", "per_serving", "as_sold")]
+        let servedText = Self.wire(serving: "30g", pack: "unknown", headers: served,
+                                   rows: Self.standardRows(keeping: ["h1"]) { _ in Self.v("h2", "3.0g") })
+        let servedReading = try read(servedText)
+        XCTAssertEqual(servedReading.storedHeaderID, "h1")
+        XCTAssertEqual(servedReading.ukDetails?.preparedHeaderIDs, ["h2"])
+        XCTAssertTrue(verify(try confirm(try review(servedReading, wireText: servedText))))
     }
 
     func testTheFirstHeaderWithAnIDOwnsItEvenWhenItIsLeftOut() throws {

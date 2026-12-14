@@ -301,11 +301,23 @@ public enum LabelPhotoText {
     /// UK (Codex review fold): the check action once a read UK value was corrected. Checking it restores
     /// the label's reading, so the action says so, with the value as printed and any value calculated from
     /// it ("Use the label's value: 0.6g · Sodium 240 mg · Calculated"); never a silent "Matches the photo".
-    public static func useLabelValue(_ printed: String, calculated: (name: String, amount: String, unit: String)?) -> String {
-        "Use the label's value: \(printed)" + (calculated.map { " · \($0.name) \($0.amount) \($0.unit) · Calculated" } ?? "")
+    /// A value calculated from a printed bound keeps that bound (Codex round 2 fold): "Sodium less than
+    /// 200 mg", never an exact amount.
+    public typealias CalculatedValue = (name: String, amount: String, unit: String, comparator: String?)
+    static func boundWords(_ comparator: String?) -> String {
+        switch comparator {
+        case "<": "less than "
+        case "<=", "≤": "up to "
+        default: ""
+        }
     }
-    public static func useLabelValueSpoken(_ printed: String, calculated: (name: String, amount: String, unit: String)?) -> String {
-        "Use the label's value, \(printed)" + (calculated.map { "; \($0.name.lowercased()) \($0.amount) \(spokenUnit($0.unit)), calculated" } ?? "")
+    public static func useLabelValue(_ printed: String, calculated: CalculatedValue?) -> String {
+        "Use the label's value: \(printed)"
+            + (calculated.map { " · \($0.name) \(boundWords($0.comparator))\($0.amount) \($0.unit) · Calculated" } ?? "")
+    }
+    public static func useLabelValueSpoken(_ printed: String, calculated: CalculatedValue?) -> String {
+        "Use the label's value, \(printed)"
+            + (calculated.map { "; \($0.name.lowercased()) \(boundWords($0.comparator))\($0.amount) \(spokenUnit($0.unit)), calculated" } ?? "")
     }
     public static func useLabelRangeSpoken(lower: String, upper: String, unit: String, sodium: (lower: String, upper: String)?,
                                            locale: Locale = .current) -> String {
