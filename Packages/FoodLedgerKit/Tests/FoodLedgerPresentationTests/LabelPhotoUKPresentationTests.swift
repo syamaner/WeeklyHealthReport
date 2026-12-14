@@ -13,49 +13,56 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
     typealias Japan = LabelPhotoJapanPresentationTests
 
     static func cell(_ row: String, _ nutrient: String, _ label: String, _ printed: String, _ decimal: String, _ unit: String,
-                     header: String = "h1", parent: String? = nil) -> PastedLabelManifest.Candidate.Cell {
-        .init(rowID: row, parentRowID: parent, nutrient: nutrient, printedLabel: label, headerID: header, basis: "per_100g", printedText: printed,
-              comparator: "=", decimalText: decimal, unit: unit, canonicalUnit: unit, servingConversion: "not_applicable")
+                     header: String = "h1", parent: String? = nil, basis: String = "per_100g",
+                     serving: String = "not_applicable") -> PastedLabelManifest.Candidate.Cell {
+        .init(rowID: row, parentRowID: parent, nutrient: nutrient, printedLabel: label, headerID: header, basis: basis, printedText: printed,
+              comparator: "=", decimalText: decimal, unit: unit, canonicalUnit: unit, servingConversion: serving)
     }
 
     /// A per 100g as-sold column and a per 100g as-prepared column; saturates printed 0 (U3), polyols
     /// read but not stored, salt only (sodium from salt at 2.5), fibre `Trace` (not declared).
-    static let cells = [
+    /// With `zeroElsewhere`, saturates print 0.1g in the stored column and 0g only in an as-sold
+    /// `Per 30g serving` column `h3` that is not stored (section 6: no zero note then).
+    static func cells(zeroElsewhere: Bool = false) -> [PastedLabelManifest.Candidate.Cell] { [
         cell("energy_kcal", "energy_kcal", "Energy", "250kcal", "250", "kcal"), cell("fat", "fat", "Fat", "10.1g", "10.1", "g"),
-        cell("saturates", "saturates", "of which saturates", "0g", "0", "g", parent: "fat"),
+        zeroElsewhere ? cell("saturates", "saturates", "of which saturates", "0.1g", "0.1", "g", parent: "fat")
+            : cell("saturates", "saturates", "of which saturates", "0g", "0", "g", parent: "fat"),
         cell("carbohydrate", "carbohydrate", "Carbohydrate", "34.6g", "34.6", "g"),
         cell("row_5", "unrecognised", "of which polyols", "0.5g", "0.5", "g", parent: "carbohydrate"),
         cell("protein", "protein", "Protein", "5.2g", "5.2", "g"), cell("salt", "salt", "Salt", "0.6g", "0.6", "g"),
         cell("energy_kcal", "energy_kcal", "Energy", "120kcal", "120", "kcal", header: "h2"),
-    ]
+    ] + (zeroElsewhere ? [cell("saturates", "saturates", "of which saturates", "0g", "0", "g", header: "h3", parent: "fat",
+                               basis: "per_serving", serving: "30g")] : []) }
 
     static let fibre = UK.Cell(rowID: "fibre", headerID: "h1", nutrient: "fibre", printedLabel: "Fibre", printedValue: "Trace")
 
-    static var details: UK.ReadDetails {
+    static func details(zeroElsewhere: Bool = false) -> UK.ReadDetails {
         .init(unreadCells: [], notDeclaredCells: [fibre], unreadServingsPerPack: nil,
-              headerStates: [.init(headerID: "h1", state: "as_sold"), .init(headerID: "h2", state: UK.asPrepared)])
+              headerStates: [.init(headerID: "h1", state: "as_sold"), .init(headerID: "h2", state: UK.asPrepared)]
+                + (zeroElsewhere ? [.init(headerID: "h3", state: "as_sold")] : []))
     }
 
-    static func candidate() -> PastedLabelManifest.Candidate {
+    static func candidate(zeroElsewhere: Bool = false) -> PastedLabelManifest.Candidate {
         PastedLabelManifest.Candidate(route: "C", inputSHA256: Base.image.sha256, declined: false, declineReasons: [], wouldMarkReady: true,
             language: "en", servingSize: nil, servingsPerPack: nil,
             headers: [.init(headerID: "h1", printedText: "Per 100g", basis: "per_100g", servingConversion: nil),
-                      .init(headerID: "h2", printedText: "Per 100g as prepared", basis: "per_100g", servingConversion: nil)],
-            cells: cells, warnings: ["not_stored_row: row_5"])
+                      .init(headerID: "h2", printedText: "Per 100g as prepared", basis: "per_100g", servingConversion: nil)]
+                + (zeroElsewhere ? [.init(headerID: "h3", printedText: "Per 30g serving", basis: "per_serving", servingConversion: "30g")] : []),
+            cells: cells(zeroElsewhere: zeroElsewhere), warnings: ["not_stored_row: row_5"])
     }
 
-    static func reading() -> LabelPhotoReading {
-        LabelPhotoReading(imageSHA256: Base.image.sha256, candidate: candidate(), inferredFormat: LabelPhotoFormat.uk.rawValue,
+    static func reading(zeroElsewhere: Bool = false) -> LabelPhotoReading {
+        LabelPhotoReading(imageSHA256: Base.image.sha256, candidate: candidate(zeroElsewhere: zeroElsewhere), inferredFormat: LabelPhotoFormat.uk.rawValue,
             gate: .init(format: LabelPhotoFormat.uk.rawValue, skipped: nil, hardDeclines: [], flags: []), checks: [],
             conversions: [Japan.sodium], storedHeaderID: "h1",
             versions: .init(mapping: UK.mappingVersion, gate: UK.gateVersion, arithmetic: UK.arithmeticVersion, conversion: UK.conversionVersion),
-            format: .uk, ukDetails: details)
+            format: .uk, ukDetails: details(zeroElsewhere: zeroElsewhere))
     }
 
-    static func locations() -> LabelPhotoManifest.Locations {
+    static func locations(zeroElsewhere: Bool = false) -> LabelPhotoManifest.Locations {
         let region = LabelPhotoManifest.Region(x: "0.4", y: "0.3", w: "0.1", h: "0.05")
         return .init(locatorVersion: "label-photo-vision-locate-v3", visionRevision: 3, languages: UK.locatorLanguages,
-                     records: candidate().cells.map { .init(item: LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID),
+                     records: candidate(zeroElsewhere: zeroElsewhere).cells.map { .init(item: LabelPhotoManifest.cellItem(rowID: $0.rowID, headerID: $0.headerID),
                                                             status: .found, region: region) })
     }
 
@@ -68,7 +75,7 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
     }
 
     /// The answer the candidate was mapped from: the verifier reads its headers and rows back (U4, 12.1).
-    static var wireText: String {
+    static func wireText(zeroElsewhere: Bool = false) -> String {
         func value(_ header: String, _ text: String, _ declared: String = "value") -> String {
             #"{"header_id":"\#(header)","printed_text":"\#(text)","declared":"\#(declared)"}"#
         }
@@ -76,16 +83,19 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
             #"{"printed_label":"\#(label)","nutrient":"\#(nutrient)","parent_nutrient":"\#(parent)","values":[\#(values.joined(separator: ","))]}"#
         }
         let rows = [row("Energy", "energy_kcal", [value("h1", "250kcal"), value("h2", "120kcal")]), row("Fat", "fat", [value("h1", "10.1g")]),
-                    row("of which saturates", "saturates", [value("h1", "0g")], parent: "fat"),
+                    row("of which saturates", "saturates", zeroElsewhere ? [value("h1", "0.1g"), value("h3", "0g")] : [value("h1", "0g")],
+                        parent: "fat"),
                     row("Carbohydrate", "carbohydrate", [value("h1", "34.6g")]),
                     row("of which polyols", "unrecognised", [value("h1", "0.5g")], parent: "carbohydrate"),
                     row("Protein", "protein", [value("h1", "5.2g")]), row("Salt", "salt", [value("h1", "0.6g")]),
                     row("Fibre", "fibre", [value("h1", "Trace", "not_declared")])]
-        return #"{"declined":false,"decline_reasons":[],"language":"en","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[{"header_id":"h1","printed_text":"Per 100g","basis":"per_100g","state":"as_sold"},{"header_id":"h2","printed_text":"Per 100g as prepared","basis":"per_100g","state":"as_prepared"}],"rows":["# + rows.joined(separator: ",") + "]}"
+        return #"{"declined":false,"decline_reasons":[],"language":"en","serving_size_text":"unknown","servings_per_pack_text":"unknown","headers":[{"header_id":"h1","printed_text":"Per 100g","basis":"per_100g","state":"as_sold"},{"header_id":"h2","printed_text":"Per 100g as prepared","basis":"per_100g","state":"as_prepared"}"#
+            + (zeroElsewhere ? #",{"header_id":"h3","printed_text":"Per 30g serving","basis":"per_serving","state":"as_sold"}"# : "")
+            + #"],"rows":["# + rows.joined(separator: ",") + "]}"
     }
 
-    static func reply() -> LabelPhotoWireReply {
-        .init(wireText: wireText,
+    static func reply(zeroElsewhere: Bool = false) -> LabelPhotoWireReply {
+        .init(wireText: wireText(zeroElsewhere: zeroElsewhere),
               model: "google/gemini-4-argon", provider: "Google", generationID: "gen-uk-1", finishReason: "stop",
               attempts: 1, usage: .init(promptTokens: 2_000, completionTokens: 600, reasoningTokens: nil, costUSD: "0.01"),
               requestedAt: 1_792_899_900_000, completedAt: 1_792_899_910_000)
@@ -97,8 +107,9 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
                                  conversions: Japan.FixtureConversions())
     }
 
-    func review() throws -> LabelPhotoUKReview {
-        try builder.review(reading: Self.reading(), image: Base.image, reply: Self.reply(), request: Self.request(), locations: Self.locations())
+    func review(zeroElsewhere: Bool = false) throws -> LabelPhotoUKReview {
+        try builder.review(reading: Self.reading(zeroElsewhere: zeroElsewhere), image: Base.image, reply: Self.reply(zeroElsewhere: zeroElsewhere),
+                           request: Self.request(), locations: Self.locations(zeroElsewhere: zeroElsewhere))
     }
 
     func source(_ review: LabelPhotoUKReview? = nil) throws -> LabelPhotoSourceModel {
@@ -157,6 +168,9 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
 
     func testTheZeroNoteShowsWhenAStoredValueWasPrintedZero() throws {
         XCTAssertEqual(try source().notes, [LabelPhotoText.ukZeroNote])
+        XCTAssertTrue(LabelPhotoText.showsUKZeroNote(["saturates@h1"], storedHeaderID: "h1"))
+        XCTAssertFalse(LabelPhotoText.showsUKZeroNote(["saturates@h3"], storedHeaderID: "h1"))
+        XCTAssertFalse(LabelPhotoText.showsUKZeroNote(["saturates@h10"], storedHeaderID: "h1"), "the whole header ID, not a prefix")
         XCTAssertEqual(LabelPhotoText.ukZeroNote, "On UK labels 0 g may mean less than 0.5 g per 100 g (0.1 g for saturates, 0.01 g for salt).")
     }
 
@@ -197,6 +211,49 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
                        "From a label photo · per 100 g · UK English label")
     }
 
+    /// Section 6 (blind review fold): a 0 printed only in an as-sold column that is not stored shows no
+    /// note, on Confirm or on the saved entry; the record still lists that cell.
+    func testAZeroPrintedOnlyInAColumnNotStoredShowsNoNote() throws {
+        var review = try review(zeroElsewhere: true)
+        XCTAssertEqual(review.printedZeroCells, ["saturates@h3"])
+        XCTAssertEqual(review.storedHeaderID, "h1")
+        XCTAssertEqual(try source(review).notes, [], "no stored cell printed 0")
+        for item in review.unresolved { review = try builder.check(item, in: review) }
+        let manifest = try builder.manifest(review, details: PastedLabelDetails(name: "Synthetic oat biscuits", brand: nil, fortification: .no))
+        XCTAssertEqual(manifest.printedZeroCells, ["saturates@h3"], "the record member is unchanged")
+        XCTAssertFalse(LabelPhotoSavedEntryText.ukStateLines(manifest).contains(LabelPhotoText.ukZeroNote))
+    }
+
+    /// The saved entry names a corrected salt cell by the sodium calculated from it, in the UK wording.
+    func testACorrectedSaltIsNamedAsSodiumFromSaltOnTheSavedEntry() throws {
+        var review = try review()
+        review = try builder.correct("salt@h1", value: .init(decimalText: "236", unit: "mg", comparator: "="), in: review)
+        for item in Self.items where item != "salt@h1" { review = try builder.check(item, in: review) }
+        let manifest = try builder.manifest(review, details: PastedLabelDetails(name: "Synthetic oat biscuits", brand: nil, fortification: .no))
+        let lines = LabelPhotoSavedEntryText.ukStateLines(manifest)
+        XCTAssertTrue(lines.contains("Sodium, calculated from salt, per 100 g: Corrected by you"), "\(lines)")
+        XCTAssertFalse(lines.contains { $0.contains("salt equivalent") }, "the Japan wording never reaches a UK entry")
+    }
+
+    /// Once a value is entered the action reads "Change my value"; every action on a not-declared row
+    /// is spoken with its row and column (blind review fold).
+    func testAnEnteredValueReadsChangeMyValueAndEveryActionNamesItsRow() throws {
+        let model = try source()
+        let fresh = try XCTUnwrap(model.rows.first { $0.id == "fibre@h1" })
+        XCTAssertEqual(fresh.correctTitle, "Enter a value")
+        XCTAssertEqual(fresh.correctAccessibilityLabel, "Enter a value, Fibre, per 100 g")
+        XCTAssertNil(model.correct("fibre@h1", text: "1.2"))
+        let entered = try XCTUnwrap(model.rows.first { $0.id == "fibre@h1" })
+        XCTAssertEqual(entered.correctTitle, "Change my value")
+        XCTAssertEqual(LabelPhotoText.changeValue, "Change my value")
+        XCTAssertEqual(entered.correctAccessibilityLabel, "Change my value, Fibre, per 100 g")
+        XCTAssertEqual(entered.leaveUnknownAccessibilityLabel, "Remove my value, Fibre, per 100 g")
+        // An item's buttons keep their visible titles, as before.
+        let protein = try XCTUnwrap(model.rows.first { $0.id == "protein@h1" })
+        XCTAssertEqual(protein.correctAccessibilityLabel, protein.correctTitle)
+        XCTAssertEqual(protein.leaveUnknownAccessibilityLabel, protein.leaveUnknownTitle)
+    }
+
     // MARK: Decline copy and the Label choice copy (U1, section 6)
 
     func testEveryUKCodeHasItsOwnSentenceAndTaiwanCopyIsUnchanged() {
@@ -228,7 +285,7 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
         XCTAssertTrue(LabelPhotoText.ukLabelFooter.contains("check every value"))
         let copy = [LabelPhotoText.labelChoiceTitle, LabelPhotoText.labelChoiceHint, LabelPhotoText.taiwanLabelFooter, LabelPhotoText.ukLabelFooter,
                     LabelPhotoText.ukSummary, LabelPhotoText.ukZeroNote, LabelPhotoText.notDeclared, LabelPhotoText.enterValue,
-                    LabelPhotoText.removeValue, LabelPhotoText.preparedNotStored, LabelPhotoText.ukLayout, LabelPhotoText.declinedChooseUKEnglish,
+                    LabelPhotoText.removeValue, LabelPhotoText.changeValue, LabelPhotoText.preparedNotStored, LabelPhotoText.ukLayout, LabelPhotoText.declinedChooseUKEnglish,
                     LabelPhotoText.declinedNotUK, LabelPhotoText.declinedNotEnglish, LabelPhotoText.declinedAsPreparedOnly,
                     LabelPhotoText.declinedTwoBasisHeader, LabelPhotoText.declinedUKScript, LabelPhotoText.declinedUKLanguage]
             + LabelPhotoFormat.allCases.map(LabelPhotoText.labelChoiceName)

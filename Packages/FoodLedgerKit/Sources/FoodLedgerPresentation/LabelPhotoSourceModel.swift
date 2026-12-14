@@ -80,6 +80,14 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         /// The wording of the `.leaveUnknown` action: "Leave unknown", or on a UK not-declared row the
         /// person entered a value for, "Remove my value" (the nutrient is unknown again).
         public var leaveUnknownTitle: String = LabelPhotoText.leaveUnknown
+        /// An action's spoken label naming its row and column ("Enter a value, Fibre, per 100 g"), as the
+        /// single Correct button has always been spoken.
+        public func spokenWithRow(_ action: String) -> String { "\(action), \(title), \(column)" }
+        /// VoiceOver for Correct and Leave unknown when a row shows several actions: a row that is not an
+        /// item to check (a not-declared value's Enter a value and Remove my value) names its row and
+        /// column, as the single-action branch does; an item's buttons keep their visible title.
+        public var correctAccessibilityLabel: String { isAttentionItem ? correctTitle : spokenWithRow(correctTitle) }
+        public var leaveUnknownAccessibilityLabel: String { isAttentionItem ? leaveUnknownTitle : spokenWithRow(leaveUnknownTitle) }
 
         public var accessibilityLabel: String {
             [title, column.isEmpty ? nil : column, spokenValue ?? value, state.text].compactMap { $0 }.joined(separator: ", ")
@@ -272,7 +280,9 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     /// The label's own notes on a Japanese label (J6 printed 0, J8 estimate statement) and on a UK
     /// English label (the U3 zero note); none on Taiwan.
     public var notes: [String] {
-        if case let .uk(review, _) = backing { return review.printedZeroCells.isEmpty ? [] : [LabelPhotoText.ukZeroNote] }
+        if case let .uk(review, _) = backing {
+            return LabelPhotoText.showsUKZeroNote(review.printedZeroCells, storedHeaderID: review.storedHeaderID) ? [LabelPhotoText.ukZeroNote] : []
+        }
         guard case let .japan(review, _) = backing else { return [] }
         var notes: [String] = []
         if !review.printedZeroCells.isEmpty { notes.append(LabelPhotoText.japaneseZeroNote) }
@@ -631,7 +641,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 // Salt is entered in grams, as printed; what is stored is the sodium calculated from it.
                 var row = Row(id: cell.item, title: title, column: column, value: value, state: correction == nil ? .notDeclared : .entered,
                               isAttentionItem: false, actions: actions, unit: unit)
-                row.correctTitle = LabelPhotoText.enterValue
+                row.correctTitle = correction == nil ? LabelPhotoText.enterValue : LabelPhotoText.changeValue
                 row.leaveUnknownTitle = LabelPhotoText.removeValue
                 rows.append(row)
             }

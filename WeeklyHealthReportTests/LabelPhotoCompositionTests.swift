@@ -554,6 +554,40 @@ final class LabelPhotoCompositionTests: XCTestCase {
         XCTAssertEqual(values(reopened.state.selectedCandidate.candidate.nutrients), values(source.input.candidates[0].candidate.nutrients))
     }
 
+    /// Blind review fold: a not-declared value the person entered goes with the old column. Confirm asks
+    /// first, and once the switch is confirmed the entry is gone.
+    func testAUKColumnSwitchAsksFirstAndDropsANotDeclaredEntry() async throws {
+        let (root, _) = try makeRoot(route: "answer", switchOn: true)
+        let model = try XCTUnwrap(root.labelPhotoScreenModel())
+        model.setLabelFormat(.uk)
+        model.choose(try XCTUnwrap(root.labelPhotoSample))
+        model.useCrop(.whole)
+        model.name = "Synthetic oat biscuits"
+        await model.refresh()
+        model.readTapped()
+        let deadline = Date().addingTimeInterval(20)
+        while model.confirmSource == nil, Date() < deadline {
+            if case .failed = model.phase { break }
+            if case .declined = model.phase { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let source = try XCTUnwrap(model.confirmSource, "\(model.phase)")
+        XCTAssertTrue(source.canSwitchColumns)
+        XCTAssertNil(source.correct("fibre@h1", text: "1.2"))
+        XCTAssertEqual(source.rows.first { $0.id == "fibre@h1" }?.state, .entered)
+        let confirm = root.labelPhotoConfirmationModel(source, entryDay: nil)
+        confirm.selectLabelColumn("h2", source: source)
+        XCTAssertNotNil(confirm.pendingColumnSwitch, "an entered value: Confirm asks first")
+        XCTAssertEqual(source.ukReview?.storedHeaderID, "h1", "nothing changes before the answer")
+        XCTAssertNotNil(source.ukReview?.correction(for: "fibre@h1"))
+        confirm.confirmColumnSwitch(source: source)
+        XCTAssertNil(confirm.pendingColumnSwitch)
+        XCTAssertEqual(source.ukReview?.storedHeaderID, "h2")
+        XCTAssertEqual(source.ukReview?.hasCorrections, false, "the entry went with the old column")
+        XCTAssertNil(source.ukReview?.correction(for: "fibre@h1"))
+        XCTAssertNotEqual(source.rows.first { $0.id == "fibre@h1" }?.state, .entered)
+    }
+
     /// Contract test 11 below the UI: Japanese chosen, the Japanese sample photo, Read through the real
     /// scripted flow, Confirm with every row needing its own check, Log, reopen and verify.
     func testAJapaneseLabelReadsConfirmsLogsAndReopensThroughTheScriptedRoute() async throws {

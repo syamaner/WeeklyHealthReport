@@ -272,7 +272,7 @@ public struct LabelPhotoSourceSections: View {
             } else if row.actions.contains(.correct) {
                 Button { startCorrection(row) } label: { actionLabel(row.correctTitle) }
                     .frame(minHeight: 44).buttonStyle(.borderless)
-                    .accessibilityLabel("\(row.correctTitle), \(row.title), \(row.column)")
+                    .accessibilityLabel(row.spokenWithRow(row.correctTitle))
                     .accessibilityIdentifier("labelPhoto.correct.\(row.id)")
             }
         }
@@ -341,9 +341,11 @@ public struct LabelPhotoSourceSections: View {
                 .accessibilityIdentifier("labelPhoto.matches.\(row.id)")
         case .correct:
             Button { startCorrection(row) } label: { actionLabel(row.correctTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
+                .accessibilityLabel(row.correctAccessibilityLabel)
                 .accessibilityIdentifier("labelPhoto.correct.\(row.id)")
         case .leaveUnknown:
             Button { model.leaveUnknown(row.id) } label: { actionLabel(row.leaveUnknownTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
+                .accessibilityLabel(row.leaveUnknownAccessibilityLabel)
                 .accessibilityIdentifier("labelPhoto.leaveUnknown.\(row.id)")
         }
     }

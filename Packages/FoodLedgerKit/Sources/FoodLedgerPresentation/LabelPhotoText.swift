@@ -217,6 +217,14 @@ public enum LabelPhotoText {
     public static let ukSummary = "UK label: check every value against the photo."
     /// U3, the rounding thresholds of the European Commission tolerances guidance (December 2012, Table 4).
     public static let ukZeroNote = "On UK labels 0 g may mean less than 0.5 g per 100 g (0.1 g for saturates, 0.01 g for salt)."
+    /// Section 6: the zero note shows only when a cell of the stored column printed 0. The record's
+    /// `printed_zero_cells` lists every as-sold column's zeros (`<row_id>@<header_id>`); the scope is
+    /// applied here, on display, so no record byte changes.
+    public static func showsUKZeroNote(_ printedZeroCells: [String], storedHeaderID: String) -> Bool {
+        printedZeroCells.contains { $0.hasSuffix("@" + storedHeaderID) }
+    }
+    /// The action on a not-declared row once the person has entered a value for it.
+    public static let changeValue = "Change my value"
     /// U3: a `Trace`, `Tr`, dash or "negligible" cell, shown with what was printed; never zero, never stored.
     public static let notDeclared = "Not declared"
     public static func notDeclared(printed: String) -> String { printed.isEmpty ? notDeclared : "\(notDeclared): \(printed)" }
@@ -531,7 +539,7 @@ extension LabelPhotoSavedEntryText {
             // A corrected conversion source holds the calculated nutrient (sodium from salt): named as such.
             let converted = manifest.correctionItems.firstIndex(of: item).map { manifest.corrections[$0] }
                 .flatMap { $0.rowID == cell.rowID && $0.nutrient != cell.nutrient ? $0.nutrient : nil }
-            let name = converted.map { LabelPhotoText.calculated(target: $0, source: cell.nutrient) }
+            let name = converted.map { LabelPhotoText.ukCalculated(target: $0, source: cell.nutrient) }
                 ?? LabelPhotoSourceModel.title(cell.nutrient, printed: cell.printedLabel)
             titles[item] = name + ", " + LabelPhotoText.column(columns[cell.headerID] ?? cell.basis)
             nutrients[item] = converted ?? cell.nutrient
@@ -552,7 +560,9 @@ extension LabelPhotoSavedEntryText {
                          + LabelPhotoText.column(columns[cell.headerID] ?? "") + ": " + LabelPhotoText.notDeclared + ", "
                          + LabelPhotoText.enteredByYou.lowercased())
         }
-        if !manifest.printedZeroCells.isEmpty { lines.append(LabelPhotoText.ukZeroNote) }
+        if LabelPhotoText.showsUKZeroNote(manifest.printedZeroCells, storedHeaderID: manifest.storedHeaderID) {
+            lines.append(LabelPhotoText.ukZeroNote)
+        }
         return lines
     }
 }
