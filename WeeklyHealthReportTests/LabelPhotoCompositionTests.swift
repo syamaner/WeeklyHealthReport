@@ -12,7 +12,8 @@ import FoodLedgerPresentation
 @MainActor
 final class LabelPhotoCompositionTests: XCTestCase {
     func makeRoot(route: String?, switchOn: Bool = false, savedKey: String? = nil,
-                  keys: (any FoodWebKeyStoring)? = nil) throws -> (FoodLedgerCompositionRoot, URL) {
+                  keys: (any FoodWebKeyStoring)? = nil,
+                  prepare: (UserDefaults) -> Void = { _ in }) throws -> (FoodLedgerCompositionRoot, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let suite = "label-photo-\(UUID().uuidString)"
@@ -20,6 +21,7 @@ final class LabelPhotoCompositionTests: XCTestCase {
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         if let route { defaults.set(route, forKey: "LabelPhotoRoute") }
         if switchOn { defaults.set(true, forKey: OpenRouterConsentPreference.key) }
+        prepare(defaults)
         return (try FoodLedgerCompositionRoot(fileManager: IntakeRenderFileManager(directory: directory), userDefaults: defaults,
                                               openRouterKeys: keys ?? SyntheticOpenRouterKeys(key: savedKey), openRouterConsentDomain: suite), directory)
     }
@@ -413,54 +415,151 @@ final class LabelPhotoCompositionTests: XCTestCase {
         if case .failed(.notPermitted) = await flow.read(image, progress: nil) { XCTFail("the switch back on lets the scripted read through") }
     }
 
-    // MARK: The Japanese label switch (docs/label-photo-ai-japan-v1.md J3, contract test 11)
+    // MARK: The Label choice (docs/label-photo-ai-uk-v1.md U1 and test 10; it replaces the Japan J3 switch)
 
-    func testTheJapaneseLabelSwitchIsOffByDefaultAndRememberedOnTheDevice() throws {
+    func testTheLabelChoiceIsTaiwanByDefaultAndRememberedOnTheDevice() throws {
         let (root, _) = try makeRoot(route: "answer", switchOn: true)
-        XCTAssertFalse(root.labelPhotoJapanesePreference.isOn)
+        XCTAssertEqual(root.labelPhotoLabelPreference.format, .taiwan)
         let model = try XCTUnwrap(root.labelPhotoScreenModel())
-        XCTAssertFalse(model.japaneseLabel, "off by default")
-        model.setJapaneseLabel(true)
-        XCTAssertTrue(root.labelPhotoJapanesePreference.isOn)
-        XCTAssertEqual(root.userDefaults.object(forKey: LabelPhotoJapanesePreference.key) as? Bool, true)
-        XCTAssertTrue(try XCTUnwrap(root.labelPhotoScreenModel()).japaneseLabel, "remembered for the next screen")
-        model.setJapaneseLabel(false)
-        XCTAssertNil(root.userDefaults.object(forKey: LabelPhotoJapanesePreference.key), "off removes the value")
-        XCTAssertFalse(try XCTUnwrap(root.labelPhotoScreenModel()).japaneseLabel)
-    }
-
-    func testTheJapaneseSeedIsDebugOnly() {
-        XCTAssertEqual(LabelPhotoJapaneseSeed.resolve(argument: "on", debugBuild: true), .write)
-        XCTAssertEqual(LabelPhotoJapaneseSeed.resolve(argument: "off", debugBuild: true), .remove)
-        XCTAssertEqual(LabelPhotoJapaneseSeed.resolve(argument: "On", debugBuild: true), .none)
-        XCTAssertEqual(LabelPhotoJapaneseSeed.resolve(argument: nil, debugBuild: true), .none)
-        for argument in ["on", "off"] {
-            XCTAssertEqual(LabelPhotoJapaneseSeed.resolve(argument: argument, debugBuild: false), .none, "Release ignores `\(argument)`")
+        XCTAssertEqual(model.labelFormat, .taiwan, "Taiwan by default")
+        for format in [LabelPhotoFormat.uk, .japan, .taiwan] {
+            model.setLabelFormat(format)
+            XCTAssertEqual(root.labelPhotoLabelPreference.format, format)
+            XCTAssertEqual(root.userDefaults.string(forKey: LabelPhotoLabelPreference.key), format.rawValue, "stored as the format's raw value")
+            XCTAssertEqual(try XCTUnwrap(root.labelPhotoScreenModel()).labelFormat, format, "remembered for the next screen")
         }
     }
 
-    func testTheSamplePhotoFollowsTheSwitch() throws {
+    /// Test 10: an existing Japanese switch value migrates, on read, to the Label choice; any choice
+    /// then writes the new key and removes the old one; a stored new value wins over the old one.
+    func testTheJapaneseSwitchMigratesToTheLabelChoice() throws {
+        let legacy = LabelPhotoLabelPreference.legacyJapaneseKey
+        XCTAssertEqual(legacy, "labelPhoto.japaneseLabel.v1")
+        let (on, _) = try makeRoot(route: "answer", switchOn: true) { $0.set(true, forKey: legacy) }
+        XCTAssertEqual(on.labelPhotoLabelPreference.format, .japan, "switch on reads as Japanese")
+        XCTAssertEqual(try XCTUnwrap(on.labelPhotoScreenModel()).labelFormat, .japan)
+        XCTAssertNil(on.userDefaults.object(forKey: LabelPhotoLabelPreference.key), "migration on read writes nothing")
+        let model = try XCTUnwrap(on.labelPhotoScreenModel())
+        model.setLabelFormat(.uk)
+        XCTAssertEqual(on.userDefaults.string(forKey: LabelPhotoLabelPreference.key), LabelPhotoFormat.uk.rawValue)
+        XCTAssertNil(on.userDefaults.object(forKey: legacy), "the first choice removes the old key")
+        XCTAssertEqual(on.labelPhotoLabelPreference.format, .uk)
+        let (off, _) = try makeRoot(route: "answer") { $0.set(false, forKey: legacy) }
+        XCTAssertEqual(off.labelPhotoLabelPreference.format, .taiwan, "switch off reads as Taiwan")
+        let (newer, _) = try makeRoot(route: "answer") {
+            $0.set(true, forKey: legacy); $0.set(LabelPhotoFormat.taiwan.rawValue, forKey: LabelPhotoLabelPreference.key)
+        }
+        XCTAssertEqual(newer.labelPhotoLabelPreference.format, .taiwan, "the new key wins")
+        let (unknown, _) = try makeRoot(route: "answer") { $0.set("korean", forKey: LabelPhotoLabelPreference.key) }
+        XCTAssertEqual(unknown.labelPhotoLabelPreference.format, .taiwan, "an unknown value reads as Taiwan")
+    }
+
+    func testTheLabelSeedsAreDebugOnly() {
+        typealias Seed = LabelPhotoLabelSeed
+        XCTAssertEqual(Seed.resolve(label: "taiwan", japanese: nil, debugBuild: true), .write(.taiwan))
+        XCTAssertEqual(Seed.resolve(label: "japanese", japanese: nil, debugBuild: true), .write(.japan))
+        XCTAssertEqual(Seed.resolve(label: "uk", japanese: nil, debugBuild: true), .write(.uk))
+        XCTAssertEqual(Seed.resolve(label: "UK", japanese: nil, debugBuild: true), .none)
+        XCTAssertEqual(Seed.resolve(label: nil, japanese: "on", debugBuild: true), .write(.japan), "the J3 seed still works")
+        XCTAssertEqual(Seed.resolve(label: nil, japanese: "off", debugBuild: true), .remove)
+        XCTAssertEqual(Seed.resolve(label: nil, japanese: "On", debugBuild: true), .none)
+        XCTAssertEqual(Seed.resolve(label: "uk", japanese: "on", debugBuild: true), .write(.uk), "the Label seed wins")
+        XCTAssertEqual(Seed.resolve(label: nil, japanese: nil, debugBuild: true), .none)
+        for (label, japanese) in [("uk", nil), ("japanese", nil), ("taiwan", nil), (nil, "on"), (nil, "off")] as [(String?, String?)] {
+            XCTAssertEqual(Seed.resolve(label: label, japanese: japanese, debugBuild: false), .none, "Release ignores the seeds")
+        }
+    }
+
+    func testTheSamplePhotoFollowsTheLabelChoice() throws {
         let (root, _) = try makeRoot(route: "answer")
         let taiwan = try XCTUnwrap(root.labelPhotoSample)
-        root.labelPhotoJapanesePreference.isOn = true
+        root.labelPhotoLabelPreference.format = .japan
         let japanese = try XCTUnwrap(root.labelPhotoSample)
-        XCTAssertNotEqual(taiwan, japanese)
+        root.labelPhotoLabelPreference.format = .uk
+        let uk = try XCTUnwrap(root.labelPhotoSample)
+        XCTAssertEqual(Set([taiwan, japanese, uk]).count, 3)
         XCTAssertNotNil(UIImage(data: japanese))
+        XCTAssertNotNil(UIImage(data: uk))
         let views = AppLabelPhotoViews(root: root)
-        XCTAssertEqual(views.sample(), japanese, "asked when the buttons are drawn")
-        root.labelPhotoJapanesePreference.isOn = false
+        XCTAssertEqual(views.sample(), uk, "asked when the buttons are drawn")
+        root.labelPhotoLabelPreference.format = .taiwan
         XCTAssertEqual(views.sample(), taiwan)
         let (live, _) = try makeRoot(route: "live")
-        live.labelPhotoJapanesePreference.isOn = true
+        live.labelPhotoLabelPreference.format = .uk
         XCTAssertNil(live.labelPhotoSample, "the live route reads only real photos")
     }
 
-    /// Contract test 11 below the UI: switch on, the Japanese sample photo, Read through the real
+    /// UK test 12 below the UI: UK English chosen, the UK sample photo, Read through the real scripted
+    /// flow, Confirm with every value needing its own check, Log, reopen and verify.
+    func testAUKLabelReadsConfirmsLogsAndReopensThroughTheScriptedRoute() async throws {
+        let (root, _) = try makeRoot(route: "answer", switchOn: true)
+        let model = try XCTUnwrap(root.labelPhotoScreenModel())
+        model.setLabelFormat(.uk)
+        model.choose(try XCTUnwrap(root.labelPhotoSample))
+        model.useCrop(.whole)
+        model.name = "Synthetic oat biscuits"
+        await model.refresh()
+        XCTAssertTrue(model.canRead, "\(String(describing: model.blocker))")
+        model.readTapped()
+        let deadline = Date().addingTimeInterval(20)
+        while model.confirmSource == nil, Date() < deadline {
+            if case .failed = model.phase { break }
+            if case .declined = model.phase { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let source = try XCTUnwrap(model.confirmSource, "\(model.phase)")
+        XCTAssertTrue(source.isUKLabel)
+        XCTAssertFalse(source.isJapaneseLabel)
+        let review = try XCTUnwrap(source.ukReview)
+        XCTAssertEqual(review.locations.languages, ["en-US"])
+        XCTAssertEqual(source.attentionSummary, LabelPhotoText.ukSummary)
+        XCTAssertEqual(source.notes, [LabelPhotoText.ukZeroNote], "saturates printed 0")
+        XCTAssertEqual(source.rows.filter { $0.state == .notDeclared }.map(\.id), ["fibre@h1", "fibre@h2"])
+        let items = (source.rows + source.servingRows).filter(\.isAttentionItem)
+        XCTAssertEqual(items.count, review.findings.items.count)
+        XCTAssertTrue(items.allSatisfy { $0.state == .toCheck })
+        XCTAssertTrue(source.checkItems.allSatisfy { !$0.offersGroupAction }, "one row at a time")
+        let confirm = root.labelPhotoConfirmationModel(source, entryDay: nil)
+        for (index, row) in items.enumerated() {
+            XCTAssertFalse(source.canLog, "\(items.count - index) rows still to check")
+            XCTAssertNotNil(confirm.sourceBlocker)
+            source.matches(row.id)
+            XCTAssertNil(source.actionFailure, row.id)
+        }
+        XCTAssertTrue(source.canLog)
+        XCTAssertNil(confirm.sourceBlocker)
+        confirm.answerLabelFortification(.no)
+        confirm.send(.setQuantity(30, .grams))
+        confirm.log()
+        let saved = try XCTUnwrap(confirm.savedResult, confirm.blockedReason ?? "\(confirm.state.phase)")
+        let detail = try XCTUnwrap(try root.foodLogService.savedEntry(saved.logItem.logItemID))
+        let manifest = try XCTUnwrap(detail.labelPhotoUK, "a UK record, never a Taiwan or Japan one")
+        XCTAssertNil(detail.labelPhoto)
+        XCTAssertNil(detail.labelPhotoJapan)
+        XCTAssertEqual(manifest.attention.count, review.findings.items.count)
+        XCTAssertTrue(manifest.attention.allSatisfy { $0.resolution == .checked })
+        XCTAssertNotNil(detail.labelPhotoAttachment, "the photo is kept with the logged entry")
+        XCTAssertTrue(LabelPhotoSavedEntryText.isLabelPhoto(detail))
+        XCTAssertTrue(FoodLogText.source(detail).hasSuffix("UK English label"))
+        XCTAssertTrue(LabelPhotoSavedEntryText.stateLines(detail).contains(LabelPhotoText.ukZeroNote))
+        let reopened = try XCTUnwrap(root.model(reopening: saved.logItem.logItemID), "reopen verifies under the UK verifier")
+        func values(_ set: NutrientSet) -> [String] {
+            set.entries.map { entry in
+                switch entry.value {
+                case let .measured(value): "\(entry.key) measured \(value.amount) \(value.unit)"
+                default: "\(entry.key) \(entry.value)"
+                }
+            }
+        }
+        XCTAssertEqual(values(reopened.state.selectedCandidate.candidate.nutrients), values(source.input.candidates[0].candidate.nutrients))
+    }
+
+    /// Contract test 11 below the UI: Japanese chosen, the Japanese sample photo, Read through the real
     /// scripted flow, Confirm with every row needing its own check, Log, reopen and verify.
     func testAJapaneseLabelReadsConfirmsLogsAndReopensThroughTheScriptedRoute() async throws {
         let (root, _) = try makeRoot(route: "answer", switchOn: true)
         let model = try XCTUnwrap(root.labelPhotoScreenModel())
-        model.setJapaneseLabel(true)
+        model.setLabelFormat(.japan)
         model.choose(try XCTUnwrap(root.labelPhotoSample))
         model.useCrop(.whole)
         model.name = "Synthetic onigiri"
@@ -529,7 +628,7 @@ final class LabelPhotoCompositionTests: XCTestCase {
     func testARangedJapaneseLabelVerifiesThroughTheComposedReplayAtLogReopenAndRelog() async throws {
         let (root, _) = try makeRoot(route: "answer-ranges", switchOn: true)
         let model = try XCTUnwrap(root.labelPhotoScreenModel())
-        model.setJapaneseLabel(true)
+        model.setLabelFormat(.japan)
         model.choose(try XCTUnwrap(root.labelPhotoSample))
         model.useCrop(.whole)
         model.name = "Synthetic ranged crackers"
