@@ -193,7 +193,7 @@ British spelling, plain language, no emoji. Strings live in a new `LabelPhotoTex
 | Crop too small | `This crop is too small to read. Move closer or crop less tightly.` |
 | Photo too large after compression | `This photo could not be made small enough to send. Crop more tightly and try again.` |
 | Reading | `Reading the label…` with `Cancel` |
-| Retrying | `OpenRouter is busy. Trying again (attempt <n> of 3)…` with `Cancel` |
+| Retrying | `Trying again (attempt <n> of 3)…` with `Cancel` (neutral about the cause, since a retry also follows a timeout; it read `OpenRouter is busy. …` until #632) |
 | Cancelled after sending | `Stopped. The photo may already have reached OpenRouter; nothing was saved.` |
 | Declined: language | `This label is in a language the app cannot read yet. It reads Traditional Chinese (Taiwan layout) labels.` (the pasted route's sentence, from `PastedLabelLaunchScope`) |
 | Declined: no table | `No nutrition table was found in this photo. Crop to the table and try again.` |
@@ -224,7 +224,8 @@ British spelling, plain language, no emoji. Strings live in a new `LabelPhotoTex
 | Per serving against per 100 item | `The per serving and per 100 g values do not agree with the serving size. Check them against the photo.` with `I've checked them` |
 | Show on photo (VoiceOver label) | `Show <row>, <column> on the photo` |
 | Pinned bar beside a disabled Log | `Check the <n> highlighted values against the photo.` (after the fortification sentence when both block) |
-| Source footer | `To read a different photo, use Retake or adjust photo. To change a value, correct it in Nutrition from the photo.` |
+| Nutrition from the photo footer | `To read a different photo, use Retake or adjust photo. To change a value, correct it in Nutrition from the photo.` |
+| Source footer (Confirm's Source section, any Label; #632) | A new reading: `These values were read from your label photo. To change one, correct it in Nutrition from the photo.` A re-log or favourite: `To change the label’s values, take a new label photo.` Never the pasted route's Edit label text |
 | Saved entry and Developer tools | `Read by <Model> on <Provider> through OpenRouter, <date>; checked by you` and the per-value states |
 
 Leave unknown stores the nutrient as unknown, never zero, and reads "Left unknown" on Confirm and "Not stated" after saving, as any unknown does.

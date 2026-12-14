@@ -108,7 +108,7 @@ public struct LabelPhotoScreenView: View {
                     Text(progress).accessibilityIdentifier("labelPhoto.progress")
                 }
                 Button(LabelPhotoText.cancel) { model.cancel() }.frame(minHeight: 44).accessibilityIdentifier("labelPhoto.cancel")
-            } else if model.phase != .needsName {
+            } else if model.showsReadButton {
                 Button { model.readTapped() } label: {
                     Text(LabelPhotoText.readButton).frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -140,7 +140,13 @@ public struct LabelPhotoScreenView: View {
         case let .failed(message):
             Section {
                 Text(message).accessibilityIdentifier("labelPhoto.failure")
-                Button(LabelPhotoText.tryAgain) { model.readTapped() }.frame(minHeight: 44).disabled(!model.canRead)
+                // The one primary action after a failure: Read label with AI is hidden (`showsReadButton`).
+                Button { model.readTapped() } label: {
+                    Text(LabelPhotoText.tryAgain).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.canRead)
+                .accessibilityIdentifier("labelPhoto.tryAgain")
                 otherRoutes
             }
         default:
@@ -222,7 +228,7 @@ public struct LabelPhotoSourceSections: View {
         } footer: {
             Text(LabelPhotoText.sourceFooter)
         }
-        .alert(LabelPhotoText.correctTitle, isPresented: Binding(get: { correcting != nil }, set: { if !$0 { correcting = nil } })) {
+        .alert(correcting?.correctionDialogTitle ?? LabelPhotoText.correctTitle, isPresented: Binding(get: { correcting != nil }, set: { if !$0 { correcting = nil } })) {
             TextField(correcting?.unit ?? "", text: $correctionText).labelPhotoDecimalPad()
             Button(LabelPhotoText.correctSave) {
                 // A refused value is said in the section (model.actionFailure), beside the rows.
@@ -287,11 +293,19 @@ public struct LabelPhotoSourceSections: View {
             .font(.footnote)
             .foregroundStyle(row.state.needsCheck ? Color.orange : Color.secondary)
             .fixedSize(horizontal: false, vertical: true)
+        // A secondary line: what the label printed on a row left unknown or a not-declared row with the
+        // person's value, and what a UK salt or kJ row is stored as.
+        let secondary = ForEach(row.secondaryLines, id: \.self) { line in
+            Text(line).font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+        }
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) {
                 title
-                Text(row.value).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                if !row.trailingValue.isEmpty {
+                    Text(row.trailingValue).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                }
                 state
+                secondary
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -299,9 +313,10 @@ public struct LabelPhotoSourceSections: View {
                 VStack(alignment: .leading, spacing: 2) {
                     title
                     state
+                    secondary
                 }
                 Spacer(minLength: 8)
-                Text(row.value).monospacedDigit()
+                Text(row.trailingValue).monospacedDigit()
             }
         }
     }
@@ -351,7 +366,7 @@ public struct LabelPhotoSourceSections: View {
     }
 
     private func startCorrection(_ row: LabelPhotoSourceModel.Row) {
-        correctionText = ""; correctionComparator = "="; correcting = row
+        correctionText = row.correctionPrefill; correctionComparator = "="; correcting = row
     }
 }
 

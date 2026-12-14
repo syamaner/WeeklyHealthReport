@@ -80,6 +80,30 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         /// The wording of the `.leaveUnknown` action: "Leave unknown", or on a UK not-declared row the
         /// person entered a value for, "Remove my value" (the nutrient is unknown again).
         public var leaveUnknownTitle: String = LabelPhotoText.leaveUnknown
+        /// A secondary line under the row's title and state: the nutrient a UK salt or kJ row is stored as
+        /// ("Stored as sodium 240 mg · Calculated"), or what the label printed on a not-declared row the
+        /// person entered a value for ("Label: Trace").
+        public var note: String? = nil
+        /// The value dialog's text field when it opens: the person's current value on Change my value, so
+        /// they change it rather than type it again; empty otherwise.
+        public var correctionPrefill: String = ""
+        /// The value dialog's title, named by the action that opened it ("Enter a value", "Change my
+        /// value"), or "Correct value" for a correction of a read value.
+        public var correctionDialogTitle: String { LabelPhotoText.correctionDialogTitle(action: correctTitle) }
+        /// A row left unknown stores nothing, so what the label printed moves to a secondary "Label: <0.5g"
+        /// line rather than sitting beside "Left unknown" as if it were stored. A value that already says
+        /// what it is ("Not read: …", "Label prints a range: …") stays where it is.
+        private var movesPrintedValue: Bool {
+            state == .leftUnknown && !value.isEmpty && !value.hasPrefix(LabelPhotoText.notRead)
+                && !value.hasPrefix(LabelPhotoText.rangePrintedLead)
+        }
+        /// The value shown beside the title: empty when it moved to a secondary line.
+        public var trailingValue: String { movesPrintedValue ? "" : value }
+        /// The secondary lines under the state, in order: what the label printed on a row left unknown,
+        /// then the row's note.
+        public var secondaryLines: [String] {
+            (movesPrintedValue ? [LabelPhotoText.labelPrinted(value)] : []) + (note.map { [$0] } ?? [])
+        }
         /// An action's spoken label naming its row and column ("Enter a value, Fibre, per 100 g"), as the
         /// single Correct button has always been spoken.
         public func spokenWithRow(_ action: String) -> String { "\(action), \(title), \(column)" }
@@ -90,7 +114,8 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         public var leaveUnknownAccessibilityLabel: String { isAttentionItem ? leaveUnknownTitle : spokenWithRow(leaveUnknownTitle) }
 
         public var accessibilityLabel: String {
-            [title, column.isEmpty ? nil : column, spokenValue ?? value, state.text].compactMap { $0 }.joined(separator: ", ")
+            ([title, column.isEmpty ? nil : column, spokenValue ?? (trailingValue.isEmpty ? nil : trailingValue), state.text].compactMap { $0 }
+                + secondaryLines).joined(separator: ", ")
         }
         public var showOnPhotoLabel: String { LabelPhotoText.showOnPhoto(row: title, column: column.isEmpty ? value : column) }
     }
@@ -607,23 +632,26 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                 let unit = conversion.flatMap { PastedLabelSource.ledgerKeys[$0.nutrient]?.canonicalUnit.rawValue } ?? cell.canonicalUnit
                 let correctsAs = conversion.map { LabelPhotoText.ukCalculated(target: $0.nutrient, source: cell.nutrient) }
                 let shownTitle = correction != nil ? (correctsAs ?? title) : title
+                let state = ukState(item, in: review)
                 var row = Row(id: item, title: shownTitle, column: column,
                               value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? cell.printedText,
-                              state: ukState(item, in: review), isAttentionItem: true, actions: actions, unit: unit, correctsAs: correctsAs)
+                              state: state, isAttentionItem: true, actions: actions, unit: unit, correctsAs: correctsAs)
+                let calculated = conversion.flatMap { Self.calculatedValue($0, locale: displayLocale) }
                 // A corrected value: checking it restores the label's reading (Codex review fold), so the
                 // action names that reading, and the value calculated from it, instead of "Matches the photo".
                 if correction != nil {
-                    let calculated = conversion.flatMap { record -> LabelPhotoText.CalculatedValue? in
-                        guard let amount = Double(record.storedText), let key = PastedLabelSource.ledgerKeys[record.nutrient] else { return nil }
-                        // A bound is rounded outward to a whole number, so the shown bound still holds the printed one.
-                        let bounded = record.comparator.map { $0 != "=" } ?? false
-                        let shown = bounded ? FoodDisplayNumber.amount(amount.rounded(.up), fraction: 0...0, locale: displayLocale)
-                            : FoodDisplayNumber.amount(amount, fraction: 0...1, locale: displayLocale)
-                        return (Self.title(record.nutrient, printed: record.nutrient), shown, key.canonicalUnit.rawValue,
-                                bounded ? record.comparator : nil)
-                    }
                     row.matchesTitle = LabelPhotoText.useLabelValue(cell.printedText, calculated: calculated)
                     row.matchesSpoken = LabelPhotoText.useLabelValueSpoken(cell.printedText, calculated: calculated)
+                }
+                // A source row in the stored column says what it is stored as in every state but Left unknown:
+                // the calculated value from the label's reading, or the person's own value once corrected.
+                if let conversion, cell.headerID == review.storedHeaderID, state != .leftUnknown {
+                    if let correction {
+                        row.note = LabelPhotoText.storedAs(name: Self.title(conversion.nutrient, printed: conversion.nutrient),
+                                                           value: Self.text(correction.corrected, locale: displayLocale))
+                    } else if let calculated {
+                        row.note = LabelPhotoText.storedAs(calculated)
+                    }
                 }
                 rows.append(row)
             }
@@ -667,10 +695,27 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                               isAttentionItem: false, actions: actions, unit: unit)
                 row.correctTitle = correction == nil ? LabelPhotoText.enterValue : LabelPhotoText.changeValue
                 row.leaveUnknownTitle = LabelPhotoText.removeValue
+                // Once the person entered a value, the row still says what the label printed, and Change my
+                // value opens with their value (salt as entered, in grams) in the display locale.
+                if let correction {
+                    row.note = LabelPhotoText.labelPrinted(printed)
+                    let entered = review.enteredConversions[cell.item]?.operandText ?? correction.corrected.decimalText
+                    row.correctionPrefill = LabelPhotoText.rangeNumber(entered, locale: displayLocale)
+                }
                 rows.append(row)
             }
         }
         return rows
+    }
+
+    /// The value calculated from a label's reading (sodium from salt, kcal from kJ), as Confirm names it:
+    /// a bound rounded outward to a whole number, so the shown bound still holds the printed one.
+    static func calculatedValue(_ record: PastedLabelManifest.Conversion, locale: Locale) -> LabelPhotoText.CalculatedValue? {
+        guard let amount = Double(record.storedText), let key = PastedLabelSource.ledgerKeys[record.nutrient] else { return nil }
+        let bounded = record.comparator.map { $0 != "=" } ?? false
+        let shown = bounded ? FoodDisplayNumber.amount(amount.rounded(.up), fraction: 0...0, locale: locale)
+            : FoodDisplayNumber.amount(amount, fraction: 0...1, locale: locale)
+        return (title(record.nutrient, printed: record.nutrient), shown, key.canonicalUnit.rawValue, bounded ? record.comparator : nil)
     }
 
     private func ukServingRows(_ review: LabelPhotoUKReview) -> [Row] {
