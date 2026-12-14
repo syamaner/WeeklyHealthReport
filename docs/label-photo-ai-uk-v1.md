@@ -300,6 +300,15 @@ U3 replaces the Japanese label switch with the Label choice and wires the UK rea
   Only the `LabelPhotoUKManifest.swift` pin moved; the instruction, the UK body golden and the mapping are unchanged, and the Taiwan and Japan pins and goldens did not move.
 - **Tests.** Session (UK attempt only, same allowance and in-flight guard, nothing sent when unwired), scripted route (end to end through the real reader, `en-US` locator, builder and verifier; every item `unevaluated_locale`; the Trace entry; the Taiwan copy key), presentation (rows, notes, entry and removal, decline and choice copy, the screen choosing UK) and composition (preference migration and seeds, the sample photo, and the UK journey from choice to reopen).
 
+### 12.4 T1 development check (14 December 2026)
+
+Run on the owner's yes under T1, after U2 merged and before the UK choice ships (U7), through `Tools/LabelPhotoE13 --format uk`. The first run used the branch at `afe8c38c`, whose UK instruction was still the U2 one (`b2ec0618…`); the re-run used `c4fccbef` (instruction `949e400b…`). The case list was written by a script that read only `off-uk-v1/development/` (20 cases, each with its image SHA-256; no manifest, seal, metadata or sealed file was read). Records stay in the private run folder.
+
+- **First run, 20 development photos:** 15 usable readings, each recognised as a UK English panel with its as-sold column stored and every value an item to check; 3 correct `no_nutrition_table` declines (photos of front-of-pack boxes only, with no table); 1 `as_prepared_only` decline (a choc ice whose columns print "Per 100g as Consumed"); 1 failed read (a cereal panel with a vitamins and minerals table, which ran out of output tokens at the route's 2,400 limit). One attempt each, $0.610748 in total, median tap 16.7 s, p90 23.5 s.
+- **Fold:** the T1 fold (12.3) skips vitamin and mineral tables and reads "as consumed" alone as sold. A re-run of the two affected photos, on the owner's yes, read both: the cereal panel in 992 output tokens with its with-milk column kept out as prepared, and the choc ice with its per 100 g column stored, $0.063444. T1 total: $0.674192 of the $3 stop.
+- **No bar:** T1 has no truth and no pass mark. It shows that the route reads and maps UK panels; it says nothing about value accuracy, which every value's own check covers until the sealed run (U4).
+- Later folds (Codex rounds 2 to 4 in 12.3) changed the instruction and the header rules again; they were not re-run against the development photos. U4 freezes the UK files at the pins in 12.2 and 12.3.
+
 ## 13. Architecture gate (13 December 2026)
 
 The blind gate (the `architecture-gate` role, given this document and the source roots, not the author's reasoning) returned **PASS WITH CHANGES**: the layering, the absence of a new target, the frozen-file table and every citation it re-opened held. Applied:
