@@ -6129,3 +6129,20 @@ Codex reviews (`gpt-6.3-astra`, one resumed session `01a26c18`, six rounds endin
 Excluded: this edit, the commit and the pull request, the app test run after this measurement, hosted checks, the device check, and any later review or merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 14 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-14-U3: Claude Code UK English Label choice, wiring and Confirm (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`) built U3 of `docs/label-photo-ai-uk-v1.md` through one implementation agent, resumed after a network error and for the review fold:
+- the Label choice replacing the Japanese label switch, with its preference migration and Debug seeds; UK reads wired through the read session, flow and composition root with the `en-US` locator; the UK Confirm rows, notes and decline copy; entering and removing a value for a not-declared cell; a scripted synthetic UK label; the reworded label photo egress row; contract section 12.3;
+- a blind invariant review (PASS WITH CHANGES) and a blind defect review (no high or medium defect), folded before the PR: the saved entry's salt wording, the zero note limited to the stored column, spoken row labels, "Change my value", and tests for logging, reopening, switching and forging not-declared entries;
+- the validation gates at the head, run by the implementation agent.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| U3 implementation, reviews, fold and gates | 61,743,725 (59,629,741) | 2,113,340 | 225,657 | 61,969,382 | **$28.00** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-13T21:46:32Z` (UTC, from the U3 branch to the measurement before this edit at 2026-12-14T05:50:33Z; exact USD 27.9970592; 1,783,775 5-minute and 329,565 1-hour cache writes). The cache-write tokens are part of the input figure. The window also holds the merge of PR #635 and its handover.
+
+Excluded: this edit, the commit and the pull request, hosted checks, the T1 run (not run; it needs the owner's yes), simulator journey QA, and any later review or merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates recorded on 29 November 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output), not rechecked on 14 December. This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
