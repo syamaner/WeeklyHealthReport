@@ -42,7 +42,7 @@ final class LabelPhotoFreezeTests: XCTestCase {
         // only; the UK instruction and schema resources are pinned with U2, below.
         "Sources/FoodLabelPhotoReading/LabelPhotoWireUK.swift": "9741b549574ef6313c9bf4c4c14f5b16be0bd5d7b09fa6e541c6c2a94c932824",
         "Sources/FoodLabelPhotoReading/LabelPhotoWireMappingUK.swift": "b7fd7904cd1fb90c4abe75628187a66692663f04fe2ed5c3aaf00f73c73c6eb6",
-        "Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift": "4003ba782b09d6a20806a35f6ea4fb6d2e4b24d6dae2d6a1600ee286d402e8ff",
+        "Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift": "6024486d695ca0b2ea70cd60092713a0ee91a79be6a806cfdf5e02d4a76bfff0",
         "Sources/FoodLedgerApplication/LabelPhotoUKManifestV2.swift": "cc4a5a3ab293e4cf17b5657e5b54d64cceb45156927e934fad977741db8abe73",
         "Sources/FoodLedgerApplication/LabelPhotoAttentionUK.swift": "bc08140ed4dd970da7a6104be5934a2977b7e01bff04094728b4d93671b1addc",
         "Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift": "a28044e6e1deeafb6c2a95144d39c25559489e22a11c48ac487af38ce1e72c00",

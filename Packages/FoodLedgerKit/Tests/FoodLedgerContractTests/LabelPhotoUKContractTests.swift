@@ -226,6 +226,29 @@ final class LabelPhotoUKContractTests: XCTestCase {
         }
     }
 
+    func testTheVerifierReadsHeaderWordsAcrossLineBreaksAndRepeatedSpaces() throws {
+        // Codex round 4 fold: a heading split by a line break or repeated spaces is read as the mapping reads it.
+        for made in ["Per 100g made\nup", "Per 100g when   prepared"] {
+            let wire = F.wireText(prepared: true, preparedState: "as_sold", madeText: made.replacingOccurrences(of: "\n", with: #"\n"#))
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true, wireText: wire, madeText: made))), made)
+            let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                             headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
+            XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold, wireText: wire, madeText: made))) {
+                XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+            }
+        }
+        for heading in [#"Reference\nIntake of an average adult"#, "Reference   intake"] {
+            let adult = #"{"header_id":"h4","printed_text":""# + heading + #"","basis":"per_serving","state":"as_sold"}"#
+            let withAdult = F.wireText().replacingOccurrences(of: #"],"rows":["#, with: "," + adult + #"],"rows":["#)
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(wireText: withAdult))), heading)
+        }
+        let kept = "Reference\nIntake"
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true,
+            wireText: F.wireText(prepared: true, madeText: #"Reference\nIntake"#), madeText: kept))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("adult reference column"))
+        }
+    }
+
     func testAsConsumedAloneIsAsSoldAndPairedWithAPreparationIsAsPrepared() throws {
         // T1 fold (12.3): "Per 100g as Consumed" is the product as eaten; stored as sold, it verifies.
         XCTAssertTrue(F.verify(try F.input(try F.manifest(soldText: "Per 100g as Consumed"))))

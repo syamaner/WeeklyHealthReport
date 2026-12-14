@@ -385,6 +385,58 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         }
     }
 
+    func testHeaderWordRulesTolerateLineBreaksAndRepeatedSpaces() throws {
+        // Codex round 4 fold: any run of spaces, tabs or line breaks between words counts, in both rules.
+        for (printed, basis, prepared) in [("Reference\nIntake of an average adult", "per_serving", false),
+                                           ("Reference   intake", "per_serving", false), ("Adult\tRI", "per_100g", false),
+                                           ("Per 100g made\nup", "per_100g", true), ("Per 100g when   prepared", "per_100g", true),
+                                           ("Per 100g as\r\nserved", "per_100g", true), ("Per 100g made\t with milk", "per_100g", true)] {
+            let wireText = printed.replacingOccurrences(of: "\n", with: #"\n"#).replacingOccurrences(of: "\t", with: #"\t"#)
+                .replacingOccurrences(of: "\r", with: #"\r"#)
+            let headers = [Self.header("h0", wireText, basis, "as_sold"), Self.header("h1", "Per 100g", "per_100g")]
+            let rows = Self.standardRows(keeping: ["h1"]) { nutrient in
+                Self.v("h0", nutrient == "energy_kj" ? "8400kJ" : nutrient == "energy_kcal" ? "2000kcal" : "70g")
+            }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertEqual(reading.storedHeaderID, "h1", printed)
+            if prepared {
+                XCTAssertTrue(UK.namesPreparation(printed), printed)
+                XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, ["h0"], printed)
+            } else {
+                XCTAssertTrue(UK.isAdultReferenceAmountColumn(printedText: printed, basis: basis), printed)
+                XCTAssertEqual(reading.candidate.headers.map(\.headerID), ["h1"], printed)
+            }
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h0", in: review), printed)
+            XCTAssertTrue(verify(try confirm(review)), printed)
+        }
+    }
+
+    func testConservativeHeaderExclusionsFailClosed() throws {
+        // Codex round 4 fold (12.3): these headings may be ordinary product columns, but the rules leave them
+        // out or treat them as prepared; another column is stored instead, or, alone, the read declines.
+        for (printed, prepared) in [("Per serving 3+ years (30g)", true), ("Per adult portion (30g)", false),
+                                    ("Per portion (2 biscuits + filling)", true)] {
+            let headers = [Self.header("h1", "Per 100g", "per_100g"), Self.header("h2", printed, "per_serving")]
+            let rows = Self.standardRows(keeping: ["h1"]) { _ in Self.v("h2", "3.0g") }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertEqual(reading.storedHeaderID, "h1", printed)
+            XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, prepared ? ["h2"] : [], printed)
+            XCTAssertEqual(reading.candidate.headers.contains { $0.headerID == "h2" }, prepared, printed)
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h2", in: review), printed)
+            XCTAssertTrue(verify(try confirm(review)), printed)
+            let alone = Self.wire(serving: "unknown", pack: "unknown", headers: [Self.header("h2", printed, "per_serving")],
+                                  rows: Self.standardRows(keeping: []) { _ in Self.v("h2", "3.0g") })
+            XCTAssertFalse(try read(alone).isUsable, "\(printed): alone, the read declines")
+        }
+        // "Per portion (rich tea)" stays an ordinary portion column.
+        XCTAssertFalse(UK.namesPreparation("Per portion (rich tea)"))
+        XCTAssertFalse(UK.isAdultReferenceAmountColumn(printedText: "Per portion (rich tea)", basis: "per_serving"))
+    }
+
     func testTheFirstHeaderWithAnIDOwnsItEvenWhenItIsLeftOut() throws {
         // Fold review finding: a left-out header still owns its ID, so a later header with the same
         // ID is a duplicate, as the verifier reads the answer, and the stored record verifies.

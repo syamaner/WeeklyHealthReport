@@ -361,6 +361,7 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
         pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|with|diluted|cooked|rehydrated)(?![a-z])|\+"#)
     /// A column of an average adult's reference amounts (Codex round 3 fold): `reference intake`, `adult`
     /// or `RI` as a word (`RI*`, `adult RI`). Never a product amount.
+    static let whiteSpaceRunPattern = try! NSRegularExpression(pattern: #"\s+"#)
     static let adultReferencePattern = try! NSRegularExpression(
         pattern: #"(?<![a-z])(reference intakes?|adults?|ri)(?![a-z])"#)
     static let twoBasisPattern = try! NSRegularExpression(
@@ -450,7 +451,16 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     /// or an added ingredient (a whole-word `with`, or a `+`). Such a column is as prepared
     /// whatever state the answer gave it: it is still read, but never stored and never offered.
     public static func namesPreparation(_ text: String) -> Bool {
-        !matches(preparationPattern, normalised(text)).isEmpty
+        !matches(preparationPattern, wordNormalised(text)).isEmpty
+    }
+
+    /// The text the header word rules read (Codex round 4 fold): `normalised`, then every run of white
+    /// space (spaces, tabs, line breaks) as one space, so "Reference\nIntake" and "made  up" match
+    /// their phrases. Shared by the preparation and adult reference rules, so the mapping and the
+    /// verifier read a heading identically.
+    static func wordNormalised(_ text: String) -> String {
+        let n = normalised(text)
+        return whiteSpaceRunPattern.stringByReplacingMatches(in: n, range: NSRange(n.startIndex..., in: n), withTemplate: " ")
     }
 
     /// Codex round 3 fold: whether a header given an amount basis (per 100 g, per 100 ml or per portion)
@@ -459,7 +469,7 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     /// a header whose printed basis disagrees, and the verifier requires that. A %RI column given the
     /// `reference_intake` basis is unaffected (U5).
     public static func isAdultReferenceAmountColumn(printedText: String, basis: String) -> Bool {
-        ["per_100g", "per_100ml", "per_serving"].contains(basis) && !matches(adultReferencePattern, normalised(printedText)).isEmpty
+        ["per_100g", "per_100ml", "per_serving"].contains(basis) && !matches(adultReferencePattern, wordNormalised(printedText)).isEmpty
     }
 
     /// The state a header is treated as having: `as_prepared` when its printed text names a
