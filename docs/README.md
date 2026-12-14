@@ -107,5 +107,6 @@ Start with [`../AGENTS.md`](../AGENTS.md) for working rules and [privacy and egr
 
 ## Engineering
 
+- [Architecture overview](architecture-overview.md): descriptive map at five zoom levels (system context, containers, components, code-level flows, guardrails) with known limits; a snapshot of `main` at `9c4b1322`, not a contract
 - [CI analysis and coverage](ci-analysis-and-coverage.md)
 - Test fixtures: [`fixtures/`](fixtures/); screenshots: [`images/`](images/); earlier design bundles: [`designs/`](designs/)
