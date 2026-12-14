@@ -454,14 +454,14 @@ final class LabelPhotoPresentationTests: XCTestCase {
     }
 
     /// A reading held for its name is dropped with the photo or the format it was read for.
-    func testAHeldReadingIsDroppedByRetakeAndTheSwitch() async throws {
+    func testAHeldReadingIsDroppedByRetakeAndTheLabelChoice() async throws {
         let script = Script(); script.outcome = .review(try review())
         let model = try screen(script)
         model.choose(Data([1])); model.useCrop(.whole)
         await model.refresh()
         model.readTapped()
         try await waitUntil { model.phase == .needsName }
-        model.setJapaneseLabel(true)
+        model.setLabelFormat(.uk)
         XCTAssertEqual(model.phase, .editing)
         model.name = "Synthetic crackers"
         model.continueToConfirm()
@@ -685,9 +685,11 @@ final class LabelPhotoPresentationTests: XCTestCase {
         // Amended by label-photo-ai-prefill-v1.md 17.23 (route v3, Google Safety Retention and caps, owner 2 December 2026).
         XCTAssertTrue(egress.contains("| OpenRouter and its one allow-listed model endpoint (ZDR, or Google Safety Retention for the current Gemini 4 Argon endpoint as approved by the owner on 2 December 2026; data collection denied, no fallbacks) | One cropped, downscaled label photo re-encoded with all metadata removed"))
         XCTAssertTrue(egress.contains("$0.10 in total per tap; at most 30 reads and $1.00 per day"))
-        // Amended by label-photo-ai-japan-v1.md section 8 (owner wording, 3 December 2026).
-        XCTAssertTrue(egress.contains("plus a fixed instruction and output schema (the Japanese nutrition label versions, label-photo-ai-japan-v1, only when the person turns on the Japanese label switch); no name"))
-        XCTAssertTrue(egress.contains("[label-photo-ai-prefill-v1.md](label-photo-ai-prefill-v1.md), [label-photo-ai-japan-v1.md](label-photo-ai-japan-v1.md) |"))
+        // Amended by label-photo-ai-japan-v1.md section 8 (owner wording, 3 December 2026), then reworded by
+        // label-photo-ai-uk-v1.md section 8 (owner wording, U10, 13 December 2026) when the Label choice replaced the switch.
+        XCTAssertTrue(egress.contains("plus a fixed instruction and output schema (the Japanese nutrition label versions, label-photo-ai-japan-v1, only when the person chooses Japanese as the label, and the UK English versions, label-photo-ai-uk-v1, only when the person chooses UK English); no name"))
+        XCTAssertFalse(egress.contains("Japanese label switch"), "the row never describes a switch the app does not have")
+        XCTAssertTrue(egress.contains("[label-photo-ai-prefill-v1.md](label-photo-ai-prefill-v1.md), [label-photo-ai-japan-v1.md](label-photo-ai-japan-v1.md), [label-photo-ai-uk-v1.md](label-photo-ai-uk-v1.md) |"))
         XCTAssertTrue(policy.contains("Google may keep that request for up to 90 days to monitor for abuse."))
         XCTAssertTrue(policy.contains("30 photos and $1.00 of reported cost a day"))
         XCTAssertTrue(policy.contains("with no provider fallback; the one exception is label photo reading, whose Google endpoint is on Google Safety Retention as described above."))
