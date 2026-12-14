@@ -27,7 +27,7 @@ public struct LabelPhotoScreenView: View {
                     .accessibilityIdentifier("labelPhoto.name")
                 TextField("Brand (optional)", text: $model.brand).frame(minHeight: 44)
             } footer: { Text("Name and brand are saved with the entry and never sent.") }
-            japaneseLabelSection
+            labelChoiceSection
             readSection
             outcomeSection
             Section {
@@ -75,17 +75,22 @@ public struct LabelPhotoScreenView: View {
         }
     }
 
-    /// The Japanese label switch (docs/label-photo-ai-japan-v1.md J3): off by default, remembered on
-    /// this device, and fixed while a read is under way.
-    @ViewBuilder private var japaneseLabelSection: some View {
+    /// The Label choice (docs/label-photo-ai-uk-v1.md U1; it replaces the Japan J3 switch): Taiwan,
+    /// Japanese or UK English, Taiwan when nothing is remembered, remembered on this device, and fixed
+    /// while a read is under way. It is not a consent: nothing is sent until Read is tapped.
+    @ViewBuilder private var labelChoiceSection: some View {
         Section {
-            Toggle(LabelPhotoText.japaneseLabelToggle, isOn: Binding(get: { model.japaneseLabel }, set: { model.setJapaneseLabel($0) }))
-                .frame(minHeight: 44)
-                .disabled(model.isBusy)
-                .accessibilityHint(LabelPhotoText.japaneseLabelHint)
-                .accessibilityIdentifier("labelPhoto.japaneseLabel")
+            Picker(LabelPhotoText.labelChoiceTitle, selection: Binding(get: { model.labelFormat }, set: { model.setLabelFormat($0) })) {
+                ForEach(LabelPhotoFormat.allCases, id: \.self) { format in
+                    Text(LabelPhotoText.labelChoiceName(format)).tag(format)
+                }
+            }
+            .frame(minHeight: 44)
+            .disabled(model.isBusy)
+            .accessibilityHint(LabelPhotoText.labelChoiceHint)
+            .accessibilityIdentifier("labelPhoto.labelChoice")
         } footer: {
-            Text(LabelPhotoText.japaneseLabelFooter)
+            Text(LabelPhotoText.labelChoiceFooter(model.labelFormat))
         }
     }
 
@@ -246,7 +251,7 @@ public struct LabelPhotoSourceSections: View {
             .accessibilityLabel(row.accessibilityLabel)
             .accessibilityHint(row.showOnPhotoLabel)
             .accessibilityIdentifier("labelPhoto.row.\(row.id)")
-            if row.state.needsCheck || (!row.actions.isEmpty && row.isAttentionItem) {
+            if row.state.needsCheck || (!row.actions.isEmpty && row.isAttentionItem) || row.actions.count > 1 {
                 if dynamicTypeSize.isAccessibilitySize {
                     // At accessibility sizes the actions stack, each the full width, so no label is cut short.
                     VStack(alignment: .leading, spacing: 8) { actionButtons(row) }
@@ -265,8 +270,10 @@ public struct LabelPhotoSourceSections: View {
                     }
                 }
             } else if row.actions.contains(.correct) {
-                Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }
+                Button { startCorrection(row) } label: { actionLabel(row.correctTitle) }
                     .frame(minHeight: 44).buttonStyle(.borderless)
+                    .accessibilityLabel("\(row.correctTitle), \(row.title), \(row.column)")
+                    .accessibilityIdentifier("labelPhoto.correct.\(row.id)")
             }
         }
     }
@@ -276,7 +283,7 @@ public struct LabelPhotoSourceSections: View {
     @ViewBuilder private func rowLabel(_ row: LabelPhotoSourceModel.Row) -> some View {
         let title = Text(row.column.isEmpty ? row.title : "\(row.title), \(row.column)").fixedSize(horizontal: false, vertical: true)
         let state = Label(row.state.text, systemImage: row.state.needsCheck ? "exclamationmark.circle.fill"
-                            : row.state == .notStored ? "minus.circle" : "checkmark.circle")
+                            : [.notStored, .notDeclared, .preparedNotStored].contains(row.state) ? "minus.circle" : "checkmark.circle")
             .font(.footnote)
             .foregroundStyle(row.state.needsCheck ? Color.orange : Color.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -333,9 +340,10 @@ public struct LabelPhotoSourceSections: View {
                 .accessibilityLabel(row.matchesAccessibilityLabel)
                 .accessibilityIdentifier("labelPhoto.matches.\(row.id)")
         case .correct:
-            Button { startCorrection(row) } label: { actionLabel(LabelPhotoText.correct) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
+            Button { startCorrection(row) } label: { actionLabel(row.correctTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
+                .accessibilityIdentifier("labelPhoto.correct.\(row.id)")
         case .leaveUnknown:
-            Button { model.leaveUnknown(row.id) } label: { actionLabel(LabelPhotoText.leaveUnknown) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
+            Button { model.leaveUnknown(row.id) } label: { actionLabel(row.leaveUnknownTitle) }.frame(minHeight: 44).fixedSize(horizontal: false, vertical: true).buttonStyle(.bordered)
                 .accessibilityIdentifier("labelPhoto.leaveUnknown.\(row.id)")
         }
     }

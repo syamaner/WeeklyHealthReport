@@ -16,8 +16,13 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         case found, notFound, flagged, checkFailed, checked, corrected, entered, leftUnknown
         /// A Japanese label value still to check (J2: every value, found or not).
         case toCheck
-        /// A Japanese label row read but not stored (J5 糖質, rows the app does not store).
+        /// A Japanese label row read but not stored (J5 糖質, rows the app does not store); a UK %RI or
+        /// unrecognised row (U5).
         case notStored
+        /// A UK cell printed as `Trace`, `Tr`, a dash or "negligible" (U3): never zero, never stored.
+        case notDeclared
+        /// A UK value in a column printed as prepared (U4): shown, never stored or offered.
+        case preparedNotStored
 
         public var text: String {
             switch self {
@@ -31,6 +36,8 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             case .leftUnknown: LabelPhotoText.leftUnknown
             case .toCheck: LabelPhotoText.toCheck
             case .notStored: LabelPhotoText.readNotStored
+            case .notDeclared: LabelPhotoText.notDeclared
+            case .preparedNotStored: LabelPhotoText.preparedNotStored
             }
         }
 
@@ -68,6 +75,11 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         /// What VoiceOver reads for the value when it differs from the text shown: a printed range is
         /// read "between 0.5 and 1.2 grams" (docs/label-photo-ai-japan-ranges-v1.md section 6).
         public var spokenValue: String? = nil
+        /// The wording of the `.correct` action: "Correct", or "Enter a value" on a UK not-declared row (U3).
+        public var correctTitle: String = LabelPhotoText.correct
+        /// The wording of the `.leaveUnknown` action: "Leave unknown", or on a UK not-declared row the
+        /// person entered a value for, "Remove my value" (the nutrient is unknown again).
+        public var leaveUnknownTitle: String = LabelPhotoText.leaveUnknown
 
         public var accessibilityLabel: String {
             [title, column.isEmpty ? nil : column, spokenValue ?? value, state.text].compactMap { $0 }.joined(separator: ", ")
@@ -88,10 +100,12 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         public var offersGroupAction: Bool = true
     }
 
-    /// Which builder and review back Confirm: the Taiwan route, unchanged, or a Japanese label (J3).
+    /// Which builder and review back Confirm: the Taiwan route, unchanged, a Japanese label (J3) or a UK
+    /// English label (docs/label-photo-ai-uk-v1.md U3).
     private enum Backing {
         case taiwan(LabelPhotoReview, LabelPhotoConfirmation)
         case japan(LabelPhotoJapanReview, LabelPhotoJapanConfirmation)
+        case uk(LabelPhotoUKReview, LabelPhotoUKConfirmation)
     }
 
     @Published private var backing: Backing
@@ -148,6 +162,26 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
                                   locale: locale)
     }
 
+    /// Confirm for a UK English label photo (docs/label-photo-ai-uk-v1.md section 6): every value is its
+    /// own item, checked, corrected, entered or left unknown one row at a time, with no bulk action (U2).
+    public init(ukReview review: LabelPhotoUKReview, imageBytes: Data, details: PastedLabelDetails,
+                builder: LabelPhotoUKConfirmation, imageEvidenceID: EvidenceID, manifestEvidenceID: EvidenceID,
+                locale: LedgerText) throws {
+        backing = .uk(review, builder); self.imageBytes = imageBytes; self.details = details
+        self.imageEvidenceID = imageEvidenceID; self.manifestEvidenceID = manifestEvidenceID; self.locale = locale
+        input = try Self.build(review, details: details, builder: builder, imageEvidenceID: imageEvidenceID,
+                               manifestEvidenceID: manifestEvidenceID, locale: locale)
+    }
+
+    static func build(_ review: LabelPhotoUKReview, details: PastedLabelDetails, builder: LabelPhotoUKConfirmation,
+                      imageEvidenceID: EvidenceID, manifestEvidenceID: EvidenceID, locale: LedgerText) throws -> PopulatedFoodConfirmation {
+        review.canLog
+            ? try builder.confirmation(review, details: details, imageEvidenceID: imageEvidenceID, manifestEvidenceID: manifestEvidenceID,
+                                       attachment: nil, locale: locale)
+            : try builder.preview(review, details: details, imageEvidenceID: imageEvidenceID, manifestEvidenceID: manifestEvidenceID,
+                                  locale: locale)
+    }
+
     static func build(_ review: LabelPhotoJapanReview, details: PastedLabelDetails, builder: LabelPhotoJapanConfirmation,
                       imageEvidenceID: EvidenceID, manifestEvidenceID: EvidenceID, locale: LedgerText) throws -> PopulatedFoodConfirmation {
         review.canLog
@@ -163,6 +197,9 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             try Self.build(review, details: details, builder: builder, imageEvidenceID: imageEvidenceID,
                            manifestEvidenceID: manifestEvidenceID, locale: locale)
         case let .japan(review, builder):
+            try Self.build(review, details: details, builder: builder, imageEvidenceID: imageEvidenceID,
+                           manifestEvidenceID: manifestEvidenceID, locale: locale)
+        case let .uk(review, builder):
             try Self.build(review, details: details, builder: builder, imageEvidenceID: imageEvidenceID,
                            manifestEvidenceID: manifestEvidenceID, locale: locale)
         }
@@ -183,6 +220,24 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     /// Whether Confirm shows a Japanese label read (J3).
     public var isJapaneseLabel: Bool { japanReview != nil }
 
+    /// The UK English label review, or nil for the other routes.
+    public var ukReview: LabelPhotoUKReview? {
+        if case let .uk(review, _) = backing { return review }
+        return nil
+    }
+
+    /// Whether Confirm shows a UK English label read (U3).
+    public var isUKLabel: Bool { ukReview != nil }
+
+    /// The Label the read was made with.
+    public var labelFormat: LabelPhotoFormat {
+        switch backing {
+        case .taiwan: .taiwan
+        case .japan: .japan
+        case .uk: .uk
+        }
+    }
+
     // MARK: What Confirm shows
 
     public var isEditable: Bool { true }
@@ -194,6 +249,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): review.unresolved
         case let .japan(review, _): review.unresolved
+        case let .uk(review, _): review.unresolved
         }
     }
     /// The pinned bar beside a disabled Log, or nil once every item is resolved.
@@ -208,11 +264,15 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             return review.unresolved.isEmpty ? nil : LabelPhotoText.attentionSummary(review.unresolved.count)
         case let .japan(review, _):
             return review.unresolved.isEmpty ? nil : LabelPhotoText.japaneseSummary
+        case let .uk(review, _):
+            return review.unresolved.isEmpty ? nil : LabelPhotoText.ukSummary
         }
     }
 
-    /// The label's own notes on a Japanese label (J6 printed 0, J8 estimate statement); none on Taiwan.
+    /// The label's own notes on a Japanese label (J6 printed 0, J8 estimate statement) and on a UK
+    /// English label (the U3 zero note); none on Taiwan.
     public var notes: [String] {
+        if case let .uk(review, _) = backing { return review.printedZeroCells.isEmpty ? [] : [LabelPhotoText.ukZeroNote] }
         guard case let .japan(review, _) = backing else { return [] }
         var notes: [String] = []
         if !review.printedZeroCells.isEmpty { notes.append(LabelPhotoText.japaneseZeroNote) }
@@ -224,13 +284,14 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     public var sourceLine: String {
         let candidate = reading.candidate, stored = storedHeaderID
         let header = candidate.headers.first { $0.headerID == stored }
-        return LabelPhotoText.sourceLine(basis: LabelPhotoText.column(header?.basis ?? "per_100g"), japanese: isJapaneseLabel)
+        return LabelPhotoText.sourceLine(basis: LabelPhotoText.column(header?.basis ?? "per_100g"), format: labelFormat)
     }
 
     private var reading: LabelPhotoReading {
         switch backing {
         case let .taiwan(review, _): review.reading
         case let .japan(review, _): review.reading
+        case let .uk(review, _): review.reading
         }
     }
 
@@ -238,6 +299,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): review.storedHeaderID
         case let .japan(review, _): review.storedHeaderID
+        case let .uk(review, _): review.storedHeaderID
         }
     }
 
@@ -245,6 +307,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): review.locations
         case let .japan(review, _): review.locations
+        case let .uk(review, _): review.locations
         }
     }
 
@@ -252,6 +315,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): taiwanRows(review)
         case let .japan(review, _): japanRows(review)
+        case let .uk(review, _): ukRows(review)
         }
     }
 
@@ -259,6 +323,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): taiwanServingRows(review)
         case let .japan(review, _): japanServingRows(review)
+        case let .uk(review, _): ukServingRows(review)
         }
     }
 
@@ -490,6 +555,125 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         }
     }
 
+    /// A UK English label's value rows (U2 to U5, section 6): every item is its own row with Matches the
+    /// photo, Correct (stored column only, in the unit the correction is of) and Leave unknown; a %RI or
+    /// unrecognised row is "Read, not stored"; a column printed as prepared is "As prepared, not stored";
+    /// a `Trace` or dash cell is "Not declared" with what was printed, and in the stored column the
+    /// person may enter their own value for it (12.3); a printed but unread value is a "Not read" row
+    /// the person may enter, check or leave unknown.
+    private func ukRows(_ review: LabelPhotoUKReview) -> [Row] {
+        let candidate = review.reading.candidate
+        let columns = Dictionary(candidate.headers.map { ($0.headerID, $0.basis) }, uniquingKeysWith: { first, _ in first })
+        let items = Set(review.findings.items.map(\.id))
+        let prepared = review.preparedHeaderIDs
+        var rows: [Row] = []
+        for header in candidate.headers {
+            let column = LabelPhotoText.column(columns[header.headerID] ?? header.basis)
+            let isPrepared = prepared.contains(header.headerID)
+            for cell in candidate.cells where cell.headerID == header.headerID {
+                let item = LabelPhotoManifest.cellItem(rowID: cell.rowID, headerID: cell.headerID)
+                let title = Self.title(cell.nutrient, printed: cell.printedLabel)
+                guard !isPrepared else {
+                    rows.append(Row(id: item, title: title, column: column, value: cell.printedText, state: .preparedNotStored,
+                                    isAttentionItem: false, actions: [], unit: cell.canonicalUnit))
+                    continue
+                }
+                guard items.contains(item) else {
+                    rows.append(Row(id: item, title: title, column: column, value: cell.printedText, state: .notStored,
+                                    isAttentionItem: false, actions: [], unit: cell.canonicalUnit))
+                    continue
+                }
+                let correction = review.correction(for: item)
+                let conversion = review.conversion(fromSource: item)
+                var actions: [Action] = [.matches]
+                if cell.headerID == review.storedHeaderID { actions.append(.correct) }
+                actions.append(.leaveUnknown)
+                // A source cell's correction is of the calculated nutrient (sodium in mg from salt; kcal from kJ).
+                let unit = conversion.flatMap { PastedLabelSource.ledgerKeys[$0.nutrient]?.canonicalUnit.rawValue } ?? cell.canonicalUnit
+                let correctsAs = conversion.map { LabelPhotoText.ukCalculated(target: $0.nutrient, source: cell.nutrient) }
+                let shownTitle = correction != nil ? (correctsAs ?? title) : title
+                rows.append(Row(id: item, title: shownTitle, column: column,
+                                value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? cell.printedText,
+                                state: ukState(item, in: review), isAttentionItem: true, actions: actions, unit: unit, correctsAs: correctsAs))
+            }
+            for unread in review.details.unreadCells where unread.headerID == header.headerID {
+                let title = Self.title(unread.nutrient, printed: unread.printedLabel)
+                guard !isPrepared, items.contains(unread.item) else {
+                    rows.append(Row(id: unread.item, title: title, column: column, value: LabelPhotoText.notRead(printed: unread.printedValue),
+                                    state: isPrepared ? .preparedNotStored : .notStored, isAttentionItem: false, actions: [], unit: ""))
+                    continue
+                }
+                let correction = review.correction(for: unread.item)
+                var actions: [Action] = [.matches]
+                if unread.headerID == review.storedHeaderID { actions.append(.correct) }
+                actions.append(.leaveUnknown)
+                // Salt entered for an unread salt row is in grams (stored as calculated sodium); any other value in its ledger unit.
+                let unit = unread.nutrient == "salt" ? "g" : (PastedLabelSource.ledgerKeys[unread.nutrient]?.canonicalUnit.rawValue ?? "g")
+                let value = review.enteredConversions[unread.item].map { "\(LabelPhotoText.rangeNumber($0.operandText, locale: displayLocale)) g" }
+                    ?? correction.map { Self.text($0.corrected, locale: displayLocale) } ?? LabelPhotoText.notRead(printed: unread.printedValue)
+                rows.append(Row(id: unread.item, title: title, column: column, value: value, state: ukState(unread.item, in: review),
+                                isAttentionItem: true, actions: actions, unit: unit, matchesTitle: LabelPhotoText.seenOnPhoto))
+            }
+            for cell in review.notDeclaredCells where cell.headerID == header.headerID {
+                let title = Self.title(cell.nutrient, printed: cell.printedLabel)
+                let printed = cell.printedValue.isEmpty ? LabelPhotoText.notDeclared : cell.printedValue
+                guard !isPrepared else {
+                    rows.append(Row(id: cell.item, title: title, column: column, value: printed, state: .preparedNotStored,
+                                    isAttentionItem: false, actions: [], unit: ""))
+                    continue
+                }
+                let correction = review.correction(for: cell.item)
+                let unit = review.entryUnit(forNotDeclared: cell.item) ?? ""
+                var actions: [Action] = review.acceptsEntry(forNotDeclared: cell.item) ? [.correct] : []
+                if correction != nil { actions.append(.leaveUnknown) }
+                let value = review.enteredConversions[cell.item].map { "\(LabelPhotoText.rangeNumber($0.operandText, locale: displayLocale)) g" }
+                    ?? correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed
+                // Salt is entered in grams, as printed; what is stored is the sodium calculated from it.
+                var row = Row(id: cell.item, title: title, column: column, value: value, state: correction == nil ? .notDeclared : .entered,
+                              isAttentionItem: false, actions: actions, unit: unit)
+                row.correctTitle = LabelPhotoText.enterValue
+                row.leaveUnknownTitle = LabelPhotoText.removeValue
+                rows.append(row)
+            }
+        }
+        return rows
+    }
+
+    private func ukServingRows(_ review: LabelPhotoUKReview) -> [Row] {
+        let candidate = review.reading.candidate
+        let items = Set(review.findings.items.map(\.id))
+        let lines: [(String, String, String?, String)] = [
+            (PastedLabelManifest.Correction.servingSize, "Serving size", candidate.servingSize?.printedText, candidate.servingSize?.canonicalUnit ?? "g"),
+            (PastedLabelManifest.Correction.servingsPerPack, "Servings per pack",
+             candidate.servingsPerPack?.printedText ?? review.details.unreadServingsPerPack.map { LabelPhotoText.notRead(printed: $0) },
+             QuantityUnit.count.rawValue),
+        ]
+        return lines.compactMap { id, title, printed, unit in
+            let correction = review.correction(for: id)
+            guard printed != nil || correction != nil else { return nil }
+            let attention = items.contains(id)
+            let unread = id == PastedLabelManifest.Correction.servingsPerPack && candidate.servingsPerPack == nil
+                && review.details.unreadServingsPerPack != nil && correction == nil
+            let editable = id == PastedLabelManifest.Correction.servingSize ? review.servingSizeEditable : candidate.servingsPerPack == nil
+            var actions: [Action] = attention ? [.matches] : []
+            if editable { actions.append(.correct) }
+            if attention { actions.append(.leaveUnknown) }
+            return Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed ?? "",
+                       state: attention ? ukState(id, in: review) : (correction == nil ? .found : .entered), isAttentionItem: attention,
+                       actions: actions, unit: unit, matchesTitle: unread ? LabelPhotoText.seenOnPhoto : LabelPhotoText.matchesPhoto)
+        }
+    }
+
+    private func ukState(_ item: String, in review: LabelPhotoUKReview) -> State {
+        switch review.resolutions[item]?.resolution {
+        case .checked: .checked
+        case .corrected: .corrected
+        case .entered: .entered
+        case .leftUnknown: .leftUnknown
+        case nil: .toCheck
+        }
+    }
+
     /// The "Read, not stored" rows (J5), for display beside the values.
     public var readNotStoredRows: [Row] { rows.filter { $0.state == .notStored } }
 
@@ -504,6 +688,13 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             }
         case let .japan(review, _):
             // A failed check still lists its rows together; each is resolved on its own row (section 6).
+            return review.findings.checks.enumerated().map { index, group in
+                CheckItem(id: index, text: LabelPhotoText.check(group.check.name), itemIDs: group.itemIDs,
+                          values: group.itemIDs.compactMap { titles[$0] }.joined(separator: "; "),
+                          resolved: group.itemIDs.allSatisfy { review.resolutions[$0] != nil }, offersGroupAction: false)
+            }
+        case let .uk(review, _):
+            // U2: no bulk action resolves an `unevaluated_locale` item; each row is resolved on its own.
             return review.findings.checks.enumerated().map { index, group in
                 CheckItem(id: index, text: LabelPhotoText.check(group.check.name), itemIDs: group.itemIDs,
                           values: group.itemIDs.compactMap { titles[$0] }.joined(separator: "; "),
@@ -569,18 +760,21 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     }
 
     public func matches(_ id: String) {
-        apply(taiwan: { try $1.check(id, in: $0) }, japan: { try $1.check(id, in: $0) })
+        apply(taiwan: { try $1.check(id, in: $0) }, japan: { try $1.check(id, in: $0) }, uk: { try $1.check(id, in: $0) })
     }
 
     public func leaveUnknown(_ id: String) {
-        apply(taiwan: { try $1.leaveUnknown(id, in: $0) }, japan: { try $1.leaveUnknown(id, in: $0) })
+        // On a UK not-declared row the person entered a value for, "Remove my value" (U3, 12.3).
+        apply(taiwan: { try $1.leaveUnknown(id, in: $0) }, japan: { try $1.leaveUnknown(id, in: $0) }, uk: { review, builder in
+            review.notDeclaredCell(id) != nil ? try builder.removeEntry(notDeclared: id, in: review) : try builder.leaveUnknown(id, in: review)
+        })
     }
 
-    /// "I've checked them" on a failed check's group. A Japanese label has no group action (J2).
+    /// "I've checked them" on a failed check's group. A Japanese or UK label has no group action (J2, U2).
     public func checkGroup(_ index: Int) {
         guard case let .taiwan(review, _) = backing, review.findings.checks.indices.contains(index) else { return }
         let group = review.findings.checks[index]
-        apply(taiwan: { try $1.checkGroup(group, in: $0) }, japan: { review, _ in review })
+        apply(taiwan: { try $1.checkGroup(group, in: $0) }, japan: { review, _ in review }, uk: { review, _ in review })
     }
 
     /// Correct: the user's value in the row's unit. Returns the reason when it is refused.
@@ -598,6 +792,10 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         }, japan: { review, builder in
             // A serving line goes through `enter`, which corrects a printed (item) line and fills an unprinted one.
             lines.contains(id) ? try builder.enter(id, value: value, in: review) : try builder.correct(id, value: value, in: review)
+        }, uk: { review, builder in
+            // A not-declared row takes the person's own value (12.3); a serving line goes through `enter`.
+            if review.notDeclaredCell(id) != nil { return try builder.enter(notDeclared: id, value: value, in: review) }
+            return lines.contains(id) ? try builder.enter(id, value: value, in: review) : try builder.correct(id, value: value, in: review)
         })
         return actionFailure
     }
@@ -610,13 +808,15 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
     }
 
     private func apply(taiwan: (LabelPhotoReview, LabelPhotoConfirmation) throws -> LabelPhotoReview,
-                       japan: (LabelPhotoJapanReview, LabelPhotoJapanConfirmation) throws -> LabelPhotoJapanReview) {
+                       japan: (LabelPhotoJapanReview, LabelPhotoJapanConfirmation) throws -> LabelPhotoJapanReview,
+                       uk: (LabelPhotoUKReview, LabelPhotoUKConfirmation) throws -> LabelPhotoUKReview) {
         actionFailure = nil
         do {
             let next: Backing
             switch backing {
             case let .taiwan(review, builder): next = .taiwan(try taiwan(review, builder), builder)
             case let .japan(review, builder): next = .japan(try japan(review, builder), builder)
+            case let .uk(review, builder): next = .uk(try uk(review, builder), builder)
             }
             let rebuilt = try build(next, details: details)
             backing = next
@@ -640,6 +840,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(_, builder): builder.switchesColumns
         case let .japan(_, builder): builder.switchesColumns
+        case let .uk(_, builder): builder.switchesColumns
         }
     }
 
@@ -648,6 +849,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): review.hasCorrections
         case let .japan(review, _): review.hasCorrections
+        case let .uk(review, _): review.hasCorrections
         }
     }
 
@@ -656,6 +858,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): review.hasChecks
         case let .japan(review, _): review.hasChecks
+        case let .uk(review, _): review.hasChecks
         }
     }
 
@@ -669,6 +872,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): entered = Set(review.corrections.map(\.nutrient))
         case let .japan(review, _): entered = Set(review.corrections.map(\.nutrient))
+        case let .uk(review, _): entered = Set(review.corrections.map(\.nutrient))
         }
         return LabelColumnText.printedOnlyNote(nutrients: origin.nutrients.filter { !entered.contains($0) }, previous: origin.basis)
     }
@@ -685,6 +889,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, builder): next = .taiwan(try builder.switchColumn(to: headerID, in: review), builder)
         case let .japan(review, builder): next = .japan(try builder.switchColumn(to: headerID, in: review), builder)
+        case let .uk(review, builder): next = .uk(try builder.switchColumn(to: headerID, in: review), builder)
         }
         let rebuilt = try build(next, details: details)
         actionFailure = nil
@@ -693,6 +898,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch next {
         case let .taiwan(review, _): conversions = review.storedConversions
         case let .japan(review, _): conversions = review.storedConversions
+        case let .uk(review, _): conversions = review.storedConversions
         }
         columnSwitchOrigin = before.map { ($0.basis, PastedLabelSourceModel.printedOnly(previous: $0.printedNutrients, candidate: reading.candidate,
                                                                                          storedHeaderID: headerID, conversions: conversions)) }
@@ -718,6 +924,7 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
         switch backing {
         case let .taiwan(review, _): choice = review.columnChoice
         case let .japan(review, _): choice = review.columnChoice
+        case let .uk(review, _): choice = review.columnChoice
         }
         if choice != nil, let options = columnOptions, let after = options.selected, let line = LabelColumnText.readFromLine(options) {
             recordDiagnostics?(["\(Self.columnSwitchDiagnosticPrefix)\(after.headerID). \(line)"])

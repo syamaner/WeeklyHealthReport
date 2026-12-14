@@ -66,12 +66,13 @@ public final class LabelPhotoScreenModel: ObservableObject {
     private enum PendingReading {
         case taiwan(LabelPhotoReview)
         case japan(LabelPhotoJapanReview)
+        case uk(LabelPhotoUKReview)
     }
 
     /// Everything the screen reaches, injected by the composition root.
     public struct Environment {
         public let prepare: (Data, LabelCropRect) -> Result<PreparedLabelImage, LabelImagePreparationError>
-        /// One read of the prepared image for the chosen format (the Japanese label switch, J3).
+        /// One read of the prepared image for the chosen format (the Label choice, UK U1).
         public let read: (PreparedLabelImage, LabelPhotoFormat, @escaping @Sendable (Int) -> Void) async -> LabelPhotoReadFlow.Outcome
         public let status: () async -> LabelPhotoReadSession.Status
         public let keyState: () -> KeyState
@@ -85,9 +86,11 @@ public final class LabelPhotoScreenModel: ObservableObject {
         public let makeConfirm: (LabelPhotoReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel
         /// Confirm for a Japanese label reading; nil when Japan reads are not wired (a Japan review is then unusable).
         public let makeJapanConfirm: ((LabelPhotoJapanReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel)?
-        /// The Japanese label switch as remembered on this device (off when nothing is stored), and its writer.
-        public let japaneseLabel: () -> Bool
-        public let setJapaneseLabel: (Bool) -> Void
+        /// Confirm for a UK English label reading; nil when UK reads are not wired (a UK review is then unusable).
+        public let makeUKConfirm: ((LabelPhotoUKReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel)?
+        /// The Label choice as remembered on this device (Taiwan when nothing is stored), and its writer.
+        public let labelFormat: () -> LabelPhotoFormat
+        public let setLabelFormat: (LabelPhotoFormat) -> Void
 
         public init(prepare: @escaping (Data, LabelCropRect) -> Result<PreparedLabelImage, LabelImagePreparationError>,
                     read: @escaping (PreparedLabelImage, LabelPhotoFormat, @escaping @Sendable (Int) -> Void) async -> LabelPhotoReadFlow.Outcome,
@@ -96,10 +99,13 @@ public final class LabelPhotoScreenModel: ObservableObject {
                     ensureKey: @escaping () async -> OpenRouterKeyReadiness = { .notValidated },
                     makeConfirm: @escaping (LabelPhotoReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel,
                     makeJapanConfirm: ((LabelPhotoJapanReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel)? = nil,
-                    japaneseLabel: @escaping () -> Bool = { false }, setJapaneseLabel: @escaping (Bool) -> Void = { _ in }) {
+                    makeUKConfirm: ((LabelPhotoUKReview, PreparedLabelImage, PastedLabelDetails) throws -> LabelPhotoSourceModel)? = nil,
+                    labelFormat: @escaping () -> LabelPhotoFormat = { .taiwan },
+                    setLabelFormat: @escaping (LabelPhotoFormat) -> Void = { _ in }) {
             self.prepare = prepare; self.read = read; self.status = status; self.keyState = keyState; self.isOnline = isOnline
             self.consentOn = consentOn; self.ensureKey = ensureKey; self.makeConfirm = makeConfirm
-            self.makeJapanConfirm = makeJapanConfirm; self.japaneseLabel = japaneseLabel; self.setJapaneseLabel = setJapaneseLabel
+            self.makeJapanConfirm = makeJapanConfirm; self.makeUKConfirm = makeUKConfirm
+            self.labelFormat = labelFormat; self.setLabelFormat = setLabelFormat
         }
     }
 
@@ -118,9 +124,10 @@ public final class LabelPhotoScreenModel: ObservableObject {
     @Published public private(set) var status: LabelPhotoReadSession.Status?
     /// Confirm for a usable reading; the flow pushes it.
     @Published public var confirmSource: LabelPhotoSourceModel?
-    /// The Japanese label switch (J3): the read's format. Off by default, remembered on this device.
-    @Published public private(set) var japaneseLabel: Bool
-    /// The format the latest read was made for, so its decline copy matches the switch it was read with.
+    /// The Label choice (UK U1, replacing the Japan J3 switch): the read's format. Taiwan when nothing is
+    /// remembered, remembered on this device.
+    @Published public private(set) var labelFormat: LabelPhotoFormat
+    /// The format the latest read was made for, so its decline copy matches the Label it was read with.
     private var readFormat: LabelPhotoFormat = .taiwan
     /// A send attempted this tap, for the "Cancelled after sending" copy.
     private var readTask: Task<Void, Never>?
@@ -139,11 +146,11 @@ public final class LabelPhotoScreenModel: ObservableObject {
 
     public init(environment: Environment) {
         self.environment = environment
-        japaneseLabel = environment.japaneseLabel()
+        labelFormat = environment.labelFormat()
     }
 
     /// The format the next read is for.
-    public var format: LabelPhotoFormat { japaneseLabel ? .japan : .taiwan }
+    public var format: LabelPhotoFormat { labelFormat }
 
     // MARK: State
 
@@ -239,12 +246,13 @@ public final class LabelPhotoScreenModel: ObservableObject {
     /// shows the current blocker, or none, without waiting for an unrelated change (Qodo review of #316).
     public func settingsChanged() { objectWillChange.send() }
 
-    /// The Japanese label switch, remembered on this device. Fixed while a read is under way; a
-    /// declined or failed outcome is dropped, since it was for the other format.
-    public func setJapaneseLabel(_ on: Bool) {
-        guard !isBusy, on != japaneseLabel else { return }
-        japaneseLabel = on
-        environment.setJapaneseLabel(on)
+    /// The Label choice, remembered on this device. Fixed while a read is under way (test 10); a
+    /// declined or failed outcome, or a reading held for its name, is dropped, since it was for
+    /// another label.
+    public func setLabelFormat(_ format: LabelPhotoFormat) {
+        guard !isBusy, format != labelFormat else { return }
+        labelFormat = format
+        environment.setLabelFormat(format)
         switch phase {
         case .declined, .failed: phase = .editing
         case .needsName: pending = nil; phase = .editing
@@ -318,6 +326,9 @@ public final class LabelPhotoScreenModel: ObservableObject {
             case let .japan(review):
                 guard let make = environment.makeJapanConfirm else { throw LabelPhotoConfirmationError.notVerified }
                 confirmSource = try make(review, image, currentDetails)
+            case let .uk(review):
+                guard let make = environment.makeUKConfirm else { throw LabelPhotoConfirmationError.notVerified }
+                confirmSource = try make(review, image, currentDetails)
             }
             phase = .editing
         } catch {
@@ -378,8 +389,10 @@ public final class LabelPhotoScreenModel: ObservableObject {
             hold(.taiwan(review), image: image)
         case let .japanReview(review):
             hold(.japan(review), image: image)
+        case let .ukReview(review):
+            hold(.uk(review), image: image)
         case let .declined(codes):
-            phase = .declined(LabelPhotoText.declines(codes, japaneseLabel: readFormat == .japan))
+            phase = .declined(LabelPhotoText.declines(codes, format: readFormat))
         case .failed(.notPermitted) where isOpenRouterBlocked, .failed(.keyMissing) where isOpenRouterBlocked:
             // Nothing was sent: the blocked row alone says why (O1.2, O1.4).
             phase = .editing
