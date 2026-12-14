@@ -28,6 +28,9 @@ public actor LabelPhotoReadSession {
     /// The Japan attempt (docs/label-photo-ai-japan-v1.md J3): the same route with the Japan
     /// instruction and schema. Nil when Japan reads are not wired; a Japan read then sends nothing.
     let japanAttempter: (any LabelPhotoAttempting)?
+    /// The UK English attempt (docs/label-photo-ai-uk-v1.md U1 and U3): the same route with the UK
+    /// instruction and schema. Nil when UK reads are not wired; a UK read then sends nothing.
+    let ukAttempter: (any LabelPhotoAttempting)?
     let ledger: any LabelPhotoSpendLedger
     let keys: any FoodWebKeyStoring
     let clock: any LedgerClock
@@ -52,8 +55,9 @@ public actor LabelPhotoReadSession {
                 route: LabelPhotoRoute.Route = LabelPhotoRoute.current, checker: any LabelPhotoRouteChecking, attempter: any LabelPhotoAttempting,
                 ledger: any LabelPhotoSpendLedger, keys: any FoodWebKeyStoring, clock: any LedgerClock, calendar: Calendar,
                 sleeper: any LabelPhotoSleeping, jitter: @escaping @Sendable () -> Double, tapIDs: @escaping @Sendable () -> String,
-                reasoningBilledSeparately: Bool = false, japanAttempter: (any LabelPhotoAttempting)? = nil) {
-        self.tapIDs = tapIDs; self.egress = egress; self.japanAttempter = japanAttempter
+                reasoningBilledSeparately: Bool = false, japanAttempter: (any LabelPhotoAttempting)? = nil,
+                ukAttempter: (any LabelPhotoAttempting)? = nil) {
+        self.tapIDs = tapIDs; self.egress = egress; self.japanAttempter = japanAttempter; self.ukAttempter = ukAttempter
         self.route = route; self.checker = checker; self.attempter = attempter; self.ledger = ledger; self.keys = keys; self.clock = clock
         self.calendar = calendar; self.sleeper = sleeper; self.jitter = jitter; self.reasoningBilledSeparately = reasoningBilledSeparately
     }
@@ -108,11 +112,12 @@ public actor LabelPhotoReadSession {
     private(set) var routeUnavailableOn: String?
 
     /// `progress` is told the number of each attempt as it starts (1, 2, 3), for the Retrying copy.
-    /// `format` is the person's choice (Japan contract J3): a Japan read uses the Japan attempt, in
-    /// this same session, under the same allowance and in-flight guard.
+    /// `format` is the person's Label choice (Japan contract J3, UK contract U1): a Japan or UK English
+    /// read uses its own attempt, in this same session, under the same allowance, in-flight guard and
+    /// day record (E9, E10).
     public func read(_ image: PreparedLabelImage, format: LabelPhotoFormat = .taiwan,
                      progress: (@Sendable (Int) -> Void)? = nil) async -> Outcome {
-        // A Japan read with no Japan attempt wired fails before anything is checked, reserved or sent.
+        // A Japan or UK read with no attempt of its own wired fails before anything is checked, reserved or sent.
         let attempter: any LabelPhotoAttempting
         switch format {
         case .taiwan: attempter = self.attempter
@@ -120,9 +125,8 @@ public actor LabelPhotoReadSession {
             guard let japan = japanAttempter else { return .failed(.failed) }
             attempter = japan
         case .uk:
-            // UK reads are not wired until U3 (docs/label-photo-ai-uk-v1.md section 12): a UK read fails
-            // before anything is checked, reserved or sent.
-            return .failed(.failed)
+            guard let uk = ukAttempter else { return .failed(.failed) }
+            attempter = uk
         }
         // No suspension before this point: a concurrent tap is refused, never interleaved.
         guard !inFlight else { return .failed(.failed) }

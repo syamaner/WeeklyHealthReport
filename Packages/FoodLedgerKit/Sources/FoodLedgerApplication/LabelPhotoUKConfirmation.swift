@@ -157,6 +157,25 @@ extension LabelPhotoUKReview {
 
     /// Whether the label prints this serving line not at all (neither read nor unread).
     public func isUnprintedServingLine(_ item: String) -> Bool { isUnprintedLine(item) }
+
+    /// The not-declared cell behind an item (`Trace`, `Tr`, a dash or "negligible"), or nil.
+    public func notDeclaredCell(_ item: String) -> LabelPhotoUKManifest.Cell? { details.notDeclaredCells.first { $0.item == item } }
+
+    /// Whether the person may enter their own value for a not-declared cell (U3 implementation note,
+    /// 12.3): only in the stored column, only when it is the one row of its nutrient printed there
+    /// (read, unread or not declared), and only for a ledger nutrient, or for salt when sodium may be
+    /// calculated from it (`salt_to_sodium_v1`, the UK conversion admission). The cell stays not
+    /// declared on the label; the entry is the person's value, never a zero and never an item.
+    public func acceptsEntry(forNotDeclared item: String) -> Bool {
+        LabelPhotoUKSource.notDeclaredEntryAllowed(item, candidate: reading.candidate, details: details, storedHeaderID: storedHeaderID)
+    }
+
+    /// The unit the person's value for a not-declared cell is entered in: grams for salt (stored as
+    /// calculated sodium), else the nutrient's ledger unit; nil when no entry is accepted.
+    public func entryUnit(forNotDeclared item: String) -> String? {
+        guard acceptsEntry(forNotDeclared: item), let cell = notDeclaredCell(item) else { return nil }
+        return cell.nutrient == "salt" ? "g" : PastedLabelSource.ledgerKeys[cell.nutrient]?.canonicalUnit.rawValue
+    }
 }
 
 /// The UK English label photo Confirm builder (docs/label-photo-ai-uk-v1.md sections 6 and 7): as
@@ -315,6 +334,50 @@ public struct LabelPhotoUKConfirmation: Sendable {
         return updated
     }
 
+    /// The person's own value for a not-declared cell (U3 implementation note, 12.3): an entry bound to
+    /// that cell, in the nutrient's ledger unit (salt in grams, stored as sodium calculated by the frozen
+    /// `salt_to_sodium_v1`). It resolves no item, because a not-declared cell is none, so Log still waits
+    /// for every item. A new value replaces the person's earlier one for that cell.
+    public func enter(notDeclared item: String, value: PastedLabelManifest.Correction.Value,
+                      in review: LabelPhotoUKReview) throws -> LabelPhotoUKReview {
+        guard let cell = review.notDeclaredCell(item), review.acceptsEntry(forNotDeclared: item) else {
+            throw LabelPhotoConfirmationError.notCorrectable(item)
+        }
+        guard ["=", "<", "<="].contains(value.comparator), PastedLabelSource.amount(value.decimalText) != nil else {
+            throw LabelPhotoConfirmationError.invalidValue(item)
+        }
+        let column = review.storedHeaderID
+        var updated = review
+        if cell.nutrient == "salt" {
+            guard value.unit == "g", let saltConverter,
+                  let record = saltConverter.sodium(fromSaltText: value.decimalText, comparator: value.comparator, sourceHeaderID: column,
+                                                    sourceRowID: cell.rowID) else {
+                throw LabelPhotoConfirmationError.invalidValue(item)
+            }
+            let entry = PastedLabelManifest.Correction(kind: .entered, nutrient: "sodium", rowID: nil, headerID: column, recognised: nil,
+                corrected: .init(decimalText: record.storedText, unit: "mg", comparator: record.comparator ?? "="), at: clock.now())
+            updated.replaceCorrection(for: item, with: entry)
+            updated.enteredConversions[item] = record
+            return updated
+        }
+        guard let key = PastedLabelSource.ledgerKeys[cell.nutrient], value.unit == key.canonicalUnit.rawValue else {
+            throw LabelPhotoConfirmationError.invalidValue(item)
+        }
+        updated.replaceCorrection(for: item, with: PastedLabelManifest.Correction(kind: .entered, nutrient: cell.nutrient, rowID: nil,
+            headerID: column, recognised: nil, corrected: value, at: clock.now()))
+        updated.enteredConversions[item] = nil
+        return updated
+    }
+
+    /// Removes the person's value for a not-declared cell: the nutrient is unknown again.
+    public func removeEntry(notDeclared item: String, in review: LabelPhotoUKReview) throws -> LabelPhotoUKReview {
+        guard review.notDeclaredCell(item) != nil else { throw LabelPhotoConfirmationError.notCorrectable(item) }
+        var updated = review
+        updated.replaceCorrection(for: item, with: nil)
+        updated.enteredConversions[item] = nil
+        return updated
+    }
+
     /// Salt (g) for an unread salt cell, when no sodium row is printed (read, unread or not declared)
     /// in the stored column:
     /// converted by the frozen `salt_to_sodium_v1` into an entered sodium value bound to that row.
@@ -383,7 +446,8 @@ public struct LabelPhotoUKConfirmation: Sendable {
                 candidate: review.reading.candidate, locations: review.locations, storedHeaderID: review.storedHeaderID,
                 conversions: review.conversionsShown, flagsShown: review.flags, checksFailed: review.checksFailed,
                 corrections: review.corrections, attention: attention,
-                enteredConversions: review.findings.items.compactMap { review.enteredConversions[$0.id] }, readDetails: review.details,
+                enteredConversions: (review.findings.items.map(\.id) + review.notDeclaredCells.map(\.item))
+                    .compactMap { review.enteredConversions[$0] }, readDetails: review.details,
                 correctionItems: review.correctionItems,
                 name: name, brand: brand)
         }
