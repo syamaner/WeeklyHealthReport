@@ -335,6 +335,56 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         XCTAssertTrue(verify(try confirm(try review(servedReading, wireText: servedText))))
     }
 
+    func testAPlusJoiningAnAddedQuantityIsAsPreparedWhateverTheAnswerSaid() throws {
+        // Codex round 3 fold: "Per serving (30g + 125ml semi-skimmed milk)" is never stored or offered.
+        let plus = "Per serving (30g + 125ml semi-skimmed milk)"
+        for state in ["as_sold", "as_prepared", "unstated"] {
+            let headers = [Self.header("h1", "Per 100g", "per_100g"), Self.header("h2", plus, "per_serving", state)]
+            let rows = Self.standardRows(keeping: ["h1"]) { _ in Self.v("h2", "3.0g") }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertEqual(reading.storedHeaderID, "h1", state)
+            XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, ["h2"], state)
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h2", in: review), "\(state): never offered")
+            XCTAssertTrue(verify(try confirm(review)), state)
+        }
+        XCTAssertTrue(UK.namesPreparation(plus))
+        XCTAssertTrue(UK.namesPreparation("Per 100g+milk"))
+        // Ordinary headers still read as sold.
+        for text in ["Per 100g", "per biscuit (12.5g)", "1/2 pack (150g)", "Per 30g serving", "Per 100ml", "%RI*"] {
+            XCTAssertFalse(UK.namesPreparation(text), text)
+        }
+    }
+
+    func testAnAdultReferenceAmountsColumnIsLeftOutAndPercentRIIsStillRead() throws {
+        // Codex round 3 fold: a column of an adult's reference amounts given an amount basis is left out,
+        // its values unread and never stored or offered; the product's %RI column is read as before (U5).
+        for (printed, basis) in [("Reference intake of an average adult", "per_serving"), ("Adult RI", "per_100g"), ("RI*", "per_serving")] {
+            let headers = [Self.header("h1", "Per 100g", "per_100g"), Self.header("h3", "%RI*", "reference_intake", "unstated"),
+                           Self.header("h4", printed, basis)]
+            let rows = Self.standardRows(keeping: ["h1", "h3"]) { nutrient in
+                Self.v("h4", nutrient == "energy_kj" ? "8400kJ" : nutrient == "energy_kcal" ? "2000kcal" : "70g")
+            }
+            let text = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let reading = try read(text)
+            XCTAssertTrue(reading.isUsable, "\(printed): \(reading.hardDeclines)")
+            XCTAssertEqual(reading.storedHeaderID, "h1", printed)
+            XCTAssertEqual(reading.candidate.headers.map(\.headerID), ["h1", "h3"], printed)
+            XCTAssertTrue(reading.candidate.warnings.contains("reference_amounts_column: h4"), printed)
+            XCTAssertFalse(reading.candidate.cells.contains { $0.headerID == "h4" }, printed)
+            XCTAssertTrue(reading.candidate.cells.contains { $0.headerID == "h3" && $0.canonicalUnit == "%" }, "\(printed): %RI still read")
+            let review = try review(reading, wireText: text)
+            XCTAssertThrowsError(try builder().switchColumn(to: "h4", in: review), printed)
+            XCTAssertTrue(verify(try confirm(review)), printed)
+        }
+        XCTAssertTrue(UK.isAdultReferenceAmountColumn(printedText: "Reference intake of an average adult", basis: "per_serving"))
+        XCTAssertFalse(UK.isAdultReferenceAmountColumn(printedText: "%RI*", basis: "reference_intake"), "U5: %RI stays reference intake")
+        for text in ["Per 100g", "per biscuit (12.5g)", "1/2 pack (150g)", "Per 30g serving", "Per portion (rich tea)"] {
+            XCTAssertFalse(UK.isAdultReferenceAmountColumn(printedText: text, basis: "per_serving"), text)
+        }
+    }
+
     func testTheFirstHeaderWithAnIDOwnsItEvenWhenItIsLeftOut() throws {
         // Fold review finding: a left-out header still owns its ID, so a later header with the same
         // ID is a duplicate, as the verifier reads the answer, and the stored record verifies.

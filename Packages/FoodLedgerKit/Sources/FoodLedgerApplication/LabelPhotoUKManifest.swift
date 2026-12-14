@@ -355,9 +355,14 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     /// 12.3), so it is not one of them; paired with one of them ("as consumed, made up with milk") the
     /// header is still as prepared through that word. A whole-word `with` names an added ingredient
     /// ("as consumed with milk", "with 125ml of semi-skimmed milk"), so it counts as a preparation too
-    /// (Codex round 2 fold): when in doubt a column is never stored.
+    /// (Codex round 2 fold): when in doubt a column is never stored. A `+` joins an added quantity or
+    /// ingredient ("30g + 125ml semi-skimmed milk"), so it counts as well (Codex round 3 fold).
     static let preparationPattern = try! NSRegularExpression(
-        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|with|diluted|cooked|rehydrated)(?![a-z])"#)
+        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|with|diluted|cooked|rehydrated)(?![a-z])|\+"#)
+    /// A column of an average adult's reference amounts (Codex round 3 fold): `reference intake`, `adult`
+    /// or `RI` as a word (`RI*`, `adult RI`). Never a product amount.
+    static let adultReferencePattern = try! NSRegularExpression(
+        pattern: #"(?<![a-z])(reference intakes?|adults?|ri)(?![a-z])"#)
     static let twoBasisPattern = try! NSRegularExpression(
         pattern: #"(?<![0-9.,])100(g/(100)?ml|ml/(100)?g)(?![a-z0-9])"#)
     static let massPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,/])([0-9]+(?:\.[0-9]+)?)\s*(g|ml)(?![a-z0-9])"#)
@@ -442,10 +447,19 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
 
     /// U4: whether a header's printed text names a preparation (`prepared`, `made up`,
     /// `reconstituted`, `as served`, `when prepared`, `made with`, `diluted`, `cooked`, `rehydrated`)
-    /// or an added ingredient (a whole-word `with`). Such a column is as prepared
+    /// or an added ingredient (a whole-word `with`, or a `+`). Such a column is as prepared
     /// whatever state the answer gave it: it is still read, but never stored and never offered.
     public static func namesPreparation(_ text: String) -> Bool {
         !matches(preparationPattern, normalised(text)).isEmpty
+    }
+
+    /// Codex round 3 fold: whether a header given an amount basis (per 100 g, per 100 ml or per portion)
+    /// names a reference intake or an adult reference. Such a column is the adult reference amounts
+    /// (8400 kJ, 70g), never the product's: the mapping leaves it out with its values unread, as it does
+    /// a header whose printed basis disagrees, and the verifier requires that. A %RI column given the
+    /// `reference_intake` basis is unaffected (U5).
+    public static func isAdultReferenceAmountColumn(printedText: String, basis: String) -> Bool {
+        ["per_100g", "per_100ml", "per_serving"].contains(basis) && !matches(adultReferencePattern, normalised(printedText)).isEmpty
     }
 
     /// The state a header is treated as having: `as_prepared` when its printed text names a

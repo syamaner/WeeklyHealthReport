@@ -104,12 +104,16 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
     /// The fixture conversions, plus sodium calculated from a bounded salt (`<0.5g`).
     struct FixtureConversions: PastedLabelConversionChecking {
         func storedTextMatches(_ record: PastedLabelManifest.Conversion) -> Bool {
-            Japan.FixtureConversions().storedTextMatches(record) || record == LabelPhotoUKPresentationTests.boundedSodium
+            Japan.FixtureConversions().storedTextMatches(record)
+                || [boundedSodium("0.501", "<", "200.400000", "200.4"), boundedSodium("0.5", "<=", "200.000000", "200.0")].contains(record)
         }
     }
-    nonisolated static let boundedSodium = PastedLabelManifest.Conversion(nutrient: "sodium", rule: "salt_to_sodium_v1",
-        ruleVersion: "pasted-label-conversions-v1", sourceHeaderID: "h1", sourceRowID: "salt", operandText: "0.5", operandUnit: "g_salt",
-        factorText: "2.5", intermediateText: "200.000000", storedText: "200.0", comparator: "<", rounding: "outward")
+    nonisolated static func boundedSodium(_ operand: String, _ comparator: String, _ intermediate: String,
+                                          _ stored: String) -> PastedLabelManifest.Conversion {
+        .init(nutrient: "sodium", rule: "salt_to_sodium_v1", ruleVersion: "pasted-label-conversions-v1", sourceHeaderID: "h1",
+              sourceRowID: "salt", operandText: operand, operandUnit: "g_salt", factorText: "2.5", intermediateText: intermediate,
+              storedText: stored, comparator: comparator, rounding: "outward")
+    }
 
     let clock = Base.Clock()
     var builder: LabelPhotoUKConfirmation {
@@ -303,8 +307,9 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
             checks: [], conversions: conversions ?? r.conversions, storedHeaderID: "h1", versions: r.versions, format: .uk, ukDetails: details)
         // The answer and the locations follow the variant: a bounded salt, an unread sugars row, the serving lines.
         var wire = Self.wireText()
-        if candidate.cells.contains(where: { $0.nutrient == "salt" && $0.comparator == "<" }) {
-            wire = wire.replacingOccurrences(of: #""printed_text":"0.6g","declared":"value""#, with: #""printed_text":"<0.5g","declared":"bound""#)
+        if let salt = candidate.cells.first(where: { $0.nutrient == "salt" && $0.headerID == "h1" && $0.comparator != "=" }) {
+            wire = wire.replacingOccurrences(of: #""printed_text":"0.6g","declared":"value""#,
+                                             with: #""printed_text":"\#(salt.printedText)","declared":"bound""#)
         }
         for cell in unread {
             wire = String(wire.dropLast(2)) + #",{"printed_label":"\#(cell.printedLabel)","nutrient":"\#(cell.nutrient)","parent_nutrient":"carbohydrate","values":[{"header_id":"h1","printed_text":"\#(cell.printedValue)","declared":"value"}]}]}"#
@@ -330,15 +335,26 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
     /// Codex round 2 fold: sodium calculated from a bounded salt keeps its bound in the restore action,
     /// rounded outward, on screen and in VoiceOver.
     func testTheRestoreActionKeepsACalculatedBound() throws {
-        let bounded = Self.cells().map { $0.nutrient == "salt" && $0.headerID == "h1"
-            ? PastedLabelManifest.Candidate.Cell(rowID: "salt", parentRowID: nil, nutrient: "salt", printedLabel: "Salt", headerID: "h1",
-                                                 basis: "per_100g", printedText: "<0.5g", comparator: "<", decimalText: "0.5", unit: "g",
-                                                 canonicalUnit: "g", servingConversion: "not_applicable") : $0 }
-        let model = try variant(cells: bounded, conversions: [Self.boundedSodium])
-        XCTAssertNil(model.correct("salt@h1", text: "150"))
-        let salt = try XCTUnwrap(model.rows.first { $0.id == "salt@h1" })
-        XCTAssertEqual(salt.matchesTitle, "Use the label's value: <0.5g · Sodium less than 200 mg · Calculated")
-        XCTAssertEqual(salt.matchesAccessibilityLabel, "Use the label's value, <0.5g; sodium less than 200 milligrams, calculated")
+        // A fractional bound (<0.501g salt is sodium below 200.4 mg) is shown rounded outward, 201 mg; an
+        // inclusive bound reads "up to" (Codex round 3 fold).
+        for (printed, comparator, decimal, sodium, title, spoken) in [
+            ("<0.501g", "<", "0.501", Self.boundedSodium("0.501", "<", "200.400000", "200.4"),
+             "Use the label's value: <0.501g · Sodium less than 201 mg · Calculated",
+             "Use the label's value, <0.501g; sodium less than 201 milligrams, calculated"),
+            ("<=0.5g", "<=", "0.5", Self.boundedSodium("0.5", "<=", "200.000000", "200.0"),
+             "Use the label's value: <=0.5g · Sodium up to 200 mg · Calculated",
+             "Use the label's value, <=0.5g; sodium up to 200 milligrams, calculated"),
+        ] {
+            let bounded = Self.cells().map { $0.nutrient == "salt" && $0.headerID == "h1"
+                ? PastedLabelManifest.Candidate.Cell(rowID: "salt", parentRowID: nil, nutrient: "salt", printedLabel: "Salt", headerID: "h1",
+                                                     basis: "per_100g", printedText: printed, comparator: comparator, decimalText: decimal,
+                                                     unit: "g", canonicalUnit: "g", servingConversion: "not_applicable") : $0 }
+            let model = try variant(cells: bounded, conversions: [sodium])
+            XCTAssertNil(model.correct("salt@h1", text: "150"), printed)
+            let salt = try XCTUnwrap(model.rows.first { $0.id == "salt@h1" })
+            XCTAssertEqual(salt.matchesTitle, title)
+            XCTAssertEqual(salt.matchesAccessibilityLabel, spoken)
+        }
     }
 
     /// Codex round 2 fold: on UK rows a corrected serving line names the printed line it restores, and on a
@@ -356,6 +372,22 @@ final class LabelPhotoUKPresentationTests: XCTestCase {
         XCTAssertEqual(corrected.matchesAccessibilityLabel, "Use the label's value, 30g")
         model.matches(PastedLabelManifest.Correction.servingSize)
         XCTAssertEqual(model.servingRows.first { $0.id == PastedLabelManifest.Correction.servingSize }?.value, "30g", "the printed line is restored")
+        // Codex round 3 fold: a serving line with no recognised quantity has nothing to restore; checking a
+        // value entered for it clears that value, and the action says so.
+        let about = try variant(servingSize: .init(printedText: "Serving size about 30g", decimalText: nil, unit: nil, canonicalUnit: nil))
+        let size = PastedLabelManifest.Correction.servingSize
+        if about.servingRows.first(where: { $0.id == size })?.actions.contains(.matches) == true {
+            XCTAssertEqual(about.servingRows.first { $0.id == size }?.matchesTitle, "Matches the photo")
+            XCTAssertNil(about.correct(size, text: "35"))
+            let entered = try XCTUnwrap(about.servingRows.first { $0.id == size })
+            XCTAssertEqual(entered.value, "35 g")
+            XCTAssertEqual(entered.matchesTitle, "Remove my value")
+            XCTAssertEqual(entered.matchesAccessibilityLabel, "Remove my value")
+            about.matches(size)
+            XCTAssertEqual(about.servingRows.first { $0.id == size }?.value, "Serving size about 30g")
+        } else {
+            XCTFail("a printed serving line with no quantity is an item to check")
+        }
 
         XCTAssertEqual(model.rows.first { $0.id == "sugars@h1" }?.matchesTitle, "Seen on the photo")
         XCTAssertNil(model.correct("sugars@h1", text: "1.0"))

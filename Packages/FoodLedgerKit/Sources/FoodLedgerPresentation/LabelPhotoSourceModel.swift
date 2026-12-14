@@ -696,12 +696,15 @@ public final class LabelPhotoSourceModel: ObservableObject, LabelFortificationSo
             // ("Use the label's value: 30g"); a corrected unread line clears the value (Codex round 2 fold).
             let printedUnread = id == PastedLabelManifest.Correction.servingsPerPack && candidate.servingsPerPack == nil
                 && review.details.unreadServingsPerPack != nil
+            // A serving line with no recognised quantity ("about 30g") has nothing to restore (Codex round 3 fold).
+            let noQuantity = id == PastedLabelManifest.Correction.servingSize && candidate.servingSize?.decimalText == nil
+            let clears = printedUnread || noQuantity
             let matchesTitle = correction == nil ? (unread ? LabelPhotoText.seenOnPhoto : LabelPhotoText.matchesPhoto)
-                : printedUnread ? LabelPhotoText.removeValue : LabelPhotoText.useLabelValue(printed ?? "", calculated: nil)
+                : clears ? LabelPhotoText.removeValue : LabelPhotoText.useLabelValue(printed ?? "", calculated: nil)
             var row = Row(id: id, title: title, column: "", value: correction.map { Self.text($0.corrected, locale: displayLocale) } ?? printed ?? "",
                           state: attention ? ukState(id, in: review) : (correction == nil ? .found : .entered), isAttentionItem: attention,
                           actions: actions, unit: unit, matchesTitle: matchesTitle)
-            if correction != nil, !printedUnread, let printed { row.matchesSpoken = LabelPhotoText.useLabelValueSpoken(printed, calculated: nil) }
+            if correction != nil, !clears, let printed { row.matchesSpoken = LabelPhotoText.useLabelValueSpoken(printed, calculated: nil) }
             return row
         }
     }

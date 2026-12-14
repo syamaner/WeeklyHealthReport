@@ -413,6 +413,9 @@ public enum LabelPhotoUKSource {
         }
         for header in candidate.headers {
             guard !LabelPhotoUKManifest.namesTwoBases(header.printedText) else { throw LabelPhotoSourceError.invalidManifest("two bases") }
+            guard !LabelPhotoUKManifest.isAdultReferenceAmountColumn(printedText: header.printedText, basis: header.basis) else {
+                throw LabelPhotoSourceError.invalidManifest("adult reference column")
+            }
             switch header.basis {
             case "per_100g", "per_100ml":
                 guard LabelPhotoUKManifest.exactPer100Basis(header.printedText) == header.basis else {
@@ -524,12 +527,13 @@ public enum LabelPhotoUKSource {
         let kept = Set(manifest.candidate.headers.map(\.headerID))
         for id in order where !kept.contains(id) {
             guard let wire = first[id], let printed = wire["printed_text"] as? String, let basis = wire["basis"] as? String else { continue }
-            let leftOut: Bool
+            var leftOut: Bool
             switch basis {
             case "per_100g", "per_100ml": leftOut = LabelPhotoUKManifest.exactPer100Basis(printed) != basis
             case "per_serving", "reference_intake": leftOut = LabelPhotoUKManifest.printedBasis(printed) != nil
             default: leftOut = true
             }
+            leftOut = leftOut || LabelPhotoUKManifest.isAdultReferenceAmountColumn(printedText: printed, basis: basis)
             guard leftOut else { throw LabelPhotoSourceError.invalidManifest("header left out") }
         }
         let declared = Set(order)
