@@ -35,7 +35,7 @@ public struct OpenRouterLabelPhotoRequest: Sendable {
     public static let ukSchemaName = LabelPhotoUKManifest.wireSchemaName
     public static let ukInstructionResource = "label-photo-instruction-uk-v1.txt"
     public static let ukWireSchemaResource = "label-photo-wire-schema-uk-v1.json"
-    public static let ukInstructionSHA256 = "b2ec06184e3eace5499335bcf2f9a09304e7137c0082f16d7ec2b816147b6be7"
+    public static let ukInstructionSHA256 = "949e400bbcd3d447ee3ddc48d885eb20e17137c469935a912ca5f8416ce0367e"
     public static let ukWireSchemaSHA256 = "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8"
 
     /// What a format sends and records: its resources, their pinned digests and versions, and the

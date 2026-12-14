@@ -276,12 +276,44 @@ final class LabelPhotoUKEndToEndTests: XCTestCase {
         }
         // Each preparation wording counts; `unprepared` does not.
         for text in ["Per 100g made up", "Per 100g reconstituted", "Per 100g as served", "Per 100g when prepared", "Per 100g made with milk",
-                     "Per 100ml diluted", "Per 100g cooked", "Per 100g as consumed", "Per 100g rehydrated"] {
+                     "Per 100ml diluted", "Per 100g cooked", "Per 100g rehydrated",
+                     "per 100g as consumed (made up with milk)", "Per 100g as consumed when prepared"] {
             XCTAssertTrue(UK.namesPreparation(text), text)
         }
+        // "As consumed" alone is as eaten, as sold (T1 fold, 12.3).
+        XCTAssertFalse(UK.namesPreparation("Per 100g as Consumed"))
+        XCTAssertFalse(UK.namesPreparation("Per 100g as consumed"))
         XCTAssertFalse(UK.namesPreparation("Per 100g unprepared"))
         XCTAssertFalse(UK.namesPreparation("Per 100g uncooked"))
         XCTAssertFalse(UK.namesPreparation("Per 100g"))
+    }
+
+    func testAsConsumedAloneStoresAndPairedWithAPreparationStaysPrepared() throws {
+        // T1 fold (12.3): a choc ice's "Per 100g as Consumed" is the product as eaten, so it stores and verifies.
+        let text = Self.wire(serving: "unknown", pack: "unknown", headers: [Self.header("h1", "Per 100g as Consumed", "per_100g", "as_sold")],
+                             rows: Self.standardRows(keeping: ["h1"]))
+        let reading = try read(text)
+        XCTAssertTrue(reading.isUsable, "\(reading.hardDeclines)")
+        XCTAssertEqual(reading.storedHeaderID, "h1")
+        XCTAssertEqual(reading.ukDetails?.preparedHeaderIDs, [])
+        XCTAssertTrue(verify(try confirm(try review(reading, wireText: text))))
+        // Paired with a preparation it is as prepared whatever state the answer gave it: the sold column stores.
+        for state in ["as_sold", "unstated"] {
+            let headers = [Self.header("h0", "per 100g as consumed (made up with milk)", "per_100g", state), Self.header("h1", "Per 100g", "per_100g")]
+            let rows = Self.standardRows(keeping: ["h1"]) { nutrient in
+                switch nutrient {
+                case "energy_kj": Self.v("h0", "300kJ")
+                case "energy_kcal": Self.v("h0", "72kcal")
+                default: Self.v("h0", "2.0g")
+                }
+            }
+            let paired = Self.wire(serving: "unknown", pack: "unknown", headers: headers, rows: rows)
+            let preparedReading = try read(paired)
+            XCTAssertEqual(preparedReading.storedHeaderID, "h1", state)
+            XCTAssertEqual(preparedReading.ukDetails?.preparedHeaderIDs, ["h0"], state)
+            let input = try confirm(try review(preparedReading, wireText: paired))
+            XCTAssertTrue(verify(input), state)
+        }
     }
 
     func testTheFirstHeaderWithAnIDOwnsItEvenWhenItIsLeftOut() throws {

@@ -53,7 +53,7 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
         let schema = try XCTUnwrap(Request.resource(Request.ukWireSchemaResource))
         XCTAssertEqual(try digester.sha256(instruction).value, Request.ukInstructionSHA256)
         XCTAssertEqual(try digester.sha256(schema).value, Request.ukWireSchemaSHA256)
-        XCTAssertEqual(Request.ukInstructionSHA256, "b2ec06184e3eace5499335bcf2f9a09304e7137c0082f16d7ec2b816147b6be7")
+        XCTAssertEqual(Request.ukInstructionSHA256, "949e400bbcd3d447ee3ddc48d885eb20e17137c469935a912ca5f8416ce0367e")
         XCTAssertEqual(Request.ukWireSchemaSHA256, "3619084e0d9ab6196bd90eb0e59b65bb5c0be3518c5b9e2b585dd605990678b8")
         XCTAssertEqual(Request.ukSchemaName, "label_image_extraction_uk_v1")
         XCTAssertEqual(Request.ukInstructionResource, "label-photo-instruction-uk-v1.txt")
@@ -97,7 +97,9 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
                        "per_100g", "per_100ml", "per_serving", "reference_intake", "never a product amount", "per 100g/ml",
                        "per 30g serving", "1/2 pack (150g)", "per biscuit (12.5g)", "as_prepared", "as_sold", "unstated",
                        "made up", "reconstituted", "of which saturates", "of which sugars", "Salt is salt", "Sodium, when printed, is sodium",
-                       "Fibre", "polyols and starch", "as unrecognised", "Never leave out a printed row", "negligible amounts",
+                       "Fibre", "polyols and starch", "as unrecognised", "never leave out a printed row", "Do not copy a separate vitamins and minerals table",
+                       "vitamin and mineral rows", "Do not copy a reference intake column", "they are not ledger nutrients",
+                       "as consumed with no other preparation named", "as consumed together with a preparation", "negligible amounts",
                        "Reference intake of an average adult", "running text", "Write \"unknown\"", "Do not guess",
                        "language en", "en_multi", "English row labels", "no_nutrition_table", "not_english", "multiple_panels",
                        "unrecognised_basis", "values_not_bound", "Do not report a confidence score"] {
@@ -174,7 +176,7 @@ final class OpenRouterLabelPhotoUKRouteTests: XCTestCase {
     }
 
     /// The UK body on the current route (v3, google-vertex/global).
-    static let goldenUKBodySHA256 = "f0c45e9d1ed9b588bd68e7743c17632b6df1c752ee47067b948ef6b43f45e461"
+    static let goldenUKBodySHA256 = "cb3ec02380e364b0a1d481fd5fccf3f61e1f35985cc90829f52b1ade4d77339d"
 
     /// The UK body differs from the Japan body only in the instruction text, the schema and its name.
     func testTheUKBodyDiffersFromTheJapanBodyOnlyInInstructionAndSchema() throws {

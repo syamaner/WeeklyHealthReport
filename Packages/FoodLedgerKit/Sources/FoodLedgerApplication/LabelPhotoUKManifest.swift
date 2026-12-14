@@ -351,8 +351,11 @@ public struct LabelPhotoUKManifest: Codable, Equatable, Sendable {
     static let per100mlPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,])100ml(?![a-z0-9])"#)
     static let unitSpacePattern = try! NSRegularExpression(pattern: #"([0-9])\s+(g|ml)(?![a-z])"#)
     static let slashSpacePattern = try! NSRegularExpression(pattern: #"\s*/\s*"#)
+    /// The preparation wordings (U4). "As consumed" alone means as eaten, which is as sold (T1 fold,
+    /// 12.3), so it is not one of them; paired with one of them ("as consumed, made up with milk") the
+    /// header is still as prepared through that word.
     static let preparationPattern = try! NSRegularExpression(
-        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|diluted|cooked|as consumed|rehydrated)(?![a-z])"#)
+        pattern: #"(?<![a-z])(prepared|made up|reconstituted|as served|when prepared|made with|diluted|cooked|rehydrated)(?![a-z])"#)
     static let twoBasisPattern = try! NSRegularExpression(
         pattern: #"(?<![0-9.,])100(g/(100)?ml|ml/(100)?g)(?![a-z0-9])"#)
     static let massPattern = try! NSRegularExpression(pattern: #"(?<![0-9.,/])([0-9]+(?:\.[0-9]+)?)\s*(g|ml)(?![a-z0-9])"#)

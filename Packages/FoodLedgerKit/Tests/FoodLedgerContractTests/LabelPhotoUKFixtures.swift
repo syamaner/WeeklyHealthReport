@@ -14,15 +14,15 @@ enum LabelPhotoUKFixtures {
     /// The answer the candidate was mapped from: its headers with their states and a row for every
     /// read or not-declared cell.
     static func wireText(prepared: Bool = false, preparedState: String = "as_prepared", soldState: String = "as_sold",
-                         intake: String? = nil) -> String {
+                         intake: String? = nil, soldText: String = "Per 100g", madeText: String = "Per 100g as prepared") -> String {
         func value(_ header: String, _ text: String, _ declared: String = "value") -> String {
             #"{"header_id":"\#(header)","printed_text":"\#(text)","declared":"\#(declared)"}"#
         }
         func row(_ label: String, _ nutrient: String, _ values: [String], parent: String = "none") -> String {
             #"{"printed_label":"\#(label)","nutrient":"\#(nutrient)","parent_nutrient":"\#(parent)","values":[\#(values.joined(separator: ","))]}"#
         }
-        let made = #"{"header_id":"h0","printed_text":"Per 100g as prepared","basis":"per_100g","state":"\#(preparedState)"}"#
-        let sold = #"{"header_id":"h1","printed_text":"Per 100g","basis":"per_100g","state":"\#(soldState)"}"#
+        let made = #"{"header_id":"h0","printed_text":"\#(madeText)","basis":"per_100g","state":"\#(preparedState)"}"#
+        let sold = #"{"header_id":"h1","printed_text":"\#(soldText)","basis":"per_100g","state":"\#(soldState)"}"#
         let ri = intake.map { #"{"header_id":"h3","printed_text":"\#($0)","basis":"reference_intake","state":"unstated"}"# }
         let rows = [
             row("Energy", "energy_kcal", (prepared ? [value("h0", "48kcal")] : []) + [value("h1", "250kcal")]),
@@ -64,9 +64,10 @@ enum LabelPhotoUKFixtures {
         [cell("energy_kcal", "energy_kcal", "Energy", "48kcal", "48", "kcal", header: "h0"), cell("fat", "fat", "Fat", "1.0g", "1.0", "g", header: "h0")]
     }
 
-    static func candidate(prepared: Bool = false, intake: String? = nil) throws -> PastedLabelManifest.Candidate {
-        let sold = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: "Per 100g", basis: "per_100g", servingConversion: nil)
-        let made = PastedLabelManifest.Candidate.Header(headerID: "h0", printedText: "Per 100g as prepared", basis: "per_100g", servingConversion: nil)
+    static func candidate(prepared: Bool = false, intake: String? = nil, soldText: String = "Per 100g",
+                          madeText: String = "Per 100g as prepared") throws -> PastedLabelManifest.Candidate {
+        let sold = PastedLabelManifest.Candidate.Header(headerID: "h1", printedText: soldText, basis: "per_100g", servingConversion: nil)
+        let made = PastedLabelManifest.Candidate.Header(headerID: "h0", printedText: madeText, basis: "per_100g", servingConversion: nil)
         return PastedLabelManifest.Candidate(route: "C", inputSHA256: try imageSHA(), declined: false, declineReasons: [], wouldMarkReady: true,
             language: "en", servingSize: .init(printedText: "30g", decimalText: "30", unit: "g", canonicalUnit: "g"), servingsPerPack: nil,
             headers: (prepared ? [made, sold] : [sold])
@@ -116,9 +117,10 @@ enum LabelPhotoUKFixtures {
     /// The manifest with its attention computed from its own locations, each item checked.
     static func manifest(prepared: Bool = false, storedHeaderID: String = "h1", details: UK.ReadDetails? = nil,
                          conversions: [PastedLabelManifest.Conversion] = [sodium],
-                         servingBasis: ResolutionBasis = .per100Grams, wireText: String? = nil, intake: String? = nil) throws -> UK {
-        let candidate = try candidate(prepared: prepared, intake: intake)
-        let wireText = wireText ?? self.wireText(prepared: prepared, intake: intake)
+                         servingBasis: ResolutionBasis = .per100Grams, wireText: String? = nil, intake: String? = nil,
+                         soldText: String = "Per 100g", madeText: String = "Per 100g as prepared") throws -> UK {
+        let candidate = try candidate(prepared: prepared, intake: intake, soldText: soldText, madeText: madeText)
+        let wireText = wireText ?? self.wireText(prepared: prepared, intake: intake, soldText: soldText, madeText: madeText)
         let details = details ?? self.details(prepared: prepared, intake: intake != nil)
         func build(_ attention: [UK.Attention]) throws -> UK {
             UK(image: try image(), request: request(), response: try response(wireText: wireText),

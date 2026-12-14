@@ -198,6 +198,23 @@ final class LabelPhotoUKContractTests: XCTestCase {
         }
     }
 
+    func testAsConsumedAloneIsAsSoldAndPairedWithAPreparationIsAsPrepared() throws {
+        // T1 fold (12.3): "Per 100g as Consumed" is the product as eaten; stored as sold, it verifies.
+        XCTAssertTrue(F.verify(try F.input(try F.manifest(soldText: "Per 100g as Consumed"))))
+        // Paired with a preparation, the column is as prepared whatever the answer said, and the sold one stores.
+        let paired = "per 100g as consumed (made up with milk)"
+        for state in ["as_sold", "unstated"] {
+            XCTAssertTrue(F.verify(try F.input(try F.manifest(prepared: true,
+                wireText: F.wireText(prepared: true, preparedState: state, madeText: paired), madeText: paired))), state)
+        }
+        let claimedSold = UK.ReadDetails(unreadCells: [], notDeclaredCells: F.details().notDeclaredCells, unreadServingsPerPack: nil,
+                                         headerStates: [.init(headerID: "h0", state: "as_sold"), .init(headerID: "h1", state: "as_sold")])
+        XCTAssertThrowsError(try F.input(try F.manifest(prepared: true, details: claimedSold,
+                                                       wireText: F.wireText(prepared: true, preparedState: "as_sold", madeText: paired), madeText: paired))) {
+            XCTAssertEqual($0 as? LabelPhotoSourceError, .invalidManifest("header names a preparation"))
+        }
+    }
+
     func testAReferenceIntakeHeaderPrintingAPer100BasisIsRefused() throws {
         // Review finding 3: the verifier matches the mapping for reference intake headers.
         XCTAssertTrue(F.verify(try F.input(try F.manifest(intake: "%RI*"))))
