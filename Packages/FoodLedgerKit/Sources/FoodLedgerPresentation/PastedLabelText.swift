@@ -533,7 +533,19 @@ public enum PastedLabelSavedEntryText {
             if amount.hasSuffix(tag) { amount.removeLast(tag.count) }
             return "\(amount) \(basis)\(tag)"
         }
-        return NutrientOriginText.consumed(plain, origin: detail.valueOrigins[total.key])
+        return NutrientOriginText.consumed(plain, origin: detail.valueOrigins[total.key] ?? calculatedOrigin(total.key, detail: detail))
+    }
+
+    /// A stored value calculated under an allow-listed rule (`NutrientDerivation.isCalculated`: a label
+    /// photo's sodium from salt, kcal from kJ) on a route without pasted-label origins, so the saved
+    /// entry marks it as Confirm does ("about 72 mg · Calculated"). A value already marked as an
+    /// estimate or an Open Food Facts value keeps that marking alone. Display only.
+    static func calculatedOrigin(_ key: NutrientKey, detail: SavedFoodEntryDetail) -> NutrientValueOrigin? {
+        guard !detail.augmentedKeys.contains(key), !detail.openFoodFactsKeys.contains(key),
+              detail.labelEstimate?.estimatedKeys.contains(key) != true,
+              let value = detail.storedValues[key], NutrientDerivation.isCalculated(value) else { return nil }
+        let rule = value.provenance.lazy.flatMap(\.transforms).first(where: NutrientDerivation.calculatedTransform)?.transformID.value
+        return .calculated(rule: rule ?? "")
     }
 
     /// One line per stored label value that is not simply printed: calculated values with
