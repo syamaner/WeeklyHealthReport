@@ -100,18 +100,34 @@ struct CameraPicker: UIViewControllerRepresentable {
 public enum LabelPhotoSyntheticRenderer {
     public static let taiwanFont = "PingFangTC-Regular"
     public static let japaneseFont = "HiraginoSans-W3"
+    /// The UK English label (docs/label-photo-ai-uk-v1.md test 12): a Latin face, smaller and wider,
+    /// so the row labels, two amount columns and the %RI column fit side by side.
+    public static let ukFont = "Helvetica"
+    public static let ukLayout = Layout(width: 1_200, fontSize: 36, columns: [40, 440, 700, 1_000])
 
-    public static func jpeg(lines: [[String]], fontName: String = taiwanFont) -> Data {
-        let size = CGSize(width: 900, height: 120 + CGFloat(lines.count) * 90)
+    /// The page width, the font size and the left edge of each column.
+    public struct Layout: Sendable {
+        public let width: CGFloat
+        public let fontSize: CGFloat
+        public let columns: [CGFloat]
+        public init(width: CGFloat, fontSize: CGFloat, columns: [CGFloat]) {
+            self.width = width; self.fontSize = fontSize; self.columns = columns
+        }
+        /// The Taiwan and Japanese labels' layout, unchanged.
+        public static let standard = Layout(width: 900, fontSize: 44, columns: [60, 400, 650])
+    }
+
+    public static func jpeg(lines: [[String]], fontName: String = taiwanFont, layout: Layout = .standard) -> Data {
+        let size = CGSize(width: layout.width, height: 120 + CGFloat(lines.count) * 90)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
             // The label's own CJK face (the system font's fallback may pick another one).
-            let font = UIFont(name: fontName, size: 44) ?? UIFont.systemFont(ofSize: 44)
+            let font = UIFont(name: fontName, size: layout.fontSize) ?? UIFont.systemFont(ofSize: layout.fontSize)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
-            let columns: [CGFloat] = [60, 400, 650]
+            let columns = layout.columns
             for (index, line) in lines.enumerated() {
                 let y = 60 + CGFloat(index) * 90
                 for (column, text) in line.enumerated() where column < columns.count {

@@ -8,7 +8,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
-/// The Japanese label switch's read path (docs/label-photo-ai-japan-v1.md J3, section 7 Locator and
+/// The Japanese label's read path (docs/label-photo-ai-japan-v1.md J3, section 7 Locator and
 /// 10.3 test 11 below the screen): the scripted transport answers by the request's schema, the
 /// synthetic Japanese label reads, gates and verifies through the real session, attempt, reader,
 /// Vision locator (`ja-JP`, `en-US`) and Japan Confirm builder, and a printed but unread
@@ -87,8 +87,8 @@ final class ScriptedLabelPhotoJapanRouteTests: XCTestCase {
     func testEveryAnsweringScenarioServesBothFormatsAndTaiwanBytesAreUnchanged() async throws {
         let image = try ImageIOLabelImagePreparer().prepare(Self.rendered(), crop: .whole)
         for scenario in [ScriptedLabelPhotoTransport.Scenario.answer, .busyThenAnswer, .declineLanguage] {
-            // UK English (#632): U2 adds the request, but the scripted UK fixture lands with U3 (contract 10.1).
-            for format in [LabelPhotoFormat.taiwan, .japan] {
+            // UK English (#632 U3): the scripted UK fixture answers a UK request (contract 10.1).
+            for format in LabelPhotoFormat.allCases {
                 let transport = ScriptedLabelPhotoTransport(scenario: scenario)
                 let attempt = OpenRouterLabelPhotoAttempt(egress: PermittingOpenRouterEgress(), transport: transport, keys: Route.Keys(Route.key),
                                                           request: try OpenRouterLabelPhotoRequest(format: format))
@@ -98,15 +98,14 @@ final class ScriptedLabelPhotoJapanRouteTests: XCTestCase {
                 let expected: String = switch (scenario, format) {
                 case (.declineLanguage, .taiwan): LabelPhotoSyntheticLabel.languageDeclineWireText
                 case (.declineLanguage, .japan): LabelPhotoSyntheticJapaneseLabel.languageDeclineWireText
+                case (.declineLanguage, .uk): LabelPhotoSyntheticUKLabel.languageDeclineWireText
                 case (_, .taiwan): LabelPhotoSyntheticLabel.wireText
                 case (_, .japan): LabelPhotoSyntheticJapaneseLabel.wireText
-                case (_, .uk): ""
+                case (_, .uk): LabelPhotoSyntheticUKLabel.wireText
                 }
                 XCTAssertEqual(wireText, expected, "\(scenario) \(format)")
             }
         }
-        // U2 bundles the UK resources, so a UK request builds; the read session and flow still fail UK until U3.
-        XCTAssertEqual(try OpenRouterLabelPhotoRequest(format: .uk).format, .uk)
         // The Taiwan scripted answer's bytes are the ones the prefill journeys were checked against.
         XCTAssertEqual(try SHA256Digester().sha256(Data(LabelPhotoSyntheticLabel.wireText.utf8)).value,
                        try SHA256Digester().sha256(Data(OpenRouterLabelPhotoRouteTests.taiwanScriptedWireBaseline.utf8)).value)
