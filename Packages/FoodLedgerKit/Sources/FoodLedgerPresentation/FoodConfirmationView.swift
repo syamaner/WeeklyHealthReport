@@ -941,6 +941,8 @@ public final class FoodConfirmationViewModel: ObservableObject {
 
     /// The Source footer. A pasted label never suggests another match: an editable reading points
     /// to Edit label text and corrections; a re-log or favourite to pasting the label again (D3).
+    /// A label photo (any Label) has no Edit label text, so it has its own footer: a new reading
+    /// points to Nutrition from the photo, a re-log or favourite to a new photo.
     /// Edit food has no other match and is already logged, so it points to its own Food details
     /// button above (#350).
     public var sourceFooter: String {
@@ -951,6 +953,9 @@ public final class FoodConfirmationViewModel: ObservableObject {
         guard pasted else {
             if ingredientMode != nil { return Self.ingredientSourceFooter }
             return "Need to correct the food itself? Choose a different match, or edit the details from the entry after logging."
+        }
+        if LabelSourceAdmission.route(state.input, candidate: state.selectedCandidate) == .photo {
+            return state.answersLabelFortification ? LabelPhotoText.confirmSourceFooter : LabelPhotoText.confirmSourceFooterStored
         }
         return state.answersLabelFortification ? PastedLabelText.sourceFooter : PastedLabelText.sourceFooterStored
     }

@@ -182,6 +182,18 @@ public final class LabelPhotoScreenModel: ObservableObject {
         prepared != nil && status != nil && blocker == nil && !isBusy && phase != .needsName
     }
 
+    /// Whether the read section shows Read label with AI. After a failed read, Try again (the same new
+    /// tap, for whichever Label is chosen) is the one primary action, so Read is not shown beside it;
+    /// a reading waiting for its name has Continue to Confirm instead.
+    public var showsReadButton: Bool { Self.showsReadButton(phase) }
+
+    nonisolated static func showsReadButton(_ phase: Phase) -> Bool {
+        switch phase {
+        case .needsName, .failed: false
+        default: true
+        }
+    }
+
     /// The Name, trimmed, is not empty: Continue to Confirm is enabled.
     public var hasName: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 

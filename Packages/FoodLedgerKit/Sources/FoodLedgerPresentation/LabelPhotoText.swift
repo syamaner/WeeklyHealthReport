@@ -46,7 +46,8 @@ public enum LabelPhotoText {
     public static let cropTooSmall = "This crop is too small to read. Move closer or crop less tightly."
     public static let photoTooLarge = "This photo could not be made small enough to send. Crop more tightly and try again."
     public static let reading = "Reading the label…"
-    public static func retrying(attempt: Int) -> String { "OpenRouter is busy. Trying again (attempt \(attempt) of 3)…" }
+    /// Neutral about the cause: a retry follows a timeout as well as a busy or unavailable provider.
+    public static func retrying(attempt: Int) -> String { "Trying again (attempt \(attempt) of 3)…" }
     public static let cancelledAfterSending = "Stopped. The photo may already have reached OpenRouter; nothing was saved."
     public static let declinedNoTable = "No nutrition table was found in this photo. Crop to the table and try again."
     public static let declinedSupplement = "This looks like a supplement panel, which the app does not read."
@@ -135,13 +136,16 @@ public enum LabelPhotoText {
         case .uk: ukLabelFooter
         }
     }
-    public static let taiwanLabelFooter = "Choose the kind of nutrition label in the photo. Taiwan reads Traditional Chinese labels (營養標示) in the Taiwan layout."
+    /// Taiwan resolves values by exception: a value found on the photo needs no check of its own, while a
+    /// value not found or flagged is checked on its row, and values a cross-check finds do not add up are
+    /// checked together with "I've checked them".
+    public static let taiwanLabelFooter = "The photo is read with instructions for Traditional Chinese nutrition labels (營養標示) in the Taiwan layout. Before you can log, you check each value not found on the photo or flagged, and each group of values that does not add up. Values found on the photo are still yours to check."
     public static let japaneseLabelFooter = "The photo is read with instructions for Japanese nutrition labels (栄養成分表示), and you check every value against the photo before you can log."
     public static let ukLabelFooter = "The photo is read with instructions for UK nutrition labels in English, and you check every value against the photo before you can log."
     public static let declinedJapaneseSigns = "This looks like a Japanese label. Choose Japanese as the label, then read again."
     public static let declinedJapaneseScript = "This label has characters the app does not read on a Japanese label, such as Simplified Chinese or Korean."
     public static let declinedJapaneseRowMissing = "A row every Japanese label prints was not found: energy, protein, fat, carbohydrate or salt equivalent (食塩相当量). Crop to the whole table and try again."
-    public static let declinedNotJapanese = "This does not look like a Japanese label. Choose another label for other labels, then read again."
+    public static let declinedNotJapanese = "This does not look like a Japanese label. If it is another kind of label, change Label, then read again."
     public static let declinedJapaneseLanguage = "This label is in a language the app cannot read yet. With Japanese chosen as the label, it reads Japanese labels; choose Taiwan for Traditional Chinese (Taiwan layout) labels."
     public static let declinedDuplicateValues = "A row in this photo has two values in one column. Crop to one nutrition table, then try again."
     public static let declinedUndeclaredColumn = "A value in this photo could not be matched to a column. Crop to one nutrition table with its headings, then try again."
@@ -179,8 +183,8 @@ public enum LabelPhotoText {
 
     /// A Taiwan read whose answer infers the UK format (copy key `layout_not_supported_choose_uk_english`).
     public static let declinedChooseUKEnglish = "This looks like a UK nutrition label in English. Choose UK English as the label, then read again."
-    public static let declinedNotUK = "This does not look like a UK nutrition label in English (per 100 g or 100 ml). Choose another label for other labels, then read again."
-    public static let declinedNotEnglish = "The rows of this label are not printed in English. Choose another label for other labels, then read again."
+    public static let declinedNotUK = "This does not look like a UK nutrition label in English (per 100 g or 100 ml). If it is another kind of label, change Label, then read again."
+    public static let declinedNotEnglish = "The rows of this label are not printed in English. If it is another kind of label, change Label, then read again."
     public static let declinedAsPreparedOnly = "This table gives values only as prepared (for example made up with milk), which the app does not store. Enter the values as sold yourself, or crop to a table with values as sold."
     public static let declinedTwoBasisHeader = "A column heading names two bases at once (for example per 100g/ml), so the app cannot tell what its values are per. Enter the values yourself."
     public static let declinedUKScript = "This label has characters the app does not read on a UK English label."
@@ -270,8 +274,9 @@ public enum LabelPhotoText {
     /// person says they have seen it; it resolves as checked and stays unknown.
     public static let seenOnPhoto = "Seen on the photo"
     /// A printed range (docs/label-photo-ai-japan-ranges-v1.md section 6): "Label prints a range: 0.5 to 1.2 g".
+    public static let rangePrintedLead = "Label prints a range"
     public static func rangePrinted(lower: String, upper: String, unit: String, locale: Locale = .current) -> String {
-        "Label prints a range: \(rangeNumber(lower, locale: locale)) to \(rangeNumber(upper, locale: locale)) \(unit)"
+        "\(rangePrintedLead): \(rangeNumber(lower, locale: locale)) to \(rangeNumber(upper, locale: locale)) \(unit)"
     }
     /// A printed range end in the display locale, to exactly the decimals the label prints ("1.0" stays one
     /// decimal), so it is never rounded; text that is not a plain decimal is shown as printed.
@@ -387,6 +392,36 @@ public enum LabelPhotoText {
     public static let notCorrectable = "This value can't be corrected here. Use Matches the photo or Leave unknown."
     public static let correctionRefused = "That change could not be applied. Nothing was saved."
     public static let correctTitle = "Correct value"
+    /// The value dialog's title for a row's correct action: "Correct value" for a correction of a read
+    /// value, otherwise the action itself ("Enter a value", "Change my value").
+    public static func correctionDialogTitle(action: String) -> String { action == correct ? correctTitle : action }
+    /// What the label printed, shown as a secondary line where the row's own value is not what is
+    /// stored: a value left unknown, or a not-declared cell the person entered a value for.
+    public static func labelPrinted(_ printed: String) -> String { "Label: \(printed)" }
+    /// The nutrient a UK salt or kJ row is stored as, calculated from the label's value: "Stored as
+    /// sodium 240 mg · Calculated", or a bound in words ("Stored as sodium less than 4 mg · Calculated").
+    /// Before the row is resolved nothing is stored yet, so it reads "Would be stored as …".
+    public static func storedAs(_ calculated: CalculatedValue, resolved: Bool = true) -> String {
+        "\(resolved ? "Stored as" : "Would be stored as") \(storedName(calculated.name)) \(boundWords(calculated.comparator))\(calculated.amount) \(calculated.unit) · Calculated"
+    }
+    /// As `storedAs`, for the person's own value on a corrected row: not calculated, so no tag.
+    public static func storedAs(name: String, value: String) -> String {
+        "Stored as \(storedName(name)) \(value)"
+    }
+    /// A nutrient title inside the stored line: lower case, without a unit in brackets, since the
+    /// value carries its unit ("Energy (kcal)" reads "energy 1,046 kcal", not "energy (kcal) 1,046 kcal").
+    static func storedName(_ title: String) -> String {
+        var name = title
+        if name.hasSuffix(")"), let open = name.range(of: " (", options: .backwards) { name = String(name[..<open.lowerBound]) }
+        return name.prefix(1).lowercased() + name.dropFirst()
+    }
+    /// A person's own value put back in the value dialog: the stored decimal text with only the
+    /// display locale's decimal mark, and never a grouping separator, which the dialog would read
+    /// as a decimal mark ("1500" stays "1500", not "1,500", which would come back as 1.5).
+    static func editableNumber(_ text: String, locale: Locale) -> String {
+        guard Double(text) != nil else { return text }
+        return text.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+    }
     public static let correctSave = "Use this value"
     public static func showOnPhoto(row: String, column: String) -> String { "Show \(row), \(column) on the photo" }
     public static func showingOnPhoto(row: String, column: String) -> String { "Showing \(row), \(column), on the photo" }
@@ -396,6 +431,11 @@ public enum LabelPhotoText {
         count == 1 ? "Check the 1 highlighted value against the photo." : "Check the \(count) highlighted values against the photo."
     }
     public static let sourceFooter = "To read a different photo, use Retake or adjust photo. To change a value, correct it in Nutrition from the photo."
+    /// Confirm's Source footer on a label photo (any Label): a new reading points to Nutrition from the
+    /// photo; a re-log or favourite, which has no photo section, to a new photo. Never the pasted route's
+    /// Edit label text, which the photo route does not have.
+    public static let confirmSourceFooter = "These values were read from your label photo. To change one, correct it in Nutrition from the photo."
+    public static let confirmSourceFooterStored = "To change the label’s values, take a new label photo."
     public static let retakeOrAdjust = "Retake or adjust photo"
     /// Display names for the stored model and endpoint tag of an admitted route; anything else is
     /// shown exactly as stored. The provider is named from the endpoint the request pinned, since

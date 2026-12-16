@@ -319,7 +319,7 @@ final class LabelPhotoJapanPresentationTests: XCTestCase {
                        "the model's own decline under the Japan instruction")
         XCTAssertEqual(LabelPhotoText.declines(["no_nutrition_table"], format: .japan), [LabelPhotoText.declinedNoTable])
         XCTAssertEqual(LabelPhotoText.declines(["japanese_script_missing"], format: .japan),
-                       ["This does not look like a Japanese label. Choose another label for other labels, then read again."])
+                       ["This does not look like a Japanese label. If it is another kind of label, change Label, then read again."])
         let language = LabelPhotoText.declines(["unsupported_language"], format: .japan)[0]
         XCTAssertTrue(language.contains("Japanese"), "with Japanese chosen, the language sentence does not name only Taiwan and English")
         // With Taiwan chosen, the shared copy is unchanged.

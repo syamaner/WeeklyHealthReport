@@ -506,10 +506,15 @@ final class LabelPhotoPresentationTests: XCTestCase {
         await ready(model)
         model.readTapped()
         try await waitUntil { model.phase == .retrying(attempt: 2) }
-        XCTAssertEqual(model.progressText, "OpenRouter is busy. Trying again (attempt 2 of 3)…")
+        // Neutral about the cause: a retry follows a timeout as well as a busy provider.
+        XCTAssertEqual(model.progressText, "Trying again (attempt 2 of 3)…")
+        XCTAssertFalse(model.progressText?.contains("busy") ?? true)
         model.cancel()
         try await waitUntil { !model.isBusy }
         XCTAssertEqual(model.phase, .failed("Stopped. The photo may already have reached OpenRouter; nothing was saved."))
+        // After a failure, Try again is the one primary action: Read label with AI is not shown beside it.
+        XCTAssertFalse(model.showsReadButton)
+        XCTAssertTrue(model.canRead, "Try again is enabled")
     }
 
     /// The Nutrition label visit shares one model across photo pushes: a read that ends after Back
