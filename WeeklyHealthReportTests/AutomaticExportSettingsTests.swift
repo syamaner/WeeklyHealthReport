@@ -270,6 +270,42 @@ final class AutomaticExportSettingsTests: XCTestCase {
         }
     }
 
+    // MARK: The missed-day notice
+
+    func testTheMissedDayWording() {
+        let locale = Locale(identifier: "en_GB")
+        XCTAssertEqual(
+            AutomaticExportText.MissedDay.text(reportDate: "2026-12-07", health: true, food: true, foodLogOff: false, lastExportDate: "2026-12-14", locale: locale),
+            "Monday 7 December may be incomplete in Drive (health and food files). You can export it until the end of Monday 14 December."
+        )
+        XCTAssertTrue(AutomaticExportText.MissedDay.text(reportDate: "2026-12-07", health: false, food: true, foodLogOff: false, lastExportDate: "2026-12-14",
+                                                         locale: locale).contains("(food file)"))
+        XCTAssertTrue(AutomaticExportText.MissedDay.text(reportDate: "2026-12-07", health: true, food: false, foodLogOff: false, lastExportDate: "2026-12-14",
+                                                         locale: locale).contains("(health file)"))
+        for (food, foodLogOff, hint) in [(true, true, true), (true, false, false), (false, true, false)] {
+            XCTAssertEqual(AutomaticExportText.MissedDay.text(reportDate: "2026-12-07", health: true, food: food, foodLogOff: foodLogOff,
+                                                              lastExportDate: "2026-12-14", locale: locale)
+                .hasSuffix(" Turn on Food log below to include the food file."), hint)
+        }
+        XCTAssertEqual(AutomaticExportText.MissedDay.select(reportDate: "2026-12-07", locale: locale), "Select Monday 7 December")
+    }
+
+    func testARefreshShowsAMissedDayAndAFullDayExportClearsIt() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertEqual(model.missedDays, [])
+        let calendar = BackgroundExportDiagnostic.reportingCalendar()
+        let day = ExportDuePolicy.reportDays(at: Date(timeIntervalSince1970: 1_796_000_000), calendar: calendar)[3]
+        for (window, expected) in [(ExportWindowKind.provisionalToday, [day]), (.completeDay, [])] {
+            await model.composition.coordinator.manualExportVerified(ManualExportRecord(
+                kind: .health, reportDate: day.date, timeZoneID: day.timeZoneID, window: window,
+                transportSHA256: "invented", orderingToken: "invented"
+            ))
+            await model.refresh()
+            XCTAssertEqual(model.missedDays.map(\.day), expected)
+        }
+    }
+
     func testTheStatusBlockShowsOnlyWithARecord() async {
         let model = make()
         await model.refresh()

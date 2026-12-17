@@ -322,7 +322,15 @@ While it is on, the app sends today's chosen files at most once per interval and
 once more as a complete day after 10:00 the next morning, when iOS lets it run and the
 iPhone is unlocked; nothing is guaranteed. The Export screen shows one status line per
 chosen file, such as "Sent automatically at 10:42", "Waiting for a network" or "Left to
-manual export", and which path wrote the current Drive file. Developer tools offers
+manual export", and which path wrote the current Drive file. **Days to check**, under the day
+picker, lists earlier days whose full-day file was not confirmed, such as "Monday 7 December
+may be incomplete in Drive (health and food files)", with the last day you can still export
+them; **Select** only changes the day, and nothing is sent until you choose **Export**. A
+day automatic export is still trying to send is listed once it is a full day late (after
+turning it on or changing time zone, a full day from its first activity there), and a day
+for which it sent nothing is not listed once it is off. The list
+uses only what this iPhone recorded, so it can miss a day after a queue reset or a change
+of time zone or Drive folder. Developer tools offers
 "Check pending uploads", a read-only check of files whose delivery could not be confirmed,
 and "Reset automatic export queue" for a queue that needs attention; each reads "Nothing
 pending" or "Nothing to reset" and makes no request when there is nothing to do.

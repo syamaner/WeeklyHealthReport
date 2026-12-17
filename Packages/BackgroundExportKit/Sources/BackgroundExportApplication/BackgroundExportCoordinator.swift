@@ -401,6 +401,13 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         }
     }
 
+    /// Previous days with no confirmed full-day file that manual export can still send. Read
+    /// locally with no request; empty when the queue cannot be read now.
+    public func missedDays(now: Date) -> [ExportMissedDay] {
+        guard deps.protectedData.isAvailable, case let .state(state) = load() else { return [] }
+        return ExportMissedDayPolicy.missedDays(in: state, now: now, calendar: deps.calendar())
+    }
+
     /// Held items and retained payloads that "Check pending uploads" would look at, read
     /// locally with no request. Nil while protected data is unreadable.
     public func pendingCounts() -> PendingCounts? {

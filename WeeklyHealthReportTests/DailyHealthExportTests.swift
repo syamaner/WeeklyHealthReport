@@ -1,3 +1,5 @@
+import BackgroundExportApplication
+import BackgroundExportDomain
 import AppAuth
 import Combine
 import DriveExportOAuth
@@ -3848,6 +3850,80 @@ extension DailyHealthExportTests {
         XCTAssertEqual(export.rows.compactMap(\.route), [], "the row is not tappable")
         guard case let .text(detail) = try XCTUnwrap(export.rows.first).kind else { return XCTFail("Expected plain text") }
         XCTAssertEqual(detail, "Not available in this build")
+    }
+
+    /// The missed-day notice (#642): opening Export loads it, it adds one section only where Drive
+    /// export is available, and a full-day export clears it. Nothing is ever sent.
+    @MainActor
+    func testExportShowsMissedDaysOnlyWhereDriveExportIsAvailable() async throws {
+        let drive = PreparationDriveTransportFixture(createOutcomes: [])
+        func session(configured: Bool) throws -> DailyDriveSessionController {
+            let configuration = try DriveOAuthClientConfiguration(infoDictionary: [
+                "GoogleOAuthClientID": "synthetic-c.apps.googleusercontent.com",
+                "GoogleOAuthRedirectScheme": "com.googleusercontent.apps.synthetic-c"
+            ])
+            let oauth = FakeDriveOAuthSession()
+            oauth.hasStoredSession = false
+            let notesStore = MutableDailyNotesStore()
+            return DailyDriveSessionController(
+                keychain: MemoryDailySessionStore(), drive: drive,
+                exportService: DailyHealthExportService(
+                    healthData: RecordingDailyProvider { self.emptyInputs(window: $0) }, notesStore: notesStore),
+                identityStore: ControllerMemoryDailyIdentityStore(),
+                nutritionSourceSelection: FixedNutritionSourceSelection(bundleIdentifier: fixtureNutritionSource.bundleIdentifier),
+                notes: DailyNotesController(store: notesStore), oauthSession: oauth,
+                oauthConfiguration: {
+                    guard configured else { throw DriveOAuthClientConfiguration.Failure.missingConfiguration }
+                    return configuration
+                }
+            )
+        }
+        func sections(in view: UIView) -> Int? {
+            if let list = view as? UICollectionView { return list.numberOfSections }
+            return view.subviews.lazy.compactMap { sections(in: $0) }.first
+        }
+        for configured in [true, false] {
+            let composition = AutomaticExportUITestFixture.make()
+            try composition.prepareQueueDirectoryForTurningOn()
+            await AutomaticExportUITestFixture.seedMissedDays(composition.coordinator, now: Date())
+            let model = AutomaticExportSettingsModel(composition: composition, binding: { nil })
+            let export = try session(configured: configured)
+            let host = UIHostingController(rootView: NavigationStack { DailyExportView(session: export, automaticExport: model) })
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 1600))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            func settledSections() async throws -> Int {
+                for _ in 0..<5 {
+                    try await Task.sleep(for: .milliseconds(100))
+                    host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+                }
+                return try XCTUnwrap(sections(in: host.view))
+            }
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline, model.missedDays.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(model.missedDays.map { $0.kinds.count }, [2, 1], "opening the screen loads the notice")
+            let shown = try await settledSections()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { window.layer.render(in: $0.cgContext) }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Export missed days - Drive \(configured ? "available" : "unavailable")"; attachment.lifetime = .keepAlways
+            add(attachment)
+
+            for missed in model.missedDays {
+                for kind in missed.kinds {
+                    await composition.coordinator.manualExportVerified(ManualExportRecord(
+                        kind: kind, reportDate: missed.day.date, timeZoneID: missed.day.timeZoneID, window: .completeDay,
+                        transportSHA256: "invented", orderingToken: "invented"
+                    ))
+                }
+            }
+            await model.refresh()
+            XCTAssertEqual(model.missedDays, [])
+            let cleared = try await settledSections()
+            XCTAssertEqual(shown - cleared, configured ? 1 : 0)
+        }
+        let snapshot = await drive.snapshot()
+        XCTAssertEqual(snapshot.uploadCount, 0, "showing the notice sends nothing")
     }
 
     /// Opening Settings > Export sends no HealthKit, OAuth or Drive request

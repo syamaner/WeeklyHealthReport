@@ -174,10 +174,7 @@ public enum ExportDuePolicy {
         let calendar = inputs.calendar
         let zone = calendar.timeZone.identifier
         let window = reportDays(at: inputs.now, calendar: calendar)
-        // The last turning on counts (spec 4.1): enablements are ordered, so the latest wins.
-        let firstDays = Dictionary(inputs.kinds.sorted { $0.enabledAt < $1.enabledAt }
-                                       .map { ($0.kind, dateString($0.enabledAt, calendar: calendar)) },
-                                   uniquingKeysWith: { _, latest in latest })
+        let firstDays = firstDays(inputs.kinds, calendar: calendar)
         guard let today = window.first else { return [] }
         var work: [ExportDueWork] = []
 
@@ -223,6 +220,21 @@ public enum ExportDuePolicy {
         )
     }
 
+    /// The last local date whose window still holds `day`.
+    static func lastWindowDate(for day: ReportDay, calendar: Calendar) -> String? {
+        date(from: day.date, calendar: calendar)
+            .flatMap { calendar.date(byAdding: .day, value: previousDays, to: $0) }
+            .map { dateString($0, calendar: calendar) }
+    }
+
+    /// Each kind's first eligible local date. The last turning on counts (spec 4.1): enablements
+    /// are ordered, so the latest wins.
+    static func firstDays(_ kinds: [ExportKindEnablement], calendar: Calendar) -> [ExportFileKind: String] {
+        Dictionary(kinds.sorted { $0.enabledAt < $1.enabledAt }
+                       .map { ($0.kind, dateString($0.enabledAt, calendar: calendar)) },
+                   uniquingKeysWith: { _, latest in latest })
+    }
+
     /// `YYYY-MM-DD` for `date` in the calendar's time zone.
     public static func dateString(_ date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -237,7 +249,7 @@ public enum ExportDuePolicy {
 
     /// A day is eligible for a kind when its zone is the current reporting zone and it is on or after
     /// the local date, in that zone, on which the kind was turned on (no backfill).
-    private static func isEligible(_ day: ReportDay, firstDay: String, zone: String) -> Bool {
+    static func isEligible(_ day: ReportDay, firstDay: String, zone: String) -> Bool {
         day.timeZoneID == zone && day.date >= firstDay
     }
 
