@@ -6167,3 +6167,21 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-14T1
 Excluded: the U3 walk-through and merge before the window, this edit, the last two gates, the commit and the push, hosted checks, and any later review or merge. No route spend: the simulator used only the scripted route.
 
 Pricing: as the U3 row above (rates recorded on 29 November 2026, not rechecked on 14 December). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-642-2026-12-17-MD: Claude Code missed-day notice for automatic export (#642)
+
+Claude Code (`claude-opus-5-5`, session `a8edc589`) built the "Days to check" notice on the Export screen:
+- the pure `ExportMissedDayPolicy` over the records the queue already keeps, its coordinator read, the Export section with Select, the Food log hint, a repeating local refresh, a Debug simulator fixture, and the amendments to the background export contract, its P3 gate and the app reference;
+- a blind invariant review (NEEDS-WORK, then PASS after the fixes) and two Codex rounds, all folded except one Low item recorded in the pull request; the mirror now follows a single status load; a simulator check of the first version, and the validation gates.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Missed-day notice, reviews, folds and gates | 9,371,964 (8,671,887) | 699,975 | 57,300 | 9,429,264 | **$8.07** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-16T22:14:41Z --until 2026-12-17T11:33:42Z` (UTC, from the owner's go-ahead to the delivery request; exact USD 8.0735604; 135,675 5-minute and 564,300 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Codex reviews (`gpt-6.3-astra`, one resumed session `01a280f1`, two rounds): 52,893 and 70,494 tokens reported. Not priced: no official rate for this model is recorded in this ledger.
+
+Excluded: the investigation before the window, this edit, the commit and the pull request, hosted checks, the device check, and any later review or merge.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 17 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

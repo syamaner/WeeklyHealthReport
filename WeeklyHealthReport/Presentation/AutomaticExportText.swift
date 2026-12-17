@@ -144,6 +144,30 @@ enum AutomaticExportText {
         }
     }
 
+    /// The missed-day notice on the Export screen. "May be": the app knows only what this iPhone
+    /// confirmed, not what the Drive file holds now.
+    enum MissedDay {
+        static let sectionTitle = "Days to check"
+        static let footer = "Automatic export did not confirm a full-day file for these days. Selecting a day sends nothing until you choose Export."
+
+        /// `foodLogOff`: the Export screen's Food log switch is off, so Export would skip the food file.
+        static func text(reportDate: String, health: Bool, food: Bool, foodLogOff: Bool, lastExportDate: String, locale: Locale) -> String {
+            let files = switch (health, food) {
+            case (true, true): "health and food files"
+            case (false, true): "food file"
+            default: "health file"
+            }
+            let day = DailyExportDayLabel.previousDay(reportDate: reportDate, locale: locale)
+            let last = DailyExportDayLabel.previousDay(reportDate: lastExportDate, locale: locale)
+            return "\(day) may be incomplete in Drive (\(files)). You can export it until the end of \(last)."
+                + (food && foodLogOff ? " Turn on Food log below to include the food file." : "")
+        }
+
+        static func select(reportDate: String, locale: Locale) -> String {
+            "Select \(DailyExportDayLabel.previousDay(reportDate: reportDate, locale: locale))"
+        }
+    }
+
     enum Writer: Equatable {
         case export, automaticExport
 

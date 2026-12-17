@@ -36,7 +36,34 @@ enum AutomaticExportUITestFixture {
             prepareDirectory: { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) }
         )
         composition.attachBindings(BackgroundExportBindingStore(keychain: MemoryKeychain()))
+        if CommandLine.arguments.contains("-AutomaticExportMissedDay") {
+            try? composition.prepareQueueDirectoryForTurningOn()
+            Task { await seedMissedDays(composition.coordinator, now: Date()) }
+        }
         return composition
+    }
+
+    /// Synthetic records for the missed-day notice: automatic export turned on today, after part
+    /// of two earlier days had been sent.
+    static func seedMissedDays(_ coordinator: BackgroundExportCoordinator, now: Date) async {
+        let calendar = BackgroundExportDiagnostic.reportingCalendar()
+        let zone = calendar.timeZone.identifier
+        let days = ExportDuePolicy.reportDays(at: now, calendar: calendar)
+        _ = await coordinator.updateConsent(ExportConsentRecord(
+            revision: 1, enabled: true,
+            kinds: ExportFileKind.allCases.map { ExportKindConsent(kind: $0, enabledOn: days[0].date, timeZoneID: zone) },
+            interval: .oneHour, bindingRef: "fixture-binding",
+            healthInclusions: HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: nil),
+            disclosureVersion: AutomaticExportText.disclosureVersion, changedAt: now
+        ))
+        for (offset, kinds) in [(3, [ExportFileKind.health, .food]), (2, [.food])] {
+            for kind in kinds {
+                await coordinator.manualExportVerified(ManualExportRecord(
+                    kind: kind, reportDate: days[offset].date, timeZoneID: zone, window: .provisionalToday,
+                    transportSHA256: "fixture", orderingToken: "fixture"
+                ))
+            }
+        }
     }
 
     /// Records calls and verifies every upload with no network request.

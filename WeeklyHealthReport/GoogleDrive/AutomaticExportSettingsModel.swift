@@ -24,6 +24,8 @@ final class AutomaticExportSettingsModel: ObservableObject {
     @Published private(set) var record: ExportConsentRecord?
     @Published private(set) var status: AutomaticExportStatus = .noRecord
     @Published private(set) var pending: PendingCounts?
+    /// Previous days that may be incomplete in Drive and can still be exported by hand.
+    @Published private(set) var missedDays: [ExportMissedDay] = []
     @Published private(set) var message: String?
     @Published private(set) var rebindNoticeShown = false
 
@@ -177,8 +179,14 @@ final class AutomaticExportSettingsModel: ObservableObject {
         record = await composition.coordinator.consentRecord()
         status = await composition.coordinator.status(now: now())
         pending = await composition.coordinator.pendingCounts()
+        missedDays = await composition.coordinator.missedDays(now: now())
         // A readable load with no record, or a disabled one, clears the mirror (D9).
-        if status != .unreadable, record?.enabled != true { composition.mirror.clear() }
+        // Judged from the status alone: `record` is a separate load, so an unlock between the two
+        // could leave it nil beside a readable, enabled status and stop automatic export.
+        switch status {
+        case .noRecord, .queueNeedsAttention, .recorded(enabled: false, _, _): composition.mirror.clear()
+        case .unreadable, .recorded(enabled: true, _, _): break
+        }
     }
 
     // MARK: Consent (D12, D13)

@@ -178,6 +178,39 @@ struct AutomaticExportStatusSection: View {
     }
 }
 
+/// Previous days that may be incomplete in Drive, while they can still be exported by hand.
+/// Selecting one only changes the Day choice; the person still chooses Export.
+struct AutomaticExportMissedDaysSection: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+    let selectedDay: DailyNoteDayID?
+    let availableDays: [DailyNoteDayID]
+    let foodLogOff: Bool
+    let selectionDisabled: Bool
+    let select: (DailyNoteDayID) -> Void
+
+    var body: some View {
+        if !model.missedDays.isEmpty {
+            Section {
+                ForEach(model.missedDays, id: \.day) { missed in
+                    let day = DailyNoteDayID(reportDate: missed.day.date, timeZoneIdentifier: missed.day.timeZoneID)
+                    Label(AutomaticExportText.MissedDay.text(
+                        reportDate: missed.day.date, health: missed.kinds.contains(.health), food: missed.kinds.contains(.food),
+                        foodLogOff: foodLogOff, lastExportDate: missed.lastExportDate, locale: .autoupdatingCurrent
+                    ), systemImage: "exclamationmark.triangle")
+                    if selectedDay != day, availableDays.contains(day) {
+                        Button(AutomaticExportText.MissedDay.select(reportDate: missed.day.date, locale: .autoupdatingCurrent)) { select(day) }
+                            .disabled(selectionDisabled)
+                    }
+                }
+            } header: {
+                Text(AutomaticExportText.MissedDay.sectionTitle)
+            } footer: {
+                Text(AutomaticExportText.MissedDay.footer)
+            }
+        }
+    }
+}
+
 /// "Check pending uploads" outcomes in plain language.
 enum AutomaticExportCheckText {
     static func text(_ outcome: PendingCheckOutcome) -> String {

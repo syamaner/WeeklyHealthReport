@@ -33,6 +33,13 @@ struct DailyExportView: View {
     var body: some View {
         Form {
             daySection
+            // A build without Drive export cannot act on the notice; the Debug fixture still shows it.
+            if let automaticExport, driveAvailability != .unavailableInBuild || automaticExport.showsWithoutDriveConfiguration {
+                AutomaticExportMissedDaysSection(
+                    model: automaticExport, selectedDay: session.selectedReportDay, availableDays: session.availableReportDays,
+                    foodLogOff: session.foodLogAvailable && !session.foodLogEnabled, selectionDisabled: session.busy
+                ) { session.selectReportDay($0) }
+            }
             resultSection
 
             switch session.presentationState {
@@ -75,7 +82,19 @@ struct DailyExportView: View {
         }
         // The automatic export block refreshes with the screen, not from inside its own
         // conditional content, which may never appear (review Q3-3).
-        .task { await automaticExport?.refresh() }
+        // It repeats while the screen stays open, because an automatic run can finish, or 10:00 or
+        // midnight pass, with nothing else on this screen changing. Each refresh is a local read.
+        .task {
+            guard let automaticExport else { return }
+            while !Task.isCancelled {
+                await automaticExport.refresh()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+        // An export that has just finished may have completed a missed day.
+        .onChange(of: session.exporting) { _, exporting in
+            if !exporting { Task { await automaticExport?.refresh() } }
+        }
         .sheet(item: $exactJSON, onDismiss: { copiedExactJSON = false }) { inspection in
             NavigationStack {
                 ScrollView {
@@ -171,6 +190,7 @@ struct DailyExportView: View {
                 guard isVisible else { break }
                 session.exportScreenDidAppear()
                 Task { await session.prepareForPresentation() }
+                Task { await automaticExport?.refresh() }
             case .background:
                 // In the background Export is not on screen; a restore then stays local.
                 session.exportScreenDidDisappear()
