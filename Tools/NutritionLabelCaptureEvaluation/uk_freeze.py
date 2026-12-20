@@ -40,6 +40,9 @@ REQUIRED_FILES = (
     "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoUKManifestV2.swift",
     "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoAttentionUK.swift",
     "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift",
+    "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelArithmeticChecksV2.swift",
+    "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelDeclineGate.swift",
+    "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/PastedLabelConversions.swift",
 )
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ROUTE_TYPES = {"model": str, "endpoint": str, "max_tokens": int, "reasoning_limit": int}
@@ -117,7 +120,7 @@ def load(repository: Path = REPOSITORY) -> dict[str, Any]:
         raise FreezeRefusal("the freeze record is not the one the contract records")
     try:
         record = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         record = None
     plain = re.fullmatch(rb"[\x20-\x5b\x5d-\x7e]+\n", data) is not None
     if not plain or not isinstance(record, dict) or not _well_formed(record) or canonical(record) != data:
@@ -126,6 +129,8 @@ def load(repository: Path = REPOSITORY) -> dict[str, Any]:
         raise FreezeRefusal("the freeze record has another schema version")
     if not set(REQUIRED_FILES) <= record["files"].keys():
         raise FreezeRefusal("the freeze record leaves out a required file")
+    if not (1 <= record["route"]["max_tokens"] <= 1_000_000 and 0 <= record["route"]["reasoning_limit"] <= 1_000_000):
+        raise FreezeRefusal("the freeze record's route limits are out of range")
     if not record["bars"]:
         raise FreezeRefusal("the freeze record has no bars")
     ids = [case["id"] for case in record["cases"]]

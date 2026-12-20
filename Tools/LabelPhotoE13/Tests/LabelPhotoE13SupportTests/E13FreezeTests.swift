@@ -99,6 +99,8 @@ final class E13FreezeTests: XCTestCase {
         assertRefused(refusal(), "another schema version")
         try freeze { $0["bars"] = [String: String]() }
         assertRefused(refusal(), "no bars")
+        try freeze { $0["route"] = ["model": "m", "endpoint": "e", "max_tokens": 1_000_001, "reasoning_limit": 500] }
+        assertRefused(refusal(), "out of range")
         try freeze { $0["scorer"] = nil }
         assertRefused(refusal(), "one written form")
         try freeze { $0["scorer"] = ["path": "../scorer.py", "sha256": self.image] }
@@ -146,6 +148,16 @@ final class E13FreezeTests: XCTestCase {
         XCTAssertNil(refusal())
     }
 
+    func testAUKCaseThatWasNeverReadIsTriedAgainOnResume() {
+        for failure in ["routeUnavailable", "keyMissing", "keyRejected"] {
+            XCTAssertFalse(E13Freeze.isFinished(failure: failure, format: .uk), failure)
+            XCTAssertTrue(E13Freeze.isFinished(failure: failure, format: .taiwan), failure)
+            XCTAssertTrue(E13Freeze.isFinished(failure: failure, format: .japan), failure)
+        }
+        XCTAssertTrue(E13Freeze.isFinished(failure: nil, format: .uk))
+        XCTAssertTrue(E13Freeze.isFinished(failure: "unreadableAnswer", format: .uk))
+    }
+
     func testDevelopmentAndOtherSetsNeedNoFreezeAndOtherFormatsNeverReadSealedPhotos() throws {
         try contract("not recorded")
         XCTAssertNil(refusal([("d", image, "/eval/off-uk-v1/development/001.jpg")], partial: true))
@@ -163,7 +175,7 @@ final class E13FreezeTests: XCTestCase {
         XCTAssertEqual(place("/eval/off-uk-v1/development/sub/002.png"), .development)
         for path in [sealedPath, "/eval/OFF-UK-V1/sealed/021.jpg", "/eval/off-uk-v1/development/../sealed/021.jpg", "/eval/off-uk-v1/021.jpg",
                      "/development/off-uk-v1/sealed/021.jpg", "/eval/off-uk-v1/development.jpg", "/eval/development/001.jpg",
-                     "/off-uk-v1/sealed/off-uk-v1/development/1.jpg", "/.vol/1/2"] {
+                     "/off-uk-v1/sealed/off-uk-v1/development/1.jpg", "/.vol/1/2", "/dev/fd/3"] {
             XCTAssertEqual(place(path), .sealed, path)
         }
         XCTAssertEqual(E13Freeze.placement("/.vol/1/2", format: .taiwan), .sealed)

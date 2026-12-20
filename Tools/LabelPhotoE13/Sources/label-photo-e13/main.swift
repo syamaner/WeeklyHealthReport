@@ -449,7 +449,7 @@ if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
     for line in existing.split(whereSeparator: \.isNewline) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
         guard record.format == formatTag else { fail("existing records are another format's; refusing to mix formats") }
-        done.insert(record.id)
+        if E13Freeze.isFinished(failure: record.failure, format: arguments.format) { done.insert(record.id) }
     }
 }
 if separateRecords, let full = try? String(contentsOf: fullRunURL, encoding: .utf8) {

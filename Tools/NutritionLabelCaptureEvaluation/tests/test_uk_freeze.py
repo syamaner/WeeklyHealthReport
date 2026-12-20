@@ -100,6 +100,7 @@ class FreezeGuardTests(unittest.TestCase):
             ({"files": {}}, "leaves out a required file"),
             ({"schema_version": "other"}, "another schema version"),
             ({"bars": {}}, "no bars"),
+            ({"route": {"model": "m", "endpoint": "e", "max_tokens": 2**63, "reasoning_limit": 500}}, "out of range"),
             ({"scorer": None}, "one written form"),
             ({"route": {"model": "m"}}, "one written form"),
             ({"extra": 1}, "one written form"),
@@ -124,6 +125,8 @@ class FreezeGuardTests(unittest.TestCase):
             ("uk-021", "uk-0\\u000021"),
             ("\n", ""),
         ]
+        self.freeze_text("[" * 200_000 + "\n")
+        self.refused("one written form")
         for old, new in changes:
             with self.subTest(new=new):
                 self.assertIn(old, text)

@@ -28,6 +28,9 @@ public enum E13Freeze {
         "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoUKManifestV2.swift",
         "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoAttentionUK.swift",
         "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoServingPolicyUK.swift",
+        "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelArithmeticChecksV2.swift",
+        "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelDeclineGate.swift",
+        "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/PastedLabelConversions.swift",
     ]
 
     public struct Route: Codable, Equatable, Sendable {
@@ -86,12 +89,12 @@ public enum E13Freeze {
 
     /// `development` only directly under `off-uk-v1/development`. Anything else in that set is sealed
     /// for every format, and so is a UK case outside it. Other formats' own photos are unrestricted.
-    /// An inode path (`/.vol`) hides its folder, so it counts as sealed. A copy or hard link moved
+    /// An inode or descriptor path (`/.vol`, `/dev`) hides its folder, so it counts as sealed. A copy or hard link moved
     /// elsewhere cannot be recognised by its path.
     public static func placement(_ path: String, format: E13Format) -> Placement {
         let file = E13Safety.resolved(URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
         let folders = file.deletingLastPathComponent().pathComponents.map { $0.lowercased() }
-        if folders.dropFirst().first == ".vol" { return .sealed }
+        if let root = folders.dropFirst().first, [".vol", "dev"].contains(root) { return .sealed }
         let sets = folders.indices.filter { folders[$0] == "off-uk-v1" }
         if sets.isEmpty { return format == .uk ? .sealed : .unrestricted }
         return sets.allSatisfy { $0 + 1 < folders.count && folders[$0 + 1] == "development" } ? .development : .sealed
@@ -158,6 +161,9 @@ public enum E13Freeze {
         }
         guard record.schemaVersion == schemaVersion else { throw Refusal(reason: "the freeze record has another schema version") }
         guard requiredFiles.allSatisfy({ record.files[$0] != nil }) else { throw Refusal(reason: "the freeze record leaves out a required file") }
+        guard (1...1_000_000).contains(record.route.maxTokens), (0...1_000_000).contains(record.route.reasoningLimit) else {
+            throw Refusal(reason: "the freeze record's route limits are out of range")
+        }
         guard !record.bars.isEmpty else { throw Refusal(reason: "the freeze record has no bars") }
         guard !record.cases.isEmpty, record.cases.allSatisfy({ !$0.id.isEmpty && isDigest($0.sha256) }),
               Set(record.cases.map(\.id)).count == record.cases.count, Set(record.cases.map(\.sha256)).count == record.cases.count else {
@@ -167,6 +173,14 @@ public enum E13Freeze {
             guard digest(try bytes(path, in: repository)) == expected else { throw Refusal(reason: "\(path) has changed since the freeze") }
         }
         return record
+    }
+
+    /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure means
+    /// the photo was never read, and a sealed run has no `--only` to recover it, so it is tried again;
+    /// its failed record stays, and the last record of a case is the one that counts. Other formats
+    /// keep every recorded case finished, as before.
+    public static func isFinished(failure: String?, format: E13Format) -> Bool {
+        format != .uk || !["routeUnavailable", "keyMissing", "keyRejected"].contains(failure)
     }
 
     /// Admits a run's whole case list before any photo is read, or throws. A run with no sealed case
