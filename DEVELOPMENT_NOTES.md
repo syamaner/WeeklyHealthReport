@@ -6185,3 +6185,19 @@ Codex reviews (`gpt-6.3-astra`, one resumed session `01a280f1`, two rounds): 52,
 Excluded: the investigation before the window, this edit, the commit and the pull request, hosted checks, the device check, and any later review or merge.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 17 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-20-U4G: Claude Code freeze guard for the sealed UK label photos (#632)
+
+Claude Code (`claude-opus-5-5`, session `21c1c5c5`) built the first part of U4, the guard of test 13:
+- `E13Freeze` in the E13 runner and `uk_freeze.py` for the truth scripts, which refuse every sealed `off-uk-v1` photo until the contract records the freeze record's SHA-256 and every frozen file still matches; nothing was frozen, unsealed, downloaded or sent;
+- a blind invariant review (PASS WITH CHANGES) and a blind defect review with one re-check (no High). Folded: a sealed run that could be partial or repeated, files that decide a UK result missing from the freeze, two readings of one record, and a sealed photo lost for good after a key or route failure.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Freeze guard, reviews, folds and tool checks | 6,430,483 (6,030,170) | 400,239 | 71,035 | 6,501,518 | **$5.02** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-20T19:49:07Z` (UTC, from the branch to the measurement before this edit at 2026-12-20T20:10Z; exact USD 5.015591; 271,117 5-minute and 129,122 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the last package test run, the commit, the push and the pull request, hosted checks, and any later review or merge. No route spend: no paid call was made.
+
+Pricing: `claude-opus-5-5` at the official Claude API rates checked on 20 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
