@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The UK freeze guard for the truth scripts (docs/label-photo-ai-uk-v1.md 11.2 c, 11.4, 12.5, test 13).
 
-The only way a Python tool may read a sealed `off-uk-v1` photo: T2 and T3 scripts call `verify()`
+How the UK truth scripts read a sealed `off-uk-v1` photo: T2 and T3 scripts call `verify()`
 before they download or send anything, and `read_sealed()` for each photo. A read is refused unless
 the freeze record exists, its SHA-256 is the one the contract records, every file it names still has
 its recorded bytes, and the photo is one of its cases with the recorded image SHA-256.
@@ -28,6 +28,10 @@ RECORD_PATH = "Tools/NutritionLabelCaptureEvaluation/frozen-contract-uk-v1.json"
 CONTRACT_PATH = "docs/label-photo-ai-uk-v1.md"
 PIN_PREFIX = "**Freeze record SHA-256 (recorded by the owner):**"
 REQUIRED_FILES = (
+    "Packages/FoodLedgerKit/Sources/FoodLabelPhotoCapture/ImageIOLabelImagePreparer.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLabelPhotoCapture/OpenRouterLabelPhotoRequest.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLabelPhotoReading/LabelPhotoReader.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoUKSource.swift",
     "Packages/FoodLedgerKit/Sources/FoodLabelPhotoCapture/Resources/label-photo-instruction-uk-v1.txt",
     "Packages/FoodLedgerKit/Sources/FoodLabelPhotoCapture/Resources/label-photo-wire-schema-uk-v1.json",
     "Packages/FoodLedgerKit/Sources/FoodLabelPhotoReading/LabelPhotoWireUK.swift",
@@ -54,7 +58,10 @@ def _digest(data: bytes) -> str:
 
 def _bytes(path: str, repository: Path) -> bytes:
     root = repository.resolve()
-    file = (root / path).resolve()
+    try:
+        file = (root / path).resolve()
+    except ValueError:  # a path no file can have
+        raise FreezeRefusal("a frozen file path leaves the repository") from None
     if path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")) or root not in file.parents:
         raise FreezeRefusal("a frozen file path leaves the repository")
     try:
@@ -63,38 +70,48 @@ def _bytes(path: str, repository: Path) -> bytes:
         raise FreezeRefusal(f"{path} cannot be read") from None
 
 
-def recorded_pin(contract: str) -> str:
-    lines = [line for line in contract.splitlines() if line.startswith(PIN_PREFIX)]
+def recorded_pin(contract: bytes) -> str:
+    """The SHA-256 the contract records. Compared as bytes, so Python and Swift read the same lines."""
+    prefix = PIN_PREFIX.encode()
+    lines = [line for line in contract.split(b"\n") if line.startswith(prefix)]
     if len(lines) != 1:
         raise FreezeRefusal(f"the contract needs exactly one freeze record line, found {len(lines)}")
-    match = re.fullmatch(r"`([0-9a-f]{64})`", lines[0][len(PIN_PREFIX) :].strip())
+    match = re.fullmatch(rb" `([0-9a-f]{64})`", lines[0][len(prefix) :])
     if match is None:
         raise FreezeRefusal("the contract records no freeze SHA-256")
-    return match.group(1)
+    return match.group(1).decode()
 
 
-def _text_map(value: Any) -> bool:
-    return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+def _text_map(value: Any, keys: set[str] | None = None) -> bool:
+    return isinstance(value, dict) and all(isinstance(v, str) for v in value.values()) and (keys is None or value.keys() == keys)
 
 
-def _well_formed(record: Any) -> bool:
-    if not isinstance(record, dict) or not _text_map(record.get("files")) or not _text_map(record.get("bars")):
+def _well_formed(record: dict[str, Any]) -> bool:
+    if record.keys() != {"schema_version", "files", "scorer", "route", "bars", "cases"}:
         return False
-    scorer, route, cases = record.get("scorer"), record.get("route"), record.get("cases")
+    route, cases = record["route"], record["cases"]
     return (
-        isinstance(scorer, dict)
-        and _text_map(scorer)
-        and {"path", "sha256"} <= scorer.keys()
+        isinstance(record["schema_version"], str)
+        and _text_map(record["files"])
+        and _text_map(record["bars"])
+        and _text_map(record["scorer"], {"path", "sha256"})
         and isinstance(route, dict)
-        and all(type(route.get(key)) is kind for key, kind in ROUTE_TYPES.items())
+        and route.keys() == ROUTE_TYPES.keys()
+        and all(type(route[key]) is kind for key, kind in ROUTE_TYPES.items())
         and isinstance(cases, list)
-        and all(_text_map(case) and {"id", "image_sha256"} <= case.keys() for case in cases)
+        and all(_text_map(case, {"id", "image_sha256"}) for case in cases)
     )
 
 
-def verify(repository: Path = REPOSITORY) -> dict[str, Any]:
-    """The verified freeze record; raises `FreezeRefusal` while the guard is closed."""
-    pin = recorded_pin(_bytes(CONTRACT_PATH, repository).decode("utf-8", errors="replace"))
+def canonical(record: dict[str, Any]) -> bytes:
+    """The one byte form a record may have, the same as `E13Freeze.canonical`: sorted keys, no
+    spaces, printable ASCII text with no quote or backslash (checked in `load`), a final newline."""
+    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def load(repository: Path = REPOSITORY) -> dict[str, Any]:
+    """The recorded, well-formed freeze record, without checking the files it names."""
+    pin = recorded_pin(_bytes(CONTRACT_PATH, repository))
     data = _bytes(RECORD_PATH, repository)
     if _digest(data) != pin:
         raise FreezeRefusal("the freeze record is not the one the contract records")
@@ -102,9 +119,8 @@ def verify(repository: Path = REPOSITORY) -> dict[str, Any]:
         record = json.loads(data)
     except ValueError:
         record = None
-    if not _well_formed(record):
-        raise FreezeRefusal("the freeze record cannot be decoded")
-    assert isinstance(record, dict)
+    if not isinstance(record, dict) or not _well_formed(record) or canonical(record) != data or re.fullmatch(rb"[\x20-\x5b\x5d-\x7e]+\n", data) is None:
+        raise FreezeRefusal("the freeze record is not in its one written form")
     if record.get("schema_version") != SCHEMA_VERSION:
         raise FreezeRefusal("the freeze record has another schema version")
     if not set(REQUIRED_FILES) <= record["files"].keys():
@@ -121,6 +137,12 @@ def verify(repository: Path = REPOSITORY) -> dict[str, Any]:
         or len(set(images)) != len(images)
     ):
         raise FreezeRefusal("the freeze record's case list is empty, repeated or malformed")
+    return record
+
+
+def verify(repository: Path = REPOSITORY) -> dict[str, Any]:
+    """The freeze record with every file it names unchanged; raises `FreezeRefusal` while the guard is closed."""
+    record = load(repository)
     for path, expected in [*sorted(record["files"].items()), (record["scorer"]["path"], record["scorer"]["sha256"])]:
         if _digest(_bytes(path, repository)) != expected:
             raise FreezeRefusal(f"{path} has changed since the freeze")

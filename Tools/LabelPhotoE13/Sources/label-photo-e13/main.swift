@@ -436,7 +436,8 @@ if let only = arguments.only {
 }
 // Sealed UK photos stay closed until the UK freeze holds (docs/label-photo-ai-uk-v1.md 12.5, test 13).
 do {
-    try E13Freeze.admit(allCases.map { ($0.id, $0.sha256, $0.path) }, format: arguments.format, partial: arguments.only != nil,
+    try E13Freeze.admit(allCases.map { ($0.id, $0.sha256, $0.path) }, format: arguments.format,
+                        partial: arguments.only != nil || arguments.limit != .max || arguments.records != nil,
                         route: E13Freeze.Route(model: LabelPhotoRoute.current.model, endpoint: LabelPhotoRoute.current.endpoint,
                                                maxTokens: LabelPhotoRoute.current.maxOutputTokens, reasoningLimit: LabelPhotoSpendPolicy.reasoningLimit),
                         repository: repository)
@@ -514,7 +515,8 @@ for item in cases where !done.contains(item.id) {
     spent = currentSpend()
     if spent + LabelPhotoSpendPolicy.perTapLimit > arguments.stopUSD { stopReason = "total stop"; break }
     if spent >= arguments.pauseUSD { stopReason = "pause point"; break }
-    let source = try Data(contentsOf: URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath))
+    // The case ID only: a file error would name the photo's path.
+    guard let source = try? Data(contentsOf: URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath)) else { fail("\(item.id): the photo cannot be read") }
     guard (try? SHA256Digester().sha256(source).value) == item.sha256 else { fail("\(item.id): photo bytes do not match the recorded SHA-256") }
     var record = Record(id: item.id, split: item.split, sourceSHA256: item.sha256, outcome: "not_sent", chargedUSD: "0", attempts: [],
                         format: formatTag)

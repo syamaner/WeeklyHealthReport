@@ -53,7 +53,9 @@ class FreezeGuardTests(unittest.TestCase):
             "cases": [{"id": "uk-021", "image_sha256": sha(PHOTO)}],
         }
         edit(record)
-        text = json.dumps(record)
+        self.freeze_text(uk_freeze.canonical(record).decode())
+
+    def freeze_text(self, text: str) -> None:
         self.write(uk_freeze.RECORD_PATH, text)
         self.contract(f"`{sha(text.encode())}`")
 
@@ -98,8 +100,9 @@ class FreezeGuardTests(unittest.TestCase):
             ({"files": {}}, "leaves out a required file"),
             ({"schema_version": "other"}, "another schema version"),
             ({"bars": {}}, "no bars"),
-            ({"scorer": None}, "cannot be decoded"),
-            ({"route": {"model": "m"}}, "cannot be decoded"),
+            ({"scorer": None}, "one written form"),
+            ({"route": {"model": "m"}}, "one written form"),
+            ({"extra": 1}, "one written form"),
             ({"scorer": {"path": "../scorer.py", "sha256": "0"}}, "leaves the repository"),
             ({"cases": []}, "case list"),
             ({"cases": [short]}, "case list"),
@@ -109,6 +112,37 @@ class FreezeGuardTests(unittest.TestCase):
             with self.subTest(reason=reason, edit=edit):
                 self.freeze(lambda record, edit=edit: record.update(edit))
                 self.refused(reason)
+
+    def test_any_other_written_form_is_refused(self) -> None:
+        text = (self.repository / uk_freeze.RECORD_PATH).read_text(encoding="utf-8")
+        changes = [
+            ("2400", "2400.0"),
+            ('{"bars"', '{ "bars"'),
+            ('"cases":', '"cases":[],"cases":'),
+            ('"id":"uk-021"', '"id":"uk-021","order":21'),
+            ("uk-021", "uk-0\u00e921"),
+            ("uk-021", "uk-0\\u000021"),
+            ("\n", ""),
+        ]
+        for old, new in changes:
+            with self.subTest(new=new):
+                self.assertIn(old, text)
+                self.freeze_text(text.replace(old, new))
+                self.refused("one written form")
+
+    def test_the_written_form_is_the_shared_golden(self) -> None:
+        # The same bytes as E13FreezeTests.swift's golden.
+        golden = (
+            '{"bars":{"b":"1"},"cases":[{"id":"uk-021","image_sha256":"00"}],'
+            '"files":{"A/a.txt":"1","a/B.txt":"2","a/a10.txt":"3","a/a2.txt":"4"},'
+            '"route":{"endpoint":"e","max_tokens":2400,"model":"m/n","reasoning_limit":500},'
+            '"schema_version":"s","scorer":{"path":"p","sha256":"0"}}\n'
+        )
+        self.assertEqual(uk_freeze.canonical(json.loads(golden)).decode(), golden)
+        swift = (uk_freeze.REPOSITORY / "Tools/LabelPhotoE13/Tests/LabelPhotoE13SupportTests/E13FreezeTests.swift").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(golden.strip(), swift)
 
     def test_only_a_frozen_photo_is_read(self) -> None:
         self.refused("not in the freeze record", case_id="uk-022")
@@ -121,7 +155,7 @@ class RepositoryTests(unittest.TestCase):
         contract = (uk_freeze.REPOSITORY / uk_freeze.CONTRACT_PATH).read_text(encoding="utf-8")
         self.assertEqual(sum(line.startswith(uk_freeze.PIN_PREFIX) for line in contract.splitlines()), 1)
         if (uk_freeze.REPOSITORY / uk_freeze.RECORD_PATH).exists():
-            uk_freeze.verify()
+            uk_freeze.load()  # the record only: frozen files may change again once U4 has ended
         else:
             with self.assertRaisesRegex(uk_freeze.FreezeRefusal, "records no freeze SHA-256"):
                 uk_freeze.verify()
