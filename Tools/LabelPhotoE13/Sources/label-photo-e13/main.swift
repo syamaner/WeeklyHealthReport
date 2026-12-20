@@ -50,6 +50,8 @@ import LabelPhotoE13Support
 // (T1, the development check); the sealed run (T4) names `--stop-usd 6`. Each record adds the UK
 // reader's outcome: decline codes or a usable reading, stored, unread and not-declared cells, the
 // as-prepared headers, attention items and conversions. Each run still needs the owner's own yes.
+// Only photos in `off-uk-v1/development` are read without the UK freeze: `E13Freeze` refuses any
+// other UK case, and any sealed `off-uk-v1` photo under every format, until the freeze record holds.
 //
 //     swift run --package-path Tools/LabelPhotoE13 label-photo-e13 --format uk --cases <e13-uk-cases.json> \
 //         --out <dir outside the repository> --env-file <file with OPENROUTER_API_KEY> --stop-usd 3
@@ -432,10 +434,13 @@ if let only = arguments.only {
     let unknown = only.subtracting(allCases.map(\.id))
     guard unknown.isEmpty else { fail("--only names \(unknown.count) id(s) not in --cases: \(unknown.sorted().joined(separator: ", "))") }
 }
-let outsideDevelopment = allCases.filter { !arguments.format.admitsCasePath($0.path) }
-guard outsideDevelopment.isEmpty else {
-    fail("\(outsideDevelopment.count) case(s) lie outside a development folder; UK cases are refused there until the U4 freeze guard")
-}
+// Sealed UK photos stay closed until the UK freeze holds (docs/label-photo-ai-uk-v1.md 12.5, test 13).
+do {
+    try E13Freeze.admit(allCases.map { ($0.id, $0.sha256, $0.path) }, format: arguments.format, partial: arguments.only != nil,
+                        route: E13Freeze.Route(model: LabelPhotoRoute.current.model, endpoint: LabelPhotoRoute.current.endpoint,
+                                               maxTokens: LabelPhotoRoute.current.maxOutputTokens, reasoningLimit: LabelPhotoSpendPolicy.reasoningLimit),
+                        repository: repository)
+} catch { fail("\(error)") }
 let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) } } ?? allCases
 var done = Set<String>()
 var spent = Decimal(0)

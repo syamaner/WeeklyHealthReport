@@ -195,6 +195,8 @@ Dependency direction and the boundary script are unchanged: no new target.
 
 Before unsealing, a `frozen-contract-uk-v1.json` (in the evaluation tools folder) records the SHA-256 of: the UK instruction and schema, the UK mapping, attention and serving sources, the route identity (model, endpoint, `max_tokens`, reasoning limit), the scorer, the bars (U9) and the case list. Any change after this point is a new freeze, and a new freeze after truth exists spends the sealed set.
 
+**Freeze record SHA-256 (recorded by the owner):** not recorded
+
 ### 11.5 Sealed run and bars
 
 - One run of the frozen configuration on the sealed set (T4) through the approved route, with the E3 preparation, through `Tools/LabelPhotoE13` with a `--format uk`, spend stop $6.
@@ -308,6 +310,16 @@ Run on the owner's yes under T1, after U2 merged and before the UK choice ships 
 - **Fold:** the T1 fold (12.3) skips vitamin and mineral tables and reads "as consumed" alone as sold. A re-run of the two affected photos, on the owner's yes, read both: the cereal panel in 992 output tokens with its with-milk column kept out as prepared, and the choc ice with its per 100 g column stored, $0.063444. T1 total: $0.674192 of the $3 stop.
 - **No bar:** T1 has no truth and no pass mark. It shows that the route reads and maps UK panels; it says nothing about value accuracy, which every value's own check covers until the sealed run (U4).
 - Later folds (Codex rounds 2 to 4 in 12.3) changed the instruction and the header rules again; they were not re-run against the development photos. U4 freezes the UK files at the pins in 12.2 and 12.3.
+
+### 12.5 U4 freeze guard (20 December 2026)
+
+The first part of U4: the guard of test 13, with nothing frozen, unsealed, downloaded or sent. The line in 11.4 reads "not recorded", so every sealed photo is refused until the owner replaces those words with the freeze record's SHA-256 in backticks (11.2 g).
+
+- **One rule, two readers.** `E13Freeze` in `Tools/LabelPhotoE13` guards the sealed run (T4), and `uk_freeze.py` in the evaluation tools folder guards the truth scripts (T2, T3). Both refuse unless the contract records one digest, `frozen-contract-uk-v1.json` has it, every file the record names still has its recorded bytes, and the case is in the record with its image SHA-256. CI runs the Python tests, one of which checks that both name the same paths and required files. The Swift tests run locally, as that package's tests did before.
+- **Record format (`label-photo-uk-freeze-v1`).** `files` (path to SHA-256, at least the instruction, schema, wire, mapping, both manifests, attention and serving files), `scorer` (path and SHA-256), `route` (`model`, `endpoint`, `max_tokens`, `reasoning_limit`), `bars` (text values) and `cases` (`id` and `image_sha256`, never a barcode, 11.2 b).
+- **The E13 runner.** The U2 rule that any `development` folder is enough is replaced: after following symbolic links, only `off-uk-v1/development` is read without the freeze. A sealed run is UK only, on the frozen route, with no development case beside it and no `--only`. Taiwan and Japan runs are unchanged, except that they now refuse a sealed `off-uk-v1` photo.
+- **Limits.** A photo copied or hard linked out of the set cannot be recognised by its path, and the guard does not stop a second full run under another `--out`; 11.2 and the owner's yes for each run cover both.
+- **Not here, and needed before the freeze:** the UK scorer (11.4 freezes it), the T3 drafting script with its UK instruction and schema, the T2 refill script, the owner's review page and the script that writes the freeze record. A refill's image SHA-256 is unknown at the freeze, so the guard refuses refills until the T2 work says how their hashes are pinned.
 
 ## 13. Architecture gate (13 December 2026)
 
