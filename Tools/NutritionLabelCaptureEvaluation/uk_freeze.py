@@ -119,7 +119,8 @@ def load(repository: Path = REPOSITORY) -> dict[str, Any]:
         record = json.loads(data)
     except ValueError:
         record = None
-    if not isinstance(record, dict) or not _well_formed(record) or canonical(record) != data or re.fullmatch(rb"[\x20-\x5b\x5d-\x7e]+\n", data) is None:
+    plain = re.fullmatch(rb"[\x20-\x5b\x5d-\x7e]+\n", data) is not None
+    if not plain or not isinstance(record, dict) or not _well_formed(record) or canonical(record) != data:
         raise FreezeRefusal("the freeze record is not in its one written form")
     if record.get("schema_version") != SCHEMA_VERSION:
         raise FreezeRefusal("the freeze record has another schema version")
