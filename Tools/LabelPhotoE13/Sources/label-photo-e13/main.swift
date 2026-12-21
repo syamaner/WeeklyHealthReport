@@ -50,6 +50,8 @@ import LabelPhotoE13Support
 // (T1, the development check); the sealed run (T4) names `--stop-usd 6`. Each record adds the UK
 // reader's outcome: decline codes or a usable reading, stored, unread and not-declared cells, the
 // as-prepared headers, attention items and conversions. Each run still needs the owner's own yes.
+// Only photos in `off-uk-v1/development` are read without the UK freeze: `E13Freeze` refuses any
+// other UK case, and any sealed `off-uk-v1` photo under every format, until the freeze record holds.
 //
 //     swift run --package-path Tools/LabelPhotoE13 label-photo-e13 --format uk --cases <e13-uk-cases.json> \
 //         --out <dir outside the repository> --env-file <file with OPENROUTER_API_KEY> --stop-usd 3
@@ -432,10 +434,14 @@ if let only = arguments.only {
     let unknown = only.subtracting(allCases.map(\.id))
     guard unknown.isEmpty else { fail("--only names \(unknown.count) id(s) not in --cases: \(unknown.sorted().joined(separator: ", "))") }
 }
-let outsideDevelopment = allCases.filter { !arguments.format.admitsCasePath($0.path) }
-guard outsideDevelopment.isEmpty else {
-    fail("\(outsideDevelopment.count) case(s) lie outside a development folder; UK cases are refused there until the U4 freeze guard")
-}
+// Sealed UK photos stay closed until the UK freeze holds (docs/label-photo-ai-uk-v1.md 12.5, test 13).
+do {
+    try E13Freeze.admit(allCases.map { ($0.id, $0.sha256, $0.path) }, format: arguments.format,
+                        partial: arguments.only != nil || arguments.limit != .max || arguments.records != nil,
+                        route: E13Freeze.Route(model: LabelPhotoRoute.current.model, endpoint: LabelPhotoRoute.current.endpoint,
+                                               maxTokens: LabelPhotoRoute.current.maxOutputTokens, reasoningLimit: LabelPhotoSpendPolicy.reasoningLimit),
+                        repository: repository)
+} catch { fail("\(error)") }
 let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) } } ?? allCases
 var done = Set<String>()
 var spent = Decimal(0)
@@ -443,7 +449,7 @@ if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
     for line in existing.split(whereSeparator: \.isNewline) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
         guard record.format == formatTag else { fail("existing records are another format's; refusing to mix formats") }
-        done.insert(record.id)
+        if E13Freeze.isFinished(failure: record.failure, format: arguments.format) { done.insert(record.id) }
     }
 }
 if separateRecords, let full = try? String(contentsOf: fullRunURL, encoding: .utf8) {
@@ -509,7 +515,8 @@ for item in cases where !done.contains(item.id) {
     spent = currentSpend()
     if spent + LabelPhotoSpendPolicy.perTapLimit > arguments.stopUSD { stopReason = "total stop"; break }
     if spent >= arguments.pauseUSD { stopReason = "pause point"; break }
-    let source = try Data(contentsOf: URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath))
+    // The case ID only: a file error would name the photo's path.
+    guard let source = try? Data(contentsOf: URL(fileURLWithPath: (item.path as NSString).expandingTildeInPath)) else { fail("\(item.id): the photo cannot be read") }
     guard (try? SHA256Digester().sha256(source).value) == item.sha256 else { fail("\(item.id): photo bytes do not match the recorded SHA-256") }
     var record = Record(id: item.id, split: item.split, sourceSHA256: item.sha256, outcome: "not_sent", chargedUSD: "0", attempts: [],
                         format: formatTag)

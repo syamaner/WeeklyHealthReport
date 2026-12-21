@@ -47,16 +47,4 @@ public enum E13Format: String, CaseIterable, Sendable {
         case .uk: 6
         }
     }
-
-    /// Whether a case's photo path may be sent under this format before the UK freeze guard exists:
-    /// a UK case must sit in a `development` folder, so no sealed `off-uk-v1` photo can be sent until
-    /// U4 adds the freeze file check (docs/label-photo-ai-uk-v1.md 11.2, test 13; U2 review of #632).
-    /// Other formats are unrestricted, as before.
-    public func admitsCasePath(_ path: String) -> Bool {
-        switch self {
-        case .taiwan, .japan: true
-        case .uk: URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
-            .deletingLastPathComponent().pathComponents.contains("development")
-        }
-    }
 }

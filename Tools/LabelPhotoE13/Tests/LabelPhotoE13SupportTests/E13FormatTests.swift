@@ -78,15 +78,4 @@ final class E13FormatTests: XCTestCase {
         XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "uk", unknownCharge: 1), Decimal(string: "0.06"))
         XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1), 0)
     }
-
-    func testUKCasesMustSitInADevelopmentFolderUntilTheFreezeGuard() {
-        XCTAssertTrue(E13Format.uk.admitsCasePath("/eval/off-uk-v1/development/001.jpg"))
-        XCTAssertTrue(E13Format.uk.admitsCasePath("~/eval/off-uk-v1/development/sub/002.png"))
-        XCTAssertFalse(E13Format.uk.admitsCasePath("/eval/off-uk-v1/sealed/021.jpg"))
-        XCTAssertFalse(E13Format.uk.admitsCasePath("/eval/off-uk-v1/development/../sealed/021.jpg"))
-        XCTAssertFalse(E13Format.uk.admitsCasePath("/eval/development-notes/021.jpg"))
-        XCTAssertFalse(E13Format.uk.admitsCasePath("/eval/off-uk-v1/development.jpg"))
-        XCTAssertTrue(E13Format.japan.admitsCasePath("/eval/anything/001.jpg"))
-        XCTAssertTrue(E13Format.taiwan.admitsCasePath("/eval/anything/001.jpg"))
-    }
 }
