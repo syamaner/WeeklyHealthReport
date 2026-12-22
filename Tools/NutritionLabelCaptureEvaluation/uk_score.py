@@ -59,8 +59,10 @@ BARS = {
 PROVIDER = "google"
 SENSITIVE = {"energy_kj", "energy_kcal", "salt", "sodium"}
 FLAG_CODES = {"required_row_missing", "column_count_mismatch"}
-DROPPED_LIMIT = 3  # as `E13Freeze.droppedLimit`
+SENT_LIMIT = 3  # as `E13Freeze.sentLimit`
+NO_MODEL = (401, 402, 403, 404)  # as `E13Freeze.noModel`: refused before any model
 NEVER_READ = {"routeUnavailable", "keyMissing", "keyRejected", "offline"}
+WORD = re.compile(r"\d+(?:[./]\d+)?|[^\W\d_]+")
 
 
 class ScoreRefusal(RuntimeError):
@@ -72,12 +74,12 @@ class ScoreRefusal(RuntimeError):
 
 def _match_columns(truth: list[dict[str, Any]], read: list[dict[str, Any]], agreement: Any) -> dict[str, str]:
     """Read column to truth column of the same basis: the same printed heading first, then the same
-    weights, the most shared words, then the most equal values, so one missed column does not shift the others."""
+    weights, the most shared words and numbers, then the most equal values, so one missed column does not shift the others."""
 
     def closeness(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[bool, int, int]:
         left, right = pair[0]["printed_text"], pair[1]["printed_text"]
         weights = uk_truth.masses(left)
-        words = len(set(re.findall(r"[^\W\d_]+", uk_truth.squash(left))) & set(re.findall(r"[^\W\d_]+", uk_truth.squash(right))))
+        words = len(set(WORD.findall(uk_truth.squash(left))) & set(WORD.findall(uk_truth.squash(right))))
         return bool(weights) and weights == uk_truth.masses(right), words, agreement(pair[0]["header_id"], pair[1]["header_id"])
 
     matched: dict[str, str] = {}
@@ -211,24 +213,25 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
 # ---------------------------------------------------------------- the run
 
 
-def got_no_reply(record: dict[str, Any]) -> bool:
-    return record.get("failure") == "providerUnavailable" and all(a.get("status") is None for a in record.get("attempts") or [])
+def may_have_been_sent(record: dict[str, Any]) -> bool:
+    """As `E13Freeze.mayHaveBeenSent`: a model may have got the photo in one of the record's attempts."""
+    return any(a.get("status") not in NO_MODEL and a.get("error") != "offline" for a in record.get("attempts") or [])
 
 
-def never_read(record: dict[str, Any], dropped: int = 0) -> bool:
-    """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read. `dropped`
-    counts the case's earlier records with no reply at all; the third one stands."""
+def never_read(record: dict[str, Any], earlier: int = 0) -> bool:
+    """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read. `earlier`
+    counts the case's earlier records that may have been sent; the third one stands."""
     failure, statuses = record.get("failure"), [a.get("status") for a in record.get("attempts") or []]
-    if failure == "providerUnavailable":
-        return got_no_reply(record) and dropped + 1 < DROPPED_LIMIT
-    return failure in NEVER_READ or (failure == "failed" and statuses[-1:] == [402])
+    unread = failure in NEVER_READ or (failure == "failed" and statuses[-1:] == [402])
+    unread = unread or (failure == "providerUnavailable" and all(status is None for status in statuses))
+    return unread and not (may_have_been_sent(record) and earlier + 1 >= SENT_LIMIT)
 
 
 def last_records(records: list[dict[str, Any]], sealed: dict[str, str]) -> tuple[dict[str, dict[str, Any]], dict[str, Decimal]]:
     """The last record of every sealed case, and its cost over all its records."""
     last: dict[str, dict[str, Any]] = {}
     cost: dict[str, Decimal] = {}
-    dropped: dict[str, int] = {}
+    sent: dict[str, int] = {}
     unread: set[str] = set()
     for record in records:
         case = record.get("id")
@@ -237,8 +240,8 @@ def last_records(records: list[dict[str, Any]], sealed: dict[str, str]) -> tuple
         if case in last and case not in unread:
             raise ScoreRefusal(f"{case} was read twice")
         last[case] = record
-        (unread.add if never_read(record, dropped.get(case, 0)) else unread.discard)(case)
-        dropped[case] = dropped.get(case, 0) + got_no_reply(record)
+        (unread.add if never_read(record, sent.get(case, 0)) else unread.discard)(case)
+        sent[case] = sent.get(case, 0) + may_have_been_sent(record)
         cost[case] = cost.get(case, Decimal(0)) + Decimal(record["chargedUSD"])
     if last.keys() != sealed.keys() or unread:
         raise ScoreRefusal("the run is not complete: resume it before scoring")

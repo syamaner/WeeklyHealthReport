@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -284,6 +285,22 @@ class ScoreTests(unittest.TestCase):
 
         self.assertEqual(self.table(swap, headers=headers, rows=rows)["silent_rows"], ["fat", "salt"])
 
+    def test_columns_that_differ_only_in_a_number_pair_by_it(self) -> None:
+        rows = [row("Fat", "fat", a="1g", b="2g"), row("Salt", "salt", a="0.1g", b="0.2g")]
+
+        def second_only(read: dict[str, Any]) -> None:
+            read["headers"] = [read["headers"][1] | {"printed_text": "Per 2 biscuit"}]
+            read["cells"] = [c for c in read["cells"] if c["header_id"] == "b"]
+
+        def swap(read: dict[str, Any]) -> None:
+            read["headers"][0]["printed_text"], read["headers"][1]["printed_text"] = "1/2 pizza", "1/4 pizza"
+
+        biscuits = [header("a", "Per biscuit", "per_serving"), header("b", "Per 2 biscuits", "per_serving")]
+        missed = self.table(second_only, headers=biscuits, rows=rows)
+        self.assertEqual((missed["fill"], missed["wrong"], missed["silent_rows"]), (2, 0, []))
+        pizza = [header("a", "Per ¼ pizza", "per_serving"), header("b", "Per ½ pizza", "per_serving")]
+        self.assertEqual(self.table(swap, headers=pizza, rows=rows)["silent_rows"], ["fat", "salt"])
+
     def test_an_illegible_portion_heading_is_not_scored(self) -> None:
         headers = truth_case()["headers"]
         headers[1]["printed_text"] = "unknown"
@@ -374,11 +391,16 @@ class ScoreTests(unittest.TestCase):
         for stopped in (offline, broke, dropped):
             self.assertEqual(self.score(stopped, truths, sealed)["verdict"], "pass")
         self.assertEqual(self.score([*[dropped[0]] * 3, *records[1:]], truths, sealed)["outcomes"]["by_hand"], ["uk-021"])
+        nothing_sent = [*[offline[0] | {"attempts": [{"error": "offline"}]}] * 4, *records]
+        self.assertEqual(self.score(nothing_sent, truths, sealed)["verdict"], "pass")
         for changed in (
             [offline[0], *records[1:]],
             [broke[0], *records[1:]],
             [dropped[0] | {"attempts": [{"status": 503}, {}]}, *records],
             [dropped[0], dropped[0], *records[1:]],
+            [*[dropped[0] | {"attempts": []}] * 3, *records[1:]],
+            [*[offline[0] | {"attempts": [{"error": "offline"}]}] * 3, *records[1:]],
+            [*[dropped[0] | {"failure": "failed", "attempts": [{}, {"status": 402}]}] * 3, *records],
             [*[dropped[0]] * 3, *records],
             records[1:],
             [unread, *records[1:]],
@@ -765,6 +787,32 @@ class SequenceTests(unittest.TestCase):
         counts, why = self.draft(lambda _: (200, self.reply(json.dumps(self.wire()))))
         self.assertEqual((counts, why), ({"drafted": 39, "refused": 1}, "complete"))
 
+    def test_a_photo_that_never_gets_an_answer_is_tried_in_three_runs_at_most(self) -> None:
+        self.freeze()
+        body = {"error": {"code": 502, "message": "bad"}, "usage": {"cost": 0.001}}
+        for status, reply in [(503, None), (0, None), (200, body), (524, None), (302, None)]:
+            shutil.rmtree(self.folder / "t3", ignore_errors=True)
+            for run in (1, 2, 3):
+                self.sent = []
+                first: list[Any] = []
+
+                def answer(_: int, status: int = status, reply: Any = reply, first: list[Any] = first) -> tuple[int, Any]:
+                    first.append(self.sent[-1]) if not first else None
+                    return (status, reply) if self.sent[-1] == first[0] else (200, self.reply(json.dumps(self.wire())))
+
+                counts, why = self.draft(answer)
+                with self.subTest(status=status, run=run):
+                    if run < 3:
+                        self.assertEqual(counts, {})
+                        self.assertNotEqual(why, "complete")
+                        self.assertLessEqual(len(self.sent), 5)
+                    else:
+                        self.assertEqual((counts, why), ({"drafted": 39, "request_failed": 1}, "complete"))
+        shutil.rmtree(self.folder / "t3")
+        for _ in range(4):
+            self.sent = []
+            self.assertEqual(self.draft(lambda _: (402, None)), ({}, "HTTP 402"), "no model got the photo, so no limit")
+
     def test_a_draft_value_the_page_could_not_show_marks_its_row(self) -> None:
         wire = self.wire()
         wire["rows"][2]["values"] += [
@@ -906,9 +954,10 @@ class RepositoryTests(unittest.TestCase):
         swift = (uk_freeze.REPOSITORY / path).read_text(encoding="utf-8").split("notDeclaredForms: Set<String> = [", 1)[1].split("]", 1)[0]
         self.assertEqual(set(re.findall(r'"([^"]+)"', swift)), uk_truth.NOT_DECLARED)
 
-    def test_the_runner_and_the_scorer_share_the_dropped_limit(self) -> None:
+    def test_the_runner_and_the_scorer_share_the_sent_limit(self) -> None:
         swift = (uk_freeze.REPOSITORY / "Tools/LabelPhotoE13/Sources/LabelPhotoE13Support/E13Freeze.swift").read_text(encoding="utf-8")
-        self.assertIn(f"droppedLimit = {uk_score.DROPPED_LIMIT}\n", swift)
+        self.assertIn(f"sentLimit = {uk_score.SENT_LIMIT}\n", swift)
+        self.assertIn(f"noModel: Set<Int> = {list(uk_score.NO_MODEL)}\n", swift)
 
     def test_the_wait_is_a_whole_day(self) -> None:
         self.assertEqual(uk_review.WAIT, timedelta(hours=24))
