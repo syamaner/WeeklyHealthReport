@@ -493,6 +493,25 @@ let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) 
 var done = Set<String>()
 var sentReads: [String: Int] = [:]  // earlier records of a case that may have sent its photo
 var spent = Decimal(0)
+// A UK read the last run was killed in may have sent its photo, so it gets a record of its own: the
+// runner and the scorer both count it towards the reads a photo can have (12.6 of the UK contract).
+if arguments.format == .uk {
+    do {
+        _ = try E13Safety.cumulativeSpend(in: outDirectory, formatTag: formatTag, unknownCharge: LabelPhotoSpendPolicy.perTapLimit)
+        let plain = JSONEncoder()
+        plain.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        for send in try E13Safety.unrecordedSends(in: outDirectory, formatTag: formatTag) {
+            guard let item = allCases.first(where: { $0.id == send.caseID }) else { fail("\(send.caseID): an interrupted read is not of this case list") }
+            var attempt = RecordingTransport.Attempt(seconds: 0)
+            attempt.error = E13Freeze.interrupted
+            var record = Record(id: item.id, split: item.split, sourceSHA256: item.sha256, outcome: "failed", chargedUSD: send.chargedUSD,
+                                attempts: [attempt], format: formatTag)
+            record.failure = E13Freeze.interrupted
+            record.reservation = send.reservation
+            try E13Safety.appendDurably(plain.encode(record), to: recordsURL)
+        }
+    } catch { fail("\(error)") }
+}
 if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
     for line in existing.split(whereSeparator: { $0 == "\n" }) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
@@ -588,7 +607,8 @@ for item in cases where !done.contains(item.id) {
     // still counts it (J2 review of #593).
     let reservation = UUID().uuidString
     do {
-        try E13Safety.journal(.reserve(reservation, formatTag: formatTag, amount: LabelPhotoSpendPolicy.perTapLimit), in: outDirectory)
+        try E13Safety.journal(.reserve(reservation, formatTag: formatTag, amount: LabelPhotoSpendPolicy.perTapLimit,
+                                       caseID: format == .uk ? item.id : nil), in: outDirectory)
     } catch { fail("\(error)") }
     record.reservation = reservation
     let started = Date()

@@ -60,8 +60,8 @@ PROVIDER = "google"
 SENSITIVE = {"energy_kj", "energy_kcal", "salt", "sodium"}
 FLAG_CODES = {"required_row_missing", "column_count_mismatch"}
 SENT_LIMIT = 3  # as `E13Freeze.sentLimit`
-NO_MODEL = (401, 402, 403, 404)  # as `E13Freeze.noModel`: refused before any model
-NEVER_READ = {"routeUnavailable", "keyMissing", "keyRejected", "offline"}
+NO_MODEL = (401, 402, 404)  # as `E13Freeze.noModel`: refused before any model
+NEVER_READ = {"routeUnavailable", "keyMissing", "keyRejected", "offline", "interrupted"}
 WORD = re.compile(r"\d+(?:[./]\d+)?|[^\W\d_]+")
 
 
@@ -219,10 +219,11 @@ def may_have_been_sent(record: dict[str, Any]) -> bool:
 
 
 def never_read(record: dict[str, Any], earlier: int = 0) -> bool:
-    """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read. `earlier`
+    """As `E13Freeze.isFinished`: route (HTTP 404), key, connection, credit (402) or a kill stopped the read. `earlier`
     counts the case's earlier records that may have been sent; the third one stands."""
     failure, statuses = record.get("failure"), [a.get("status") for a in record.get("attempts") or []]
-    unread = failure in NEVER_READ or (failure == "failed" and statuses[-1:] == [402])
+    unread = failure in NEVER_READ or (failure == "failed" and statuses[-1:] in ([402], [404]))
+    unread = unread or (failure == "timedOut" and not statuses)  # the catalogue check timed out: nothing was sent
     unread = unread or (failure == "providerUnavailable" and all(status is None for status in statuses))
     return unread and not (may_have_been_sent(record) and earlier + 1 >= SENT_LIMIT)
 
@@ -299,7 +300,10 @@ def score(
     # A photo that failed before anything was sent has no cost or tap; it stays in the counts above.
     sent = [r for r in last.values() if r.get("attempts")]
     median = statistics.median(cost[r["id"]] for r in sent) if sent else None
-    p90 = nearest_rank([float(r["tapSeconds"]) for r in sent], 0.9)
+    p90 = nearest_rank(
+        [float(r["tapSeconds"]) for r in sent if r.get("failure") != "interrupted"],  # a killed read has no time
+        0.9,
+    )
     mismatches = identity_mismatches(records, model)
     sensitive = sorted(case for case, rows in silent.items() if SENSITIVE & set(rows))
     share = Decimal(len(outcomes["no_edit"])) / usable_tables if usable_tables else Decimal(0)

@@ -224,8 +224,10 @@ public enum E13Freeze {
 
     /// How many reads that may have sent a UK photo a case can have before the last one stands.
     public static let sentLimit = 3
-    /// Refused for the key, credit or route, before any model.
-    public static let noModel: Set<Int> = [401, 402, 403, 404]
+    /// The failure and attempt error of a read the runner was killed in (`E13Safety.unrecordedSends`).
+    public static let interrupted = "interrupted"
+    /// Refused for the key, credit or route, before any model. Not 403, which may be about one photo.
+    public static let noModel: Set<Int> = [401, 402, 404]
 
     /// One attempt of a record: its HTTP status, or the transport error when there was no reply.
     public struct Attempt: Equatable, Sendable {
@@ -241,8 +243,8 @@ public enum E13Freeze {
     }
 
     /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure,
-    /// no connection (also a transport failure in which no attempt got any reply), or no credit left
-    /// (HTTP 402) means the photo was never read, and a sealed run has no `--only` to recover it, so
+    /// no connection (also a transport failure in which no attempt got any reply), a catalogue check that
+    /// timed out before any attempt, no credit left (HTTP 402), no route (404) or a killed run means the photo was never read, and a sealed run has no `--only` to recover it, so
     /// the run stops and it is tried again on the next one; its failed record stays, and the last
     /// record of a case is the one that counts. Other formats keep every recorded case finished, as
     /// before. `earlier` is how many earlier records of the case may have sent the photo: the third
@@ -250,9 +252,10 @@ public enum E13Freeze {
     public static func isFinished(failure: String?, attempts: [Attempt] = [], earlier: Int = 0, format: E13Format) -> Bool {
         guard format == .uk else { return true }
         let unread = switch failure {
-        case "routeUnavailable", "keyMissing", "keyRejected", "offline": true
+        case "routeUnavailable", "keyMissing", "keyRejected", "offline", interrupted: true
         case "providerUnavailable": attempts.allSatisfy { $0.status == nil }
-        case "failed": attempts.last?.status == 402
+        case "timedOut": attempts.isEmpty
+        case "failed": [402, 404].contains(attempts.last?.status)
         default: false
         }
         return !unread || (mayHaveBeenSent(attempts) && earlier + 1 >= sentLimit)

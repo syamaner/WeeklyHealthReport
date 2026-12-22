@@ -144,9 +144,11 @@ public enum E13Safety {
         public let reservation: String
         public let format: String?
         public let amountUSD: String
+        /// The case a reservation is for, so a killed read is known; absent on a settlement.
+        public var caseID: String?
 
-        public static func reserve(_ reservation: String, formatTag: String?, amount: Decimal) -> JournalLine {
-            JournalLine(kind: "reserve", reservation: reservation, format: formatTag, amountUSD: "\(amount)")
+        public static func reserve(_ reservation: String, formatTag: String?, amount: Decimal, caseID: String? = nil) -> JournalLine {
+            JournalLine(kind: "reserve", reservation: reservation, format: formatTag, amountUSD: "\(amount)", caseID: caseID)
         }
 
         public static func settle(_ reservation: String, formatTag: String?, charged: Decimal) -> JournalLine {
@@ -185,6 +187,39 @@ public enum E13Safety {
             case let .unreadableJournalLine(line): "\(E13Safety.journalName) line \(line) is not a journal line; refusing to continue"
             case let .unwritable(file, reason): "\(file) could not be appended and synced (\(reason)); refusing to continue"
             }
+        }
+    }
+
+    /// A read whose photo may have been sent but which has no record: the run was killed in between.
+    public struct UnrecordedSend: Equatable {
+        public let caseID: String
+        public let reservation: String
+        public let chargedUSD: String
+
+        public init(caseID: String, reservation: String, chargedUSD: String) {
+            self.caseID = caseID; self.reservation = reservation; self.chargedUSD = chargedUSD
+        }
+    }
+
+    /// Every reservation of this format that names a case and that no `*.jsonl` record in `directory`
+    /// names, in journal order, with its settled charge, else its reserved amount. Call it after
+    /// `cumulativeSpend`, which refuses a journal or records file that cannot be read.
+    public static func unrecordedSends(in directory: URL, formatTag: String?) throws -> [UnrecordedSend] {
+        func lines(_ file: URL) throws -> [Data] {
+            try String(contentsOf: file, encoding: .utf8).split(whereSeparator: { $0 == "\n" }).map { Data($0.utf8) }
+        }
+        let journalURL = directory.appendingPathComponent(journalName)
+        guard FileManager.default.fileExists(atPath: journalURL.path) else { return [] }
+        let entries = try lines(journalURL).map { try JSONDecoder().decode(JournalLine.self, from: $0) }.filter { $0.format == formatTag }
+        var recorded: Set<String> = []
+        for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        where file.pathExtension.lowercased() == "jsonl" {
+            for line in try lines(resolved(file)) { if let name = try JSONDecoder().decode(SpendLine.self, from: line).reservation { recorded.insert(name) } }
+        }
+        let settled = Dictionary(entries.filter { $0.kind == "settle" }.map { ($0.reservation, $0.amountUSD) }, uniquingKeysWith: { $1 })
+        return entries.compactMap { entry in
+            guard entry.kind == "reserve", let caseID = entry.caseID, !recorded.contains(entry.reservation) else { return nil }
+            return UnrecordedSend(caseID: caseID, reservation: entry.reservation, chargedUSD: settled[entry.reservation] ?? entry.amountUSD)
         }
     }
 

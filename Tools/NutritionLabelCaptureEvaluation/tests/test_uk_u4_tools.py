@@ -391,6 +391,15 @@ class ScoreTests(unittest.TestCase):
         for stopped in (offline, broke, dropped):
             self.assertEqual(self.score(stopped, truths, sealed)["verdict"], "pass")
         self.assertEqual(self.score([*[dropped[0]] * 3, *records[1:]], truths, sealed)["outcomes"]["by_hand"], ["uk-021"])
+        killed = records[0] | {"outcome": "failed", "failure": "interrupted", "uk": None, "attempts": [{"error": "interrupted"}]}
+        killed.pop("tapSeconds", None)
+        self.assertEqual(self.score([killed, killed, *records], truths, sealed)["verdict"], "pass")
+        self.assertEqual(self.score([*[killed] * 3, *records[1:]], truths, sealed)["outcomes"]["by_hand"], ["uk-021"])
+        no_route = [r | {"outcome": "failed", "failure": "failed", "uk": None, "attempts": [{"status": 404}]} for r in records]
+        checked = records[0] | {"outcome": "failed", "failure": "timedOut", "uk": None, "attempts": []}
+        for unread_run in (no_route, [checked, *records[1:]]):
+            with self.assertRaises(uk_score.ScoreRefusal):
+                self.score(unread_run, truths, sealed)
         nothing_sent = [*[offline[0] | {"attempts": [{"error": "offline"}]}] * 4, *records]
         self.assertEqual(self.score(nothing_sent, truths, sealed)["verdict"], "pass")
         for changed in (

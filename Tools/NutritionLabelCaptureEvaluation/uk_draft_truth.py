@@ -7,7 +7,8 @@ stop $3. Before anything is sent, two keyless catalogue GETs must list that mode
 that endpoint and the endpoint as ZDR; otherwise T3 stops and the owner chooses. No other model is
 accepted. A photo is sent for one answer only: a transient failure is retried by the shared client (five
 attempts a run), an unusable answer is not, and the owner then types that table. A photo that may have been
-sent and got no answer is tried in three runs at most, so it is sent 15 times at most.
+sent and got no answer is tried in three runs at most, so it is sent 15 times at most. That count and the
+spend stop live in `--out`, so every T3 run, refills included, uses the same folder.
 
 Raw replies and drafts stay in `--out`, a private folder outside every checkout. This prints counts,
 failure kinds and cost, never a value. The key is read into memory only.
@@ -202,7 +203,8 @@ def run(
             cost = openrouter_route.reported_cost(attempt.body)
             answered = attempt.status == 200 or (isinstance(attempt.body, dict) and "id" in attempt.body)
             odd = attempt.status and not attempt.retryable and not 400 <= attempt.status < 500  # a 3xx or a rare 5xx
-            if cost is None and (answered or odd):
+            lost = attempt.status == 0 and openrouter_client.cut_stage(attempt.body) is None  # perhaps after sending
+            if cost is None and (answered or odd or lost):
                 cost = budget.per_call_usd  # a model may have run, so an unstated cost counts at the per-call limit
             kind = openrouter_client.attempt_kind(attempt.status, attempt.body, attempt.retryable)
             cost, cut = openrouter_client.charge_for_cut(attempt.body, cost, budget.per_call_usd)
