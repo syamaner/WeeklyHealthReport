@@ -363,6 +363,50 @@ struct UKSummary: Codable {
     /// Arithmetic checks that failed (a reason to look, not proof of an error).
     var failedChecks: [String]
     var warnings: [String]
+    /// The reading itself, as Confirm would show it, for `uk_score.py` (absent when there is none).
+    /// It holds printed values, so it stays in the private run folder like `wireText`.
+    var read: UKRead?
+}
+
+/// One UK reading in the snake case names `uk_score.py` reads. Headers and cells keep the reader's
+/// order; a header the mapping left out is absent, and its values are unread cells or nothing.
+struct UKRead: Codable {
+    struct Header: Codable { let header_id: String, printed_text: String, basis: String, state: String }
+    /// `kind` is `read`, `unread` or `not_declared`; only a read cell has an amount.
+    struct Cell: Codable { let row_id: String, header_id: String, nutrient: String, kind: String, comparator: String?, decimal_text: String?, unit: String? }
+    struct Line: Codable {
+        let printed_text: String, decimal_text: String?, unread: Bool
+        enum CodingKeys: String, CodingKey { case printed_text, decimal_text, unread }
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(printed_text, forKey: .printed_text)
+            try c.encode(decimal_text, forKey: .decimal_text)  // null, not absent
+            try c.encode(unread, forKey: .unread)
+        }
+    }
+    let headers: [Header], cells: [Cell], serving_size: Line?, servings_per_pack: Line?
+    enum CodingKeys: String, CodingKey { case headers, cells, serving_size, servings_per_pack }
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(headers, forKey: .headers)
+        try c.encode(cells, forKey: .cells)
+        try c.encode(serving_size, forKey: .serving_size)
+        try c.encode(servings_per_pack, forKey: .servings_per_pack)
+    }
+
+    init(_ candidate: PastedLabelManifest.Candidate, details: LabelPhotoUKManifest.ReadDetails) {
+        let states = Dictionary(details.headerStates.map { ($0.headerID, $0.state) }, uniquingKeysWith: { first, _ in first })
+        headers = candidate.headers.map { .init(header_id: $0.headerID, printed_text: $0.printedText, basis: $0.basis, state: states[$0.headerID] ?? "unstated") }
+        func bare(_ cell: LabelPhotoUKManifest.Cell, _ kind: String) -> Cell {
+            .init(row_id: cell.rowID, header_id: cell.headerID, nutrient: cell.nutrient, kind: kind, comparator: nil, decimal_text: nil, unit: nil)
+        }
+        cells = candidate.cells.map { .init(row_id: $0.rowID, header_id: $0.headerID, nutrient: $0.nutrient, kind: "read", comparator: $0.comparator,
+                                            decimal_text: $0.decimalText, unit: $0.canonicalUnit) }
+            + details.unreadCells.map { bare($0, "unread") } + details.notDeclaredCells.map { bare($0, "not_declared") }
+        serving_size = candidate.servingSize.map { .init(printed_text: $0.printedText, decimal_text: $0.decimalText, unread: false) }
+        servings_per_pack = candidate.servingsPerPack.map { .init(printed_text: $0.printedText, decimal_text: $0.decimalText, unread: false) }
+            ?? details.unreadServingsPerPack.map { .init(printed_text: $0, decimal_text: nil, unread: true) }
+    }
 }
 
 func ukSummary(wireText: String, imageSHA256: String) -> UKSummary {
@@ -397,7 +441,7 @@ func ukSummary(wireText: String, imageSHA256: String) -> UKSummary {
         conversions: reading.conversions.map { "\($0.nutrient) <- \($0.rule): \($0.storedText)" },
         gateFlags: reading.gate?.flags.map { "\($0.code) \($0.concerns)" } ?? [],
         failedChecks: reading.checks.filter { $0.status == .fail }.map { [$0.name, $0.basis, $0.nutrient, $0.child].compactMap { $0 }.joined(separator: " ") },
-        warnings: candidate.warnings)
+        warnings: candidate.warnings, read: UKRead(candidate, details: details))
 }
 
 func fail(_ message: String) -> Never {

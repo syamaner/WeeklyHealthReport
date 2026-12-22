@@ -24,7 +24,19 @@ final class E13FreezeTests: XCTestCase {
         try Data(text.utf8).write(to: file)
     }
 
-    func contract(_ value: String) throws { try write("# Contract\n\n\(E13Freeze.pinPrefix) \(value)\n", to: E13Freeze.contractPath) }
+    func contract(_ value: String, truth: String = "not recorded") throws {
+        try write("# Contract\n\n\(E13Freeze.pinPrefix) \(value)\n\n\(E13Freeze.truthPinPrefix) \(truth)\n", to: E13Freeze.contractPath)
+    }
+
+    /// Writes a truth fixture over these cases for the current freeze record, and records its SHA-256.
+    func pinTruth(_ cases: [(id: String, sha256: String)], freeze: String? = nil) throws {
+        let record = try? Data(contentsOf: repository.appendingPathComponent(E13Freeze.recordPath))
+        let digest = freeze ?? E13Freeze.digest(record ?? Data())
+        let rows = cases.map { "{\"id\":\"\($0.id)\",\"image_sha256\":\"\($0.sha256)\",\"status\":\"usable\",\"tags\":[]}" }.joined(separator: ",")
+        let text = "{\"cases\":[\(rows)],\"freeze_sha256\":\"\(digest)\",\"schema_version\":\"\(E13Freeze.truthSchemaVersion)\",\"truth_sha256\":\"\(image)\"}\n"
+        try write(text, to: E13Freeze.truthPath)
+        try contract("`\(E13Freeze.digest(record ?? Data()))`", truth: "`\(E13Freeze.digest(Data(text.utf8)))`")
+    }
 
     /// Writes a freeze record, changed by `edit`, and records its SHA-256 in the contract.
     func freeze(_ edit: (inout [String: Any]) -> Void = { _ in }) throws {
@@ -46,7 +58,8 @@ final class E13FreezeTests: XCTestCase {
     /// Writes these exact record bytes and records their SHA-256.
     func freeze(text: String) throws {
         try write(text, to: E13Freeze.recordPath)
-        try contract("`\(E13Freeze.digest(Data(text.utf8)))`")
+        let record = try? JSONDecoder().decode(E13Freeze.Record.self, from: Data(text.utf8))
+        try pinTruth(record?.cases.map { ($0.id, $0.sha256) } ?? [])
     }
 
     func refusal(_ cases: [(id: String, sha256: String, path: String)]? = nil, format: E13Format = .uk, partial: Bool = false,
@@ -112,8 +125,8 @@ final class E13FreezeTests: XCTestCase {
     }
 
     func testOnlyFrozenCasesOnTheFrozenRouteAreAdmitted() {
-        assertRefused(refusal([("uk-022", image, sealedPath)]), "not in the freeze record")
-        assertRefused(refusal([("uk-021", String(repeating: "b", count: 64), sealedPath)]), "not in the freeze record")
+        assertRefused(refusal([("uk-022", image, sealedPath)]), "not in the truth fixture")
+        assertRefused(refusal([("uk-021", String(repeating: "b", count: 64), sealedPath)]), "not in the truth fixture")
         assertRefused(refusal([("uk-021", image, sealedPath), ("uk-021", image, sealedPath)]), "listed twice")
         assertRefused(refusal(route: .init(model: "m", endpoint: "other", maxTokens: 2_400, reasoningLimit: 500)), "route")
         assertRefused(refusal(partial: true), "no --only, --limit or --records")
@@ -123,8 +136,35 @@ final class E13FreezeTests: XCTestCase {
     func testASealedRunHoldsEveryFrozenCase() throws {
         let other = String(repeating: "b", count: 64)
         try freeze { $0["cases"] = [["id": "uk-021", "image_sha256": self.image], ["id": "uk-022", "image_sha256": other]] }
-        assertRefused(refusal(), "needs all 2 frozen cases, found 1")
+        assertRefused(refusal(), "needs all 2 sealed cases, found 1")
         XCTAssertNil(refusal([("uk-022", other, "/eval/off-uk-v1/sealed/022.jpg"), ("uk-021", image, sealedPath)]))
+    }
+
+    /// 11.3 item 6 and 12.6: the sealed run waits for the truth fixture's recorded SHA-256.
+    func testASealedRunNeedsThePinnedTruthFixture() throws {
+        let other = String(repeating: "b", count: 64)
+        let record = try Data(contentsOf: repository.appendingPathComponent(E13Freeze.recordPath))
+        try contract("`\(E13Freeze.digest(record))`")
+        assertRefused(refusal(), "records no truth fixture SHA-256")
+        try contract("`\(E13Freeze.digest(record))`", truth: "`\(image)`")
+        assertRefused(refusal(), "not the one the contract records")
+        try pinTruth([("uk-021", image)], freeze: other)
+        assertRefused(refusal(), "another freeze")
+        for cases in [[], [("uk-021", other)], [("uk-061", image)], [("uk-021", image), ("uk-022", other)], [("uk-021", image), ("uk-101", other)],
+                      [("uk-021", image), ("uk-061", image)], [("uk-021", image), ("uk-061", "short")], [("uk-021", image), ("uk-021", image)]] {
+            try pinTruth(cases)
+            assertRefused(refusal(), "exactly the frozen cases and their refills")
+        }
+        try FileManager.default.removeItem(at: repository.appendingPathComponent(E13Freeze.truthPath))
+        assertRefused(refusal(), "cannot be read")
+    }
+
+    func testARefillInTheTruthFixtureIsPartOfTheSealedRun() throws {
+        let refill = String(repeating: "b", count: 64), path = "/eval/off-uk-v1/refills/061.jpg"
+        try pinTruth([("uk-021", image), ("uk-061", refill)])
+        assertRefused(refusal(), "needs all 2 sealed cases, found 1")
+        assertRefused(refusal([("uk-021", image, sealedPath), ("uk-061", image, path)]), "not in the truth fixture")
+        XCTAssertNil(refusal([("uk-021", image, sealedPath), ("uk-061", refill, path)]))
     }
 
     /// The same bytes as `tests/test_uk_freeze.py`'s golden, so both guards keep one written form.

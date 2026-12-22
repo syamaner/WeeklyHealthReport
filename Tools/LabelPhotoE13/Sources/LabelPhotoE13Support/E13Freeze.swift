@@ -13,6 +13,11 @@ public enum E13Freeze {
     public static let contractPath = "docs/label-photo-ai-uk-v1.md"
     /// The contract line that carries the recorded SHA-256: this prefix, then one backticked digest.
     public static let pinPrefix = "**Freeze record SHA-256 (recorded by the owner):**"
+    /// The committed form of the truth (11.3 item 6): hashes, statuses and coverage tags over every
+    /// sealed case, refills included. Its SHA-256 must be recorded before the sealed run.
+    public static let truthSchemaVersion = "label-photo-uk-truth-index-v1"
+    public static let truthPath = "Tools/NutritionLabelCaptureEvaluation/fixtures/ground-truth-uk-sealed-v1.json"
+    public static let truthPinPrefix = "**Truth fixture SHA-256 (recorded by the owner):**"
     /// The files that decide a UK result (11.4, 12.5): what is prepared and sent, and how the answer is
     /// read. A record may freeze more, never fewer. The scorer is its own member.
     public static let requiredFiles = [
@@ -31,6 +36,8 @@ public enum E13Freeze {
         "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelArithmeticChecksV2.swift",
         "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelDeclineGate.swift",
         "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/PastedLabelConversions.swift",
+        "Tools/LabelPhotoE13/Sources/label-photo-e13/main.swift",
+        "Tools/NutritionLabelCaptureEvaluation/uk_truth.py",
     ]
 
     public struct Route: Codable, Equatable, Sendable {
@@ -79,6 +86,18 @@ public enum E13Freeze {
         }
     }
 
+    struct TruthIndex: Decodable {
+        let schemaVersion: String
+        let freezeSHA256: String
+        let cases: [FrozenCase]
+
+        enum CodingKeys: String, CodingKey {
+            case cases
+            case schemaVersion = "schema_version"
+            case freezeSHA256 = "freeze_sha256"
+        }
+    }
+
     public struct Refusal: Error, Equatable, CustomStringConvertible {
         public let reason: String
         public var description: String { "UK freeze guard: \(reason); no sealed photo is read" }
@@ -110,12 +129,12 @@ public enum E13Freeze {
 
     /// The SHA-256 the contract records, or a refusal while it records none. Compared as bytes, so
     /// Swift and Python read the same lines: the prefix, one space and one backticked digest.
-    static func recordedPin(_ contract: Data) throws -> String {
-        let lines = contract.split(separator: 0x0A).filter { $0.starts(with: Data(pinPrefix.utf8)) }
-        guard lines.count == 1 else { throw Refusal(reason: "the contract needs exactly one freeze record line, found \(lines.count)") }
-        let value = String(decoding: lines[0].dropFirst(pinPrefix.utf8.count), as: UTF8.self)
+    static func recordedPin(_ contract: Data, prefix: String = pinPrefix, name: String = "freeze") throws -> String {
+        let lines = contract.split(separator: 0x0A).filter { $0.starts(with: Data(prefix.utf8)) }
+        guard lines.count == 1 else { throw Refusal(reason: "the contract needs exactly one \(name) record line, found \(lines.count)") }
+        let value = String(decoding: lines[0].dropFirst(prefix.utf8.count), as: UTF8.self)
         guard value.hasPrefix(" `"), value.hasSuffix("`"), value.utf8.count == 67, isDigest(String(value.dropFirst(2).dropLast())) else {
-            throw Refusal(reason: "the contract records no freeze SHA-256")
+            throw Refusal(reason: "the contract records no \(name) SHA-256")
         }
         return String(value.dropFirst(2).dropLast())
     }
@@ -175,6 +194,27 @@ public enum E13Freeze {
         return record
     }
 
+    /// Every sealed case of the pinned truth fixture, or a refusal. It holds each frozen case with its
+    /// frozen image; any other case is a refill, whose image hash is pinned here (12.6).
+    static func truthCases(repository: URL, record: Record) throws -> [String: String] {
+        let contract = try bytes(contractPath, in: repository)
+        let pin = try recordedPin(contract, prefix: truthPinPrefix, name: "truth fixture")
+        let data = try bytes(truthPath, in: repository)
+        guard digest(data) == pin else { throw Refusal(reason: "the truth fixture is not the one the contract records") }
+        guard let index = try? JSONDecoder().decode(TruthIndex.self, from: data), index.schemaVersion == truthSchemaVersion,
+              index.freezeSHA256 == (try recordedPin(contract)) else {
+            throw Refusal(reason: "the truth fixture is malformed or belongs to another freeze")
+        }
+        let cases = Dictionary(index.cases.map { ($0.id, $0.sha256) }, uniquingKeysWith: { first, _ in first })
+        let refills = Set((61...100).map { String(format: "uk-%03d", $0) })
+        let frozen = Set(record.cases.map(\.id))
+        guard cases.count == index.cases.count, Set(cases.values).count == cases.count, cases.values.allSatisfy(isDigest),
+              record.cases.allSatisfy({ cases[$0.id] == $0.sha256 }), Set(cases.keys).subtracting(frozen).isSubset(of: refills) else {
+            throw Refusal(reason: "the truth fixture does not hold exactly the frozen cases and their refills")
+        }
+        return cases
+    }
+
     /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure means
     /// the photo was never read, and a sealed run has no `--only` to recover it, so it is tried again;
     /// its failed record stays, and the last record of a case is the one that counts. Other formats
@@ -185,7 +225,8 @@ public enum E13Freeze {
 
     /// Admits a run's whole case list before any photo is read, or throws. A run with no sealed case
     /// is admitted as it was before the guard. A sealed run is UK only, all sealed, on the
-    /// frozen route and over exactly the frozen cases. T4 is one whole run, so `partial` (any of
+    /// frozen route and over exactly the cases of the pinned truth fixture (the frozen ones and their
+    /// refills), so truth is fixed before any answer exists. T4 is one whole run, so `partial` (any of
     /// `--only`, `--limit` and `--records`) is refused; a paused or killed run resumes from its records.
     public static func admit(_ cases: [(id: String, sha256: String, path: String)], format: E13Format, partial: Bool, route: Route,
                              repository: URL) throws {
@@ -197,10 +238,10 @@ public enum E13Freeze {
         guard sealed == cases.count else { throw Refusal(reason: "a sealed run cannot also hold development cases") }
         guard !partial else { throw Refusal(reason: "a sealed run is one whole run and takes no --only, --limit or --records") }
         guard record.route == route else { throw Refusal(reason: "the route is not the frozen one") }
-        let frozen = Dictionary(uniqueKeysWithValues: record.cases.map { ($0.id, $0.sha256) })
+        let frozen = try truthCases(repository: repository, record: record)
         guard Set(cases.map(\.id)).count == cases.count else { throw Refusal(reason: "a case is listed twice") }
         let strangers = cases.filter { frozen[$0.id] != $0.sha256 }.count
-        guard strangers == 0 else { throw Refusal(reason: "\(strangers) case(s) are not in the freeze record with that image SHA-256") }
-        guard cases.count == frozen.count else { throw Refusal(reason: "a sealed run needs all \(frozen.count) frozen cases, found \(cases.count)") }
+        guard strangers == 0 else { throw Refusal(reason: "\(strangers) case(s) are not in the truth fixture with that image SHA-256") }
+        guard cases.count == frozen.count else { throw Refusal(reason: "a sealed run needs all \(frozen.count) sealed cases, found \(cases.count)") }
     }
 }

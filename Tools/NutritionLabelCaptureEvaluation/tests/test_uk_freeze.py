@@ -41,7 +41,9 @@ class FreezeGuardTests(unittest.TestCase):
         file.write_text(text, encoding="utf-8")
 
     def contract(self, value: str) -> None:
-        self.write(uk_freeze.CONTRACT_PATH, f"# Contract\n\n{uk_freeze.PIN_PREFIX} {value}\n")
+        self.write(
+            uk_freeze.CONTRACT_PATH, f"# Contract\n\n{uk_freeze.PIN_PREFIX} {value}\n{uk_freeze.REFILL_PIN_PREFIX}{uk_freeze.UNPINNED}\n"
+        )
 
     def freeze(self, edit: Callable[[dict[str, Any]], Any] = lambda record: None) -> None:
         record: dict[str, Any] = {
@@ -170,6 +172,9 @@ class RepositoryTests(unittest.TestCase):
             ("recordPath", uk_freeze.RECORD_PATH),
             ("contractPath", uk_freeze.CONTRACT_PATH),
             ("pinPrefix", uk_freeze.PIN_PREFIX),
+            ("truthSchemaVersion", uk_freeze.TRUTH_SCHEMA_VERSION),
+            ("truthPath", uk_freeze.TRUTH_PATH),
+            ("truthPinPrefix", uk_freeze.TRUTH_PIN_PREFIX),
         ]:
             self.assertIn(f'public static let {name} = "{value}"', swift)
         block = swift.split("requiredFiles = [", 1)[1].split("]", 1)[0]
