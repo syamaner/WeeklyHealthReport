@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: 'self'; style-src 'nonce-@NONCE@'; script-src 'nonce-@NONCE@'; base-uri 'none'; form-action 'none'">
+<title>UK label truth: owner check</title>
+<style nonce="@NONCE@">
+:root { color-scheme: light dark; font: 15px/1.4 system-ui, sans-serif; }
+body { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: 100vh; }
+#photo { overflow: auto; background: #777; }
+#photo img { display: block; max-width: 100%; cursor: zoom-in; }
+#photo img.full { max-width: none; cursor: zoom-out; }
+#side { overflow: auto; padding: 12px 16px 48px; }
+nav, .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+button, select, input { font: inherit; min-height: 30px; }
+input[type=text] { width: 100%; box-sizing: border-box; min-width: 5em; }
+input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #8886; padding: 4px; vertical-align: top; text-align: left; }
+.unsure { outline: 3px solid #d97706; }
+.cell { display: flex; gap: 6px; align-items: center; }
+.head { display: grid; gap: 4px; }
+#state { font-weight: 600; }
+label.line { display: grid; grid-template-columns: 9em 1fr 24px; gap: 8px; align-items: center; margin: 6px 0; }
+</style>
+</head>
+<body>
+<div id="photo"><img alt="The label photo for this case"></div>
+<div id="side">
+<nav><button id="prev">Previous</button><select id="pick" aria-label="Case"></select><button id="next">Next</button><button id="save">Save answers file</button></nav>
+<p id="state" role="status"></p>
+<p>Compare every text with the photo at full size (click the photo), then tick it. An orange outline marks a place the draft was unsure of. Empty means nothing is printed; type <b>unknown</b> when it is printed but cannot be read. Any change clears this table's ticks, and they can be given again 24 hours later. Work is kept in this browser, but save the answers file before you close the page, and move it from Downloads to the private evaluation folder.</p>
+<div class="bar"><label>Decision <select id="status"><option value="usable">Usable table</option><option value="excluded">Exclude</option><option value="required_decline">The app must decline it</option></select></label>
+<label>Reason <select id="why"></select></label></div>
+<div id="table"></div>
+<div class="bar"><button id="confirm">Confirm this case</button></div>
+</div>
+<script type="application/json" id="data" nonce="@NONCE@">@DATA@</script>
+<script nonce="@NONCE@">
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent), DAY = 86400000, KEY = "uk-truth-" + D.key;
+const $ = id => document.getElementById(id), copy = x => JSON.parse(JSON.stringify(x));
+const REASONS = {usable: [""], excluded: D.exclusions, required_decline: ["no_nutrition_table", "not_english", "unrecognised_basis", "values_not_bound"]};
+let work = {}, at = 0;
+try { work = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { work = {}; }
+for (const c of D.cases) {
+  // Only a case somebody worked on is kept, so a draft made later still shows.
+  if (work[c.id] && !work[c.id].touched_at) delete work[c.id];
+  if (c.answer && !c.answer.touched_at) c.answer = null;
+  const kept = work[c.id];
+  // The later of the saved file and this browser's own copy wins.
+  if (!kept || (c.answer && c.answer.touched_at > kept.touched_at)) work[c.id] = c.answer || {case: copy(c.draft), ticks: [], edited_at: "", checked_at: "", touched_at: ""};
+}
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const now = () => new Date().toISOString();
+const cur = () => work[D.cases[at].id];
+const store = () => { cur().touched_at = now(); try { localStorage.setItem(KEY, JSON.stringify(work)); } catch { /* the answers file still works */ } };
+const waits = w => w.edited_at ? Date.parse(w.edited_at) + DAY - Date.now() : 0;
+// Every place to compare with the photo; uk_review.py lists the same ones.
+function places(c) {
+  if (c.status !== "usable") return ["decision"];
+  const p = ["decision", "serving_size", "servings_per_pack"];
+  c.headers.forEach(h => p.push("header:" + h.header_id));
+  c.rows.forEach((r, i) => { p.push("row:" + i); c.headers.forEach(h => p.push("cell:" + i + ":" + h.header_id)); });
+  return p;
+}
+// What uk_truth.py would refuse, so it shows before the last tick.
+function fault(c) {
+  if (c.status !== "usable") return "";
+  if (c.headers.some(h => !h.printed_text)) return "A column has no heading.";
+  if (c.rows.some(r => !r.printed_label)) return "A row has no label.";
+  const sold = c.headers.filter(h => h.basis !== "reference_intake" && h.state !== "as_prepared").map(h => h.header_id);
+  return c.rows.some(r => r.nutrient !== "unrecognised" && r.values.some(v => sold.includes(v.header_id))) ? "" : "A usable table needs a value of a known nutrient in an as-sold column.";
+}
+function edited(redraw) { const w = cur(); w.edited_at = now(); w.checked_at = ""; w.ticks = []; store(); redraw ? draw() : status(); }
+function status() {
+  const w = cur(), all = places(w.case), left = all.filter(p => !w.ticks.includes(p)).length, wait = waits(w), bad = fault(w.case);
+  $("state").textContent = bad ? bad + " Correct it, or change the decision." : w.checked_at ? "Confirmed." : wait > 0 ? "Changed: tick it again after " + new Date(Date.now() + wait).toLocaleString("en-GB") + "." : left + " of " + all.length + " places left to tick.";
+  $("confirm").disabled = !!bad || left > 0 || wait > 0 || !!w.checked_at;
+  document.querySelectorAll("input.tick").forEach(t => { t.checked = w.ticks.includes(t.dataset.place); t.disabled = wait > 0; });
+  [...$("pick").options].forEach((o, i) => { o.textContent = D.cases[i].id + (work[D.cases[i].id].checked_at ? " (confirmed)" : ""); });
+}
+function tick(place, name) {
+  const t = el("input", {type: "checkbox", className: "tick", ariaLabel: "Checked: " + name});
+  t.dataset.place = place;
+  t.onchange = () => { const w = cur(); w.ticks = w.ticks.filter(p => p !== place); if (t.checked) w.ticks.push(place); else w.checked_at = ""; store(); status(); };
+  return t;
+}
+function text(value, name, place, set) {
+  const i = el("input", {type: "text", value, ariaLabel: name});
+  if (!cur().edited_at && D.cases[at].uncertain.includes(place)) i.className = "unsure";
+  i.onchange = () => { set(i.value.trim()); edited(false); };
+  return i;
+}
+function choice(options, value, name, set) {
+  const s = el("select", {ariaLabel: name}, ...options.map(o => el("option", {value: o, textContent: o.replaceAll("_", " ") || "none"})));
+  s.value = value; s.onchange = () => { set(s.value); edited(true); };
+  return s;
+}
+function draw() {
+  const w = cur(), c = w.case, img = document.querySelector("#photo img");
+  if (img.getAttribute("src") !== D.cases[at].photo) { img.src = D.cases[at].photo; img.className = ""; }
+  $("pick").value = String(at); $("status").value = c.status;
+  $("why").replaceChildren(...REASONS[c.status].map(r => el("option", {value: r, textContent: r.replaceAll("_", " ") || "none"}))); $("why").value = c.reason;
+  const box = $("table"); box.replaceChildren(el("label", {className: "line"}, "Decision", el("span", {textContent: D.cases[at].found ? "the draft found: " + D.cases[at].found.replaceAll("_", " ") : "no draft: type the table"}), tick("decision", "decision")));
+  if (c.status === "usable") {
+    for (const [name, title] of [["serving_size", "Portion size line"], ["servings_per_pack", "Portions per pack line"]])
+      box.append(el("label", {className: "line"}, title, text(c[name + "_text"], title, name, v => { c[name + "_text"] = v; }), tick(name, title)));
+    const head = el("tr", {}, el("th", {textContent: "Row"}));
+    c.headers.forEach((h, n) => head.append(el("th", {}, el("div", {className: "head"},
+      el("div", {className: "cell"}, text(h.printed_text, "Column heading " + (n + 1), "header:" + h.header_id, v => { h.printed_text = v; }), tick("header:" + h.header_id, "column heading " + (n + 1))),
+      choice(D.bases, h.basis, "Basis", v => { h.basis = v; }), choice(D.states, h.state, "State", v => { h.state = v; }),
+      el("button", {textContent: "Remove column", onclick: () => { c.headers.splice(n, 1); c.rows.forEach(r => { r.values = r.values.filter(v => v.header_id !== h.header_id); }); edited(true); }})))));
+    const body = c.rows.map((r, i) => {
+      const tr = el("tr", {}, el("td", {}, el("div", {className: "head"}, el("div", {className: "cell"}, text(r.printed_label, "Row label " + (i + 1), "row:" + i, v => { r.printed_label = v; }), tick("row:" + i, "row label " + (i + 1))),
+        choice(D.nutrients, r.nutrient, "Nutrient", v => { r.nutrient = v; }), el("button", {textContent: "Remove row", onclick: () => { c.rows.splice(i, 1); edited(true); }}))));
+      c.headers.forEach((h, n) => {
+        const place = "cell:" + i + ":" + h.header_id, value = r.values.find(v => v.header_id === h.header_id), name = "Value, row " + (i + 1) + ", column " + (n + 1);
+        tr.append(el("td", {}, el("div", {className: "cell"}, text(value ? value.printed_text : "", name, place, v => {
+          r.values = r.values.filter(x => x.header_id !== h.header_id); if (v) r.values.push({header_id: h.header_id, printed_text: v});
+        }), tick(place, name))));
+      });
+      return tr;
+    });
+    let id = 1; while (c.headers.some(h => h.header_id === "n" + id)) id++;
+    box.append(el("table", {}, head, ...body), el("div", {className: "bar"},
+      el("button", {textContent: "Add column", onclick: () => { c.headers.push({header_id: "n" + id, printed_text: "", basis: "per_100g", state: "unstated"}); edited(true); }}),
+      el("button", {textContent: "Add row", onclick: () => { c.rows.push({printed_label: "", nutrient: "unrecognised", values: []}); edited(true); }})));
+  }
+  status();
+}
+function go(n) { at = Math.min(D.cases.length - 1, Math.max(0, n)); draw(); $("side").scrollTop = 0; }
+D.cases.forEach((c, i) => $("pick").append(el("option", {value: String(i), textContent: c.id})));
+$("pick").onchange = e => go(Number(e.target.value)); $("prev").onclick = () => go(at - 1); $("next").onclick = () => go(at + 1);
+document.querySelector("#photo img").onclick = e => e.target.classList.toggle("full");
+$("status").onchange = e => { const c = cur().case; c.status = e.target.value; c.reason = REASONS[c.status][0]; edited(true); };
+$("why").onchange = e => { cur().case.reason = e.target.value; edited(true); };
+$("confirm").onclick = () => { cur().checked_at = now(); store(); draw(); };
+$("save").onclick = () => {
+  const blob = new Blob([JSON.stringify({schema_version: D.schema, freeze_sha256: D.freeze, cases: work}, null, 1)], {type: "application/json"});
+  const a = el("a", {href: URL.createObjectURL(blob), download: "uk-truth-answers.json"}); a.click(); URL.revokeObjectURL(a.href);
+};
+draw();
+</script>
+</body>
+</html>

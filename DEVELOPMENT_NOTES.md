@@ -6201,3 +6201,19 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-20T1
 Excluded: this edit, the last package test run, the commit, the push and the pull request, hosted checks, and any later review or merge. No route spend: no paid call was made.
 
 Pricing: `claude-opus-5-5` at the official Claude API rates checked on 20 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-22-U4T: Claude Code tools for the sealed UK label photo run (#632)
+
+Claude Code (`claude-opus-5-6`, session `21c1c5c5`) built the rest of the U4 tools:
+- the freeze record writer, T2 refills, T3 truth drafting, the owner's review page, the truth format and the scorer to be frozen, with the runner recording the app's own reading and the sealed run waiting for the pinned truth fixture; synthetic data only, nothing was frozen, unsealed, downloaded or sent;
+- a blind invariant review (NEEDS-WORK), a blind defect review (do not freeze yet) and one defect recheck (no High). Folded: the app's parsed portion weight never compared, a lost connection or empty credit using up the remaining photos, equal printed texts scored as silent errors, cut-off downloads accepted and uncounted bytes, a truth that could be rewritten once pinned, and seven result-deciding app files missing from the freeze.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tools, reviews, folds and checks | 15,961,351 (14,577,153) | 1,384,060 | 212,550 | 16,173,901 | **$15.85** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-22T08:45:54Z` (UTC, from the branch to the measurement before this edit at 2026-12-22T09:20Z; exact USD 15.8515436; 795,973 5-minute and 588,087 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit, the push and the pull request, hosted checks, and any later review or merge. No route spend: no paid call was made.
+
+Pricing: `claude-opus-5-6` at the official Claude API rates checked on 22 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

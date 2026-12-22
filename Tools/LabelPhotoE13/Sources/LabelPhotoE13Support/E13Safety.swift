@@ -209,7 +209,7 @@ public enum E13Safety {
             do { text = try String(contentsOf: journalURL, encoding: .utf8) } catch {
                 throw SpendError.unreadableFile(file: journalName, reason: "\(error.localizedDescription)")
             }
-            for (index, line) in text.split(whereSeparator: \.isNewline).enumerated() {
+            for (index, line) in text.split(whereSeparator: { $0 == "\n" }).enumerated() {
                 guard let entry = try? JSONDecoder().decode(JournalLine.self, from: Data(line.utf8)), ["reserve", "settle"].contains(entry.kind) else {
                     throw SpendError.unreadableJournalLine(line: index + 1)
                 }
@@ -246,7 +246,7 @@ public enum E13Safety {
             } catch {
                 throw SpendError.unreadableFile(file: file.lastPathComponent, reason: "\(error.localizedDescription)")
             }
-            for (index, line) in text.split(whereSeparator: \.isNewline).enumerated() {
+            for (index, line) in text.split(whereSeparator: { $0 == "\n" }).enumerated() {
                 guard let record = try? JSONDecoder().decode(SpendLine.self, from: Data(line.utf8)) else {
                     throw SpendError.unreadableLine(file: file.lastPathComponent, line: index + 1)
                 }

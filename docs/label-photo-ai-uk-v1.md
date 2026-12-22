@@ -191,11 +191,15 @@ Dependency direction and the boundary script are unchanged: no new target.
 5. **Adequacy, pre-registered and checked from truth only:** at least 30 usable sealed tables, at least 10 with a per-portion column, at least 10 with a %RI column, at least 5 with a printed 0, bound, `Trace` or dash cell, and the required declines counted. A shortfall makes the run a diagnostic, never a pass.
 6. **Pin:** the truth fixture's SHA-256 is recorded in this contract before the run. The committed form holds hashes, coverage tags and counts only; values stay private, as the Taiwan untouched truth's case IDs did.
 
+**Truth fixture SHA-256 (recorded by the owner):** not recorded
+
 ### 11.4 Freeze record
 
 Before unsealing, a `frozen-contract-uk-v1.json` (in the evaluation tools folder) records the SHA-256 of: the UK instruction and schema, the UK mapping, attention and serving sources, the route identity (model, endpoint, `max_tokens`, reasoning limit), the scorer, the bars (U9) and the case list. Any change after this point is a new freeze, and a new freeze after truth exists spends the sealed set.
 
 **Freeze record SHA-256 (recorded by the owner):** not recorded
+
+**Refill record SHA-256 (recorded by the owner):** not recorded
 
 ### 11.5 Sealed run and bars
 
@@ -320,7 +324,45 @@ The first part of U4: the guard of test 13, with nothing frozen, unsealed, downl
 - **The E13 runner.** The U2 rule that any `development` folder is enough is replaced: after following symbolic links, only `off-uk-v1/development` is read without the freeze. A sealed run is UK only, on the frozen route, over exactly the frozen cases, with no `--only`, `--limit` or `--records`; a paused or killed run resumes from its own records. A UK case that ended in a route or key failure was never read, so a resumed run tries it again and the scorer takes its last record. Taiwan and Japan runs are unchanged, except that they now refuse a sealed `off-uk-v1` photo.
 - **CI after the freeze.** The record and its SHA-256 land in one commit. CI then checks the record against the recorded SHA-256, not the frozen files, so a later change to one closes the guard without failing CI.
 - **Limits.** A photo copied or hard linked out of the set cannot be recognised by its path, the older Python tools that take a folder or source argument are not guarded, and the guard does not stop a second full run under another `--out`; 11.2 and the owner's yes for each run cover both.
-- **Not here, and needed before the freeze:** the UK scorer (11.4 freezes it), the T3 drafting script with its UK instruction and schema, the T2 refill script, the owner's review page and the script that writes the freeze record. The check that the truth fixture's SHA-256 is recorded before T4 (11.3 item 6) comes with that work. A refill's image SHA-256 is unknown at the freeze, so the guard refuses refills until the T2 work says how their hashes are pinned.
+- **Not in that change:** the scorer, the truth and refill scripts, the review page and the writer of the freeze record, added later (12.6).
+
+### 12.6 U4 tools (22 December 2026)
+
+The scripts the freeze, the truth and the score need, built and tested on synthetic photos and replies only. Nothing is frozen, unsealed, downloaded or sent by this change, and T2, T3 and T4 each still need the owner's own yes. All are in the evaluation tools folder.
+
+| Step | Script | Who acts |
+|---|---|---|
+| Check the set's layout, opening no photo | `uk_set.py --set` | Owner or script |
+| Freeze (11.4) | `uk_freeze_record.py` writes the record; case hashes come from `seals.txt` | Owner records its SHA-256 in 11.4 |
+| Pass 1 (T3) | `uk_draft_truth.py`, with `truth-drafting-instruction-uk-v1.txt` and `truth-drafting-wire-schema-uk-v1.json` | Owner's yes |
+| Pass 2 (11.3 item 3) | `uk_review.py page`, then `uk_review.py truth` | Owner checks and confirms, and runs both |
+| Refills (T2) | `uk_refills.py`, from the exclusions in the private truth | Owner's yes; owner records the refill record's SHA-256 in 11.4; then T3 and pass 2 for the refills |
+| Truth fixture (11.3 item 6) | `uk_review.py truth` | Owner records its SHA-256 in 11.3 |
+| Sealed run (T4) | `uk_set.py --write-cases`, then `Tools/LabelPhotoE13 --format uk` | Owner's yes |
+| Score (11.5) | `uk_score.py` | Reports counts, case IDs and bar results |
+
+- **Refill hashes.** A refill's image is unknown at the freeze, so its hash is pinned later in its own record, `uk-refills-v1.json` (case ID, image SHA-256 and the case it replaces, never a barcode), which counts only once the owner records its SHA-256. The guard requires the record to name this freeze, to use orders from 61 upwards with none passed over unless Open Food Facts no longer serves it as a JPEG or it repeats a photo already in the set, and to replace a sealed case or an earlier refill, once each. The freeze record itself does not change. A failed download, a used-up pool or the byte limit keeps the refills got so far, and the bytes of every attempt count towards the 15,000,000. The truth fixture is written while an exclusion has no refill only once the pinned refill record has used orders 61 to 100, or on the owner's logged decision that no more refills will be fetched (`--no-more-refills`).
+- **The truth pin gates T4.** `fixtures/ground-truth-uk-sealed-v1.json` holds, for every sealed case and refill, its image SHA-256, status and coverage tags, with the private truth file's SHA-256 and the freeze's. `E13Freeze` now refuses a sealed run until that fixture's SHA-256 is recorded, and runs exactly its cases: every frozen one and the refills.
+- **What is scored.** The runner's UK records now carry the app's own reading (`uk.read`, private like the reply), with the portion weight it parsed from each heading. The scorer compares it with its own separate parse of the text the owner confirmed, so a parsing fault in the app shows as an error. In scope, following U2: recognised nutrients in every as-sold amount column, a per-portion column's printed weight, and the serving lines. Unrecognised rows, %RI and as-prepared columns are never stored, so they are not scored.
+- **What counts as an error.** These rules are part of the frozen scorer, so recording the freeze accepts them:
+  - An edit is any wrong, missing, unread or invented value; a no-edit table has none.
+  - A silent error is a wrong or invented value, or a printed value shown as not declared. No gate flag or arithmetic check excuses one, which is stricter than the Taiwan scorer.
+  - A stored conversion beside its own printed row is a silent error in that row.
+  - Reading a table from a photo that must be declined counts as a silent-error table.
+  - A declined or failed read of a usable photo is not a no-edit table and not a silent error.
+  - A printed row left out with nothing marking it is an edit, and is listed separately.
+  - A portion weight the pack prints and the app did not parse is an edit, also where the text is not exact (`approx. 30g`).
+  - A cell, portion heading or serving line the owner marks `unknown` is not scored, whatever the app read there, nor is a conversion for a nutrient whose every cell is.
+  - A serving line shown with other text but no amount is an edit, not a silent error: no amount is stored from it.
+  - A serving line that repeats a printed portion heading is not an error when the pack has no such line.
+  - Excluded photos count only for cost, latency and model identity.
+  - A portion heading with no printed weight is not compared: `Per biscuit` read for `Per 2 biscuits` is not an error.
+  - No connection (also when no attempt got any reply, even if the connection dropped after sending), a refused key, no route or no credit (HTTP 402) means the photo was not read: the run stops, and a resumed run reads it. The third read of one photo with no reply at all stands, and so does a timeout and any other failure.
+- **Result.** `pass`, `miss`, or `diagnostic` when the truth falls short of 11.3 item 5. The scorer refuses an incomplete run, a case read twice, a truth file other than the pinned one, and any scorer or bars other than the frozen ones.
+- **Frozen files.** The guards' required list gains the runner's `main.swift` (it writes what is scored), `uk_truth.py` (the scorer's grammar) and seven app files that also decide a result: the attempt, retry, session, spend, reading and shared mapping rules. The guard, drafting, refill and review scripts are not frozen, so a fault in one can be fixed without a new freeze.
+- **"Once" in T3** means one answer. A transient failure (a timeout, 429 or 5xx) is retried by the shared client, as the app's route does; an unusable answer is not sent again, nor is a photo whose call was cut off, and the owner types that table on the page. An outage or any other refusal (4xx) stops the run. After an outage, 401, 402 or 404 there was no answer, so the next run tries that photo again, unless a call was cut off after it was sent. Besides the photo calls the script makes two keyless GETs of the model and zero-data-retention listings, and an answer that states no cost counts as $0.05. The model is the one used for the Taiwan truth, `qwen/qwen3.5-397b-a17b` on `deepinfra/fp8`; no other is accepted.
+- **"24 hours after any edit"** is read per photo: a change clears that photo's ticks, and it can be ticked and confirmed only 24 hours later. A photo the owner never changed can be confirmed at once. Once the truth fixture's SHA-256 is recorded, the truth is not written again. The page saves the answers through the browser, so the owner moves that file from Downloads to the private folder. The page and the T2 and T3 scripts log who ran them; the case list and the scorer open no photo and do not.
+- **Not verified.** No agent may open the set's manifest, seals or sealed file names, so the scripts expect the development photos' file name pattern, `shasum` lines in `seals.txt`, and `order`, `barcode`, `revision` and `url` for each refill in the manifest. The layout check above confirms this or refuses, naming field names only; run it before the freeze. The live catalogue, OpenRouter and Open Food Facts calls have not been made.
 
 ## 13. Architecture gate (13 December 2026)
 
