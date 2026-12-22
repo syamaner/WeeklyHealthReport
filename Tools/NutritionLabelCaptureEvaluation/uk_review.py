@@ -2,7 +2,7 @@
 """The owner's check of the UK sealed truth (pass 2; docs/label-photo-ai-uk-v1.md 11.3 items 3 to 6, 12.6).
 
     python3 Tools/NutritionLabelCaptureEvaluation/uk_review.py page --set <off-uk-v1> --drafts <T3 folder> \\
-        --out <private review.html> [--answers <saved answers>]
+        --out <private review.html> --log <private log> --by owner [--answers <saved answers>]
     python3 Tools/NutritionLabelCaptureEvaluation/uk_review.py truth --answers <saved answers> --out <private truth.json> \\
         --log <private log> --by owner
 
@@ -80,6 +80,7 @@ def page(args: argparse.Namespace, repository: Path) -> None:
     photos, out = uk_set.photos(uk_set.root(args.set)), uk_set.private(args.out)
     freeze = uk_freeze.recorded_pin((repository / uk_freeze.CONTRACT_PATH).read_bytes())
     answers = _answers(args.answers, freeze) if args.answers else {}
+    uk_set.log_step(args.log, "pass 2 page: sealed photos opened for truth only", args.by, cases=len(sealed))
     cases = []
     for case, image in sealed.items():
         uk_freeze.read_sealed(case, photos[case], repository)
@@ -125,6 +126,8 @@ def _answers(path: Path, freeze: str) -> dict[str, Any]:
 def truth(args: argparse.Namespace, repository: Path, now: datetime) -> None:
     sealed = uk_freeze.sealed_cases(repository)
     freeze = uk_freeze.recorded_pin((repository / uk_freeze.CONTRACT_PATH).read_bytes())
+    if uk_freeze.is_pinned(repository, uk_freeze.TRUTH_PIN_PREFIX, "truth fixture"):
+        raise uk_set.SetProblem("the contract records a truth fixture; the truth is fixed")
     answers, out = _answers(args.answers, freeze), uk_set.private(args.out)
     uk_set.private(args.log)
     cases, waiting = [], []
@@ -134,9 +137,16 @@ def truth(args: argparse.Namespace, repository: Path, now: datetime) -> None:
             waiting.append(f"{case}: {why}")
         else:
             cases.append(found)
+            if rows := uk_truth.unparsed(found):
+                print(f"check {case}, row {', '.join(map(str, rows))}: no exact amount as typed, so any value the app reads is wrong")
     if waiting:
         raise uk_set.SetProblem("nothing written; these cases are not ready:\n" + "\n".join(waiting))
-    document = {"schema_version": uk_truth.SCHEMA_VERSION, "freeze_sha256": freeze, "verified_at": uk_set.now(), "cases": cases}
+    document = {
+        "schema_version": uk_truth.SCHEMA_VERSION,
+        "freeze_sha256": freeze,
+        "verified_at": max(a["checked_at"] for a in answers.values()),
+        "cases": cases,
+    }
     data = (json.dumps(document, ensure_ascii=False, indent=1) + "\n").encode()
     digest = hashlib.sha256(data).hexdigest()
     out.write_bytes(data)
@@ -145,7 +155,9 @@ def truth(args: argparse.Namespace, repository: Path, now: datetime) -> None:
     adequacy = uk_truth.adequacy([{"status": c["status"], "tags": uk_truth.tags(c)} for c in cases])
     uk_set.log_step(args.log, "pass 2 truth", args.by, truth_sha256=digest, counts=adequacy["counts"])
     print(json.dumps(adequacy))
-    if open_exclusions and not args.pool_used_up:
+    refilled = uk_freeze.refills(repository)
+    pool_left = len(refilled["cases"]) + len(refilled["unavailable"]) < len(uk_freeze.REFILL_ORDERS)
+    if open_exclusions and pool_left:
         print(f"{len(open_exclusions)} exclusion(s) need a refill (T2) before the fixture is written: {', '.join(open_exclusions)}")
         return
     fixture = index(digest, freeze, cases)
@@ -161,12 +173,13 @@ def main(argv: list[str] | None = None, repository: Path = uk_freeze.REPOSITORY,
     make.add_argument("--drafts", type=Path, required=True, help="the T3 --out folder")
     make.add_argument("--answers", type=Path, help="an answers file saved from an earlier page")
     make.add_argument("--out", type=Path, required=True)
+    make.add_argument("--log", type=Path, required=True)
+    make.add_argument("--by", required=True)
     write = commands.add_parser("truth")
     write.add_argument("--answers", type=Path, required=True)
     write.add_argument("--out", type=Path, required=True)
     write.add_argument("--log", type=Path, required=True)
     write.add_argument("--by", required=True)
-    write.add_argument("--pool-used-up", action="store_true", help="write the fixture although no refill is left for an exclusion")
     args = parser.parse_args(argv)
     try:
         if args.command == "page":

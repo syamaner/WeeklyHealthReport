@@ -32,9 +32,13 @@ CASE_KEYS = {"id", "image_sha256", "status", "reason", "serving_size_text", "ser
 
 UNITS = {"g": "g", "mg": "mg", "μg": "µg", "mcg": "µg", "kcal": "kcal", "kj": "kJ", "ml": "ml", "%": "%"}
 AMOUNT = re.compile(r"(<=|<|≤|lessthan)?([0-9]+(?:\.[0-9]+)?)(g|mg|μg|mcg|kcal|kj|ml|%)?")
-NOT_DECLARED = {"trace", "traces", "tr", "tr.", "-", "–", "—", "−", "negligible"}
+NOT_DECLARED = {"trace", "traces", "tr", "tr.", "-", "–", "—", "−", "negligible", "negligible amount", "negligible amounts"}
 MASS = re.compile(r"(?<![0-9.,/])([0-9]+(?:\.[0-9]+)?)\s*(g|ml)(?![a-z0-9])")
 NUMBER = re.compile(r"[0-9]+(?:[.,/][0-9]+)?")
+FRACTION = re.compile(r"(?<=[0-9])(?=[\u00bc-\u00be\u2150-\u215e])")
+THOUSANDS = re.compile(r"(?<![0-9.,])([1-9][0-9]{0,2}),([0-9]{3})(?![0-9.,])")
+# As the app's reader: such a heading or line states no one exact portion weight.
+INEXACT = re.compile(r"approx|about|around|~|circa|typically|[0-9]\s*(?:-|–|—|to|x|×)\s*[0-9]")
 
 
 class Value(NamedTuple):
@@ -47,13 +51,16 @@ class Value(NamedTuple):
 
 
 def squash(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text).lower().split())
+    spaced = FRACTION.sub(" ", text)  # `1½` is one and a half, not `11/2`
+    return " ".join(unicodedata.normalize("NFKC", spaced).replace("\u2044", "/").lower().split())
 
 
 def _label_unit(label: str, nutrient: str) -> str | None:
     text = squash(label)
     if nutrient in ("energy_kj", "energy_kcal"):
-        found = re.findall(r"(?<![a-z])(kj|kcal)(?![a-z])", text)
+        # A label shared by both rows (`Energy (kJ/kcal)`) gives each row its own unit.
+        own = nutrient.removeprefix("energy_")
+        found = [t for t in re.findall(r"(?<![a-z])(kj|kcal)(?![a-z])", text) if t == own]
     else:
         found = [t.strip() for t in re.findall(r"[(\[]([^()\[\]]*)[)\]]", text)]
     units = {UNITS[t] for t in found if t in UNITS and t != "%"}
@@ -66,6 +73,8 @@ def value(printed: str, label: str, nutrient: str) -> Value:
         return Value("illegible")
     if text in NOT_DECLARED:
         return Value("not_declared")
+    if nutrient in ("energy_kj", "energy_kcal"):
+        text = THOUSANDS.sub(r"\1\2", text)  # `1,046kJ`; elsewhere a comma may be a decimal, so it stays text
     match = AMOUNT.fullmatch(text.replace(" ", ""))
     if match is None:
         return Value("text")
@@ -81,6 +90,12 @@ def masses(text: str) -> list[tuple[Decimal, str]]:
     return [(Decimal(number), unit) for number, unit in MASS.findall(squash(text))]
 
 
+def exact_mass(text: str) -> tuple[Decimal, str] | None:
+    """The one exact portion weight a heading or serving line states, or None."""
+    found = masses(text)
+    return found[0] if len(found) == 1 and found[0][0] > 0 and INEXACT.search(squash(text)) is None else None
+
+
 def numbers(text: str) -> list[str]:
     """Every number a serving line prints, in order (`1/2` is one token)."""
     return NUMBER.findall(squash(text))
@@ -89,6 +104,19 @@ def numbers(text: str) -> list[str]:
 def sold_columns(headers: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The columns the app may store: amounts, not as prepared (U4, U5)."""
     return [h for h in headers if h["basis"] != "reference_intake" and h["state"] != "as_prepared"]
+
+
+def unparsed(case: dict[str, Any]) -> list[int]:
+    """Row numbers (from 1) whose scored value is no amount, trace, dash or `unknown`: often a typing slip."""
+    sold = {h["header_id"] for h in sold_columns(case["headers"])}
+    return [
+        number
+        for number, row in enumerate(case["rows"], 1)
+        if row["nutrient"] != "unrecognised"
+        and any(
+            v["header_id"] in sold and value(v["printed_text"], row["printed_label"], row["nutrient"]).kind == "text" for v in row["values"]
+        )
+    ]
 
 
 def problems(case: Any) -> list[str]:

@@ -36,6 +36,13 @@ public enum E13Freeze {
         "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelArithmeticChecksV2.swift",
         "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelDeclineGate.swift",
         "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/PastedLabelConversions.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLabelPhotoCapture/OpenRouterLabelPhotoAttempt.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLabelPhotoReading/LabelPhotoWireMapping.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoReadSession.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoReading.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoRetryPolicy.swift",
+        "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoSpendPolicy.swift",
         "Tools/LabelPhotoE13/Sources/label-photo-e13/main.swift",
         "Tools/NutritionLabelCaptureEvaluation/uk_truth.py",
     ]
@@ -215,12 +222,13 @@ public enum E13Freeze {
         return cases
     }
 
-    /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure means
-    /// the photo was never read, and a sealed run has no `--only` to recover it, so it is tried again;
-    /// its failed record stays, and the last record of a case is the one that counts. Other formats
+    /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure,
+    /// no connection, or no credit left (HTTP 402) means the photo was never read, and a sealed run has
+    /// no `--only` to recover it, so the run stops and it is tried again on the next one; its failed
+    /// record stays, and the last record of a case is the one that counts. Other formats
     /// keep every recorded case finished, as before.
-    public static func isFinished(failure: String?, format: E13Format) -> Bool {
-        format != .uk || !["routeUnavailable", "keyMissing", "keyRejected"].contains(failure)
+    public static func isFinished(failure: String?, lastStatus: Int? = nil, format: E13Format) -> Bool {
+        format != .uk || !(["routeUnavailable", "keyMissing", "keyRejected", "offline"].contains(failure) || (failure == "failed" && lastStatus == 402))
     }
 
     /// Admits a run's whole case list before any photo is read, or throws. A run with no sealed case

@@ -54,6 +54,13 @@ REQUIRED_FILES = (
     "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelArithmeticChecksV2.swift",
     "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/LabelDeclineGate.swift",
     "Packages/FoodLedgerKit/Sources/NutritionLabelParsing/PastedLabelConversions.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLabelPhotoCapture/OpenRouterLabelPhotoAttempt.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLabelPhotoReading/LabelPhotoWireMapping.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoJapanManifest.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoReadSession.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoReading.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoRetryPolicy.swift",
+    "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoSpendPolicy.swift",
     "Tools/LabelPhotoE13/Sources/label-photo-e13/main.swift",
     "Tools/NutritionLabelCaptureEvaluation/uk_truth.py",
 )
@@ -99,6 +106,10 @@ def recorded_pin(contract: bytes, prefix: str = PIN_PREFIX, name: str = "freeze"
     if match is None:
         raise FreezeRefusal(f"the contract records no {name} SHA-256")
     return match.group(1).decode()
+
+
+def is_pinned(repository: Path, prefix: str, name: str) -> bool:
+    return _pin_text(_bytes(CONTRACT_PATH, repository), prefix, f"{name} record").decode(errors="replace") != UNPINNED
 
 
 def _text_map(value: Any, keys: set[str] | None = None) -> bool:

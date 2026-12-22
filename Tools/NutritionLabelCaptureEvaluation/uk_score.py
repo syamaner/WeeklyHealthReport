@@ -58,7 +58,7 @@ BARS = {
 PROVIDER = "google"
 SENSITIVE = {"energy_kj", "energy_kcal", "salt", "sodium"}
 FLAG_CODES = {"required_row_missing", "column_count_mismatch"}
-NEVER_READ = {"routeUnavailable", "keyMissing", "keyRejected"}
+NEVER_READ = {"routeUnavailable", "keyMissing", "keyRejected", "offline"}
 
 
 class ScoreRefusal(RuntimeError):
@@ -68,20 +68,25 @@ class ScoreRefusal(RuntimeError):
 # ---------------------------------------------------------------- one table
 
 
-def _match_columns(truth: list[dict[str, Any]], read: list[dict[str, Any]]) -> dict[str, str]:
-    """Read column to truth column: same basis, the same printed heading first, then in order."""
+def _match_columns(truth: list[dict[str, Any]], read: list[dict[str, Any]], agreement: Any) -> dict[str, str]:
+    """Read column to truth column of the same basis: the same printed heading first, then the same
+    weights, then the most equal values, so one missed column does not shift the others."""
     matched: dict[str, str] = {}
     for basis in uk_truth.BASES:
         expected = [h for h in truth if h["basis"] == basis]
         found = [h for h in read if h["basis"] == basis]
-        for same_text in (True, False):
+        for same in (lambda h: uk_truth.squash(h["printed_text"]), lambda h: uk_truth.masses(h["printed_text"])):
             for header in list(found):
-                text = uk_truth.squash(header["printed_text"])
-                pair = next((t for t in expected if not same_text or uk_truth.squash(t["printed_text"]) == text), None)
+                pair = next((t for t in expected if same(t) and same(t) == same(header)), None)
                 if pair is not None:
                     matched[header["header_id"]] = pair["header_id"]
                     expected.remove(pair)
                     found.remove(header)
+        while expected and found:
+            header, pair = max(((h, t) for h in found for t in expected), key=lambda x: agreement(x[0]["header_id"], x[1]["header_id"]))
+            matched[header["header_id"]] = pair["header_id"]
+            expected.remove(pair)
+            found.remove(header)
     return matched
 
 
@@ -108,16 +113,30 @@ def _occurrence(row_id: str) -> int:
     return int(number) if number.isdigit() else 1
 
 
-def _serving_outcome(expected: str, line: dict[str, Any] | None) -> str:
+def _weight_outcome(expected: str, weight: tuple[Decimal, str] | None) -> str:
+    """A portion weight the app parsed, against the printed text. A printed weight with none parsed is
+    a gap, also where the text is not exact (`approx. 30g`): the person types it."""
+    if weight is None:
+        return "fill" if uk_truth.masses(expected) else "ok"
+    return "ok" if weight == uk_truth.exact_mass(expected) else "wrong"
+
+
+def _serving_outcome(name: str, expected: str, line: dict[str, Any] | None, portions: list[str]) -> str:
     if uk_truth.squash(expected) == uk_truth.UNKNOWN:
         return "ok"
+    if name == "serving_size" and not expected.strip() and line is not None:
+        # The app copied a printed portion heading into the line: the same fact, not an invented one.
+        expected = next((p for p in portions if uk_truth.squash(p) == uk_truth.squash(line["printed_text"])), "")
     printed = uk_truth.numbers(expected)
     if line is None:
         return "fill" if printed else "ok"
-    if uk_truth.numbers(line["printed_text"]) != printed or not expected.strip():
+    same = bool(expected.strip()) and uk_truth.numbers(line["printed_text"]) == printed
+    if line["decimal_text"] is None:  # shown with no amount read
+        return "fill" if line["unread"] or not same or (name == "serving_size" and uk_truth.masses(expected)) else "ok"
+    if not same:
         return "wrong"
-    if line["decimal_text"] is None:  # printed, with no amount read: a gap only when it states one
-        return "fill" if line["unread"] or uk_truth.masses(expected) else "ok"
+    if name == "serving_size":
+        return _weight_outcome(expected, (Decimal(line["decimal_text"]), line["unit"]))
     return "ok" if line["decimal_text"] in printed else "wrong"
 
 
@@ -125,7 +144,6 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
     """The edits one reading needs against its truth, and the rows of its silent errors. Pure."""
     expected_columns = uk_truth.sold_columns(truth["headers"])
     read_columns = uk_truth.sold_columns(read["headers"])
-    matched = _match_columns(expected_columns, read_columns)
     expected: dict[tuple[str, str], list[uk_truth.Value]] = {}
     sold = {h["header_id"] for h in expected_columns}
     for row in truth["rows"]:
@@ -133,12 +151,18 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
             if row["nutrient"] != "unrecognised" and cell["header_id"] in sold:
                 parsed = uk_truth.value(cell["printed_text"], row["printed_label"], row["nutrient"])
                 expected.setdefault((cell["header_id"], row["nutrient"]), []).append(parsed)
-    found: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    raw: dict[tuple[str, str], list[dict[str, Any]]] = {}
     read_ids = {h["header_id"] for h in read_columns}
     for cell in sorted(read["cells"], key=lambda c: _occurrence(c["row_id"])):
         if cell["nutrient"] != "unrecognised" and cell["header_id"] in read_ids:
-            column: str = matched.get(cell["header_id"]) or "extra " + cell["header_id"]
-            found.setdefault((column, cell["nutrient"]), []).append(cell)
+            raw.setdefault((cell["header_id"], cell["nutrient"]), []).append(cell)
+
+    def agreement(read_id: str, truth_id: str) -> int:
+        pairs = [(expected.get((truth_id, n), []), cells) for (column, n), cells in raw.items() if column == read_id]
+        return sum(c["kind"] == "read" and _cell_outcome(e, c) == "ok" for left, cells in pairs for e, c in zip(left, cells, strict=False))
+
+    matched = _match_columns(expected_columns, read_columns, agreement)
+    found = {(matched.get(column) or "extra " + column, nutrient): cells for (column, nutrient), cells in raw.items()}
 
     flagged = {concerns.split("@")[0] for code, _, concerns in (flag.partition(" ") for flag in flags) if code in FLAG_CODES}
     counts = {"wrong": 0, "fill": 0}
@@ -158,11 +182,13 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
     headings = {h["header_id"]: h["printed_text"] for h in expected_columns}
     for header in read_columns:
         pair = matched.get(header["header_id"])
-        if pair and header["basis"] == "per_serving" and uk_truth.masses(header["printed_text"]) != uk_truth.masses(headings[pair]):
-            count("wrong", "portion_weight")
+        if pair and header["basis"] == "per_serving":
+            weight = next(iter(uk_truth.masses(header.get("weight") or "")), None)
+            count(_weight_outcome(headings[pair], weight), "portion_weight")
+    portions = [h["printed_text"] for h in expected_columns if h["basis"] == "per_serving"]
     for name in ("serving_size", "servings_per_pack"):
-        count(_serving_outcome(truth[f"{name}_text"], read[name]), name)
-    printed = {nutrient for _, nutrient in expected}
+        count(_serving_outcome(name, truth[f"{name}_text"], read[name], portions), name)
+    printed = {nutrient for (_, nutrient), values in expected.items() if any(v.kind != "illegible" for v in values)}
     for conversion in conversions:
         if conversion.split(" ")[0] in printed:
             count("wrong", conversion.split(" ")[0])
@@ -174,6 +200,12 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
 # ---------------------------------------------------------------- the run
 
 
+def never_read(record: dict[str, Any]) -> bool:
+    """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read."""
+    attempts = record.get("attempts") or [{}]
+    return record.get("failure") in NEVER_READ or (record.get("failure") == "failed" and attempts[-1].get("status") == 402)
+
+
 def last_records(records: list[dict[str, Any]], sealed: dict[str, str]) -> tuple[dict[str, dict[str, Any]], dict[str, Decimal]]:
     """The last record of every sealed case, and its cost over all its records."""
     last: dict[str, dict[str, Any]] = {}
@@ -182,11 +214,11 @@ def last_records(records: list[dict[str, Any]], sealed: dict[str, str]) -> tuple
         case = record.get("id")
         if record.get("format") != "uk" or case not in sealed or record.get("sourceSHA256") != sealed[case]:
             raise ScoreRefusal("a record is not of this sealed set")
-        if case in last and last[case].get("failure") not in NEVER_READ:
+        if case in last and not never_read(last[case]):
             raise ScoreRefusal(f"{case} was read twice")
         last[case] = record
         cost[case] = cost.get(case, Decimal(0)) + Decimal(record["chargedUSD"])
-    if last.keys() != sealed.keys() or any(r.get("failure") in NEVER_READ for r in last.values()):
+    if last.keys() != sealed.keys() or any(map(never_read, last.values())):
         raise ScoreRefusal("the run is not complete: resume it before scoring")
     return last, cost
 
@@ -297,11 +329,14 @@ def main(argv: list[str] | None = None, repository: Path = uk_freeze.REPOSITORY)
             raise ScoreRefusal("this is not the frozen scorer with the frozen bars")
         index = uk_freeze.truth_index(repository)
         truths = load_truth(args.truth, index)
-        lines = args.records.expanduser().read_text(encoding="utf-8").splitlines()
+        lines = args.records.expanduser().read_text(encoding="utf-8").split("\n")  # a value may hold U+2028
         records = [json.loads(line) for line in lines if line.strip()]
         result = score(records, truths, uk_freeze.sealed_cases(repository), record["route"]["model"], record["bars"])
     except (uk_freeze.FreezeRefusal, ScoreRefusal) as refusal:
         print(refusal, file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"not scored ({type(error).__name__})", file=sys.stderr)
         return 1
     args.out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     print(result["verdict"], json.dumps(result["bars"]))

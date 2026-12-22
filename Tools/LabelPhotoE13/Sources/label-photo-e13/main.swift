@@ -371,16 +371,18 @@ struct UKSummary: Codable {
 /// One UK reading in the snake case names `uk_score.py` reads. Headers and cells keep the reader's
 /// order; a header the mapping left out is absent, and its values are unread cells or nothing.
 struct UKRead: Codable {
-    struct Header: Codable { let header_id: String, printed_text: String, basis: String, state: String }
+    /// `weight` is the portion weight the app parsed from a per-portion heading (`30g`), if any.
+    struct Header: Codable { let header_id: String, printed_text: String, basis: String, state: String, weight: String? }
     /// `kind` is `read`, `unread` or `not_declared`; only a read cell has an amount.
     struct Cell: Codable { let row_id: String, header_id: String, nutrient: String, kind: String, comparator: String?, decimal_text: String?, unit: String? }
     struct Line: Codable {
-        let printed_text: String, decimal_text: String?, unread: Bool
-        enum CodingKeys: String, CodingKey { case printed_text, decimal_text, unread }
+        let printed_text: String, decimal_text: String?, unit: String?, unread: Bool
+        enum CodingKeys: String, CodingKey { case printed_text, decimal_text, unit, unread }
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(printed_text, forKey: .printed_text)
             try c.encode(decimal_text, forKey: .decimal_text)  // null, not absent
+            try c.encode(unit, forKey: .unit)
             try c.encode(unread, forKey: .unread)
         }
     }
@@ -396,16 +398,17 @@ struct UKRead: Codable {
 
     init(_ candidate: PastedLabelManifest.Candidate, details: LabelPhotoUKManifest.ReadDetails) {
         let states = Dictionary(details.headerStates.map { ($0.headerID, $0.state) }, uniquingKeysWith: { first, _ in first })
-        headers = candidate.headers.map { .init(header_id: $0.headerID, printed_text: $0.printedText, basis: $0.basis, state: states[$0.headerID] ?? "unstated") }
+        headers = candidate.headers.map { .init(header_id: $0.headerID, printed_text: $0.printedText, basis: $0.basis, state: states[$0.headerID] ?? "unstated",
+                                                 weight: $0.servingConversion) }
         func bare(_ cell: LabelPhotoUKManifest.Cell, _ kind: String) -> Cell {
             .init(row_id: cell.rowID, header_id: cell.headerID, nutrient: cell.nutrient, kind: kind, comparator: nil, decimal_text: nil, unit: nil)
         }
         cells = candidate.cells.map { .init(row_id: $0.rowID, header_id: $0.headerID, nutrient: $0.nutrient, kind: "read", comparator: $0.comparator,
                                             decimal_text: $0.decimalText, unit: $0.canonicalUnit) }
             + details.unreadCells.map { bare($0, "unread") } + details.notDeclaredCells.map { bare($0, "not_declared") }
-        serving_size = candidate.servingSize.map { .init(printed_text: $0.printedText, decimal_text: $0.decimalText, unread: false) }
-        servings_per_pack = candidate.servingsPerPack.map { .init(printed_text: $0.printedText, decimal_text: $0.decimalText, unread: false) }
-            ?? details.unreadServingsPerPack.map { .init(printed_text: $0, decimal_text: nil, unread: true) }
+        serving_size = candidate.servingSize.map { .init(printed_text: $0.printedText, decimal_text: $0.decimalText, unit: $0.canonicalUnit, unread: false) }
+        servings_per_pack = candidate.servingsPerPack.map { .init(printed_text: $0.printedText, decimal_text: $0.decimalText, unit: nil, unread: false) }
+            ?? details.unreadServingsPerPack.map { .init(printed_text: $0, decimal_text: nil, unit: nil, unread: true) }
     }
 }
 
@@ -490,14 +493,14 @@ let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) 
 var done = Set<String>()
 var spent = Decimal(0)
 if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
-    for line in existing.split(whereSeparator: \.isNewline) {
+    for line in existing.split(whereSeparator: { $0 == "\n" }) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
         guard record.format == formatTag else { fail("existing records are another format's; refusing to mix formats") }
-        if E13Freeze.isFinished(failure: record.failure, format: arguments.format) { done.insert(record.id) }
+        if E13Freeze.isFinished(failure: record.failure, lastStatus: record.attempts.last?.status, format: arguments.format) { done.insert(record.id) }
     }
 }
 if separateRecords, let full = try? String(contentsOf: fullRunURL, encoding: .utf8) {
-    for line in full.split(whereSeparator: \.isNewline) {
+    for line in full.split(whereSeparator: { $0 == "\n" }) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable full-run record; refusing to continue") }
         guard record.format == formatTag else { fail("full-run records are another format's; refusing to mix formats") }
     }
@@ -611,7 +614,8 @@ for item in cases where !done.contains(item.id) {
     spent = currentSpend()
     ran += 1
     FileHandle.standardError.write(Data("\(done.count + ran)/\(cases.count) \(record.outcome) \(record.failure ?? "") \(record.japan?.reading ?? record.uk?.reading ?? "") \(String(format: "%.1f", record.tapSeconds ?? 0)) s, spent \(spent) USD\n".utf8))
-    if record.failure == "routeUnavailable" || record.failure == "keyMissing" || record.failure == "keyRejected" {
+    if record.failure == "routeUnavailable" || record.failure == "keyMissing" || record.failure == "keyRejected"
+        || !E13Freeze.isFinished(failure: record.failure, lastStatus: record.attempts.last?.status, format: arguments.format) {
         stopReason = "route or key failure: \(record.failure!)"
         break
     }

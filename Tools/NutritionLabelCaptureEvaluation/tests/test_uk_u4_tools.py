@@ -71,6 +71,11 @@ def truth_case(case: str = "uk-021", image: str = "0" * 64, **changes: Any) -> d
     } | changes
 
 
+def weight(head: dict[str, str]) -> str | None:
+    mass = uk_truth.exact_mass(head["printed_text"]) if head["basis"] == "per_serving" else None
+    return f"{mass[0]}{mass[1]}" if mass else None
+
+
 def reading(case: dict[str, Any]) -> dict[str, Any]:
     """What the runner records for an app that read this table perfectly."""
     cells, seen = [], {}
@@ -85,9 +90,14 @@ def reading(case: dict[str, Any]) -> dict[str, Any]:
             elif got.kind == "text":
                 cell["kind"] = "unread"
             cells.append(cell)
-    line = {"printed_text": case["serving_size_text"], "decimal_text": "30", "unread": False}
-    pack = {"printed_text": case["servings_per_pack_text"], "decimal_text": "4", "unread": False}
-    return {"headers": copy.deepcopy(case["headers"]), "cells": cells, "serving_size": line, "servings_per_pack": pack}
+    line = {"printed_text": case["serving_size_text"], "decimal_text": "30", "unit": "g", "unread": False}
+    pack = {"printed_text": case["servings_per_pack_text"], "decimal_text": "4", "unit": None, "unread": False}
+    return {
+        "headers": [h | {"weight": weight(h)} for h in case["headers"]],
+        "cells": cells,
+        "serving_size": line,
+        "servings_per_pack": pack,
+    }
 
 
 def record(case: dict[str, Any], **changes: Any) -> dict[str, Any]:
@@ -112,6 +122,12 @@ class TruthTests(unittest.TestCase):
             ("1-2g", "Fat", "fat", amount("text")),
             ("approx 5g", "Fat", "fat", amount("text")),
             ("٣g", "Fat", "fat", amount("text")),
+            ("1,046kJ", "Energy", "energy_kj", amount("amount", "=", Decimal(1046), "kJ")),
+            ("1,046g", "Fat", "fat", amount("text")),
+            ("1046", "Energy (kJ/kcal)", "energy_kj", amount("amount", "=", Decimal(1046), "kJ")),
+            ("250", "Energy (kJ/kcal)", "energy_kcal", amount("amount", "=", Decimal(250), "kcal")),
+            ("250", "Energy (kcal)", "energy_kj", amount("text")),
+            ("Negligible amounts", "Salt", "salt", amount("not_declared")),
             ("Trace", "Fat", "fat", amount("not_declared")),
             ("–", "Fat", "fat", amount("not_declared")),
             ("Unknown", "Fat", "fat", amount("illegible")),
@@ -206,16 +222,51 @@ class ScoreTests(unittest.TestCase):
         self.assertIn("salt", found["silent_rows"])
 
     def test_a_portion_weight_and_the_serving_lines_are_scored(self) -> None:
-        self.assertEqual(
-            self.table(lambda read: read["headers"][1].update(printed_text="Per 40g serving"))["silent_rows"], ["portion_weight"]
-        )
+        self.assertEqual(self.table(lambda read: read["headers"][1].update(weight="40g"))["silent_rows"], ["portion_weight"])
         self.assertEqual(
             self.table(lambda read: read["serving_size"].update(printed_text="Serving size 80g"))["silent_rows"], ["serving_size"]
         )
         self.assertEqual(self.table(lambda read: read["serving_size"].update(decimal_text="3"))["silent_rows"], ["serving_size"])
         self.assertEqual(self.table(lambda read: read.update(servings_per_pack=None))["fill"], 1)
         self.assertEqual(self.table(serving_size_text="")["silent_rows"], ["serving_size"])
+        copied = self.table(lambda read: read["serving_size"].update(printed_text="Per 30g serving"), serving_size_text="")
+        self.assertEqual(copied["edits"], 0, "a copied portion heading is printed on the pack")
+        self.assertEqual(self.table(lambda read: read["serving_size"].update(unit="ml"))["silent_rows"], ["serving_size"])
         self.assertEqual(self.table(serving_size_text="unknown")["edits"], 0)
+
+    def test_a_portion_weight_the_app_did_not_parse_is_a_gap(self) -> None:
+        for text in ("Per serving (approx. 30g)", "Per 2 x 30g serving", "Per 30g serving (1/10 of a 300g pack)", "Per 25-30g"):
+            headers = truth_case()["headers"]
+            headers[1]["printed_text"] = text
+            found = self.table(headers=headers)
+            self.assertEqual((found["fill"], found["silent_rows"]), (1, []), text)
+        self.assertEqual(self.table(lambda read: read["headers"][1].update(weight=None))["fill"], 1)
+
+    def test_equal_serving_lines_in_other_glyphs_are_equal(self) -> None:
+        for truth, app in [("\u00bd pack (30g)", "1/2 pack (30g)"), ("1\u00bd biscuits (30g)", "1 1/2 biscuits (30g)")]:
+            found = self.table(lambda read, app=app: read["serving_size"].update(printed_text=app), serving_size_text=truth)
+            self.assertEqual(found["edits"], 0, truth)
+
+        def unread(read: dict[str, Any]) -> None:
+            read["servings_per_pack"] = {"printed_text": "Makes 2-4 servings", "decimal_text": None, "unit": None, "unread": True}
+
+        self.assertEqual(self.table(unread, servings_per_pack_text="Makes 2-3 servings")["silent_rows"], [])
+
+    def test_one_missed_column_does_not_shift_the_others(self) -> None:
+        headers = [header("a", "Per biscuit (12.5g)", "per_serving"), header("b", "Per 2 biscuits (25g)", "per_serving")]
+        rows = [row("Fat", "fat", a="1g", b="2g"), row("Salt", "salt", a="0.1g", b="0.2g")]
+        for heading in ("2 biscuits (25g)", "Per pair"):
+
+            def one(read: dict[str, Any], heading: str = heading) -> None:
+                read["headers"] = [read["headers"][1] | {"printed_text": heading}]
+                read["cells"] = [c for c in read["cells"] if c["header_id"] == "b"]
+
+            found = self.table(one, headers=headers, rows=rows)
+            self.assertEqual((found["fill"], found["silent_rows"]), (2, []), heading)
+
+    def test_an_illegible_energy_row_does_not_condemn_its_conversion(self) -> None:
+        rows = [row("Energy", "energy_kj", a="1046kJ"), row("Energy", "energy_kcal", a="unknown"), row("Fat", "fat", a="1g")]
+        self.assertEqual(self.table(conversions=["energy_kcal <- kj_to_kcal: 250"], rows=rows)["edits"], 0)
 
     def test_a_conversion_beside_its_printed_row_is_silent(self) -> None:
         rows = [*truth_case()["rows"], row("Sodium", "sodium", a="0.2g")]
@@ -288,7 +339,13 @@ class ScoreTests(unittest.TestCase):
         records, truths, sealed = self.run_of()
         unread = records[0] | {"outcome": "failed", "failure": "routeUnavailable", "uk": None, "attempts": [], "chargedUSD": "0"}
         self.assertEqual(self.score([unread, *records], truths, sealed)["verdict"], "pass")
+        offline = [records[0] | {"outcome": "failed", "failure": "offline", "uk": None}, *records]
+        broke = [records[0] | {"outcome": "failed", "failure": "failed", "uk": None, "attempts": [{"status": 402}]}, *records]
+        for stopped in (offline, broke):
+            self.assertEqual(self.score(stopped, truths, sealed)["verdict"], "pass")
         for changed in (
+            [offline[0], *records[1:]],
+            [broke[0], *records[1:]],
             records[1:],
             [unread, *records[1:]],
             [*records, records[0]],
@@ -358,7 +415,9 @@ class SequenceTests(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             found = main([str(a) for a in args], repository=self.private.repository, **options)
         self.assertEqual(found, code, out.getvalue())
-        self.assertIsNone(re.search(r"\d{13}|nutrition_en|Per 100g", out.getvalue()), "output names a photo or a value")
+        self.assertIsNone(
+            re.search(r"(?<![0-9a-f])\d{13}(?![0-9a-f])|nutrition_en|Per 100g", out.getvalue()), "output names a photo or a value"
+        )
         return out.getvalue()
 
     def freeze(self) -> None:
@@ -407,10 +466,11 @@ class SequenceTests(unittest.TestCase):
         self.assertIn("2 exclusion(s) need a refill", self.truth(self.answers(excluded=("uk-030", "uk-045"))))
         self.assertFalse((private.repository / uk_freeze.TRUTH_PATH).exists())
 
-        def fetch(url: str, limit: int) -> bytes:
+        def fetch(url: str, limit: int, count: Any) -> bytes:
             order = int(url.rsplit("/", 1)[1].removesuffix(".jpg"))
             if order == 61:
                 raise uk_refills.Unavailable
+            count(len(private.photos[order]))
             return private.photos[order]
 
         self.assertIn("2 refills downloaded, 1 unavailable", self.call(uk_refills.main, *refill, fetch=fetch, pause=0))
@@ -478,12 +538,53 @@ class SequenceTests(unittest.TestCase):
         self.truth(self.answers(excluded=("uk-030", "uk-045")))
         refill = [*self.common, "--truth", self.folder / "truth.json"]
 
-        def repeated(url: str, limit: int) -> bytes:
+        def repeated(url: str, limit: int, count: Any) -> bytes:
             return self.private.photos[21] if url.endswith("/62.jpg") else self.private.photos[61]
 
         self.assertIn("nothing kept", self.call(uk_refills.main, *refill, fetch=repeated, pause=0, code=1))
         self.assertFalse((self.private.set / "refills").exists())
         self.assertFalse((self.private.repository / uk_freeze.REFILL_PATH).exists())
+
+    def test_the_refills_so_far_are_kept_and_every_byte_counts_over_all_rounds(self) -> None:
+        self.freeze()
+        self.truth(self.answers(excluded=("uk-030", "uk-045")))
+        refill = [*self.common, "--truth", self.folder / "truth.json"]
+        limits: list[int] = []
+
+        def fetch(url: str, limit: int, count: Any) -> bytes:
+            limits.append(limit)
+            count(6_000_000)
+            if url.endswith("/61.jpg"):
+                return self.private.photos[61]
+            raise uk_set.SetProblem("a refill download kept failing") if len(limits) == 2 else uk_refills.OverLimit
+
+        self.assertIn("1 exclusion(s) still have no refill", self.call(uk_refills.main, *refill, fetch=fetch, pause=0))
+        self.private.pin(uk_freeze.REFILL_PIN_PREFIX, uk_freeze.REFILL_PATH)
+        self.truth(self.answers(excluded=("uk-030", "uk-045")))
+        self.assertIn("nothing changed", self.call(uk_refills.main, *refill, fetch=fetch, pause=0, code=1))
+        self.assertEqual(limits, [15_000_000, 9_000_000, 3_000_000])
+
+    def test_a_run_stopped_between_photo_and_record_can_be_repeated(self) -> None:
+        self.freeze()
+        self.truth(self.answers(excluded=("uk-030",)))
+        photo = self.private.set / "refills" / f"061-{61:013d}-nutrition_en.7.jpg"
+        photo.parent.mkdir()
+        photo.write_bytes(self.private.photos[61])
+        refill = [*self.common, "--truth", self.folder / "truth.json"]
+        self.assertIn("1 refills downloaded", self.call(uk_refills.main, *refill, fetch=lambda *_: self.private.photos[61], pause=0))
+
+    def test_a_pinned_truth_is_not_written_again_and_a_typing_slip_is_named(self) -> None:
+        self.freeze()
+        answers = self.answers()
+        document = json.loads(answers.read_text(encoding="utf-8"))
+        document["cases"]["uk-021"]["case"]["rows"][2]["values"][0]["printed_text"] = "2,5"
+        answers.write_text(json.dumps(document), encoding="utf-8")
+        self.assertIn("check uk-021, row 3", self.truth(answers))
+        first = (self.folder / "truth.json").read_bytes()
+        self.truth(answers)
+        self.assertEqual((self.folder / "truth.json").read_bytes(), first)
+        self.private.pin(uk_freeze.TRUTH_PIN_PREFIX, uk_freeze.TRUTH_PATH)
+        self.assertIn("the truth is fixed", self.truth(answers, code=1))
 
     def test_a_refill_record_out_of_order_or_repeating_a_photo_is_refused(self) -> None:
         self.freeze()
@@ -537,10 +638,7 @@ class SequenceTests(unittest.TestCase):
         out = self.folder / "t3"
         out.mkdir(exist_ok=True)
         cases = uk_freeze.sealed_cases(self.private.repository)
-        lookup = ("not_found", None)
-        return uk_draft_truth.run(
-            cases, uk_set.photos(self.private.set), out, post, self.private.repository, lambda _: lookup, call=no_wait
-        )
+        return uk_draft_truth.run(cases, uk_set.photos(self.private.set), out, post, self.private.repository, call=no_wait)
 
     def test_drafting_sends_each_photo_for_one_answer_and_the_page_shows_it(self) -> None:
         self.freeze()
@@ -565,7 +663,20 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 41, "no photo is sent again")
 
         page = self.folder / "review.html"
-        self.call(uk_review.main, "page", "--set", self.private.set, "--drafts", self.folder / "t3", "--out", page)
+        self.call(
+            uk_review.main,
+            "page",
+            "--set",
+            self.private.set,
+            "--drafts",
+            self.folder / "t3",
+            "--out",
+            page,
+            "--log",
+            self.private.log,
+            "--by",
+            "test",
+        )
         html = page.read_text(encoding="utf-8")
         self.assertNotIn(hostile, html)
         self.assertNotIn("@DATA@", html)
@@ -590,8 +701,28 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual((counts, why), ({"drafted": 2, "interrupted": 1}, "spend stop"))
         self.assertEqual(len(self.sent), 2)
 
+    def test_a_refusal_stops_the_run_and_only_a_photo_no_model_saw_is_tried_again(self) -> None:
+        self.freeze()
+        for status, counts in [(402, {}), (404, {}), (403, {"refused": 1}), (400, {"refused": 2})]:
+            self.sent = []
+            found = self.draft(lambda _, status=status: (status, {"error": {"message": "no"}}))
+            self.assertEqual((found, len(self.sent)), ((counts, f"HTTP {status}"), 1))
+
+    def test_a_draft_value_the_page_could_not_show_marks_its_row(self) -> None:
+        wire = self.wire()
+        wire["rows"][2]["values"] += [
+            {"header_id": "z", "printed_text": "9g", "uncertain": False},
+            {"header_id": "a", "printed_text": "8g", "uncertain": False},
+        ]
+        made = uk_draft_truth.draft(json.dumps(wire), "uk-021", "0" * 64)
+        assert made is not None
+        self.assertEqual(uk_truth.problems(made["case"]), [])
+        self.assertEqual([v["printed_text"] for v in made["case"]["rows"][2]["values"]], ["2.5", "0.8"])
+        self.assertIn("row:2", made["uncertain"])
+        self.assertNotIn("row:1", made["uncertain"])
+
     def test_nothing_is_drafted_before_the_freeze_or_off_the_listing(self) -> None:
-        args = [*self.common, "--out", self.folder / "t3"]
+        args = [*self.common, "--out", self.folder / "t3", "--env-file", self.folder / "none"]
         self.assertIn("records no freeze SHA-256", self.call(uk_draft_truth.main, *args, code=1))
         endpoint = {"tag": "deepinfra/fp8"}
         model = {
@@ -622,6 +753,7 @@ class DownloadTests(unittest.TestCase):
         class Opener:
             def __init__(self, *answers: Any) -> None:
                 self.answers = list(answers)
+                self.declared = 0
 
             def open(self, request: Any, timeout: float) -> Any:
                 assert request.get_header("Authorization") is None
@@ -630,22 +762,32 @@ class DownloadTests(unittest.TestCase):
                     headers = Message()
                     headers["Retry-After"] = "7"
                     raise urllib.error.HTTPError("u", answer, "x", headers, None)
-                return io.BytesIO(answer)
+                body = io.BytesIO(answer)
+                body.headers = Message()  # type: ignore[attr-defined]
+                body.headers["Content-Length"] = str(self.declared or len(answer))  # type: ignore[attr-defined]
+                return body
 
         waits: list[float] = []
-        photo = b"\xff\xd8\xffphoto"
-        self.assertEqual(uk_refills.download("https://x", 100, waits.append, Opener(503, photo)), photo)
+        photo = b"\xff\xd8\xffphoto\xff\xd9"
+        bytes_in: list[int] = []
+        self.assertEqual(uk_refills.download("https://x", 100, bytes_in.append, waits.append, Opener(503, photo)), photo)
         self.assertEqual(waits, [7.0])
         with self.assertRaises(uk_refills.Unavailable):
-            uk_refills.download("https://x", 100, waits.append, Opener(404))
+            uk_refills.download("https://x", 100, bytes_in.append, waits.append, Opener(404))
+        with self.assertRaises(uk_refills.OverLimit):
+            uk_refills.download("https://x", 5, bytes_in.append, waits.append, Opener(photo))
+        self.assertEqual(bytes_in, [10, 10])
+        cut = Opener(*[photo] * 4)
+        cut.declared = 1000
         for opener, reason in [
-            (Opener(photo), "15,000,000"),
+            (cut, "kept failing"),
+            (Opener(*[photo[:-2]] * 4), "kept failing"),
             (Opener(b"GIF"), "not a JPEG"),
             (Opener(302), "HTTP 302"),
             (Opener(*[503] * 4), "kept failing"),
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(uk_set.SetProblem, reason):
-                uk_refills.download("https://x", 5, waits.append, opener)
+                uk_refills.download("https://x", 100, bytes_in.append, waits.append, opener)
 
 
 class RepositoryTests(unittest.TestCase):
@@ -679,6 +821,7 @@ class RepositoryTests(unittest.TestCase):
 
     def test_the_runner_records_the_members_the_scorer_reads(self) -> None:
         swift = (uk_freeze.REPOSITORY / "Tools/LabelPhotoE13/Sources/label-photo-e13/main.swift").read_text(encoding="utf-8")
+        self.assertIn("weight: $0.servingConversion", swift)
         block = swift.split("struct UKRead", 1)[1].split("func ukSummary", 1)[0]
         for name in (
             "row_id",
@@ -694,6 +837,11 @@ class RepositoryTests(unittest.TestCase):
             "unread",
         ):
             self.assertRegex(block, rf"\b{name}\b")
+
+    def test_the_app_and_the_truth_share_the_not_declared_forms(self) -> None:
+        path = "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift"
+        swift = (uk_freeze.REPOSITORY / path).read_text(encoding="utf-8").split("notDeclaredForms: Set<String> = [", 1)[1].split("]", 1)[0]
+        self.assertEqual(set(re.findall(r'"([^"]+)"', swift)), uk_truth.NOT_DECLARED)
 
     def test_the_wait_is_a_whole_day(self) -> None:
         self.assertEqual(uk_review.WAIT, timedelta(hours=24))

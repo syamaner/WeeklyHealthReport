@@ -21,13 +21,11 @@ import argparse
 import base64
 import fcntl
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -112,7 +110,15 @@ def draft(content: str, case: str, image_sha256: str) -> dict[str, Any] | None:
             return None
         table = wire["table_found"] == FOUND[0]
         headers = wire["headers"] if table else []
-        rows = [{**row, "values": [v for v in row["values"] if v["printed_text"].strip()]} for row in (wire["rows"] if table else [])]
+        ids, rows = {h["header_id"] for h in headers}, []
+        for row in wire["rows"] if table else []:
+            kept: dict[str, Any] = {}
+            for v in row["values"]:
+                if v["printed_text"].strip() and v["header_id"] in ids:
+                    kept.setdefault(v["header_id"], v)
+            # A value with no column, or a second one in a cell, cannot be shown: the row is marked instead.
+            lost = len(kept) < sum(bool(v["printed_text"].strip()) for v in row["values"])
+            rows.append({**row, "values": list(kept.values()), "label_uncertain": row["label_uncertain"] or lost})
         result = {
             "id": case,
             "image_sha256": image_sha256,
@@ -159,7 +165,6 @@ def run(
     out: Path,
     post: openrouter_client.PostFn,
     repository: Path,
-    lookup: Callable[[str], tuple[str, Any]],
     call: Callable[..., openrouter_client.CallResult] = openrouter_client.call_with_retry,
 ) -> tuple[dict[str, int], str]:
     """Drafts every case with no receipt yet. Returns the outcome counts and why it ended."""
@@ -193,8 +198,7 @@ def run(
             cost = openrouter_route.reported_cost(attempt.body)
             generation = attempt.body.get("id") if isinstance(attempt.body, dict) else None
             if cost is None and isinstance(generation, str):
-                found, amount = lookup(generation)
-                cost = Decimal(str(amount)) if found == "found" and amount is not None else None
+                cost = budget.per_call_usd  # an answer with no stated cost counts at the per-call limit
             kind = openrouter_client.attempt_kind(attempt.status, attempt.body, attempt.retryable)
             cost, cut = openrouter_client.charge_for_cut(attempt.body, cost, budget.per_call_usd)
             budget.record_call(
@@ -224,8 +228,10 @@ def run(
                 outcome = "unusable_answer"
             else:
                 (drafts / f"{case}.json").write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
-        if status in (401, 402, 403):
-            stop, outcome = f"HTTP {status}", "not_sent"  # refused before the model: tried again on the next run
+        if 400 <= status < 500 and outcome == "request_failed" and status not in openrouter_client.RETRYABLE_STATUSES:
+            # The rest would fail alike, so the run stops. With no key, credit or route (401, 402, 404) no
+            # model saw the photo, and the next run tries it again; any other refusal is final for it.
+            stop, outcome = f"HTTP {status}", "not_sent" if status in (401, 402, 404) else "refused"
         append(journal, {"event": "receipt", "case_id": case, "at": uk_set.now(), "outcome": outcome})
         if outcome != "not_sent":
             outcomes[case] = outcome
@@ -239,8 +245,8 @@ def main(argv: list[str] | None = None, repository: Path = uk_freeze.REPOSITORY)
     parser.add_argument("--set", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="private draft folder outside every checkout")
     parser.add_argument("--log", type=Path, required=True)
-    parser.add_argument("--by", required=True, help="who runs this step: owner, or which agent session")
-    parser.add_argument("--env-file", type=Path, help="dotenv file; only OPENROUTER_API_KEY is taken from it")
+    parser.add_argument("--by", required=True, help="who runs this step")
+    parser.add_argument("--env-file", type=Path, required=True, help="dotenv file; only OPENROUTER_API_KEY is taken from it")
     args = parser.parse_args(argv)
     try:
         cases = uk_freeze.sealed_cases(repository)  # the guard first: nothing is fetched, read or sent while it is closed
@@ -249,9 +255,9 @@ def main(argv: list[str] | None = None, repository: Path = uk_freeze.REPOSITORY)
         photos = uk_set.photos(folder)
         if not set(cases) <= set(photos):
             raise uk_set.SetProblem("a sealed photo is missing")
-        key = os.environ.get("OPENROUTER_API_KEY") or (key_from_env_file(args.env_file) if args.env_file else None)
+        key = key_from_env_file(args.env_file)
         if not key:
-            raise uk_set.SetProblem("OPENROUTER_API_KEY is not set")
+            raise uk_set.SetProblem("no OPENROUTER_API_KEY in --env-file")
         try:
             listed = is_listed(catalogue(f"models/{MODEL.model}/endpoints"), catalogue("endpoints/zdr"))
         except (urllib.error.URLError, OSError, ValueError):
@@ -263,7 +269,7 @@ def main(argv: list[str] | None = None, repository: Path = uk_freeze.REPOSITORY)
         uk_set.log_step(args.log, "T3 start: unsealed for truth only", args.by, cases=len(cases), manifest_sha256=manifest)
         post = openrouter_client.http_post(key, "WeeklyHealthReport label evaluation drafting")
         with held(out):
-            counts, why = run(cases, photos, out, post, repository, lambda generation: openrouter_client.generation_cost(key, generation))
+            counts, why = run(cases, photos, out, post, repository)
         spent = json.loads((out / "ledger.json").read_text(encoding="utf-8"))["reported_spend_usd"]
         uk_set.log_step(args.log, "T3 end", args.by, ended=why, outcomes=counts, cost_usd=spent)
     except (uk_set.SetProblem, uk_freeze.FreezeRefusal) as problem:

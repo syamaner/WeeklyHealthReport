@@ -29,7 +29,7 @@ label.line { display: grid; grid-template-columns: 9em 1fr 24px; gap: 8px; align
 <div id="side">
 <nav><button id="prev">Previous</button><select id="pick" aria-label="Case"></select><button id="next">Next</button><button id="save">Save answers file</button></nav>
 <p id="state" role="status"></p>
-<p>Compare every text with the photo at full size (click the photo), then tick it. An orange outline marks a place the draft was unsure of. Empty means nothing is printed; type <b>unknown</b> when it is printed but cannot be read. Any change clears this table's ticks, and they can be given again 24 hours later. Work is kept in this browser, but save the answers file before you close the page.</p>
+<p>Compare every text with the photo at full size (click the photo), then tick it. An orange outline marks a place the draft was unsure of. Empty means nothing is printed; type <b>unknown</b> when it is printed but cannot be read. Any change clears this table's ticks, and they can be given again 24 hours later. Work is kept in this browser, but save the answers file before you close the page, and move it from Downloads to the private evaluation folder.</p>
 <div class="bar"><label>Decision <select id="status"><option value="usable">Usable table</option><option value="excluded">Exclude</option><option value="required_decline">The app must decline it</option></select></label>
 <label>Reason <select id="why"></select></label></div>
 <div id="table"></div>
@@ -44,6 +44,9 @@ const REASONS = {usable: [""], excluded: D.exclusions, required_decline: ["no_nu
 let work = {}, at = 0;
 try { work = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { work = {}; }
 for (const c of D.cases) {
+  // Only a case somebody worked on is kept, so a draft made later still shows.
+  if (work[c.id] && !work[c.id].touched_at) delete work[c.id];
+  if (c.answer && !c.answer.touched_at) c.answer = null;
   const kept = work[c.id];
   // The later of the saved file and this browser's own copy wins.
   if (!kept || (c.answer && c.answer.touched_at > kept.touched_at)) work[c.id] = c.answer || {case: copy(c.draft), ticks: [], edited_at: "", checked_at: "", touched_at: ""};
@@ -61,11 +64,19 @@ function places(c) {
   c.rows.forEach((r, i) => { p.push("row:" + i); c.headers.forEach(h => p.push("cell:" + i + ":" + h.header_id)); });
   return p;
 }
+// What uk_truth.py would refuse, so it shows before the last tick.
+function fault(c) {
+  if (c.status !== "usable") return "";
+  if (c.headers.some(h => !h.printed_text)) return "A column has no heading.";
+  if (c.rows.some(r => !r.printed_label)) return "A row has no label.";
+  const sold = c.headers.filter(h => h.basis !== "reference_intake" && h.state !== "as_prepared").map(h => h.header_id);
+  return c.rows.some(r => r.nutrient !== "unrecognised" && r.values.some(v => sold.includes(v.header_id))) ? "" : "A usable table needs a value of a known nutrient in an as-sold column.";
+}
 function edited(redraw) { const w = cur(); w.edited_at = now(); w.checked_at = ""; w.ticks = []; store(); redraw ? draw() : status(); }
 function status() {
-  const w = cur(), all = places(w.case), left = all.filter(p => !w.ticks.includes(p)).length, wait = waits(w);
-  $("state").textContent = w.checked_at ? "Confirmed." : wait > 0 ? "Changed: tick it again after " + new Date(Date.now() + wait).toLocaleString("en-GB") + "." : left + " of " + all.length + " places left to tick.";
-  $("confirm").disabled = left > 0 || wait > 0 || !!w.checked_at;
+  const w = cur(), all = places(w.case), left = all.filter(p => !w.ticks.includes(p)).length, wait = waits(w), bad = fault(w.case);
+  $("state").textContent = bad ? bad + " Correct it, or change the decision." : w.checked_at ? "Confirmed." : wait > 0 ? "Changed: tick it again after " + new Date(Date.now() + wait).toLocaleString("en-GB") + "." : left + " of " + all.length + " places left to tick.";
+  $("confirm").disabled = !!bad || left > 0 || wait > 0 || !!w.checked_at;
   document.querySelectorAll("input.tick").forEach(t => { t.checked = w.ticks.includes(t.dataset.place); t.disabled = wait > 0; });
   [...$("pick").options].forEach((o, i) => { o.textContent = D.cases[i].id + (work[D.cases[i].id].checked_at ? " (confirmed)" : ""); });
 }
