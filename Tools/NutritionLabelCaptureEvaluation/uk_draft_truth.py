@@ -196,7 +196,7 @@ def run(
 
         def record(attempt: openrouter_client.Attempt, case: str = case) -> None:
             cost = openrouter_route.reported_cost(attempt.body)
-            if cost is None and attempt.status == 200:
+            if cost is None and (attempt.status == 200 or (isinstance(attempt.body, dict) and "id" in attempt.body)):
                 cost = budget.per_call_usd  # an answer with no stated cost counts at the per-call limit
             kind = openrouter_client.attempt_kind(attempt.status, attempt.body, attempt.retryable)
             cost, cut = openrouter_client.charge_for_cut(attempt.body, cost, budget.per_call_usd)
@@ -204,12 +204,13 @@ def run(
                 MODEL.label, cost, purpose="uk_truth_drafting", case_id=case, at=uk_set.now(), kind=cut or kind, attempt=attempt.number
             )
 
-        stop = ""
+        stop, cut_off, exhausted = "", False, False
         response: dict[str, Any] | None = None
         status = 0
         try:
             result = call(body, ledgered, on_attempt=record)
-            response, status = result.body, result.status
+            response, status, exhausted = result.body, result.status, result.exhausted
+            cut_off = any(openrouter_client.cut_stage(a.body) == openrouter_client.CUT_AFTER_SEND for a in result.attempts)
             if result.exhausted or status != 200 or result.cause:
                 outcome = "request_failed"
             elif openrouter_route.route_mismatches(response, MODEL):
@@ -227,10 +228,12 @@ def run(
                 outcome = "unusable_answer"
             else:
                 (drafts / f"{case}.json").write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
-        if 400 <= status < 500 and outcome == "request_failed" and status not in openrouter_client.RETRYABLE_STATUSES:
-            # The rest would fail alike, so the run stops. With no key, credit or route (401, 402, 404) no
-            # model saw the photo, and the next run tries it again; any other refusal is final for it.
-            stop, outcome = f"HTTP {status}", "not_sent" if status in (401, 402, 404) else "refused"
+        if outcome == "request_failed" and (exhausted or 400 <= status < 500):
+            # The rest would fail alike, so the run stops. An outage, or no key, credit or route (401, 402,
+            # 404), gave no answer: the next run tries the photo again, unless a call was cut off after it
+            # was sent. Any other refusal is final for it.
+            again = (exhausted or status in (401, 402, 404)) and not cut_off
+            stop, outcome = f"HTTP {status}" if status else "no connection", "not_sent" if again else "refused"
         append(journal, {"event": "receipt", "case_id": case, "at": uk_set.now(), "outcome": outcome})
         if outcome != "not_sent":
             outcomes[case] = outcome

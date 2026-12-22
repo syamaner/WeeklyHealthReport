@@ -141,6 +141,7 @@ def main(
             return 0
         document, manifest = uk_set.manifest(folder)
         pool = uk_set.refill_pool(document)
+        uk_set.log_step(args.log, "T2 start", args.by, wanted=len(wanted), manifest_sha256=manifest)
         ledger = folder / BYTES
         spent = sum(json.loads(line)["bytes"] for line in ledger.read_text(encoding="utf-8").splitlines()) if ledger.exists() else 0
 

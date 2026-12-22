@@ -275,6 +275,15 @@ class ScoreTests(unittest.TestCase):
         found = self.table(one, headers=headers, rows=rows)
         self.assertEqual((found["fill"], found["silent_rows"]), (2, []))
 
+    def test_swapped_columns_under_reworded_headings_are_silent_errors(self) -> None:
+        headers = [header("a", "Per 100g plain"), header("b", "Per 100g salted")]
+        rows = [row("Fat", "fat", a="1g", b="2g"), row("Salt", "salt", a="0.1g", b="0.2g")]
+
+        def swap(read: dict[str, Any]) -> None:
+            read["headers"][0]["printed_text"], read["headers"][1]["printed_text"] = "Salted, per 100g", "Plain, per 100g"
+
+        self.assertEqual(self.table(swap, headers=headers, rows=rows)["silent_rows"], ["fat", "salt"])
+
     def test_an_illegible_portion_heading_is_not_scored(self) -> None:
         headers = truth_case()["headers"]
         headers[1]["printed_text"] = "unknown"
@@ -364,10 +373,13 @@ class ScoreTests(unittest.TestCase):
         dropped = [records[0] | {"outcome": "failed", "failure": "providerUnavailable", "uk": None, "attempts": [{}, {}]}, *records]
         for stopped in (offline, broke, dropped):
             self.assertEqual(self.score(stopped, truths, sealed)["verdict"], "pass")
+        self.assertEqual(self.score([*[dropped[0]] * 3, *records[1:]], truths, sealed)["outcomes"]["by_hand"], ["uk-021"])
         for changed in (
             [offline[0], *records[1:]],
             [broke[0], *records[1:]],
             [dropped[0] | {"attempts": [{"status": 503}, {}]}, *records],
+            [dropped[0], dropped[0], *records[1:]],
+            [*[dropped[0]] * 3, *records],
             records[1:],
             [unread, *records[1:]],
             [*records, records[0]],
@@ -530,7 +542,7 @@ class SequenceTests(unittest.TestCase):
         (self.folder / "truth.json").write_text(text.replace("250kcal", "251kcal", 1), encoding="utf-8")
         self.assertIn("not the one the pinned fixture names", self.call(uk_score.main, *score, code=1))
         steps = [json.loads(line)["step"] for line in private.log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(steps, ["freeze", "pass 2 truth", "T2 refills", "pass 2 truth"])
+        self.assertEqual(steps, ["freeze", "pass 2 truth", "T2 start", "T2 refills", "pass 2 truth"])
 
     def test_nothing_is_frozen_over_a_changed_file_or_a_missing_seal(self) -> None:
         self.private.write(uk_freeze.REQUIRED_FILES[0], "changed")
@@ -737,6 +749,22 @@ class SequenceTests(unittest.TestCase):
             found = self.draft(lambda _, status=status: (status, {"error": {"message": "no"}}))
             self.assertEqual((found, len(self.sent)), ((counts, f"HTTP {status}"), 1))
 
+    def test_an_outage_stops_drafting_and_costs_no_photo(self) -> None:
+        self.freeze()
+        cut = {openrouter_client.CUT_MARKER: openrouter_client.CUT_AFTER_SEND}
+        for replies, counts, why in [
+            ([(0, None)], {}, "no connection"),
+            ([(502, {"id": "g", "error": {"message": "bad gateway"}})], {}, "HTTP 502"),
+            ([(0, cut), (402, {"error": {"message": "no credit"}})], {"refused": 1}, "HTTP 402"),
+        ]:
+            self.sent = []
+            found = self.draft(lambda n, replies=replies: replies[min(n, len(replies)) - 1])
+            self.assertEqual(found, (counts, why))
+            self.assertLess(len(self.sent), 6, "one photo only")
+        self.sent = []
+        counts, why = self.draft(lambda _: (200, self.reply(json.dumps(self.wire()))))
+        self.assertEqual((counts, why), ({"drafted": 39, "refused": 1}, "complete"))
+
     def test_a_draft_value_the_page_could_not_show_marks_its_row(self) -> None:
         wire = self.wire()
         wire["rows"][2]["values"] += [
@@ -877,6 +905,10 @@ class RepositoryTests(unittest.TestCase):
         path = "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoUKManifest.swift"
         swift = (uk_freeze.REPOSITORY / path).read_text(encoding="utf-8").split("notDeclaredForms: Set<String> = [", 1)[1].split("]", 1)[0]
         self.assertEqual(set(re.findall(r'"([^"]+)"', swift)), uk_truth.NOT_DECLARED)
+
+    def test_the_runner_and_the_scorer_share_the_dropped_limit(self) -> None:
+        swift = (uk_freeze.REPOSITORY / "Tools/LabelPhotoE13/Sources/LabelPhotoE13Support/E13Freeze.swift").read_text(encoding="utf-8")
+        self.assertIn(f"droppedLimit = {uk_score.DROPPED_LIMIT}\n", swift)
 
     def test_the_wait_is_a_whole_day(self) -> None:
         self.assertEqual(uk_review.WAIT, timedelta(hours=24))

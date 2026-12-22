@@ -33,6 +33,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import statistics
 import sys
 from decimal import Decimal
@@ -58,6 +59,7 @@ BARS = {
 PROVIDER = "google"
 SENSITIVE = {"energy_kj", "energy_kcal", "salt", "sodium"}
 FLAG_CODES = {"required_row_missing", "column_count_mismatch"}
+DROPPED_LIMIT = 3  # as `E13Freeze.droppedLimit`
 NEVER_READ = {"routeUnavailable", "keyMissing", "keyRejected", "offline"}
 
 
@@ -70,11 +72,13 @@ class ScoreRefusal(RuntimeError):
 
 def _match_columns(truth: list[dict[str, Any]], read: list[dict[str, Any]], agreement: Any) -> dict[str, str]:
     """Read column to truth column of the same basis: the same printed heading first, then the same
-    weights with the most equal values, so one missed column does not shift the others."""
+    weights, the most shared words, then the most equal values, so one missed column does not shift the others."""
 
-    def closeness(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[bool, int]:
-        weights = uk_truth.masses(pair[0]["printed_text"])
-        return bool(weights) and weights == uk_truth.masses(pair[1]["printed_text"]), agreement(pair[0]["header_id"], pair[1]["header_id"])
+    def closeness(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[bool, int, int]:
+        left, right = pair[0]["printed_text"], pair[1]["printed_text"]
+        weights = uk_truth.masses(left)
+        words = len(set(re.findall(r"[^\W\d_]+", uk_truth.squash(left))) & set(re.findall(r"[^\W\d_]+", uk_truth.squash(right))))
+        return bool(weights) and weights == uk_truth.masses(right), words, agreement(pair[0]["header_id"], pair[1]["header_id"])
 
     matched: dict[str, str] = {}
     for basis in uk_truth.BASES:
@@ -207,11 +211,16 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
 # ---------------------------------------------------------------- the run
 
 
-def never_read(record: dict[str, Any]) -> bool:
-    """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read."""
+def got_no_reply(record: dict[str, Any]) -> bool:
+    return record.get("failure") == "providerUnavailable" and all(a.get("status") is None for a in record.get("attempts") or [])
+
+
+def never_read(record: dict[str, Any], dropped: int = 0) -> bool:
+    """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read. `dropped`
+    counts the case's earlier records with no reply at all; the third one stands."""
     failure, statuses = record.get("failure"), [a.get("status") for a in record.get("attempts") or []]
     if failure == "providerUnavailable":
-        return all(status is None for status in statuses)
+        return got_no_reply(record) and dropped + 1 < DROPPED_LIMIT
     return failure in NEVER_READ or (failure == "failed" and statuses[-1:] == [402])
 
 
@@ -219,15 +228,19 @@ def last_records(records: list[dict[str, Any]], sealed: dict[str, str]) -> tuple
     """The last record of every sealed case, and its cost over all its records."""
     last: dict[str, dict[str, Any]] = {}
     cost: dict[str, Decimal] = {}
+    dropped: dict[str, int] = {}
+    unread: set[str] = set()
     for record in records:
         case = record.get("id")
         if record.get("format") != "uk" or case not in sealed or record.get("sourceSHA256") != sealed[case]:
             raise ScoreRefusal("a record is not of this sealed set")
-        if case in last and not never_read(last[case]):
+        if case in last and case not in unread:
             raise ScoreRefusal(f"{case} was read twice")
         last[case] = record
+        (unread.add if never_read(record, dropped.get(case, 0)) else unread.discard)(case)
+        dropped[case] = dropped.get(case, 0) + got_no_reply(record)
         cost[case] = cost.get(case, Decimal(0)) + Decimal(record["chargedUSD"])
-    if last.keys() != sealed.keys() or any(map(never_read, last.values())):
+    if last.keys() != sealed.keys() or unread:
         raise ScoreRefusal("the run is not complete: resume it before scoring")
     return last, cost
 

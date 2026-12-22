@@ -491,12 +491,17 @@ do {
 } catch { fail("\(error)") }
 let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) } } ?? allCases
 var done = Set<String>()
+var dropped: [String: Int] = [:]  // earlier records of a case that got no reply at all
 var spent = Decimal(0)
 if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
     for line in existing.split(whereSeparator: { $0 == "\n" }) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
         guard record.format == formatTag else { fail("existing records are another format's; refusing to mix formats") }
-        if E13Freeze.isFinished(failure: record.failure, statuses: record.attempts.map(\.status), format: arguments.format) { done.insert(record.id) }
+        let statuses = record.attempts.map(\.status)
+        if E13Freeze.isFinished(failure: record.failure, statuses: statuses, dropped: dropped[record.id, default: 0], format: arguments.format) {
+            done.insert(record.id)
+        }
+        if E13Freeze.gotNoReply(failure: record.failure, statuses: statuses) { dropped[record.id, default: 0] += 1 }
     }
 }
 if separateRecords, let full = try? String(contentsOf: fullRunURL, encoding: .utf8) {
@@ -615,7 +620,8 @@ for item in cases where !done.contains(item.id) {
     ran += 1
     FileHandle.standardError.write(Data("\(done.count + ran)/\(cases.count) \(record.outcome) \(record.failure ?? "") \(record.japan?.reading ?? record.uk?.reading ?? "") \(String(format: "%.1f", record.tapSeconds ?? 0)) s, spent \(spent) USD\n".utf8))
     if record.failure == "routeUnavailable" || record.failure == "keyMissing" || record.failure == "keyRejected"
-        || !E13Freeze.isFinished(failure: record.failure, statuses: record.attempts.map(\.status), format: arguments.format) {
+        || !E13Freeze.isFinished(failure: record.failure, statuses: record.attempts.map(\.status), dropped: dropped[record.id, default: 0],
+                                 format: arguments.format) {
         stopReason = "route or key failure: \(record.failure!)"
         break
     }

@@ -9,10 +9,11 @@
 `page` writes one local page: each sealed photo, checked against the guard, beside its draft or an empty
 table. The page makes no network request. No agent opens it, the answers or the truth file (11.2 d).
 
-`truth` accepts a case only when every place on it was ticked and confirmed at least 24 hours after its
-last change, and writes the private truth. Once every exclusion has its refill (T2) it also writes the
-committed fixture, which holds hashes, statuses and coverage tags only; the owner then records its
-SHA-256 in section 11.3, which the sealed run and its score need. Prints counts and case IDs only.
+`truth` is run by the owner, as it names the rows to look at again. It accepts a case only when every place
+on it was ticked and confirmed at least 24 hours after its last change, and writes the private truth. Once
+every exclusion has its refill (T2) it also writes the committed fixture, which holds hashes, statuses and
+coverage tags only; the owner then records its SHA-256 in section 11.3, which the sealed run and its score
+need. Prints counts and case IDs only.
 """
 
 from __future__ import annotations

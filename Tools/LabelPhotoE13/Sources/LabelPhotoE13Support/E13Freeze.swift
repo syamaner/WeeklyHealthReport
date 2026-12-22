@@ -222,15 +222,24 @@ public enum E13Freeze {
         return cases
     }
 
+    public static let droppedLimit = 3
+
+    /// Whether a read ended in a transport failure with no reply to any attempt.
+    public static func gotNoReply(failure: String?, statuses: [Int?]) -> Bool {
+        failure == "providerUnavailable" && statuses.allSatisfy { $0 == nil }
+    }
+
     /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure,
     /// no connection (also a transport failure in which no attempt got any reply), or no credit left (HTTP 402) means the photo was never read, and a sealed run has
     /// no `--only` to recover it, so the run stops and it is tried again on the next one; its failed
     /// record stays, and the last record of a case is the one that counts. Other formats
     /// keep every recorded case finished, as before.
-    public static func isFinished(failure: String?, statuses: [Int?] = [], format: E13Format) -> Bool {
+    /// `dropped` is how many earlier records of the case also got no reply at all: the third one
+    /// stands, so one photo that always drops the connection cannot hold up the run for ever.
+    public static func isFinished(failure: String?, statuses: [Int?] = [], dropped: Int = 0, format: E13Format) -> Bool {
         guard format == .uk else { return true }
         if ["routeUnavailable", "keyMissing", "keyRejected", "offline"].contains(failure) { return false }
-        if failure == "providerUnavailable" { return statuses.contains { $0 != nil } }
+        if gotNoReply(failure: failure, statuses: statuses) { return dropped + 1 >= droppedLimit }
         return !(failure == "failed" && statuses.last == .some(402))
     }
 
