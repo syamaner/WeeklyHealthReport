@@ -143,7 +143,7 @@ def draft(content: str, case: str, image_sha256: str) -> dict[str, Any] | None:
         uncertain += [f"cell:{i}:{v['header_id']}" for i, r in enumerate(rows) for v in r["values"] if v["uncertain"]]
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    if table and "malformed" in " ".join(uk_truth.problems(result)):
+    if table and any("malformed" in p or "header id" in p for p in uk_truth.problems(result)):
         return None
     return {"schema_version": DRAFT_SCHEMA, "found": wire["table_found"], "uncertain": uncertain, "case": result}
 
@@ -196,8 +196,7 @@ def run(
 
         def record(attempt: openrouter_client.Attempt, case: str = case) -> None:
             cost = openrouter_route.reported_cost(attempt.body)
-            generation = attempt.body.get("id") if isinstance(attempt.body, dict) else None
-            if cost is None and isinstance(generation, str):
+            if cost is None and attempt.status == 200:
                 cost = budget.per_call_usd  # an answer with no stated cost counts at the per-call limit
             kind = openrouter_client.attempt_kind(attempt.status, attempt.body, attempt.retryable)
             cost, cut = openrouter_client.charge_for_cut(attempt.body, cost, budget.per_call_usd)

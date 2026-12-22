@@ -264,6 +264,26 @@ class ScoreTests(unittest.TestCase):
             found = self.table(one, headers=headers, rows=rows)
             self.assertEqual((found["fill"], found["silent_rows"]), (2, []), heading)
 
+    def test_two_columns_of_one_weight_pair_by_their_values(self) -> None:
+        headers = [header("a", "Per 100g plain"), header("b", "Per 100g salted")]
+        rows = [row("Fat", "fat", a="1g", b="2g"), row("Salt", "salt", a="0.1g", b="0.2g")]
+
+        def one(read: dict[str, Any]) -> None:
+            read["headers"] = [read["headers"][1] | {"printed_text": "Salted per 100g"}]
+            read["cells"] = [c for c in read["cells"] if c["header_id"] == "b"]
+
+        found = self.table(one, headers=headers, rows=rows)
+        self.assertEqual((found["fill"], found["silent_rows"]), (2, []))
+
+    def test_an_illegible_portion_heading_is_not_scored(self) -> None:
+        headers = truth_case()["headers"]
+        headers[1]["printed_text"] = "unknown"
+
+        def read_it(read: dict[str, Any]) -> None:
+            read["headers"][1].update(printed_text="Per 30g serving", weight="30g")
+
+        self.assertEqual(self.table(read_it, headers=headers)["edits"], 0)
+
     def test_an_illegible_energy_row_does_not_condemn_its_conversion(self) -> None:
         rows = [row("Energy", "energy_kj", a="1046kJ"), row("Energy", "energy_kcal", a="unknown"), row("Fat", "fat", a="1g")]
         self.assertEqual(self.table(conversions=["energy_kcal <- kj_to_kcal: 250"], rows=rows)["edits"], 0)
@@ -341,11 +361,13 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(self.score([unread, *records], truths, sealed)["verdict"], "pass")
         offline = [records[0] | {"outcome": "failed", "failure": "offline", "uk": None}, *records]
         broke = [records[0] | {"outcome": "failed", "failure": "failed", "uk": None, "attempts": [{"status": 402}]}, *records]
-        for stopped in (offline, broke):
+        dropped = [records[0] | {"outcome": "failed", "failure": "providerUnavailable", "uk": None, "attempts": [{}, {}]}, *records]
+        for stopped in (offline, broke, dropped):
             self.assertEqual(self.score(stopped, truths, sealed)["verdict"], "pass")
         for changed in (
             [offline[0], *records[1:]],
             [broke[0], *records[1:]],
+            [dropped[0] | {"attempts": [{"status": 503}, {}]}, *records],
             records[1:],
             [unread, *records[1:]],
             [*records, records[0]],
@@ -473,7 +495,7 @@ class SequenceTests(unittest.TestCase):
             count(len(private.photos[order]))
             return private.photos[order]
 
-        self.assertIn("2 refills downloaded, 1 unavailable", self.call(uk_refills.main, *refill, fetch=fetch, pause=0))
+        self.assertIn("2 refills downloaded, 1 unavailable or repeated", self.call(uk_refills.main, *refill, fetch=fetch, pause=0))
         with self.assertRaisesRegex(uk_freeze.FreezeRefusal, "records no refill SHA-256"):
             uk_freeze.sealed_cases(private.repository)
         private.pin(uk_freeze.REFILL_PIN_PREFIX, uk_freeze.REFILL_PATH)
@@ -533,17 +555,18 @@ class SequenceTests(unittest.TestCase):
                 self.assertFalse((self.folder / "truth.json").exists())
         self.truth(self.answers(edited_at="2026-01-01T00:00:00.000Z"))
 
-    def test_a_refill_batch_that_fails_keeps_nothing(self) -> None:
+    def test_a_refill_repeating_a_sealed_photo_is_passed_over(self) -> None:
         self.freeze()
         self.truth(self.answers(excluded=("uk-030", "uk-045")))
         refill = [*self.common, "--truth", self.folder / "truth.json"]
+        photos = {61: self.private.photos[61], 62: self.private.photos[21], 63: self.private.photos[63]}
 
-        def repeated(url: str, limit: int, count: Any) -> bytes:
-            return self.private.photos[21] if url.endswith("/62.jpg") else self.private.photos[61]
+        def fetch(url: str, limit: int, count: Any) -> bytes:
+            return photos[int(url.rsplit("/", 1)[1].removesuffix(".jpg"))]
 
-        self.assertIn("nothing kept", self.call(uk_refills.main, *refill, fetch=repeated, pause=0, code=1))
-        self.assertFalse((self.private.set / "refills").exists())
-        self.assertFalse((self.private.repository / uk_freeze.REFILL_PATH).exists())
+        self.assertIn("2 refills downloaded, 1 unavailable or repeated", self.call(uk_refills.main, *refill, fetch=fetch, pause=0))
+        self.private.pin(uk_freeze.REFILL_PIN_PREFIX, uk_freeze.REFILL_PATH)
+        self.assertEqual([c for c in uk_freeze.sealed_cases(self.private.repository) if c > "uk-060"], ["uk-061", "uk-063"])
 
     def test_the_refills_so_far_are_kept_and_every_byte_counts_over_all_rounds(self) -> None:
         self.freeze()
@@ -563,6 +586,12 @@ class SequenceTests(unittest.TestCase):
         self.truth(self.answers(excluded=("uk-030", "uk-045")))
         self.assertIn("nothing changed", self.call(uk_refills.main, *refill, fetch=fetch, pause=0, code=1))
         self.assertEqual(limits, [15_000_000, 9_000_000, 3_000_000])
+        # The bytes are used up: only the owner's logged decision closes the set with an exclusion open.
+        answers = self.answers(excluded=("uk-030", "uk-045"))
+        self.assertIn("need a refill", self.truth(answers))
+        args = ["truth", "--answers", answers, "--out", self.folder / "truth.json", "--log", self.private.log, "--by", "test"]
+        self.assertIn("record this in section 11.3", self.call(uk_review.main, *args, "--no-more-refills"))
+        self.assertIn("no more refills", self.private.log.read_text(encoding="utf-8"))
 
     def test_a_run_stopped_between_photo_and_record_can_be_repeated(self) -> None:
         self.freeze()
@@ -717,6 +746,9 @@ class SequenceTests(unittest.TestCase):
         made = uk_draft_truth.draft(json.dumps(wire), "uk-021", "0" * 64)
         assert made is not None
         self.assertEqual(uk_truth.problems(made["case"]), [])
+        twice = self.wire()
+        twice["headers"][1]["header_id"] = "a"
+        self.assertIsNone(uk_draft_truth.draft(json.dumps(twice), "uk-021", "0" * 64))
         self.assertEqual([v["printed_text"] for v in made["case"]["rows"][2]["values"]], ["2.5", "0.8"])
         self.assertIn("row:2", made["uncertain"])
         self.assertNotIn("row:1", made["uncertain"])
@@ -774,15 +806,18 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(waits, [7.0])
         with self.assertRaises(uk_refills.Unavailable):
             uk_refills.download("https://x", 100, bytes_in.append, waits.append, Opener(404))
+        with self.assertRaises(uk_refills.Unavailable):
+            uk_refills.download("https://x", 100, [].append, waits.append, Opener(b"GIF"))
         with self.assertRaises(uk_refills.OverLimit):
             uk_refills.download("https://x", 5, bytes_in.append, waits.append, Opener(photo))
-        self.assertEqual(bytes_in, [10, 10])
+        self.assertEqual(bytes_in, [10, 6], "one byte past the limit is enough to know")
+        with self.assertRaises(uk_refills.OverLimit):
+            uk_refills.download("https://x", 0, bytes_in.append, waits.append, Opener())
         cut = Opener(*[photo] * 4)
         cut.declared = 1000
         for opener, reason in [
             (cut, "kept failing"),
             (Opener(*[photo[:-2]] * 4), "kept failing"),
-            (Opener(b"GIF"), "not a JPEG"),
             (Opener(302), "HTTP 302"),
             (Opener(*[503] * 4), "kept failing"),
         ]:

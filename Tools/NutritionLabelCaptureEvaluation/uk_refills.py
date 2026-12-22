@@ -47,7 +47,7 @@ BYTES = "refill-bytes.jsonl"
 
 
 class Unavailable(RuntimeError):
-    """Open Food Facts no longer serves this photo (404 or 410)."""
+    """Open Food Facts no longer serves this photo (404 or 410), or serves no JPEG."""
 
 
 class OverLimit(RuntimeError):
@@ -58,7 +58,7 @@ def _read(response: Any, limit: int, count: Callable[[int], None]) -> bytes:
     """The body, at most one chunk past `limit`; every byte received is counted, also when it breaks off."""
     data = b""
     try:
-        while len(data) <= limit and (chunk := response.read(65_536)):
+        while len(data) <= limit and (chunk := response.read(min(65_536, limit + 1 - len(data)))):
             data += chunk
     finally:
         count(len(data))
@@ -82,12 +82,14 @@ def download(
         count(size)
 
     for attempt in range(1, ATTEMPTS + 1):
+        if left <= 0:
+            raise OverLimit
         wait = 0.0
         try:
             with opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60) as response:
                 data = _read(response, left, counted)
             if not data.startswith(JPEG):
-                raise uk_set.SetProblem("a refill is not a JPEG")
+                raise Unavailable
             return data
         except urllib.error.HTTPError as error:
             if error.code in (404, 410):
@@ -168,8 +170,9 @@ def main(
                 ended = "the next refill would pass the approved 15,000,000 bytes"
             else:
                 digest = hashlib.sha256(data).hexdigest()
-                if digest in seen:
-                    raise uk_set.SetProblem("a refill repeats a sealed photo; nothing kept")
+                if digest in seen:  # the same photo again adds nothing: passed over like an unavailable one
+                    missing.append(uk_set.case_id(order))
+                    continue
                 seen.add(digest)
                 kept.append((pool[order]["file"], data))
                 cases.append({"id": uk_set.case_id(order), "image_sha256": digest, "replaces": waiting.pop(0)})
@@ -201,7 +204,7 @@ def main(
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"T2 stopped ({type(error).__name__})", file=sys.stderr)
         return 1
-    print(f"{len(kept)} refills downloaded, {len(missing)} unavailable, {spent} bytes in all")
+    print(f"{len(kept)} refills downloaded, {len(missing)} unavailable or repeated, {spent} bytes in all")
     if ended:
         print(f"{len(waiting)} exclusion(s) still have no refill: {ended}")
     print(f"owner: record this as the refill record in section 11.4: `{digest}`")

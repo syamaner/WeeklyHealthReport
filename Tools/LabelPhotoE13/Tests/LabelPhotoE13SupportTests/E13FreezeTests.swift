@@ -195,9 +195,11 @@ final class E13FreezeTests: XCTestCase {
             XCTAssertTrue(E13Freeze.isFinished(failure: failure, format: .japan), failure)
         }
         XCTAssertFalse(E13Freeze.isFinished(failure: "offline", format: .uk))
-        XCTAssertFalse(E13Freeze.isFinished(failure: "failed", lastStatus: 402, format: .uk))
-        XCTAssertTrue(E13Freeze.isFinished(failure: "failed", lastStatus: 400, format: .uk))
-        XCTAssertTrue(E13Freeze.isFinished(failure: "failed", lastStatus: 402, format: .taiwan))
+        XCTAssertFalse(E13Freeze.isFinished(failure: "providerUnavailable", statuses: [nil, nil], format: .uk))
+        XCTAssertTrue(E13Freeze.isFinished(failure: "providerUnavailable", statuses: [503, nil], format: .uk))
+        XCTAssertFalse(E13Freeze.isFinished(failure: "failed", statuses: [nil, 402], format: .uk))
+        XCTAssertTrue(E13Freeze.isFinished(failure: "failed", statuses: [nil, 400], format: .uk))
+        XCTAssertTrue(E13Freeze.isFinished(failure: "failed", statuses: [nil, 402], format: .taiwan))
         XCTAssertTrue(E13Freeze.isFinished(failure: nil, format: .uk))
         XCTAssertTrue(E13Freeze.isFinished(failure: "unreadableAnswer", format: .uk))
     }

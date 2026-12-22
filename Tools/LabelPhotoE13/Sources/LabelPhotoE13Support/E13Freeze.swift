@@ -223,12 +223,15 @@ public enum E13Freeze {
     }
 
     /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure,
-    /// no connection, or no credit left (HTTP 402) means the photo was never read, and a sealed run has
+    /// no connection (also a transport failure in which no attempt got any reply), or no credit left (HTTP 402) means the photo was never read, and a sealed run has
     /// no `--only` to recover it, so the run stops and it is tried again on the next one; its failed
     /// record stays, and the last record of a case is the one that counts. Other formats
     /// keep every recorded case finished, as before.
-    public static func isFinished(failure: String?, lastStatus: Int? = nil, format: E13Format) -> Bool {
-        format != .uk || !(["routeUnavailable", "keyMissing", "keyRejected", "offline"].contains(failure) || (failure == "failed" && lastStatus == 402))
+    public static func isFinished(failure: String?, statuses: [Int?] = [], format: E13Format) -> Bool {
+        guard format == .uk else { return true }
+        if ["routeUnavailable", "keyMissing", "keyRejected", "offline"].contains(failure) { return false }
+        if failure == "providerUnavailable" { return statuses.contains { $0 != nil } }
+        return !(failure == "failed" && statuses.last == .some(402))
     }
 
     /// Admits a run's whole case list before any photo is read, or throws. A run with no sealed case

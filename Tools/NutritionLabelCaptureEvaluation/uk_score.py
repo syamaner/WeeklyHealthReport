@@ -70,20 +70,25 @@ class ScoreRefusal(RuntimeError):
 
 def _match_columns(truth: list[dict[str, Any]], read: list[dict[str, Any]], agreement: Any) -> dict[str, str]:
     """Read column to truth column of the same basis: the same printed heading first, then the same
-    weights, then the most equal values, so one missed column does not shift the others."""
+    weights with the most equal values, so one missed column does not shift the others."""
+
+    def closeness(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[bool, int]:
+        weights = uk_truth.masses(pair[0]["printed_text"])
+        return bool(weights) and weights == uk_truth.masses(pair[1]["printed_text"]), agreement(pair[0]["header_id"], pair[1]["header_id"])
+
     matched: dict[str, str] = {}
     for basis in uk_truth.BASES:
         expected = [h for h in truth if h["basis"] == basis]
         found = [h for h in read if h["basis"] == basis]
-        for same in (lambda h: uk_truth.squash(h["printed_text"]), lambda h: uk_truth.masses(h["printed_text"])):
-            for header in list(found):
-                pair = next((t for t in expected if same(t) and same(t) == same(header)), None)
-                if pair is not None:
-                    matched[header["header_id"]] = pair["header_id"]
-                    expected.remove(pair)
-                    found.remove(header)
+        for header in list(found):
+            text = uk_truth.squash(header["printed_text"])
+            pair = next((t for t in expected if uk_truth.squash(t["printed_text"]) == text), None)
+            if pair is not None:
+                matched[header["header_id"]] = pair["header_id"]
+                expected.remove(pair)
+                found.remove(header)
         while expected and found:
-            header, pair = max(((h, t) for h in found for t in expected), key=lambda x: agreement(x[0]["header_id"], x[1]["header_id"]))
+            header, pair = max(((h, t) for h in found for t in expected), key=closeness)
             matched[header["header_id"]] = pair["header_id"]
             expected.remove(pair)
             found.remove(header)
@@ -116,6 +121,8 @@ def _occurrence(row_id: str) -> int:
 def _weight_outcome(expected: str, weight: tuple[Decimal, str] | None) -> str:
     """A portion weight the app parsed, against the printed text. A printed weight with none parsed is
     a gap, also where the text is not exact (`approx. 30g`): the person types it."""
+    if uk_truth.squash(expected) == uk_truth.UNKNOWN:
+        return "ok"
     if weight is None:
         return "fill" if uk_truth.masses(expected) else "ok"
     return "ok" if weight == uk_truth.exact_mass(expected) else "wrong"
@@ -202,8 +209,10 @@ def score_table(read: dict[str, Any], flags: list[str], conversions: list[str], 
 
 def never_read(record: dict[str, Any]) -> bool:
     """As `E13Freeze.isFinished`: route, key, connection or credit (HTTP 402) stopped the read."""
-    attempts = record.get("attempts") or [{}]
-    return record.get("failure") in NEVER_READ or (record.get("failure") == "failed" and attempts[-1].get("status") == 402)
+    failure, statuses = record.get("failure"), [a.get("status") for a in record.get("attempts") or []]
+    if failure == "providerUnavailable":
+        return all(status is None for status in statuses)
+    return failure in NEVER_READ or (failure == "failed" and statuses[-1:] == [402])
 
 
 def last_records(records: list[dict[str, Any]], sealed: dict[str, str]) -> tuple[dict[str, dict[str, Any]], dict[str, Decimal]]:

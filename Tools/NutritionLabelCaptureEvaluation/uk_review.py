@@ -157,7 +157,9 @@ def truth(args: argparse.Namespace, repository: Path, now: datetime) -> None:
     print(json.dumps(adequacy))
     refilled = uk_freeze.refills(repository)
     pool_left = len(refilled["cases"]) + len(refilled["unavailable"]) < len(uk_freeze.REFILL_ORDERS)
-    if open_exclusions and pool_left:
+    if open_exclusions and pool_left and args.no_more_refills:
+        uk_set.log_step(args.log, "no more refills: exclusions stay open", args.by, open=len(open_exclusions))
+    elif open_exclusions and pool_left:
         print(f"{len(open_exclusions)} exclusion(s) need a refill (T2) before the fixture is written: {', '.join(open_exclusions)}")
         return
     fixture = index(digest, freeze, cases)
@@ -180,6 +182,9 @@ def main(argv: list[str] | None = None, repository: Path = uk_freeze.REPOSITORY,
     write.add_argument("--out", type=Path, required=True)
     write.add_argument("--log", type=Path, required=True)
     write.add_argument("--by", required=True)
+    write.add_argument(
+        "--no-more-refills", action="store_true", help="the owner's decision, logged: write the fixture although an exclusion has no refill"
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "page":
