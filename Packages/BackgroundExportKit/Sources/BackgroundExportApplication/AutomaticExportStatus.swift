@@ -154,6 +154,16 @@ public enum AutomaticExportStatusProjection {
     }
 }
 
+/// The local assessment behind the status screen and the alerts (docs/export-reliability.md 5.2).
+public enum ExportAssessmentReading: Sendable, Equatable {
+    /// Off, or never turned on: nothing to report.
+    case off
+    /// Protected data cannot be read now: whatever is already scheduled stays.
+    case unreadable
+    case queueNeedsAttention
+    case on(ExportAssessment)
+}
+
 /// How a person's consent write ended.
 public enum ConsentWriteResult: Sendable, Equatable {
     case written

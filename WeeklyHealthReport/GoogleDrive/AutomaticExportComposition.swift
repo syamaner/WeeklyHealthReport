@@ -135,6 +135,15 @@ final class AutomaticExportComposition {
         ))
     }
 
+    /// The coordinator's assessment, with a switch the queue problem turned off as the problem once
+    /// the queue reads again.
+    func assessment(now: Date, remembered: [ExportFileKind: Date]) async -> ExportAssessmentReading {
+        refreshProtectedData()
+        let reading = await coordinator.assessment(now: now, remembered: remembered)
+        guard mirror.stoppedByQueue, case let .on(assessment) = reading else { return reading }
+        return .on(assessment.stopped())
+    }
+
     /// The coordinator's protected-data port keeps the last value read on the main actor.
     func refreshProtectedData() {
         protectedData.refresh()

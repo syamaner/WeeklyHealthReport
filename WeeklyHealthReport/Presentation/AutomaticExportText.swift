@@ -168,6 +168,52 @@ enum AutomaticExportText {
         }
     }
 
+    /// Alerts and the status block's problem line (docs/export-reliability.md 5.2, 5.3). `problem` is
+    /// the closed cause's name, because this folder imports Foundation only.
+    enum Alert {
+        static let title = "Drive export"
+        static let allow = "Alert me when export stops"
+        static let allowed = "Alerts when export stops"
+        static let denied = "Alerts are off for this app. You can turn them on in iOS Settings."
+        static let openSettings = "Open iOS Settings"
+        static let fixNow = "Fix now"
+        static let fixing = "Fixing…"
+        static let confirmFolder = "Confirm the folder"
+        static let openAutomaticExport = "Open Automatic export"
+        static let confirmAgain = "Confirm automatic export again"
+
+        static func problem(_ problem: String) -> String {
+            switch problem {
+            case "signInNeeded": "Drive export disconnected. Google needs you to sign in again."
+            case "destination": "Drive export is paused. The account or folder changed and needs confirming."
+            case "remoteFile": "Drive export is paused. A file or its folder in Drive was moved, changed or deleted."
+            case "drive": "Drive export is paused. Google Drive refused the upload; check the folder’s access and your storage."
+            case "nutritionSourceMissing": "Drive export is paused. The chosen nutrition source was not found. Choose one on the Export screen, then confirm it in Automatic export."
+            case "stuckDays": "Some days have not reached Drive."
+            case "overdue": "A chosen file has not been uploaded to Drive for more than 30 hours."
+            case "queue": queueNeedsAttention + ". You can reset it in Settings, Developer tools."
+            case "stopped": "Automatic export stopped after a problem with its local queue. Confirm it again to go on."
+            case "unconfirmedUpload": "An upload to Drive could not be confirmed. Use Check pending uploads."
+            default: "Drive export stopped because of a problem in the app."
+            }
+        }
+
+        static func body(_ problem: String) -> String {
+            switch problem {
+            case "signInNeeded": "Drive export disconnected. Tap to reconnect."
+            case "queue", "unconfirmedUpload", "nutritionSourceMissing": Self.problem(problem)
+            default: Self.problem(problem) + " Tap to fix it."
+            }
+        }
+
+        static func lastUpload(_ date: String?) -> String { date.map { "Last uploaded \($0)" } ?? "No upload recorded yet" }
+
+        /// A delay after a failed try, or one Google asked for, which Fix now keeps.
+        static func nextTry(_ date: String) -> String { "Waiting before another try, until \(date)" }
+
+        static func stillToSend(_ days: [String]) -> String { "Still to send: " + days.joined(separator: ", ") }
+    }
+
     enum Writer: Equatable {
         case export, automaticExport
 

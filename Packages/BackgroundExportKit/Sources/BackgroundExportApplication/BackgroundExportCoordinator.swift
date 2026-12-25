@@ -91,6 +91,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     /// Retained payloads the last check found neither pending nor verified anywhere (review F6).
     private var retainedNotSent: Set<String> = []
     private var runWaited = false
+    /// Counts sign-ins, so a refusal of the session before one cannot block the session after it.
+    private var signInGeneration = 0
     private var notes = AutomaticExportRunNotes()
 
     /// Calls a run's `onReadsFinished` at most once.
@@ -306,6 +308,37 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         } != nil
     }
 
+    private static let keptByRetryAll: [ExportBlock] = [.signInNeeded, .destination, .nutritionSourceMissing]
+
+    /// "Fix now": resets attempts for every day and file at once, keeping any delay still running.
+    /// A refused sign-in, an unconfirmed destination and a missing nutrition source stay: each has
+    /// its own action.
+    @discardableResult
+    public func personRetryAll() -> Bool {
+        mutate { state in
+            for block in ExportBlock.allCases where block.stopsItsKind && !Self.keptByRetryAll.contains(block) {
+                state.tracks = ExportTrackPolicy.clearing(state.tracks, block: block)
+            }
+            state.tracks = state.tracks.map(ExportRetryPolicy.personReleasedAll)
+            Self.unblock(&state) { item in item.block.map { !(Self.keptByRetryAll + [.pendingOther, .needsAttention]).contains($0) } ?? true }
+            return Changes()
+        } != nil
+    }
+
+    /// The person signed in to Google. Besides `signInNeeded`, this resets the attempts of every
+    /// day, so those whose retries were spent go again; a delay still running stays (spec 4.6):
+    /// signing in is the person's action, and an outage may have spent them on a session Google
+    /// refused (docs/export-reliability.md). Resolution counts and other blocks stay.
+    @discardableResult
+    public func personSignedIn() -> Bool {
+        signInGeneration += 1
+        return mutate { state in
+            state.tracks = ExportTrackPolicy.clearing(state.tracks, block: .signInNeeded).map(ExportRetryPolicy.personReleasedAll)
+            Self.unblock(&state) { $0.block == .signInNeeded || $0.block == .retryLimit }
+            return Changes()
+        } != nil
+    }
+
     /// A manual destination rebinding (spec 8.2, test 41): every automatic kind is blocked until
     /// the person confirms automatic export again.
     @discardableResult
@@ -406,6 +439,18 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     public func missedDays(now: Date) -> [ExportMissedDay] {
         guard deps.protectedData.isAvailable, case let .state(state) = load() else { return [] }
         return ExportMissedDayPolicy.missedDays(in: state, now: now, calendar: deps.calendar())
+    }
+
+    /// What the status screen and the alerts say, read locally with no request.
+    public func assessment(now: Date, remembered: [ExportFileKind: Date] = [:]) -> ExportAssessmentReading {
+        guard deps.protectedData.isAvailable else { return .unreadable }
+        switch load() {
+        case let .state(state):
+            return ExportAlertPolicy.assess(state, now: now, calendar: deps.calendar(), remembered: remembered).map(ExportAssessmentReading.on) ?? .off
+        case .stop(.queueNeedsAttention): return .queueNeedsAttention
+        case .stop(.off): return .off
+        case .stop: return .unreadable
+        }
     }
 
     /// Held items and retained payloads that "Check pending uploads" would look at, read
@@ -783,10 +828,12 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             return .next
         }
         if item.slot == .held, ExportConsentRevisionPolicy.isReconcileOnly(item, consent: consent) {
-            let outcome = await deps.transfer.reconcileOnly(
+            let generation = signInGeneration
+            var outcome = await deps.transfer.reconcileOnly(
                 kind: item.kind, reportDate: item.day.date, bindingRef: item.bindingRef,
                 expectedSHA256: item.transportSHA256, orderingToken: item.orderingToken
             )
+            if outcome == .blocked(.signInNeeded), generation != signInGeneration { outcome = .notAttempted }
             return applyReconcile(outcome, to: item)
         }
 
@@ -815,7 +862,9 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             return Changes()
         }) != nil else { return .stopRun(.locked) }
 
-        let outcome = await deps.transfer.submit(kind: item.kind, reportDate: item.day.date, payload: payload, bindingRef: item.bindingRef)
+        let generation = signInGeneration
+        var outcome = await deps.transfer.submit(kind: item.kind, reportDate: item.day.date, payload: payload, bindingRef: item.bindingRef)
+        if outcome == .blocked(.signInNeeded), generation != signInGeneration { outcome = .notSubmitted }
         var supersedingRecord: RemoteVerifiedRecord?
         if outcome == .superseded, item.window == .completeDay {
             supersedingRecord = await deps.transfer.lastVerified(kind: item.kind, reportDate: item.day.date, bindingRef: item.bindingRef)

@@ -1,5 +1,6 @@
 import BackgroundExportApplication
 import BackgroundExportDomain
+import BackgroundExportFileQueue
 import DriveExportKit
 import Foundation
 import XCTest
@@ -40,6 +41,8 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private var choices = AutomaticExportSettingsModel.Choices(glucoseReadings: false, nutritionSourceBundleID: "example.source")
     private var binding: AutomaticExportBinding? = AutomaticExportBinding(accountID: "account-a", folderID: "folder-a",
                                                                           accountEmail: "person@example.invalid", folderName: "Health")
+    private let otherFolder = AutomaticExportBinding(accountID: "account-a", folderID: "folder-b",
+                                                     accountEmail: "person@example.invalid", folderName: "Other")
     private var mechanismCalls: [Bool] = []
     private var sourcesLoaded = true
     private var status = Readable()
@@ -48,7 +51,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
     private var keychain = MemoryKeychain()
 
     /// `reuse`: the same queue directory and mirror as the previous model (another build).
-    private func make(offered: Bool = true, reuse: Bool = false) -> AutomaticExportSettingsModel {
+    private func make(offered: Bool = true, reuse: Bool = false, notifier: ExportAlertsTests.Notifier? = nil) -> AutomaticExportSettingsModel {
         if !reuse {
             let root = FileManager.default.temporaryDirectory.appending(path: "automatic-export-settings-\(UUID().uuidString)")
             addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -75,6 +78,12 @@ final class AutomaticExportSettingsTests: XCTestCase {
             sourceName: { $0 == "example.source" ? "Invented Source" : nil },
             sourcesLoaded: { [unowned self] in self.sourcesLoaded },
             mechanisms: { [unowned self] in self.mechanismCalls.append($0) },
+            alerts: notifier.map { notifier in
+                ExportAlertCenter(notifier: notifier, store: ExportAlertStore(defaults: defaults),
+                                  isOn: { composition.offer.isOffered && (composition.mirror.isEnabled || composition.mirror.stoppedByQueue) },
+                                  read: { await composition.assessment(now: $0, remembered: $1) },
+                                  now: { Date(timeIntervalSince1970: 1_796_000_000) })
+            },
             now: { Date(timeIntervalSince1970: 1_796_000_000) }
         )
     }
@@ -216,6 +225,106 @@ final class AutomaticExportSettingsTests: XCTestCase {
         XCTAssertNotEqual(model.record?.bindingRef, first?.bindingRef)
         XCTAssertGreaterThan(model.record?.revision ?? 0, first?.revision ?? 0)
         XCTAssertFalse(model.rebindNoticeShown)
+    }
+
+    /// Reconnecting the confirmed account and folder after an expired session is not a new
+    /// destination (docs/export-reliability.md, 3.4).
+    func testReconnectingTheConfirmedAccountAndFolderAsksForNothing() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let before = model.record
+        await model.destinationRebound()
+        XCTAssertFalse(model.rebindNoticeShown)
+        XCTAssertEqual(model.rowDetail, .on)
+        XCTAssertEqual(model.record, before)
+    }
+
+    /// Another account with the same folder is a new destination.
+    func testReconnectingAnotherAccountStillAsksForConsent() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        binding = AutomaticExportBinding(accountID: "account-b", folderID: "folder-a", accountEmail: "other@example.invalid", folderName: "Health")
+        await model.destinationRebound()
+        XCTAssertTrue(model.rebindNoticeShown)
+        XCTAssertEqual(model.rowDetail, .needsAttention)
+    }
+
+    func testFixNowWithNothingWrongAsksForNoSignIn() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        var reconnects = 0
+        model.reconnect = { reconnects += 1 }
+        await model.fixNow()
+        XCTAssertEqual(reconnects, 0)
+        XCTAssertNil(model.assessment?.problem)
+        XCTAssertFalse(model.isFixing)
+    }
+
+    /// Fix now opens the sign-in when Google refused the session, instead of retrying without it.
+    func testFixNowReconnectsWhenGoogleRefusedTheSession() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        let day = ReportDay(date: try XCTUnwrap(model.record?.kinds.first).enabledOn,
+                            timeZoneID: BackgroundExportDiagnostic.reportingCalendar().timeZone.identifier)
+        let store = FileExportQueueStore(directory: directory, hashing: CryptoExportHashing(), protection: { _ in })
+        var state = try store.load()
+        state.tracks = [ExportTrack(key: ExportTrackKey(day: day, kind: .health), block: .signInNeeded)]
+        try store.commit(ExportQueueTransaction(state: state))
+        await model.refresh()
+        XCTAssertEqual(model.assessment?.problem, .signInNeeded)
+        var reconnects = 0
+        model.reconnect = { reconnects += 1 }
+        await model.fixNow()
+        XCTAssertEqual(reconnects, 1)
+    }
+
+    /// A corrupt queue clears the mirror, and the Export screen can still say what is wrong.
+    /// The alert outlives the mirror until the person turns automatic export off.
+    func testACorruptQueueStaysVisibleWithoutARecord() async throws {
+        let notifier = ExportAlertsTests.Notifier()
+        let model = make(notifier: notifier)
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        try Data("not json".utf8).write(to: directory.appending(path: "queue-state.json"))
+        await model.refresh()
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertFalse(model.hasRecord)
+        XCTAssertEqual(model.status, .queueNeedsAttention)
+        XCTAssertEqual(notifier.pending.first?.problem, .queue)
+        await model.turnOff()
+        XCTAssertTrue(notifier.pending.isEmpty)
+    }
+
+    /// Once the queue reads again, the person is asked; nothing turns on by itself, and the
+    /// confirmation takes the folder connected now.
+    func testAQueueThatReadsAgainAsksBeforeAutomaticExportGoesOn() async throws {
+        let notifier = ExportAlertsTests.Notifier()
+        let model = make(notifier: notifier)
+        await model.turnOn(kinds: [.health], interval: .fourHours)
+        let first = model.record?.bindingRef
+        let url = directory.appending(path: "queue-state.json")
+        let good = try Data(contentsOf: url)
+        try Data("not json".utf8).write(to: url)
+        await model.refresh()
+        try good.write(to: url)
+        mechanismCalls = []
+        await model.refresh()
+        XCTAssertFalse(model.composition.mirror.isEnabled)
+        XCTAssertEqual(mechanismCalls, [])
+        XCTAssertTrue(model.needsReconfirmation)
+        XCTAssertEqual(model.rowDetail, .needsAttention)
+        XCTAssertEqual(model.assessment?.problem, .stopped)
+        XCTAssertEqual(notifier.pending.first?.problem, .stopped)
+
+        binding = otherFolder
+        await model.turnOn(kinds: [.health], interval: .fourHours)
+        XCTAssertTrue(model.composition.mirror.isEnabled)
+        XCTAssertFalse(model.needsReconfirmation)
+        XCTAssertNotEqual(model.record?.bindingRef, first)
+        XCTAssertNil(model.assessment?.problem)
+
+        await model.turnOff()
+        XCTAssertFalse(model.composition.mirror.stoppedByQueue)
+        XCTAssertTrue(notifier.pending.isEmpty)
     }
 
     func testARebindingWithNoRecordWritesNothing() async {
@@ -460,7 +569,11 @@ final class AutomaticExportSettingsTests: XCTestCase {
     func testReconfirmingOnTheSameBindingClearsTheDestinationBlock() async {
         let model = make()
         await model.turnOn(kinds: [.health], interval: .oneHour)
+        let confirmed = binding
+        binding = otherFolder
         await model.destinationRebound()
+        XCTAssertEqual(model.rowDetail, .needsAttention)
+        binding = confirmed
         await model.turnOn(kinds: [.health], interval: .oneHour)
         guard case let .recorded(_, kinds, _) = model.status else { return XCTFail("recorded") }
         XCTAssertFalse(kinds.contains { if case .personNeeded(.chooseFolder, _) = $0.line { true } else { false } })
@@ -498,6 +611,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
     func testTheReconfirmActionSurvivesARelaunch() async {
         let first = make()
         await first.turnOn(kinds: [.health], interval: .oneHour)
+        binding = otherFolder
         await first.destinationRebound()
         let relaunched = make(reuse: true)
         await relaunched.refresh()

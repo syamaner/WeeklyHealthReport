@@ -29,7 +29,7 @@ struct AutomaticExportSettingsView: View {
 
             if model.needsReconfirmation {
                 Section {
-                    Button(AutomaticExportText.folderChanged) { consentShown = true }
+                    Button(model.stoppedByQueue ? AutomaticExportText.Alert.confirmAgain : AutomaticExportText.folderChanged) { consentShown = true }
                         .disabled(model.currentBinding == nil)
                 }
             }
@@ -45,6 +45,7 @@ struct AutomaticExportSettingsView: View {
                         ForEach(AutomaticExportText.Interval.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                 }
+                Section("Status") { AutomaticExportHealthRows(model: model, linksToSettings: false) }
                 Section("Confirmed inclusions") {
                     LabeledContent("Glucose readings", value: record.healthInclusions.glucoseReadings ? "Included" : "Not included")
                     LabeledContent("Nutrition source", value: model.nutritionSourceRowValue(record.healthInclusions.nutritionSourceBundleID))
@@ -150,9 +151,16 @@ struct AutomaticExportStatusSection: View {
 
     var body: some View {
         Group {
+            // The record cannot be read from a corrupt queue, so the problem is shown without it.
+            if !model.hasRecord, model.status == .queueNeedsAttention {
+                Section("Automatic export") {
+                    Label(AutomaticExportText.Alert.problem("queue"), systemImage: "exclamationmark.triangle")
+                }
+            }
             if model.hasRecord {
                 Section("Automatic export") {
                     LabeledContent("Status", value: model.isOn ? "On" : "Off")
+                    if model.isOn { AutomaticExportHealthRows(model: model) }
                     ForEach(model.kindRows) { row in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle)
@@ -174,6 +182,78 @@ struct AutomaticExportStatusSection: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// What is wrong, each file's last upload, the days still to send and Fix now
+/// (docs/export-reliability.md 5.3).
+struct AutomaticExportHealthRows: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+    /// False on the Automatic export screen, which has these actions itself.
+    var linksToSettings = true
+
+    var body: some View {
+        if let assessment = model.assessment {
+            if let problem = assessment.problem {
+                Label(AutomaticExportText.Alert.problem(problem.rawValue), systemImage: "exclamationmark.triangle")
+            }
+            ForEach((model.record?.kinds.map(\.kind) ?? []).sorted(), id: \.self) { kind in
+                LabeledContent(
+                    kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle,
+                    value: AutomaticExportText.Alert.lastUpload(
+                        assessment.lastSuccess[kind]?.formatted(date: .abbreviated, time: .shortened))
+                )
+            }
+            if !assessment.unsentDays.isEmpty {
+                Text(AutomaticExportText.Alert.stillToSend(assessment.unsentDays.map {
+                    DailyExportDayLabel.previousDay(reportDate: $0.day.date, locale: .autoupdatingCurrent)
+                }))
+            }
+            if assessment.problem == .destination {
+                if linksToSettings { NavigationLink(AutomaticExportText.Alert.confirmFolder, value: AppRoute.automaticExport) }
+            } else {
+                if [.stopped, .unconfirmedUpload, .nutritionSourceMissing].contains(assessment.problem), linksToSettings {
+                    NavigationLink(AutomaticExportText.Alert.openAutomaticExport, value: AppRoute.automaticExport)
+                }
+                if let next = assessment.nextAttemptAt {
+                    Text(AutomaticExportText.Alert.nextTry(next.formatted(date: .abbreviated, time: .shortened)))
+                }
+                if assessment.fixNowHelps {
+                    Button(model.isFixing ? AutomaticExportText.Alert.fixing : AutomaticExportText.Alert.fixNow) {
+                        Task { await model.fixNow() }
+                    }
+                    .disabled(model.isFixing)
+                }
+            }
+        }
+        if let alerts = model.alerts { ExportAlertPermissionRow(alerts: alerts) }
+    }
+}
+
+/// Asks for notifications in context: only here, never at launch.
+struct ExportAlertPermissionRow: View {
+    @ObservedObject var alerts: ExportAlertCenter
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            switch alerts.permission {
+            case .notAsked:
+                Button(AutomaticExportText.Alert.allow) { Task { await alerts.requestPermission() } }
+            case .allowed:
+                LabeledContent(AutomaticExportText.Alert.allowed, value: "On")
+            case .denied:
+                Text(AutomaticExportText.Alert.denied).foregroundStyle(.secondary)
+                Button(AutomaticExportText.Alert.openSettings) {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+            }
+        }
+        .task { await alerts.refreshPermission() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await alerts.refreshPermission() } }
         }
     }
 }

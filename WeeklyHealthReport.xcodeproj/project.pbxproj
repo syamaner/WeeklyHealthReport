@@ -10,6 +10,7 @@
 		BE0560D00000000000000012 /* AutomaticExportReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000012 /* AutomaticExportReviewTests.swift */; };
 		BE0560D00000000000000011 /* AutomaticExportRecordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000011 /* AutomaticExportRecordsTests.swift */; };
 		BE0560D00000000000000010 /* AutomaticExportSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */; };
+		BE0560D000000000000000A2 /* ExportAlertsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C000000000000000A2 /* ExportAlertsTests.swift */; };
 		BE0560D00000000000000009 /* AutomaticExportSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */; };
 		BE0560D00000000000000008 /* AutomaticExportSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */; };
 		BE0560D00000000000000007 /* AutomaticExportText.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000007 /* AutomaticExportText.swift */; };
@@ -19,6 +20,7 @@
 		BE0560D00000000000000003 /* AutomaticExportPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000003 /* AutomaticExportPlatformTests.swift */; };
 		BE0560D00000000000000002 /* AutomaticExportPlatformSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000002 /* AutomaticExportPlatformSupport.swift */; };
 		BE0560D00000000000000001 /* AutomaticExportOffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C00000000000000001 /* AutomaticExportOffer.swift */; };
+		BE0560D000000000000000A1 /* ExportAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560C000000000000000A1 /* ExportAlerts.swift */; };
 		BE0560B00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */; };
 		BE0560B00000000000000025 /* BackgroundExportPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */; };
 		BE0560B00000000000000024 /* AppRootTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0560A00000000000000024 /* AppRootTests.swift */; };
@@ -225,6 +227,7 @@
 		BE0560C00000000000000012 /* AutomaticExportReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportReviewTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000011 /* AutomaticExportRecordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportRecordsTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsTests.swift; sourceTree = "<group>"; };
+		BE0560C000000000000000A2 /* ExportAlertsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportAlertsTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000009 /* AutomaticExportSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsView.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000008 /* AutomaticExportSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportSettingsModel.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000007 /* AutomaticExportText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportText.swift; sourceTree = "<group>"; };
@@ -234,6 +237,7 @@
 		BE0560C00000000000000003 /* AutomaticExportPlatformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportPlatformTests.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000002 /* AutomaticExportPlatformSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportPlatformSupport.swift; sourceTree = "<group>"; };
 		BE0560C00000000000000001 /* AutomaticExportOffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomaticExportOffer.swift; sourceTree = "<group>"; };
+		BE0560C000000000000000A1 /* ExportAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportAlerts.swift; sourceTree = "<group>"; };
 		BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportDiagnosticSummaryTests.swift; sourceTree = "<group>"; };
 		BE0560A00000000000000025 /* BackgroundExportPlatformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExportPlatformTests.swift; sourceTree = "<group>"; };
 		BE0560A00000000000000024 /* AppRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRootTests.swift; sourceTree = "<group>"; };
@@ -458,6 +462,7 @@
 			children = (
 				BE0560C00000000000000002 /* AutomaticExportPlatformSupport.swift */,
 				BE0560C00000000000000001 /* AutomaticExportOffer.swift */,
+				BE0560C000000000000000A1 /* ExportAlerts.swift */,
 				BE0560A00000000000000006 /* BackgroundExportDiagnosticLog.swift */,
 				BE0560A00000000000000005 /* BackgroundExportDiagnosticCapture.swift */,
 				BE0560A00000000000000004 /* BackgroundExportPlatform.swift */,
@@ -591,6 +596,7 @@
 				BE0560C00000000000000012 /* AutomaticExportReviewTests.swift */,
 				BE0560C00000000000000011 /* AutomaticExportRecordsTests.swift */,
 				BE0560C00000000000000010 /* AutomaticExportSettingsTests.swift */,
+				BE0560C000000000000000A2 /* ExportAlertsTests.swift */,
 				BE0560C00000000000000006 /* AutomaticExportCompositionTests.swift */,
 				BE0560C00000000000000003 /* AutomaticExportPlatformTests.swift */,
 				BE0560A00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift */,
@@ -897,6 +903,7 @@
 				BE0560D00000000000000004 /* AutomaticExportComposition.swift in Sources */,
 				BE0560D00000000000000002 /* AutomaticExportPlatformSupport.swift in Sources */,
 				BE0560D00000000000000001 /* AutomaticExportOffer.swift in Sources */,
+				BE0560D000000000000000A1 /* ExportAlerts.swift in Sources */,
 				BE0560B00000000000000008 /* BackgroundExportDiagnosticsView.swift in Sources */,
 				BE0560B00000000000000072 /* SyntheticTransferCheckView.swift in Sources */,
 				BE0560B00000000000000007 /* BackgroundExportDiagnosticSummary.swift in Sources */,
@@ -1013,6 +1020,7 @@
 				BE0560D00000000000000012 /* AutomaticExportReviewTests.swift in Sources */,
 				BE0560D00000000000000011 /* AutomaticExportRecordsTests.swift in Sources */,
 				BE0560D00000000000000010 /* AutomaticExportSettingsTests.swift in Sources */,
+				BE0560D000000000000000A2 /* ExportAlertsTests.swift in Sources */,
 				BE0560D00000000000000006 /* AutomaticExportCompositionTests.swift in Sources */,
 				BE0560D00000000000000003 /* AutomaticExportPlatformTests.swift in Sources */,
 				BE0560B00000000000000026 /* BackgroundExportDiagnosticSummaryTests.swift in Sources */,

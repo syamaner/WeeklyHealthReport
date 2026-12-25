@@ -382,6 +382,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     private let preparationOrchestrator = DailyExportPreparationOrchestrator()
     private var account: DailyDriveAccount?
     private var identityRecoveryRequired = false
+    /// Whether the last `connect()` ended with Google accepting the sign-in.
+    private var googleAccepted = false
 
     private var activeDestination: DailyDestinationBinding? {
         destinationCoordinator.activeDestination(for: account?.id)
@@ -525,13 +527,18 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     func connect() async {
         // Connecting another account changes the bound pair: automatic export asks for consent
         // again (P3 invariant review question).
+        googleAccepted = false
         await noticingRebinding { await performConnect() }
+        // Only once a rebinding has been noticed, so nothing runs under a consent for another
+        // account or folder.
+        if googleAccepted { await automaticExportHooks?.reconnected() }
     }
 
     private func performConnect() async {
         await run("Opening Google consent…") {
             let result = try await self.authorize(.connect)
             self.accept(account: result.account)
+            self.googleAccepted = true
             await self.automaticExportHooks?.signedIn()
             let state = await self.preparationOrchestrator.prepareAfterGoogleConnection(
                 context: DailyExportGoogleContext(
@@ -1630,4 +1637,6 @@ struct AutomaticExportSessionHooks {
     var turnOff: @MainActor () async -> Void
     var destinationRebound: @MainActor () async -> Void
     var signedIn: @MainActor () async -> Void
+    /// After `signedIn`, once any rebinding has been noticed.
+    var reconnected: @MainActor () async -> Void = {}
 }

@@ -46,6 +46,8 @@ final class AutomaticExportMirrorStore: @unchecked Sendable {
         static let enabled = "background-export.automatic.enabled.v1"
         static let interval = "background-export.automatic.interval.v1"
         static let all = [enabled, interval]
+        /// The switch went off because the queue could not be read, not because anyone chose it.
+        static let stoppedByQueue = "background-export.automatic.stopped-by-queue.v1"
     }
 
     private let defaults: UserDefaults
@@ -64,7 +66,20 @@ final class AutomaticExportMirrorStore: @unchecked Sendable {
     func setEnabled(interval: BackgroundExportDomain.ExportInterval) {
         defaults.set(interval.rawValue, forKey: Key.interval)
         defaults.set(true, forKey: Key.enabled)
+        defaults.removeObject(forKey: Key.stoppedByQueue)
     }
+
+    /// Off because of the queue. It stays off until the person confirms automatic export again;
+    /// everything else that clears the mirror ends this.
+    var stoppedByQueue: Bool { defaults.bool(forKey: Key.stoppedByQueue) }
+
+    func stopForQueue() {
+        let wasOn = isEnabled || stoppedByQueue
+        clear()
+        if wasOn { markStoppedByQueue() }
+    }
+
+    func markStoppedByQueue() { defaults.set(true, forKey: Key.stoppedByQueue) }
 
     func setInterval(_ interval: BackgroundExportDomain.ExportInterval) {
         guard isEnabled else { return }
@@ -74,7 +89,7 @@ final class AutomaticExportMirrorStore: @unchecked Sendable {
     /// Cleared before the protected record is written (turning off), and whenever a readable
     /// load finds no record or a disabled one.
     func clear() {
-        Key.all.forEach(defaults.removeObject(forKey:))
+        (Key.all + [Key.stoppedByQueue]).forEach(defaults.removeObject(forKey:))
     }
 }
 
@@ -132,6 +147,26 @@ final class AutomaticExportScheduling: ExportRunScheduling, @unchecked Sendable 
     }
 }
 
+/// Whether this version of the app has completed a run yet (docs/export-reliability.md 5.4).
+struct AutomaticExportUpdateCheck: @unchecked Sendable {
+    static let key = "background-export.checked-version.v1"
+    let version: String
+    let defaults: UserDefaults
+
+    init(version: String, defaults: UserDefaults = .standard) {
+        self.version = version
+        self.defaults = defaults
+    }
+
+    static func current(_ bundle: Bundle = .main) -> AutomaticExportUpdateCheck {
+        let value = { (key: String) in bundle.object(forInfoDictionaryKey: key) as? String ?? "" }
+        return AutomaticExportUpdateCheck(version: value("CFBundleShortVersionString") + " " + value("CFBundleVersion"))
+    }
+
+    var isDue: Bool { defaults.string(forKey: Self.key) != version }
+    func done() { defaults.set(version, forKey: Self.key) }
+}
+
 // MARK: - Opportunity sources (D7, D8, D10)
 
 /// The run side the opportunity sources reach: the coordinator, through the composition.
@@ -165,6 +200,11 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
     private let holdBackgroundTime: @MainActor (String, @escaping @MainActor () -> Void) -> @MainActor () -> Void
     private let isHostedTest: Bool
     private let settleSubmissions: @MainActor () async -> Void
+    private let updateCheck: AutomaticExportUpdateCheck?
+    private let updateCheckDelay: Duration
+    /// A person's run waiting its turn: the alerts are judged by its result, not the run before it.
+    private var personRunWaiting = false
+    private let runFinished: @MainActor () async -> Void
     private let makeToken: () -> String
     private var mirrorUnreadableAtLaunch = false
     private var downgradePending = false
@@ -184,8 +224,14 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         holdBackgroundTime: (@MainActor (String, @escaping @MainActor () -> Void) -> @MainActor () -> Void)? = nil,
         isHostedTest: Bool = BackgroundExportHostEnvironment.isHostedUnitTest,
         settleSubmissions: @escaping @MainActor () async -> Void = {},
+        updateCheck: AutomaticExportUpdateCheck? = nil,
+        updateCheckDelay: Duration = .seconds(3),
+        runFinished: @escaping @MainActor () async -> Void = {},
         makeToken: @escaping () -> String = { UUID().uuidString }
     ) {
+        self.updateCheck = updateCheck
+        self.updateCheckDelay = updateCheckDelay
+        self.runFinished = runFinished
         self.settleSubmissions = settleSubmissions
         self.makeToken = makeToken
         self.offer = offer
@@ -217,16 +263,36 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
             platform?.applyDeliveryMarkerRule(diagnosticMayBeOn: diagnosticMayBeOn())
             downgradePending = true
             turnOffDowngradeIfReadable()
+            Task { await self.runFinished() }
             return
         }
         if mirror.isEnabled {
             startMechanisms()
+            // The first launch of a new version checks the whole path at once, rather than at the
+            // next opportunity (docs/export-reliability.md 5.4).
+            // iOS may have launched it in the background, so it keeps the background budget (D7).
+            if updateCheck?.isDue == true {
+                // The task or change iOS launched the app for goes first and counts as the check.
+                Task {
+                    try? await Task.sleep(for: self.updateCheckDelay)
+                    guard self.updateCheck?.isDue == true, self.isEffectivelyOn else { return }
+                    await self.run(.foreground, readsFinished: nil, budgeted: true)
+                }
+            }
         } else if !isReadable() {
             // UserDefaults may read as defaults before the first unlock: decide again once.
             mirrorUnreadableAtLaunch = true
         } else {
             platform?.applyDeliveryMarkerRule(diagnosticMayBeOn: diagnosticMayBeOn())
+            reportQueueProblem()
         }
+    }
+
+    /// The switch is off because of the queue, which an update may have made readable again: the
+    /// alert follows what the queue says now. Only the person turns automatic export on again.
+    private func reportQueueProblem() {
+        guard offer.isOffered, mirror.stoppedByQueue else { return }
+        Task { await self.runFinished() }
     }
 
     /// Observers and requests for a mirror that reads on (launch, or turning on).
@@ -262,7 +328,7 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         turnOffDowngradeIfReadable()
         if mirrorUnreadableAtLaunch, isReadable() {
             mirrorUnreadableAtLaunch = false
-            if isEffectivelyOn { startMechanisms() }
+            if isEffectivelyOn { startMechanisms() } else { reportQueueProblem() }
         }
         forward(.protectedDataAvailable)
     }
@@ -283,6 +349,19 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
     func graphBuilt() {
         guard !isHostedTest else { return }
         turnOffDowngradeIfReadable()
+    }
+
+    /// The person signed in again or chose Fix now. A run already under way may have started before
+    /// that, so this waits for it and runs again.
+    func personAskedToRun() async {
+        guard !isHostedTest else { return }
+        personRunWaiting = true
+        for _ in 0..<60 {
+            guard isEffectivelyOn, await run(.foreground, readsFinished: nil) == .coalesced else { break }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        personRunWaiting = false
+        await runFinished()
     }
 
     private func forward(_ trigger: ExportTrigger) {
@@ -322,17 +401,20 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
     /// HealthKit completion, and ends it when the run ends; the assertion's expiry calls
     /// `expire()` (D7, H4, L1). Deadlines: none for a processing task or a run while active;
     /// 20 seconds for every other background opportunity (D7).
-    private func run(_ trigger: ExportTrigger, readsFinished: (@MainActor () -> Void)?, token taskToken: String? = nil) async {
+    @discardableResult
+    private func run(_ trigger: ExportTrigger, readsFinished: (@MainActor () -> Void)?, token taskToken: String? = nil,
+                     budgeted: Bool = false) async -> ExportRunSummary.Stop? {
         prepareGraph()
         guard let runner = runner() else {
             readsFinished?()
-            return
+            return nil
         }
         forwarded.append(trigger)
         let receivedAt = now()
         let background = !isActive()
         let deadline: Date? = switch trigger {
-        case .scheduledProcessing, .foreground, .healthKitChange: nil
+        case .foreground: budgeted ? receivedAt.addingTimeInterval(Self.backgroundBudget) : nil
+        case .scheduledProcessing, .healthKitChange: nil
         case .scheduledRefresh: receivedAt.addingTimeInterval(Self.backgroundBudget)
         case .protectedDataAvailable, .localDataChange: background ? receivedAt.addingTimeInterval(Self.backgroundBudget) : nil
         }
@@ -354,6 +436,10 @@ final class AutomaticExportOpportunities: AutomaticExportPlatformClient {
         }
         // Submissions settle before the task completes or background time ends (F2).
         await settleSubmissions()
+        if ![.locked, .coalesced, .expired].contains(summary.stop) { updateCheck?.done() }
+        // Folded into another run, or about to be followed by the person's: that one decides.
+        if summary.stop != .coalesced, !personRunWaiting { await runFinished() }
         endAssertion?()
+        return summary.stop
     }
 }

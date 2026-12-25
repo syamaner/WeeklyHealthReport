@@ -26,14 +26,25 @@ final class AutomaticExportSettingsModel: ObservableObject {
     @Published private(set) var pending: PendingCounts?
     /// Previous days that may be incomplete in Drive and can still be exported by hand.
     @Published private(set) var missedDays: [ExportMissedDay] = []
+    /// The problem, last uploads and days still to send, nil while off or unreadable.
+    @Published private(set) var assessment: ExportAssessment?
+    @Published private(set) var isFixing = false
+    let alerts: ExportAlertCenter?
+    private let runNow: @MainActor () async -> Void
+    /// Opens Google's sign-in, set by the app graph.
+    var reconnect: @MainActor () async -> Void = {}
     @Published private(set) var message: String?
     @Published private(set) var rebindNoticeShown = false
+
+    /// The queue problem turned the switch off; the confirmation takes the destination connected now.
+    var stoppedByQueue: Bool { composition.mirror.stoppedByQueue }
 
     /// The re-confirm action shows while the stored state has a rebinding's destination block
     /// on a chosen kind, so it survives a relaunch (review I3).
     var needsReconfirmation: Bool {
         if rebindNoticeShown { return true }
         guard case let .recorded(enabled, kinds, _) = status, enabled else { return false }
+        if stoppedByQueue { return true }
         return kinds.contains { if case .personNeeded(.chooseFolder, _) = $0.line { true } else { false } }
     }
 
@@ -74,8 +85,12 @@ final class AutomaticExportSettingsModel: ObservableObject {
         sourceName: @escaping @MainActor (String?) -> String? = { _ in nil },
         sourcesLoaded: @escaping @MainActor () -> Bool = { true },
         mechanisms: @escaping @MainActor (Bool) -> Void = { _ in },
+        alerts: ExportAlertCenter? = nil,
+        runNow: @escaping @MainActor () async -> Void = {},
         now: @escaping () -> Date = Date.init
     ) {
+        self.alerts = alerts
+        self.runNow = runNow
         self.composition = composition
         self.binding = binding
         self.choices = choices
@@ -107,7 +122,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
                 default: false
                 }
             }
-            return attention || rebindNoticeShown ? .needsAttention : .on
+            return attention || needsReconfirmation ? .needsAttention : .on
         case .noRecord, .unreadable: return .off
         }
     }
@@ -184,8 +199,41 @@ final class AutomaticExportSettingsModel: ObservableObject {
         // Judged from the status alone: `record` is a separate load, so an unlock between the two
         // could leave it nil beside a readable, enabled status and stop automatic export.
         switch status {
-        case .noRecord, .queueNeedsAttention, .recorded(enabled: false, _, _): composition.mirror.clear()
+        case .noRecord, .recorded(enabled: false, _, _): composition.mirror.clear()
+        case .queueNeedsAttention: composition.mirror.stopForQueue()
         case .unreadable, .recorded(enabled: true, _, _): break
+        }
+        if case let .on(current) = await composition.assessment(now: now(), remembered: alerts?.rememberedSuccesses ?? [:]) {
+            assessment = current
+        } else {
+            assessment = nil
+        }
+        await alerts?.evaluate()
+    }
+
+    // MARK: Fix now (docs/export-reliability.md 5.3)
+
+    /// Signs in again when that is the problem; otherwise resets retries, as Retry does for one
+    /// day, and runs. A changed folder has its own confirmation and is never confirmed here.
+    func fixNow() async {
+        guard !isFixing, isOn else { return }
+        isFixing = true
+        defer { isFixing = false }
+        if assessment?.problem == .signInNeeded {
+            await reconnect()
+        } else {
+            _ = await composition.coordinator.personRetryAll()
+            await runNow()
+        }
+        await refresh()
+    }
+
+    /// Google accepted a sign-in and any change of destination has been noticed: send what is due.
+    func reconnected() {
+        guard isOn, !needsReconfirmation else { return }
+        Task {
+            await runNow()
+            await refresh()
         }
     }
 
@@ -269,11 +317,13 @@ final class AutomaticExportSettingsModel: ObservableObject {
         // Like Retry, a confirmation clears `internal` (spec 4.7): a corrupt binding document it
         // replaced is gone, and any unrelated cause blocks again on the next attempt (#628).
         let internalCleared = await composition.coordinator.causeCleared(.internal)
+        // The confirmation takes the nutrition source chosen now, so a missing one is read again.
+        let sourceCleared = await composition.coordinator.causeCleared(.nutritionSourceMissing)
         mechanisms(true)
         await refresh()
         // The record is on, but a block the queue could not clear would still stop exports: say
         // so rather than report a clean success; confirming again clears it (#628 review).
-        if !(destinationCleared && internalCleared) { message = AutomaticExportText.unlockAndRetry }
+        if !(destinationCleared && internalCleared && sourceCleared) { message = AutomaticExportText.unlockAndRetry }
         return true
     }
 
@@ -305,14 +355,21 @@ final class AutomaticExportSettingsModel: ObservableObject {
 
     func destinationRebound() async {
         let stored = await composition.coordinator.consentRecord()
-        guard stored?.enabled == true else { return }
+        guard let stored, stored.enabled else { return }
+        // Reconnecting the account and folder the person already confirmed is not a new
+        // destination: after an expired session the controller knows no account until the sign-in,
+        // so it sees a change where there is none (docs/export-reliability.md). A binding that
+        // cannot be read still asks for confirmation.
+        if let current = binding(), let reference = stored.bindingRef,
+           let confirmed = try? composition.bindings?.binding(for: reference),
+           confirmed.accountID == current.accountID, confirmed.folderID == current.folderID { return }
         _ = await composition.coordinator.destinationRebound()
         rebindNoticeShown = true
         await refresh()
     }
 
     func signedIn() async {
-        _ = await composition.coordinator.causeCleared(.signInNeeded)
+        _ = await composition.coordinator.personSignedIn()
         await refresh()
     }
 
@@ -360,6 +417,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         // The last readable record when the queue cannot be read now.
         let stored = await composition.coordinator.consentRecord()
         let record = stored ?? self.record
+        let stopped = composition.mirror.stoppedByQueue
         composition.mirror.clear()
         mechanisms(false)
         let outcome = await composition.coordinator.resetQueue(
@@ -371,7 +429,9 @@ final class AutomaticExportSettingsModel: ObservableObject {
         switch outcome {
         case .reset, .nothingToReset: break
         case .busy, .unavailable, .failed:
-            if isOffered, let record, record.enabled {
+            if stopped {
+                composition.mirror.markStoppedByQueue()
+            } else if isOffered, let record, record.enabled {
                 composition.mirror.setEnabled(interval: record.interval)
                 mechanisms(true)
             }
@@ -384,6 +444,7 @@ final class AutomaticExportSettingsModel: ObservableObject {
         case .failed: "The queue could not be reset."
         }
         await refreshDeveloperTools()
+        await alerts?.evaluate()
     }
 
     /// Removes one retained payload, after a confirmation that it cannot be undone.

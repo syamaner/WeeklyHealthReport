@@ -61,7 +61,8 @@ public enum ExportRetryPolicy {
         next.attempts += 1
         if next.attempts >= maxAttempts {
             next.block = .retryLimit
-            next.nextAttemptAt = nil
+            // Google's own delay is kept, so releasing the limit early does not cut it short.
+            next.nextAttemptAt = retryAfter.flatMap { $0 > 0 ? now.addingTimeInterval(min($0, retryAfterCap)) : nil }
         } else {
             next.nextAttemptAt = now.addingTimeInterval(
                 delay(beforeAttempt: next.attempts + 1, jitterUnit: jitterUnit, retryAfter: retryAfter)
@@ -97,6 +98,14 @@ public enum ExportRetryPolicy {
         next.attempts = 0
         next.nextAttemptAt = nil
         if next.block == .retryLimit { next.block = nil }
+        return next
+    }
+
+    /// A sign-in or Fix now, for every track at once: attempts reset and a retry limit clears, but a
+    /// delay still running stays, because it may be Google's own `Retry-After`.
+    public static func personReleasedAll(_ track: ExportTrack) -> ExportTrack {
+        var next = personRetry(track)
+        next.nextAttemptAt = track.nextAttemptAt
         return next
     }
 

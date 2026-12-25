@@ -68,7 +68,9 @@ final class AppGraph: AppGraphHandling {
     ///   person's saved note or Log action (docs/background-export-v1-p3.md D8).
     init(launchLatch: LaunchActivationLatch, localDataChanged: @escaping @MainActor () -> Void = {},
          automaticExport: AutomaticExportComposition? = nil, automaticExportScreens: AutomaticExportComposition? = nil,
-         automaticExportMechanisms: @escaping @MainActor (Bool) -> Void = { _ in }) {
+         automaticExportMechanisms: @escaping @MainActor (Bool) -> Void = { _ in },
+         automaticExportAlerts: ExportAlertCenter? = nil,
+         automaticExportRunNow: @escaping @MainActor () async -> Void = {}) {
         self.launchLatch = launchLatch
         self.automaticExport = automaticExport
         self.automaticExportScreens = automaticExportScreens ?? automaticExport
@@ -97,7 +99,13 @@ final class AppGraph: AppGraphHandling {
                                          },
                                          // Only Export preparation fills the list (revision 10).
                                          sourcesLoaded: { [weak session] in session?.nutritionSources.isEmpty == false },
-                                         mechanisms: automaticExportMechanisms)
+                                         mechanisms: automaticExportMechanisms,
+                                         alerts: automaticExportAlerts, runNow: automaticExportRunNow)
+        }
+        // The session ignores a request made while it prepares the Export screen, so wait for it.
+        production?.reconnect = { [weak session] in
+            for _ in 0..<60 where session?.busy == true { try? await Task.sleep(for: .milliseconds(500)) }
+            await session?.connect()
         }
         var screensModel = production
         #if DEBUG
@@ -124,7 +132,8 @@ final class AppGraph: AppGraphHandling {
             dailyExport.automaticExportHooks = AutomaticExportSessionHooks(
                 turnOff: { [weak production] in await production?.turnOff() },
                 destinationRebound: { [weak production] in await production?.destinationRebound() },
-                signedIn: { [weak production] in await production?.signedIn() }
+                signedIn: { [weak production] in await production?.signedIn() },
+                reconnected: { [weak production] in production?.reconnected() }
             )
         }
         settings = WeeklyHealthReportApp.makeSettings(

@@ -246,10 +246,19 @@ final class DailyHealthExportTests: XCTestCase {
         )
     }
 
-    func testProductionCredentialClassifierKeepsAmbiguousAndUnknownErrorsIndeterminate() {
+    func testProductionCredentialClassifierReadsARefusedRefreshAsExpired() {
         XCTAssertEqual(
             AppAuthDriveSession.classify(
                 NSError(domain: OIDOAuthTokenErrorDomain, code: -10)
+            ),
+            .expired
+        )
+    }
+
+    func testProductionCredentialClassifierKeepsAmbiguousAndUnknownErrorsIndeterminate() {
+        XCTAssertEqual(
+            AppAuthDriveSession.classify(
+                NSError(domain: OIDOAuthTokenErrorDomain, code: -2)
             ),
             .indeterminate
         )
@@ -287,7 +296,7 @@ final class DailyHealthExportTests: XCTestCase {
             (
                 "token",
                 NSError(domain: OIDOAuthTokenErrorDomain, code: -10),
-                .indeterminate
+                .expired
             )
         ] {
             XCTAssertThrowsError(

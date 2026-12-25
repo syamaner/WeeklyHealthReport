@@ -123,6 +123,13 @@ final class AppAuthDriveSessionTests: XCTestCase {
             AppAuthDriveSession.classify(
                 NSError(domain: OIDOAuthTokenErrorDomain, code: -10)
             ),
+            .expired,
+            "a refused refresh needs a new sign-in, never a retry"
+        )
+        XCTAssertEqual(
+            AppAuthDriveSession.classify(
+                NSError(domain: OIDOAuthTokenErrorDomain, code: -2)
+            ),
             .indeterminate
         )
         XCTAssertEqual(
@@ -143,7 +150,7 @@ final class AppAuthDriveSessionTests: XCTestCase {
                 error: NSError(domain: OIDOAuthTokenErrorDomain, code: -10)
             )
         ) { error in
-            XCTAssertEqual(error as? DailyDriveCredentialFailure, .indeterminate)
+            XCTAssertEqual(error as? DailyDriveCredentialFailure, .expired)
         }
     }
 

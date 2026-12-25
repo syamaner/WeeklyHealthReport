@@ -106,6 +106,23 @@ final class AppNavigationCoordinator: ObservableObject {
         append(.settings)
     }
 
+    /// A tapped export alert, which can arrive before the stored destination is restored.
+    private var opensExportAfterRestore = false
+
+    /// Opens Export over whatever is showing, so nothing being entered is lost.
+    func openExportFromAlert() {
+        guard hasRestored else {
+            opensExportAfterRestore = true
+            return
+        }
+        restoreProtectedPath()
+        if let index = path.firstIndex(of: .dailyExport) {
+            replacePath(Array(path[...index]))
+        } else {
+            append(.dailyExport)
+        }
+    }
+
     func protectCurrentPath() {
         guard protectedPath == nil, !path.isEmpty else { return }
         protectedPath = path
@@ -126,6 +143,10 @@ final class AppNavigationCoordinator: ObservableObject {
             hasDraft: hasDraft,
             availableRoutes: availableRoutes
         ))
+        if opensExportAfterRestore {
+            opensExportAfterRestore = false
+            openExportFromAlert()
+        }
     }
 
     /// Called after every path change once restored. Popping to Home stores
