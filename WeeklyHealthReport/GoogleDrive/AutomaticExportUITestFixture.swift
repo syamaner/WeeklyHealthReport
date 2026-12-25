@@ -78,6 +78,7 @@ enum AutomaticExportUITestFixture {
         }
         func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,
                            orderingToken: String) async -> ReconcileOutcome { .unknown }
+        func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? { [:] }
         func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? { nil }
         func requestCancellationOfAutomaticWork() async {}
         func reconcileRetained(kind: ExportFileKind, reportDate: String, expectedSHA256: String) async -> [ReconcileOutcome] { [] }

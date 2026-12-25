@@ -253,6 +253,9 @@ public protocol ExportTransferring: Sendable {
     func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,
                        orderingToken: String) async -> ReconcileOutcome
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord?
+    /// What the Drive registry holds for every date of `kind`, for the bound folder. Read locally in
+    /// one go, with no request; nil when it cannot be read.
+    func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]?
     /// The adapter owns its operation tokens and cancels only automatic work.
     func requestCancellationOfAutomaticWork() async
     /// Never submits. For a payload kept in `retained/` (P3 gate D17): for every known binding

@@ -259,6 +259,11 @@ final class AutomaticExportTransferForwarder: ExportTransferring, @unchecked Sen
                                            expectedSHA256: expectedSHA256, orderingToken: orderingToken)
     }
 
+    func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? {
+        guard let current else { return nil }
+        return await current.recordedDays(kind: kind, bindingRef: bindingRef)
+    }
+
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? {
         await current?.lastVerified(kind: kind, reportDate: reportDate, bindingRef: bindingRef)
     }

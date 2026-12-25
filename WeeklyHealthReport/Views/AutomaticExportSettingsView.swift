@@ -7,6 +7,7 @@ import SwiftUI
 struct AutomaticExportSettingsView: View {
     @ObservedObject var model: AutomaticExportSettingsModel
     @State private var consentShown = false
+    @State private var editing = false
     @State private var checking = false
     @State private var checkResult: String?
 
@@ -34,6 +35,13 @@ struct AutomaticExportSettingsView: View {
                 }
             }
 
+            if model.canConfirmOlderDays {
+                Section {
+                    Button(AutomaticExportText.confirmOlderDays) { consentShown = true }
+                        .disabled(model.currentBinding == nil)
+                }
+            }
+
             if model.isOn, let record = model.record {
                 Section("Files") {
                     LabeledContent(AutomaticExportText.healthFileTitle, value: record.chosenKinds.contains(.health) ? "On" : "Off")
@@ -43,6 +51,19 @@ struct AutomaticExportSettingsView: View {
                         set: { interval in Task { await model.setInterval(interval) } }
                     )) {
                         ForEach(AutomaticExportText.Interval.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+                if record.fillsOlderDays {
+                    Section {
+                        ForEach(record.kinds, id: \.kind) { kind in
+                            LabeledContent(kind.kind == .health ? AutomaticExportText.healthStartTitle : AutomaticExportText.foodStartTitle,
+                                           value: AutomaticExportConsentView.day(kind.enabledOn))
+                        }
+                        Button(AutomaticExportText.changeStart) {
+                            editing = true
+                            consentShown = true
+                        }
+                            .disabled(model.currentBinding == nil)
                     }
                 }
                 Section("Status") { AutomaticExportHealthRows(model: model, linksToSettings: false) }
@@ -77,8 +98,8 @@ struct AutomaticExportSettingsView: View {
         }
         .navigationTitle(AutomaticExportText.screenTitle)
         .task { await model.refresh() }
-        .fullScreenCover(isPresented: $consentShown) {
-            AutomaticExportConsentView(model: model) { consentShown = false }
+        .fullScreenCover(isPresented: $consentShown, onDismiss: { editing = false }) {
+            AutomaticExportConsentView(model: model, editing: $editing) { consentShown = false }
         }
     }
 }
@@ -87,11 +108,43 @@ struct AutomaticExportSettingsView: View {
 /// the interval and the disclosure. "Turn on" is disabled until a file is chosen.
 struct AutomaticExportConsentView: View {
     @ObservedObject var model: AutomaticExportSettingsModel
+    /// Opened to change what is already confirmed, so the chosen files start on. A binding,
+    /// because the cover's content can hold a plain value from before the button set it.
+    @Binding var editing: Bool
     let close: () -> Void
     @State private var health = false
     @State private var food = false
     @State private var interval = AutomaticExportText.Interval.oneHour
     @State private var saving = false
+    @State private var healthStart = Date()
+    @State private var foodStart = Date()
+    @State private var startsLoaded = false
+
+    /// Read each time: the time zone can change while the app is open.
+    private static var calendar: Calendar { BackgroundExportDiagnostic.reportingCalendar() }
+    static func day(_ text: String) -> String { date(text).formatted(date: .long, time: .omitted) }
+
+    /// The days a start date may be: 60 days ago to today.
+    private var startRange: ClosedRange<Date> {
+        let today = Self.calendar.startOfDay(for: Date())
+        let first = Self.calendar.date(byAdding: .day, value: -ExportDuePolicy.maximumPreviousDays, to: today) ?? today
+        return first...Date()
+    }
+
+    private func label(_ date: Date) -> String { date.formatted(date: .long, time: .omitted) }
+
+    /// The date in the disclosure; both when the two files start on different days.
+    private var startText: String {
+        let healthDay = label(healthStart), foodDay = label(foodStart)
+        if health, food, healthDay != foodDay { return "\(healthDay) (health file) and \(foodDay) (food file)" }
+        return food && !health ? foodDay : healthDay
+    }
+
+    private static func date(_ text: String?) -> Date {
+        let parts = (text ?? "").split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return Date() }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)).map { min($0, Date()) } ?? Date()
+    }
 
     var body: some View {
         NavigationStack {
@@ -104,13 +157,19 @@ struct AutomaticExportConsentView: View {
                 }
                 Section("Files") {
                     Toggle(AutomaticExportText.healthFileTitle, isOn: $health)
+                    if health {
+                        DatePicker(AutomaticExportText.healthStartTitle, selection: $healthStart, in: startRange, displayedComponents: .date)
+                    }
                     Toggle(AutomaticExportText.foodFileTitle, isOn: $food)
+                    if food {
+                        DatePicker(AutomaticExportText.foodStartTitle, selection: $foodStart, in: startRange, displayedComponents: .date)
+                    }
                     Picker(AutomaticExportText.intervalTitle, selection: $interval) {
                         ForEach(AutomaticExportText.Interval.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                 }
                 Section {
-                    ForEach(Array(model.disclosure(interval: interval).enumerated()), id: \.offset) { _, paragraph in
+                    ForEach(Array(model.disclosure(interval: interval, from: startText).enumerated()), id: \.offset) { _, paragraph in
                         Text(paragraph)
                     }
                 }
@@ -121,7 +180,20 @@ struct AutomaticExportConsentView: View {
             .navigationTitle(AutomaticExportText.screenTitle)
             .navigationBarTitleDisplayMode(.inline)
             // A review keeps the confirmed interval; the file choices start off (P0-Q1).
-            .onAppear { if let record = model.record { interval = AutomaticExportSettingsModel.text(record.interval) } }
+            .onAppear {
+                guard let record = model.record else { return }
+                interval = AutomaticExportSettingsModel.text(record.interval)
+                if editing {
+                    health = record.chosenKinds.contains(.health)
+                    food = record.chosenKinds.contains(.food)
+                }
+            }
+            .task {
+                let starts = await model.offeredStartDates()
+                healthStart = Self.date(starts[.health])
+                foodStart = Self.date(starts[.food])
+                startsLoaded = true
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AutomaticExportText.cancel, action: close)
@@ -133,12 +205,15 @@ struct AutomaticExportConsentView: View {
                             var kinds: Set<ExportFileKind> = []
                             if health { kinds.insert(.health) }
                             if food { kinds.insert(.food) }
-                            let done = await model.turnOn(kinds: kinds, interval: interval)
+                            let done = await model.turnOn(kinds: kinds, interval: interval, startDates: [
+                                .health: ExportDuePolicy.dateString(healthStart, calendar: Self.calendar),
+                                .food: ExportDuePolicy.dateString(foodStart, calendar: Self.calendar)
+                            ])
                             saving = false
                             if done { close() }
                         }
                     }
-                    .disabled(!(health || food) || saving || model.currentBinding == nil)
+                    .disabled(!(health || food) || saving || !startsLoaded || model.currentBinding == nil)
                 }
             }
         }

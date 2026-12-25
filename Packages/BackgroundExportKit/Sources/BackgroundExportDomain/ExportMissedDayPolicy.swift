@@ -29,12 +29,15 @@ public enum ExportMissedDayPolicy {
     ///   when the full-day file was due or, if later, from the queue's earliest activity in this
     ///   time zone. A first run or a change of time zone therefore does not report days that
     ///   automatic export has only just become responsible for.
-    public static func missedDays(in state: ExportQueueState, now: Date, calendar: Calendar) -> [ExportMissedDay] {
+    public static func missedDays(in state: ExportQueueState, now: Date, calendar: Calendar,
+                                  settled: Set<ExportFinalisationKey> = []) -> [ExportMissedDay] {
         guard let consent = state.consent else { return [] }
         let zone = calendar.timeZone.identifier
-        let finalised = state.finalisedKeys
-        let chosen = consent.enabled ? consent.kinds.compactMap { $0.enablement() } : []
+        let finalised = state.finalisedKeys.union(settled)
+        let chosen = consent.enabled ? consent.enablements() : []
         let firstDays = ExportDuePolicy.firstDays(chosen, calendar: calendar)
+        // A start date can reach back over days that became automatic export's only on confirming.
+        let taken = consent.fillsOlderDays ? consent.changedAt : .distantPast
 
         return ExportDuePolicy.reportDays(at: now, calendar: calendar).dropFirst().reversed().compactMap { day in
             guard let due = ExportDuePolicy.finalisationTime(for: day, calendar: calendar), now >= due,
@@ -45,7 +48,7 @@ public enum ExportMissedDayPolicy {
                       !verified.contains(where: { $0.window == .completeDay }) else { return false }
                 if let firstDay = firstDays[kind], ExportDuePolicy.isEligible(day, firstDay: firstDay, zone: zone) {
                     guard let active = earliestActivity(of: kind, zone: zone, in: state),
-                          let overdue = calendar.date(byAdding: .day, value: 1, to: max(due, active)) else { return false }
+                          let overdue = calendar.date(byAdding: .day, value: 1, to: max(due, active, taken)) else { return false }
                     return now >= overdue
                 }
                 // A person's own part-day export while automatic export is off is their choice.

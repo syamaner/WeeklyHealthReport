@@ -117,18 +117,20 @@ final class AutomaticExportSettingsTests: XCTestCase {
     // MARK: D12
 
     func testTheDisclosureTextIsPinned() {
-        let text = AutomaticExportText.disclosure(nutritionSource: "Invented Source", glucoseReadingsIncluded: false, interval: .fourHours)
+        let text = AutomaticExportText.disclosure(nutritionSource: "Invented Source", glucoseReadingsIncluded: false, interval: .fourHours, from: "1 November 2026")
         XCTAssertEqual(text, [
             "The app will send the files you choose to this Google Drive folder by itself, when iOS lets it run and your iPhone is unlocked. iOS decides when that is, so there is no fixed time and nothing is guaranteed.",
             "The health file always includes that day’s notes, nutrition from Invented Source, and workout detail with individual heart-rate readings. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.",
             "The food file includes that day’s log entries, their nutrient values with their sources, and daily totals.",
-            "Only days from today onwards are sent automatically. Today’s files are sent at most once every 4 hours, and each day is sent again as a complete day after 10:00 the next morning.",
+            "Days from 1 November 2026 onwards are sent automatically, up to 60 days back. You can change this date.",
+            "Missing days are filled in, oldest first, including days when automatic export was off. They are read from Apple Health and your food log when they are sent, with the choices shown here. If individual glucose readings are included, older health files include them too. Older days use the time zone your iPhone is in when they are sent.",
+            "Today’s files are sent at most once every 4 hours, and each day is sent again as a complete day after 10:00 the next morning.",
             "An automatic upload replaces that day’s file in Drive, including one you exported by hand with other choices.",
             "Uploads can use mobile data. While Low Data Mode is on, they wait.",
             "Turning this off stops further automatic reads and uploads. Files already sent stay in Drive until you delete them."
         ])
-        XCTAssertEqual(AutomaticExportText.disclosureVersion, "background-export-consent-v1")
-        XCTAssertTrue(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: true, interval: .oneHour)[1]
+        XCTAssertEqual(AutomaticExportText.disclosureVersion, ExportConsentRecord.olderDaysDisclosureVersion)
+        XCTAssertTrue(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: true, interval: .oneHour, from: "today")[1]
             .contains("Individual glucose readings: included."))
     }
 
@@ -137,6 +139,79 @@ final class AutomaticExportSettingsTests: XCTestCase {
         let done = await model.turnOn(kinds: [], interval: .oneHour)
         XCTAssertFalse(done)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "nothing is written until Turn on with a file")
+    }
+
+    // MARK: Start dates (docs/background-export-v1.md 4.1)
+
+    private func date(daysAgo: Int) -> String {
+        ExportDuePolicy.reportDays(at: Date(timeIntervalSince1970: 1_796_000_000), calendar: BackgroundExportDiagnostic.reportingCalendar(),
+                                   previousDays: 90)[daysAgo].date
+    }
+
+    private func start(_ model: AutomaticExportSettingsModel, _ kind: ExportFileKind = .health) -> String? {
+        model.record?.kinds.first { $0.kind == kind }?.enabledOn
+    }
+
+    func testTheStartDateIsKeptWhenOffAndOnAgainAndForAFileLeftOut() async {
+        let model = make()
+        let first = await model.offeredStartDates()
+        XCTAssertEqual(first, [.health: date(daysAgo: 0), .food: date(daysAgo: 0)], "the first time it starts at today")
+        await model.turnOn(kinds: [.health, .food], interval: .oneHour, startDates: [.health: date(daysAgo: 20), .food: date(daysAgo: 5)])
+        XCTAssertEqual(start(model), date(daysAgo: 20))
+        await model.turnOff()
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertEqual(start(model), date(daysAgo: 20))
+        let offered = await model.offeredStartDates()
+        XCTAssertEqual(offered[.food], date(daysAgo: 5), "the food file was left out, not forgotten")
+    }
+
+    func testAnotherFolderStartsAtToday() async {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour, startDates: [.health: date(daysAgo: 20)])
+        binding = otherFolder
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertEqual(start(model), date(daysAgo: 0))
+    }
+
+    func testAStartDateIsNeverMoreThanSixtyDaysBackOrInTheFuture() async {
+        let model = make()
+        await model.turnOn(kinds: [.health, .food], interval: .oneHour, startDates: [.health: date(daysAgo: 80), .food: "2099-01-01"])
+        XCTAssertEqual(start(model), date(daysAgo: 60))
+        XCTAssertEqual(start(model, .food), date(daysAgo: 0))
+    }
+
+    func testAnEarlierConsentStaysAsItIsUntilConfirmedAgain() async throws {
+        let model = make()
+        await model.turnOn(kinds: [.health], interval: .oneHour, startDates: [.health: date(daysAgo: 20)])
+        XCTAssertFalse(model.canConfirmOlderDays)
+        var earlier = try XCTUnwrap(model.record)
+        earlier.disclosureVersion = "background-export-consent-v1"
+        _ = await model.composition.coordinator.updateConsent(earlier)
+        await model.refresh()
+        XCTAssertTrue(model.canConfirmOlderDays)
+        XCTAssertNotEqual(model.rowDetail, .needsAttention, "an offer, not a problem")
+        await model.setInterval(.daily)
+        XCTAssertEqual(model.record?.disclosureVersion, "background-export-consent-v1")
+        let offered = await model.offeredStartDates()
+        XCTAssertEqual(offered[.health], date(daysAgo: 20))
+        await model.turnOn(kinds: [.health], interval: .oneHour)
+        XCTAssertFalse(model.canConfirmOlderDays)
+    }
+
+    func testALongListOfDaysIsShortened() {
+        XCTAssertEqual(AutomaticExportText.Alert.stillToSend(["a", "b"]), "Still to send: a, b")
+        XCTAssertEqual(AutomaticExportText.Alert.stillToSend((1...10).map(String.init)), "Still to send: 1, 2, 3, 4, 5, 6, 7, 8 and 2 more")
+    }
+
+    func testOnlyAutomaticExportReachesPastSevenDays() throws {
+        let calendar = BackgroundExportDiagnostic.reportingCalendar()
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let day = DailyNoteDayID(reportDate: date(daysAgo: 60), timeZoneIdentifier: calendar.timeZone.identifier)
+        XCTAssertThrowsError(try DailyExportWindow.capture(at: now, calendar: calendar, selectedDay: day))
+        let window = try DailyExportWindow.capture(at: now, calendar: calendar, selectedDay: day, previousDays: 60)
+        XCTAssertEqual(window.reportDate, day.reportDate)
+        XCTAssertEqual(window.cutoff, window.day.end)
+        XCTAssertEqual(DailyExportWindow.availableDays(at: now, calendar: calendar).count, 8)
     }
 
     // MARK: D13
@@ -597,14 +672,14 @@ final class AutomaticExportSettingsTests: XCTestCase {
 
     /// I2: the disclosure names the chosen source, or says none is chosen.
     func testTheDisclosureNamesTheSourceOrSaysNoneIsChosen() {
-        XCTAssertEqual(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: false, interval: .oneHour)[1],
+        XCTAssertEqual(AutomaticExportText.disclosure(nutritionSource: nil, glucoseReadingsIncluded: false, interval: .oneHour, from: "today")[1],
                        "The health file always includes that day’s notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen. Individual glucose readings: not included. These choices are copied from the Export screen now and stay as they are until you change them here.")
         let model = make()
-        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from Invented Source"))
+        XCTAssertTrue(model.disclosure(interval: .oneHour, from: "today")[1].contains("nutrition from Invented Source"))
         XCTAssertEqual(model.nutritionSourceName("example.source"), "Invented Source")
         XCTAssertNil(model.nutritionSourceName(nil))
         choices = .init(glucoseReadings: false, nutritionSourceBundleID: nil)
-        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("no nutrition source is chosen"))
+        XCTAssertTrue(model.disclosure(interval: .oneHour, from: "today")[1].contains("no nutrition source is chosen"))
     }
 
     /// I3: the re-confirm action follows the stored destination block across a relaunch.
@@ -687,7 +762,7 @@ final class AutomaticExportSettingsTests: XCTestCase {
         XCTAssertEqual(model.nutritionSourceName("example.unknown"), "the nutrition source chosen on the Export screen")
         XCTAssertEqual(model.nutritionSourceRowValue("example.unknown"), "Chosen on the Export screen")
         choices = .init(glucoseReadings: false, nutritionSourceBundleID: "example.unknown")
-        XCTAssertTrue(model.disclosure(interval: .oneHour)[1].contains("nutrition from the nutrition source chosen on the Export screen"))
+        XCTAssertTrue(model.disclosure(interval: .oneHour, from: "today")[1].contains("nutrition from the nutrition source chosen on the Export screen"))
         sourcesLoaded = true
         XCTAssertEqual(model.nutritionSourceName("example.unknown"), "your saved source (unavailable)")
         XCTAssertEqual(model.nutritionSourceRowValue("example.unknown"), "Saved source unavailable")

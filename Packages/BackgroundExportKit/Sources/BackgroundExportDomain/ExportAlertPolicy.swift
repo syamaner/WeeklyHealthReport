@@ -104,6 +104,7 @@ public enum ExportAlertPolicy {
         now: Date,
         calendar: Calendar,
         remembered: [ExportFileKind: Date] = [:],
+        recorded: ExportRecordedDays = [:],
         overdueAfter: TimeInterval = defaultOverdueAfter
     ) -> ExportAssessment? {
         guard let consent = state.consent, consent.enabled, !consent.kinds.isEmpty else { return nil }
@@ -116,13 +117,18 @@ public enum ExportAlertPolicy {
         }
         // A file counts from the day it was turned on. `changedAt` places it within that day, and is
         // capped by it because a later change of interval moves `changedAt` too.
+        // With a start date the person chose, only `changedAt` says when it was turned on, and a
+        // change of interval leaves it alone.
         let starts = consent.kinds.map { kind -> Date in
+            if consent.fillsOlderDays { return max(lastSuccess[kind.kind] ?? consent.changedAt, consent.changedAt) }
             let dayEnd = kind.enablement()?.enabledAt.addingTimeInterval(24 * 3_600) ?? consent.changedAt
             let start = min(consent.changedAt, dayEnd)
             return max(lastSuccess[kind.kind] ?? start, start)
         }
         let overdueAt = (starts.min() ?? now).addingTimeInterval(overdueAfter)
-        let unsent = unsentDays(state, consent: consent, now: now, calendar: calendar)
+        let settled = ExportOlderDayPolicy.settledRecent(state, recorded: recorded, now: now, calendar: calendar)
+        let unsent = ExportOlderDayPolicy.owed(state, recorded: recorded, now: now, calendar: calendar)
+            + unsentDays(state, consent: consent, settled: settled, now: now, calendar: calendar)
         let problem = problem(state, chosen: chosen, unsent: unsent, now: now, calendar: calendar, overdueAt: overdueAt)
         let unconfirmed = Set(state.items.filter { $0.block == .needsAttention }.map(\.trackKey))
         let retriable = unsent.contains { day in day.kinds.contains { !unconfirmed.contains(ExportTrackKey(day: day.day, kind: $0)) } }
@@ -176,12 +182,14 @@ public enum ExportAlertPolicy {
         return (next, alerts)
     }
 
-    private static func unsentDays(_ state: ExportQueueState, consent: ExportConsentRecord, now: Date, calendar: Calendar) -> [ExportUnsentDay] {
+    private static func unsentDays(
+        _ state: ExportQueueState, consent: ExportConsentRecord, settled: Set<ExportFinalisationKey>, now: Date, calendar: Calendar
+    ) -> [ExportUnsentDay] {
         let zone = calendar.timeZone.identifier
-        let firstDays = ExportDuePolicy.firstDays(consent.kinds.compactMap { $0.enablement() }, calendar: calendar)
+        let firstDays = ExportDuePolicy.firstDays(consent.enablements(), calendar: calendar)
         // A complete day exported by hand reached Drive too.
         let finalised = state.finalisedKeys.union(state.lastVerified.filter { $0.window == .completeDay }
-            .map { ExportFinalisationKey(day: $0.day, kind: $0.kind) })
+            .map { ExportFinalisationKey(day: $0.day, kind: $0.kind) }).union(settled)
         return ExportDuePolicy.reportDays(at: now, calendar: calendar).dropFirst().reversed().compactMap { day in
             guard let due = ExportDuePolicy.finalisationTime(for: day, calendar: calendar), now >= due else { return nil }
             let kinds = ExportFileKind.allCases.sorted().filter { kind in
@@ -208,7 +216,14 @@ public enum ExportAlertPolicy {
             .contains { missed in missed.kinds.contains { owed.contains(ExportTrackKey(day: missed.day, kind: $0)) } }
         let needsAttention = state.items.contains { chosen.contains($0.kind) && $0.block == .needsAttention }
         if needsAttention { return .unconfirmedUpload }
-        if blocks.contains(.retryLimit) || overdueDays { return .stuckDays }
+        // An older day with nothing owed and nothing queued, for example before a later start date,
+        // is not stuck.
+        let queued = Set(state.items.map(\.trackKey))
+        let olderBefore = ExportOlderDayPolicy.olderBefore(state.consent, now: now, calendar: calendar)
+        let stuck = tracks.contains {
+            $0.block == .retryLimit && (!ExportOlderDayPolicy.isOlder($0.key.day, olderBefore: olderBefore) || owed.contains($0.key) || queued.contains($0.key))
+        }
+        if stuck || overdueDays { return .stuckDays }
         return now >= overdueAt ? .overdue : nil
     }
 }

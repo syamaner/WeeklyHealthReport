@@ -142,10 +142,44 @@ final class AutomaticExportSettingsModel: ObservableObject {
     }
 
     /// The disclosure, filled from the persisted Export choices.
-    func disclosure(interval: AutomaticExportText.Interval) -> [String] {
+    func disclosure(interval: AutomaticExportText.Interval, from: String) -> [String] {
         let current = choices()
         return AutomaticExportText.disclosure(nutritionSource: nutritionSourceName(current.nutritionSourceBundleID),
-                                              glucoseReadingsIncluded: current.glucoseReadings, interval: interval)
+                                              glucoseReadingsIncluded: current.glucoseReadings, interval: interval, from: from)
+    }
+
+    /// On under an earlier consent, which covers seven days only until the person confirms again.
+    var canConfirmOlderDays: Bool {
+        guard let record, record.enabled, isOffered else { return false }
+        return !record.fillsOlderDays && !needsReconfirmation
+    }
+
+    /// Today and the first day a start date may be, as `YYYY-MM-DD`.
+    private var startRange: (first: String, today: String) {
+        let days = ExportDuePolicy.reportDays(at: now(), calendar: BackgroundExportDiagnostic.reportingCalendar(),
+                                              previousDays: ExportDuePolicy.maximumPreviousDays)
+        return (days[days.count - 1].date, days[0].date)
+    }
+
+    /// The start date the confirmation offers for each file: the one it had for this account and
+    /// folder, also when it was off meanwhile; otherwise today. Never more than 60 days back.
+    func offeredStartDates() async -> [ExportFileKind: String] {
+        let range = startRange
+        let reference = binding().flatMap { current in
+            (try? composition.bindings?.allBindings())?.first {
+                $0.value.accountID == current.accountID && $0.value.folderID == current.folderID
+            }?.key
+        }
+        var kept: [ExportFileKind: String] = [:]
+        if let reference {
+            kept = composition.mirror.startDates(for: reference)
+            if let record = await composition.coordinator.consentRecord(), record.bindingRef == reference {
+                for kind in record.kinds { kept[kind.kind] = kind.enabledOn }
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: ExportFileKind.allCases.map { kind in
+            (kind, min(max(kept[kind] ?? range.today, range.first), range.today))
+        })
     }
 
     var kindRows: [KindRow] {
@@ -249,7 +283,8 @@ final class AutomaticExportSettingsModel: ObservableObject {
     /// "Turn on": prepares the queue directory, writes the record, and only then sets the mirror
     /// and starts observers and requests. Nothing is written in a build that does not offer it.
     @discardableResult
-    func turnOn(kinds: Set<ExportFileKind>, interval: AutomaticExportText.Interval) async -> Bool {
+    func turnOn(kinds: Set<ExportFileKind>, interval: AutomaticExportText.Interval,
+                startDates: [ExportFileKind: String] = [:]) async -> Bool {
         message = nil
         guard isOffered else {
             message = AutomaticExportText.notOfferedRefused
@@ -267,17 +302,17 @@ final class AutomaticExportSettingsModel: ObservableObject {
         // corrupt) are retained for "Check pending uploads" before anything is written, so no
         // automatic reconcile meets an unknown reference and blocks the kind, and a queue that
         // cannot be written leaves the document as it was (#628). Idempotent.
-        let known: Set<String>
+        let knownRefs: Set<String>
         do {
-            known = Set(try bindings.allBindings().keys)
+            knownRefs = Set(try bindings.allBindings().keys)
         } catch BackgroundExportBindingStore.Failure.corrupt {
-            known = []
+            knownRefs = []
         } catch {
             message = Self.bindingFailureMessage(error)
             return false
         }
         do {
-            try await composition.coordinator.retainItemsOutside(knownBindingRefs: known)
+            try await composition.coordinator.retainItemsOutside(knownBindingRefs: knownRefs)
         } catch {
             let state = await composition.coordinator.status(now: now())
             message = state == .queueNeedsAttention ? AutomaticExportText.queueNeedsAttention : AutomaticExportText.unlockAndRetry
@@ -291,13 +326,16 @@ final class AutomaticExportSettingsModel: ObservableObject {
             return false
         }
         let calendar = BackgroundExportDiagnostic.reportingCalendar()
-        let today = ExportDuePolicy.dateString(now(), calendar: calendar)
         let existing = await composition.coordinator.consentRecord()
-        let kept = Dictionary((existing?.enabled == true ? existing?.kinds ?? [] : []).map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
+        let offered = await offeredStartDates()
+        let range = startRange
+        let starts = offered.merging(startDates) { _, chosen in min(max(chosen, range.first), range.today) }
         let current = choices()
         let proposed = ExportConsentRecord(
             revision: (existing?.revision ?? 0) + 1, enabled: true,
-            kinds: kinds.sorted().map { kept[$0] ?? ExportKindConsent(kind: $0, enabledOn: today, timeZoneID: calendar.timeZone.identifier) },
+            kinds: kinds.sorted().map {
+                ExportKindConsent(kind: $0, enabledOn: starts[$0] ?? range.today, timeZoneID: calendar.timeZone.identifier)
+            },
             interval: Self.domain(interval), bindingRef: bindingRef,
             healthInclusions: HealthInclusions(glucoseReadings: current.glucoseReadings, nutritionSourceBundleID: current.nutritionSourceBundleID),
             disclosureVersion: AutomaticExportText.disclosureVersion, changedAt: now()
@@ -309,6 +347,10 @@ final class AutomaticExportSettingsModel: ObservableObject {
             return false
         }
         composition.mirror.setEnabled(interval: Self.domain(interval))
+        // A file left out now is offered its start date again later; one never chosen has none.
+        let previous = existing?.bindingRef == bindingRef ? (existing?.kinds ?? []).map(\.kind) : []
+        let known = kinds.union(previous).union(composition.mirror.startDates(for: bindingRef).keys)
+        composition.mirror.rememberStartDates(starts.filter { known.contains($0.key) }, for: bindingRef)
         rebindNoticeShown = false
         differenceDismissed = nil
         // Any confirmation clears a rebinding's destination block, on a new binding or the same
@@ -344,7 +386,8 @@ final class AutomaticExportSettingsModel: ObservableObject {
         guard isOffered else { return }
         guard var record = await composition.coordinator.consentRecord(), record.enabled else { return }
         record.interval = Self.domain(interval)
-        record.changedAt = now()
+        // With a start date, `changedAt` is what says when automatic export was confirmed.
+        if !record.fillsOlderDays { record.changedAt = now() }
         if await composition.coordinator.updateConsent(record) {
             composition.mirror.setInterval(Self.domain(interval))
         }

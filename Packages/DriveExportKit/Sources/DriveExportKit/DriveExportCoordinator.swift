@@ -331,6 +331,22 @@ public actor DailyDriveExportCoordinator {
         return (registry.identities[index].lastVerified, registry.identities[index].pending)
     }
 
+    /// Every date the registry holds, for one destination: its last verified snapshot, if any, and
+    /// whether another destination holds the date too. Writes nothing and makes no request.
+    public func recordedDays(
+        accountID: String, folderID: String
+    ) throws -> [String: (lastVerified: VerifiedDailyDriveSnapshot?, heldElsewhere: Bool)] {
+        guard let registry = try loadRegistryForReading() else { return [:] }
+        var days: [String: (lastVerified: VerifiedDailyDriveSnapshot?, heldElsewhere: Bool)] = [:]
+        for identity in registry.identities {
+            let here = identity.accountID == accountID && identity.folderID == folderID
+            var day = days[identity.reportDate] ?? (nil, false)
+            if here { day.lastVerified = identity.lastVerified } else { day.heldElsewhere = true }
+            days[identity.reportDate] = day
+        }
+        return days
+    }
+
     public func abandonDestination(accountID: String, folderID: String) throws {
         try abandonIdentities {
             $0.accountID == accountID && $0.folderID == folderID

@@ -102,9 +102,10 @@ private final class AdapterFoodLedger: DailyFoodLedgerSnapshotReading {
 private final class RecordingNotesStore: DailyNotesPersisting {
     var saves = 0
     var fails = false
+    var document: DailyNotesDocument?
     func load() throws -> DailyNotesDocument? {
         if fails { throw CocoaError(.fileReadNoPermission) }
-        return nil
+        return document
     }
     func save(_ document: DailyNotesDocument) throws { saves += 1 }
 }
@@ -603,6 +604,26 @@ final class BackgroundExportAdapterTests: XCTestCase {
         let between = await combined.capture(h2.request(kinds: [.health, .food], window: .provisionalToday, date: "2026-09-06"))
         XCTAssertEqual(between, .inaccessible(afterQuery: true))
         XCTAssertTrue(scripted.readableReads >= 3, "the food read saw the lock")
+    }
+
+    /// An older day is sent once, so it waits while its notes are saved under another time zone.
+    @MainActor
+    func testAnOlderDayWaitsForNotesSavedInAnotherTimeZone() async throws {
+        let h = ReaderHarness()
+        func save(_ zone: String) throws {
+            var document = DailyNotesDocument()
+            try document.beginDraft(for: DailyNoteDayID(reportDate: "2026-08-10", timeZoneIdentifier: zone), now: h.instant)
+            try document.updateDraft(text: "Invented note", now: h.instant)
+            try document.saveDraft(now: h.instant)
+            h.notes.document = document
+        }
+        let request = h.request(kinds: [.health], window: .completeDay, date: "2026-08-10")
+        try save("Asia/Tokyo")
+        let waiting = await h.capturedFile(.health, request)
+        XCTAssertNil(waiting)
+        try save("Europe/London")
+        let file = await h.capturedFile(.health, request)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(file).bytes, as: UTF8.self).contains("Invented note"))
     }
 
     /// Review at 18223c0e finding 4: an expiration during a reconcile is not attempted, not unknown.

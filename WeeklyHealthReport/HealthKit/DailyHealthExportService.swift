@@ -60,12 +60,13 @@ struct DailyHealthExportService {
     func refresh(
         nutritionSourceBundleIdentifier: String?,
         selectedDay: DailyNoteDayID? = nil,
+        previousDays: Int = DailyExportWindow.retrospectiveDayLimit,
         includeWorkoutEnrichment: Bool = true,
         includeGlucoseReadings: Bool = false
     ) async throws -> DailyHealthExportResult {
         try Task.checkCancellation()
         let cutoff = now()
-        let window = try DailyExportWindow.capture(at: cutoff, calendar: calendar, selectedDay: selectedDay)
+        let window = try DailyExportWindow.capture(at: cutoff, calendar: calendar, selectedDay: selectedDay, previousDays: previousDays)
         let notesSnapshot: DailyNotesSnapshot
         do {
             notesSnapshot = try notesStore.snapshot(for: DailyNoteDayID(window: window))

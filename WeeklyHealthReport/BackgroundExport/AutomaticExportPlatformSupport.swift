@@ -48,6 +48,10 @@ final class AutomaticExportMirrorStore: @unchecked Sendable {
         static let all = [enabled, interval]
         /// The switch went off because the queue could not be read, not because anyone chose it.
         static let stoppedByQueue = "background-export.automatic.stopped-by-queue.v1"
+        /// Each file's confirmed start date, for one local binding reference. The consent record
+        /// holds only the files chosen now, so a file left out would otherwise lose its date.
+        static let startDates = "background-export.automatic.start-dates.v1"
+        static let startDatesReference = "background-export.automatic.start-dates-reference.v1"
     }
 
     private let defaults: UserDefaults
@@ -77,6 +81,18 @@ final class AutomaticExportMirrorStore: @unchecked Sendable {
         let wasOn = isEnabled || stoppedByQueue
         clear()
         if wasOn { markStoppedByQueue() }
+    }
+
+    /// Dates only, no health data. Offered again by the next confirmation; they start nothing.
+    func startDates(for reference: String) -> [ExportFileKind: String] {
+        guard defaults.string(forKey: Key.startDatesReference) == reference,
+              let stored = defaults.dictionary(forKey: Key.startDates) as? [String: String] else { return [:] }
+        return Dictionary(uniqueKeysWithValues: stored.compactMap { key, date in ExportFileKind(rawValue: key).map { ($0, date) } })
+    }
+
+    func rememberStartDates(_ dates: [ExportFileKind: String], for reference: String) {
+        defaults.set(reference, forKey: Key.startDatesReference)
+        defaults.set(Dictionary(uniqueKeysWithValues: dates.map { ($0.key.rawValue, $0.value) }), forKey: Key.startDates)
     }
 
     func markStoppedByQueue() { defaults.set(true, forKey: Key.stoppedByQueue) }

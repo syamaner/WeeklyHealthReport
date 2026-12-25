@@ -13,7 +13,11 @@ public enum ExportQueueLimits {
     public static let maxItemBytes = 32 * 1_024 * 1_024
     public static let maxTotalBytes = 96 * 1_024 * 1_024
     public static let maxItemsPerDateKind = 2
-    public static let maxItems = 32
+    /// 12 dates (today, seven previous days and four older ones), two kinds, two slots.
+    public static let maxItems = 48
+    /// Older days (`ExportOlderDayPolicy`) leave this much room for the last seven days and today.
+    public static let maxOlderItems = 16
+    public static let maxTotalBytesWithOlder = 48 * 1_024 * 1_024
     public static let maxIntents = 16
 
     /// The first bound the queue would break if `items` became the queue, or nil. Held items past
@@ -46,7 +50,7 @@ public enum ExportAdmission: Equatable, Sendable {
 public enum ExportSupersession {
     /// Puts `capture` in the replaceable slot of its (date, kind), replacing what is there. The
     /// held slot is never touched. A provisional capture never replaces a complete-day item.
-    public static func admit(_ capture: ExportQueueItem, into items: [ExportQueueItem]) -> ExportAdmission {
+    public static func admit(_ capture: ExportQueueItem, into items: [ExportQueueItem], olderBefore: String? = nil) -> ExportAdmission {
         let replaced = items.filter { $0.trackKey == capture.trackKey && $0.slot == .replaceable }
         if replaced.contains(where: { $0.window == .completeDay && capture.window == .provisionalToday }) {
             return .olderThanQueued
@@ -54,6 +58,12 @@ public enum ExportSupersession {
         let replacedIDs = Set(replaced.map(\.itemID))
         let next = items.filter { !replacedIDs.contains($0.itemID) } + [capture]
         if let limit = ExportQueueLimits.violation(items: next) { return .refused(limit) }
+        if ExportOlderDayPolicy.isOlder(capture.day, olderBefore: olderBefore) {
+            if next.filter({ ExportOlderDayPolicy.isOlder($0.day, olderBefore: olderBefore) }).count > ExportQueueLimits.maxOlderItems {
+                return .refused(.totalItems)
+            }
+            if next.reduce(0, { $0 + $1.byteCount }) > ExportQueueLimits.maxTotalBytesWithOlder { return .refused(.totalBytes) }
+        }
         return .admitted(items: next, removed: replaced)
     }
 
@@ -172,6 +182,29 @@ public enum ExportFinalisationPolicy {
             }
             return dataAsOf == next
         }
+    }
+
+    /// As above, for a day that may have been reported in any time zone. A health token says so
+    /// itself; a food file's `data_as_of` is then the next local midnight somewhere.
+    static func isCompleteDayTokenInAnyZone(_ token: String, kind: ExportFileKind, day: ReportDay) -> Bool {
+        if isCompleteDayToken(token, kind: kind, day: day) { return true }
+        guard kind == .food, token.hasPrefix("food-v1|"), let instant = dataAsOf(token),
+              let utc = TimeZone(secondsFromGMT: 0) else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        guard let end = ExportDuePolicy.endOfDay(day, calendar: calendar) else { return false }
+        let offset = end.timeIntervalSince(instant)
+        // Every zone is a multiple of 15 minutes from UTC, so most part-day files stop here.
+        guard offset.truncatingRemainder(dividingBy: 900) == 0, abs(offset) <= 14 * 3_600 else { return false }
+        return TimeZone.knownTimeZoneIdentifiers.contains {
+            TimeZone(identifier: $0).map { Double($0.secondsFromGMT(for: instant)) == offset } ?? false
+        }
+    }
+
+    /// The cutoff an ordering token carries: `version|data_as_of|exported_at`, or the instant alone.
+    static func dataAsOf(_ token: String) -> Date? {
+        let parts = token.components(separatedBy: "|")
+        return parseInstant(parts.count == 3 ? parts[1] : token)
     }
 
     private static func parseInstant(_ text: String) -> Date? {

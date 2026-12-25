@@ -1,6 +1,6 @@
 # Export reliability: why automatic Drive export stops, and what fixes it
 
-Sections 1 to 4 are the diagnosis, written on 25 December 2026 against `d1678d12` before any fix; their line references and present tense describe that commit. Sections 5 and 6 describe the fix. Automatic export itself is specified in [background-export-v1.md](background-export-v1.md).
+Sections 1 to 4 are the diagnosis, written on 25 December 2026 against `d1678d12` before any fix; their line references and present tense describe that commit. Sections 5 and 6 describe the fix, which includes filling missing days up to 60 days back (5.5). Automatic export itself is specified in [background-export-v1.md](background-export-v1.md).
 
 ## 1. Summary
 
@@ -80,7 +80,7 @@ The app has no notifications. A stopped export shows only on the Export and Sett
 | 3.4 | A rebinding to the account and folder already confirmed is ignored. Another account or folder, or a binding that cannot be read, still asks for confirmation. |
 | 3.8 | Alerts, status and **Fix now**, below. |
 
-3.1 is outside the code. 3.5, 3.6 and 3.7 are written into accepted contracts and the consent text, so they wait for the owner's decision (section 6).
+3.1 is outside the code. 3.5 and 3.6 needed a contract and consent change, which the owner approved on 25 December 2026 (5.5). 3.7 waits for a decision (section 6).
 
 ### 5.2 Alerts
 
@@ -101,10 +101,22 @@ The Export screen shows the problem in words, the last successful upload of each
 
 The first launch of a new app version starts a run after three seconds, unless a task or change that iOS launched the app for has already finished one. It has the 20-second background budget, because iOS may have started the app itself. That run uses the existing path: restore the session, refresh the token, check the account, and send what is due. It adds no request type. The version counts as checked only when a run was not locked, cut short or merged into another.
 
+### 5.5 Missing days up to 60 days back
+
+The rules are in [background-export-v1.md](background-export-v1.md) 4.1. How they are met:
+
+- **Which days are owed** (`ExportOlderDayPolicy`, pure). The queue forgets a finished day after about a week, so for older days the Drive registry on the phone says what is complete. It is read once per file, with no request. If it cannot be read, no older day is sent.
+- **Order.** The previous seven days and today are read and uploaded first. Older days then go four at a time, oldest first, while the run has time. A run that ends with days owed asks iOS for another. A day that could not be read, or whose file could not be queued, is tried again after 24 hours, behind the others, so it never holds them back.
+- **One day's problem stays on that day.** A folder or file problem on an older day is recorded as spent retries, which Fix now and Retry release.
+- **Notes are never lost to a refill.** Exporting by hand lets the phone clear that day's notes. An older day with any verified health file is therefore left alone, even if that file covers part of the day.
+- **Existing users** keep the seven days until they confirm the new text. The start date survives turning off and on for the same account and folder.
+- **No stored format changes.** Start dates are also kept in UserDefaults, so a file left out for a while is offered its date again.
+
 ## 6. Limits and open decisions
 
 - **iOS decides when the app runs.** Nothing runs after a force quit until the app is opened, and Apple Health cannot be read while the phone is locked.
 - **HealthKit does not tell an app that read access was denied.** A denied type looks the same as no data, so there is no alert for lost access.
 - **Privacy policy:** nothing in it becomes untrue, but it does not mention optional notifications or the stored alert record. Wording is proposed in the pull request for the owner's review.
-- **Published bound:** [privacy-and-egress.md](privacy-and-egress.md) states 8 attempts per file between verified uploads. The person's Retry already started a new count for one day; a sign-in and Fix now do so for every day. The automatic bound is unchanged. Clearer wording is proposed in the pull request for the owner's review.
-- **Owner decisions, not implemented:** a window longer than seven days (3.5); keeping the start date across off and on (3.6); pausing instead of turning off under a build that does not offer automatic export (3.7); listing the Drive folder to find gaps; weaker Keychain protection. Each changes the export contract, the egress document, the privacy policy or the consent text.
+- **Published bound:** [privacy-and-egress.md](privacy-and-egress.md) states 8 attempts per file between verified uploads or a person's own action. Retry already started a new count for one day; a sign-in and Fix now do so for every day. The automatic bound is unchanged.
+- **The registry is the phone's own record, not the folder.** A file deleted in Drive by hand is not noticed or sent again, and a phone without the registry sends the days again as new files.
+- **Owner decisions, not implemented:** pausing instead of turning off under a build that does not offer automatic export (3.7); listing the Drive folder to find gaps; weaker Keychain protection. Each changes the export contract, the egress document, the privacy policy or the consent text.

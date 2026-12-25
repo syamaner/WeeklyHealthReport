@@ -172,7 +172,8 @@ public enum ExportTrackPolicy {
 public enum ExportConsentRevisionPolicy {
     /// Whether `proposed` needs a new revision over `current`: chosen kinds, the binding
     /// (account or folder), a health inclusion, the disclosure version or turning it on or off.
-    /// The interval alone never does.
+    /// So does another start date, so that nothing queued for a day before it is sent. The interval
+    /// alone never does.
     public static func needsNewRevision(from current: ExportConsentRecord?, to proposed: ExportConsentRecord) -> Bool {
         guard let current else { return true }
         return current.chosenKinds != proposed.chosenKinds
@@ -180,6 +181,7 @@ public enum ExportConsentRevisionPolicy {
             || current.healthInclusions != proposed.healthInclusions
             || current.disclosureVersion != proposed.disclosureVersion
             || current.enabled != proposed.enabled
+            || (proposed.fillsOlderDays && current.enablements().map(\.firstDate) != proposed.enablements().map(\.firstDate))
     }
 
     /// The items left after a change to `revision`: replaceable-slot items of an older

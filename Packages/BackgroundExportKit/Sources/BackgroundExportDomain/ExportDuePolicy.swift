@@ -87,10 +87,13 @@ public struct ExportReadRecord: Codable, Sendable, Equatable {
 public struct ExportKindEnablement: Codable, Sendable, Equatable {
     public let kind: ExportFileKind
     public let enabledAt: Date
+    /// The start date the person confirmed, used as it is in every zone; nil for the instant.
+    public let firstDate: String?
 
-    public init(kind: ExportFileKind, enabledAt: Date) {
+    public init(kind: ExportFileKind, enabledAt: Date, firstDate: String? = nil) {
         self.kind = kind
         self.enabledAt = enabledAt
+        self.firstDate = firstDate
     }
 }
 
@@ -165,6 +168,8 @@ public struct ExportDueInputs: Sendable {
 public enum ExportDuePolicy {
     /// Completed days before today that automatic export may still finalise.
     public static let previousDays = 7
+    /// Completed days before today that a consent to fill missing days reaches back.
+    public static let maximumPreviousDays = 60
     /// Local hour on the day after a completed day from which it may be finalised (BE2).
     public static let finalisationHour = 10
 
@@ -198,8 +203,8 @@ public enum ExportDuePolicy {
         return work
     }
 
-    /// Today followed by the seven previous complete local days, in the calendar's time zone.
-    public static func reportDays(at now: Date, calendar: Calendar) -> [ReportDay] {
+    /// Today followed by the previous complete local days, in the calendar's time zone.
+    public static func reportDays(at now: Date, calendar: Calendar, previousDays: Int = previousDays) -> [ReportDay] {
         let zone = calendar.timeZone.identifier
         let start = calendar.startOfDay(for: now)
         return (0...previousDays).compactMap { offset in
@@ -220,6 +225,11 @@ public enum ExportDuePolicy {
         )
     }
 
+    /// The local midnight that ends `day`.
+    public static func endOfDay(_ day: ReportDay, calendar: Calendar) -> Date? {
+        date(from: day.date, calendar: calendar).flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
+    }
+
     /// The last local date whose window still holds `day`.
     static func lastWindowDate(for day: ReportDay, calendar: Calendar) -> String? {
         date(from: day.date, calendar: calendar)
@@ -231,7 +241,7 @@ public enum ExportDuePolicy {
     /// are ordered, so the latest wins.
     static func firstDays(_ kinds: [ExportKindEnablement], calendar: Calendar) -> [ExportFileKind: String] {
         Dictionary(kinds.sorted { $0.enabledAt < $1.enabledAt }
-                       .map { ($0.kind, dateString($0.enabledAt, calendar: calendar)) },
+                       .map { ($0.kind, $0.firstDate ?? dateString($0.enabledAt, calendar: calendar)) },
                    uniquingKeysWith: { _, latest in latest })
     }
 

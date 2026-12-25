@@ -269,6 +269,21 @@ final class ReconcileAndReleaseTests: XCTestCase {
 
     // MARK: pendingState
 
+    func testRecordedDaysSayWhatIsVerifiedHereAndWhatIsElsewhere() async throws {
+        let harness = Harness()
+        try harness.seed(lastVerified: Fixture.verified(1), pending: nil)
+        let saves = harness.secure.saveCount
+        let here = try await harness.coordinator.recordedDays(accountID: Fixture.accountID, folderID: Fixture.folderID)
+        XCTAssertEqual(here[Fixture.reportDate]?.lastVerified, Fixture.verified(1))
+        XCTAssertEqual(here[Fixture.reportDate]?.heldElsewhere, false)
+        let other = try await harness.coordinator.recordedDays(accountID: Fixture.accountID, folderID: "folder-b")
+        XCTAssertNil(other[Fixture.reportDate]?.lastVerified)
+        XCTAssertEqual(other[Fixture.reportDate]?.heldElsewhere, true)
+        XCTAssertEqual(harness.secure.saveCount, saves)
+        let log = await harness.transport.log
+        XCTAssertTrue(log.isEmpty)
+    }
+
     func testPendingStateReturnsValuesAndWritesNothing() async throws {
         let harness = Harness()
         let pending = Fixture.pending(2, kind: .update, phase: .uncertain)

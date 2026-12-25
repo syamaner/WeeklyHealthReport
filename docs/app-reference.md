@@ -320,9 +320,9 @@ Export screen at that moment; if you later change them on the Export screen, the
 shows "Export screen choices differ; review" until you confirm or keep the earlier ones.
 While it is on, the app sends today's chosen files at most once per interval and each day
 once more as a complete day after 10:00 the next morning, when iOS lets it run and the
-iPhone is unlocked; nothing is guaranteed. The Export screen shows one status line per
-chosen file, such as "Sent automatically at 10:42", "Waiting for a network" or "Left to
-manual export", and which path wrote the current Drive file. **Days to check**, under the day
+iPhone is unlocked; nothing is guaranteed. It also fills missing days from the start date you confirm, up to 60 days back. The Export screen shows one status line per
+chosen file, such as "Sent automatically at 10:42", "Waiting for a network" or "Too old to
+send", and which path wrote the current Drive file. **Days to check**, under the day
 picker, lists earlier days whose full-day file was not confirmed, such as "Monday 7 December
 may be incomplete in Drive (health and food files)", with the last day you can still export
 them; **Select** only changes the day, and nothing is sent until you choose **Export**. A
@@ -584,7 +584,7 @@ No taken medication events are visible for this period.
 
 Correct HealthKit aggregation is the main reason this project exists. Cumulative measurements use HealthKit statistics rather than manually adding raw samples from an iPhone, Apple Watch and other sources. Measurements such as HRV are calculated per day first so that a day with more samples does not dominate the week.
 
-Three day rules stay separate. Health report summaries use completed days; the Daily JSON export uses its selected day (today up to the frozen refresh cutoff, or one of the previous seven complete days); Home's "today so far" highlights, specified in the [today-so-far projection](today-so-far-projection-v1.md) for #199, are provisional values from local midnight to the moment of refresh. By owner decision D10 they appear only on Home and in Developer Diagnostics ("Today so far (Home)") and never enter the report, copied text or export. An owner-approved clarification (13 October 2026) adds that Today's Full Page renders Home itself, still labelled "today so far"; it is not the report, Copy all or the export (see Full Page above).
+Three day rules stay separate. Health report summaries use completed days; the Daily JSON export uses its selected day (today up to the frozen refresh cutoff, or one of the previous seven complete days; automatic export may also fill missing complete days up to 60 days back); Home's "today so far" highlights, specified in the [today-so-far projection](today-so-far-projection-v1.md) for #199, are provisional values from local midnight to the moment of refresh. By owner decision D10 they appear only on Home and in Developer Diagnostics ("Today so far (Home)") and never enter the report, copied text or export. An owner-approved clarification (13 October 2026) adds that Today's Full Page renders Home itself, still labelled "today so far"; it is not the report, Copy all or the export (see Full Page above).
 
 <details>
 <summary>Read the metric-by-metric rules</summary>

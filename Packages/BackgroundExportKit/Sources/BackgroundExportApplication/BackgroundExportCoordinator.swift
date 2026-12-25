@@ -78,6 +78,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
 
     private let deps: Dependencies
     private var running = false
+    /// The last read stopped because of the day's notes.
+    private var waitedForNotes = false
     /// A person's "Check pending uploads" or reset is in progress; runs coalesce meanwhile, and
     /// neither starts while a run is in progress, so their awaits never interleave with a run's.
     private var personAction = false
@@ -166,17 +168,17 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         }
 
         // Due reads: finalisations oldest first, then today.
-        for work in dueWork(calendar: calendar) {
+        for work in await dueWork(calendar: calendar) {
             if let stop = stageStop(deadline: deadline) {
                 summary.stop = stop
-                finish(calendar: calendar)
+                await finish(calendar: calendar)
                 return summary
             }
             switch await read(work, consent: consent, bindingRef: bindingRef, calendar: calendar, summary: &summary) {
             case .next, .stopUploads: continue
             case let .stopRun(stop):
                 summary.stop = stop
-                finish(calendar: calendar)
+                await finish(calendar: calendar)
                 return summary
             }
         }
@@ -190,37 +192,116 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         // upload task and ends (spec 10.1, P3 gate D7).
         let inProcessingTask = opportunity.trigger == .scheduledProcessing
         var calls: [String: Int] = [:]
-        uploads: while true {
+        let recentDone = await uploadReady(older: false, deadline: deadline, inProcessingTask: inProcessingTask,
+                                           calendar: calendar, calls: &calls, summary: &summary)
+        // Older days last, so a backlog never delays the previous seven days or today (spec 4.1). An
+        // observer's run ends with its reads: its callback has completed.
+        if recentDone, opportunity.trigger != .healthKitChange {
+            await fillOlderDays(deadline: deadline, inProcessingTask: inProcessingTask, calendar: calendar,
+                                calls: &calls, summary: &summary)
+        }
+        await finish(calendar: calendar)
+        return summary
+    }
+
+    /// Uploads what is ready, either the previous seven days and today or the older days. False
+    /// when the run should start nothing more.
+    private func uploadReady(
+        older: Bool, deadline: Date?, inProcessingTask: Bool, calendar: Calendar,
+        calls: inout [String: Int], summary: inout ExportRunSummary
+    ) async -> Bool {
+        while true {
             if let stop = stageStop(deadline: deadline) {
                 summary.stop = stop
-                break
+                return false
             }
             if !ExportRetryPolicy.mayStartUpload(remaining: deadline.map { $0.timeIntervalSince(deps.clock.now()) },
                                                   inProcessingTask: inProcessingTask) {
                 summary.stop = .expired
-                break
+                return false
             }
-            guard case let .state(state) = load() else { summary.stop = .locked; break }
+            guard case let .state(state) = load() else { summary.stop = .locked; return false }
             // Turning automatic export off, or its mirror, ends uploads at once (review finding 1).
-            guard deps.mirror.mirrorEnabled, state.consent?.enabled == true else { summary.stop = .off; break }
-            let today = ExportDuePolicy.reportDays(at: deps.clock.now(), calendar: calendar)[0]
-            let candidates = ExportUploadOrder.order(state.items, tracks: state.tracks, today: today, now: deps.clock.now())
+            guard deps.mirror.mirrorEnabled, state.consent?.enabled == true else { summary.stop = .off; return false }
+            let now = deps.clock.now()
+            let today = ExportDuePolicy.reportDays(at: now, calendar: calendar)[0]
+            let olderBefore = ExportOlderDayPolicy.olderBefore(state.consent, now: now, calendar: calendar)
+            let candidates = ExportUploadOrder.order(state.items, tracks: state.tracks, today: today, now: now)
+                .filter { ExportOlderDayPolicy.isOlder($0.day, olderBefore: olderBefore) == older }
             guard let item = candidates.first(where: { item in
                 let limit = item.slot == .held ? 1 : ExportRetryPolicy.attemptsPerItemPerRun
                 return calls[item.itemID, default: 0] < limit
-            }) else { break }
+            }) else { return true }
             calls[item.itemID, default: 0] += 1
             summary.uploadCalls += 1
-            switch await upload(item, consent: state.consent) {
+            switch await upload(item, consent: state.consent, older: older) {
             case .next: continue
-            case .stopUploads: break uploads
+            case .stopUploads: return false
             case let .stopRun(stop):
                 summary.stop = stop
-                break uploads
+                return false
             }
         }
-        finish(calendar: calendar)
-        return summary
+    }
+
+    /// Reads up to four older days, sends them, and goes on while the run has time and gets on.
+    /// A read that queues nothing ends the reading for this run; that day then waits behind the rest.
+    private func fillOlderDays(
+        deadline: Date?, inProcessingTask: Bool, calendar: Calendar,
+        calls: inout [String: Int], summary: inout ExportRunSummary
+    ) async {
+        var fruitless = false
+        while !fruitless {
+            guard case let .state(start) = load(), let consent = start.consent, consent.fillsOlderDays,
+                  let bindingRef = consent.bindingRef else { return }
+            let recorded = await recordedDays(consent)
+            while true {
+                if let stop = stageStop(deadline: deadline) {
+                    summary.stop = stop
+                    return
+                }
+                guard ExportRetryPolicy.mayStartUpload(remaining: deadline.map { $0.timeIntervalSince(deps.clock.now()) },
+                                                       inProcessingTask: inProcessingTask) else {
+                    summary.stop = .expired
+                    return
+                }
+                guard case let .state(state) = load() else { summary.stop = .locked; return }
+                guard deps.mirror.mirrorEnabled, state.consent?.enabled == true, state.consent?.revision == consent.revision else { return }
+                guard let next = ExportOlderDayPolicy.due(state, recorded: recorded, now: deps.clock.now(), calendar: calendar).first else { break }
+                let before = summary.committedItems
+                if case let .stopRun(stop) = await read(.finalise(next.day, kinds: Set(next.kinds)), consent: consent, bindingRef: bindingRef,
+                                                        calendar: calendar, summary: &summary) {
+                    summary.stop = stop
+                    return
+                }
+                // A day waiting for its notes costs no Apple Health read, so the next one may follow.
+                if summary.committedItems == before, !waitedForNotes {
+                    fruitless = true
+                    break
+                }
+            }
+            // Between batches, whatever became ready for the recent days, such as after Fix now.
+            guard await uploadReady(older: false, deadline: deadline, inProcessingTask: inProcessingTask, calendar: calendar,
+                                    calls: &calls, summary: &summary) else { return }
+            let sentBefore = summary.uploadCalls
+            guard await uploadReady(older: true, deadline: deadline, inProcessingTask: inProcessingTask, calendar: calendar,
+                                    calls: &calls, summary: &summary), summary.uploadCalls > sentBefore else { return }
+        }
+    }
+
+    /// The registry's records for the chosen kinds; empty for a consent that fills no older days.
+    private func recordedDays(_ consent: ExportConsentRecord?) async -> ExportRecordedDays {
+        guard let consent, consent.fillsOlderDays, let bindingRef = consent.bindingRef else { return [:] }
+        var result: ExportRecordedDays = [:]
+        for kind in consent.chosenKinds {
+            result[kind] = await deps.transfer.recordedDays(kind: kind, bindingRef: bindingRef)
+        }
+        return result
+    }
+
+    private func currentRecordedDays() async -> ExportRecordedDays {
+        guard case let .state(state) = load() else { return [:] }
+        return await recordedDays(state.consent)
     }
 
     /// Expiration: the run stops before its next stage, and the transfer's automatic work is
@@ -365,10 +446,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             await deps.transfer.requestCancellationOfAutomaticWork()
         }
         guard deps.protectedData.isAvailable else { return false }
-        return mutate { state in Self.apply(proposed, to: &state) } != nil
+        return mutate { state in Self.apply(proposed, to: &state, olderBefore: self.olderBefore(proposed)) } != nil
     }
 
-    private static func apply(_ proposed: ExportConsentRecord, to state: inout ExportQueueState) -> Changes {
+    private static func apply(_ proposed: ExportConsentRecord, to state: inout ExportQueueState, olderBefore: String?) -> Changes {
         var changes = Changes()
         var next = proposed
         let current = state.consent
@@ -385,8 +466,33 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             state.items.removeAll { $0.slot == .replaceable }
         }
         changes.removed = Set(removed.map(\.itemID))
+        if let olderBefore { confirmOlderDays(&state, consent: next, dropped: removed, olderBefore: olderBefore) }
         state.consent = next
         return changes
+    }
+
+    private func olderBefore(_ consent: ExportConsentRecord) -> String? {
+        ExportOlderDayPolicy.olderBefore(consent, now: deps.clock.now(), calendar: deps.calendar())
+    }
+
+    /// Older days after a confirmation: a day whose file was dropped may be read again at once, a
+    /// folder or file problem is over, and nothing stays recorded for a day before the start date.
+    /// Spent retries stay spent until the person's Retry or Fix now.
+    private static func confirmOlderDays(
+        _ state: inout ExportQueueState, consent: ExportConsentRecord, dropped: [ExportQueueItem], olderBefore: String
+    ) {
+        let days = Set(dropped.map(\.day.date))
+        state.reads.removeAll { $0.window == .completeDay && $0.day.date < olderBefore && days.contains($0.day.date) }
+        let held = Set(state.items.filter { $0.slot == .held }.map(\.trackKey))
+        let starts = Dictionary(consent.kinds.map { ($0.kind, $0.enabledOn) }, uniquingKeysWith: { first, _ in first })
+        state.tracks = state.tracks.compactMap { track in
+            guard track.key.day.date < olderBefore, track.block == .retryLimit, !held.contains(track.key) else { return track }
+            if let start = starts[track.key.kind], track.key.day.date < start { return nil }
+            guard track.attempts < ExportRetryPolicy.maxAttempts else { return track }
+            var next = track
+            next.block = nil
+            return next
+        }
     }
 
     /// Turning automatic export off (spec 8.3), also for a disconnect (8.4) and an offer-off
@@ -408,7 +514,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             // Loaded and written with no suspension between (the cancels above came first).
             return mutate { state in
                 guard let current = state.consent, current.enabled else { return Changes() }
-                return Self.apply(record, to: &state)
+                return Self.apply(record, to: &state, olderBefore: self.olderBefore(record))
             } != nil ? .written : .locked
         }
     }
@@ -423,11 +529,12 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     }
 
     /// The closed status projection: values only, never bytes, hashes or identifiers.
-    public func status(now: Date) -> AutomaticExportStatus {
+    public func status(now: Date) async -> AutomaticExportStatus {
         guard deps.protectedData.isAvailable else { return .unreadable }
+        let recorded = await currentRecordedDays()
         switch load() {
         case let .state(state):
-            return AutomaticExportStatusProjection.status(of: state, notes: notes, now: now, calendar: deps.calendar())
+            return AutomaticExportStatusProjection.status(of: state, notes: notes, now: now, calendar: deps.calendar(), recorded: recorded)
         case .stop(.queueNeedsAttention): return .queueNeedsAttention
         case .stop(.off): return .noRecord
         case .stop: return .unreadable
@@ -436,17 +543,24 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
 
     /// Previous days with no confirmed full-day file that manual export can still send. Read
     /// locally with no request; empty when the queue cannot be read now.
-    public func missedDays(now: Date) -> [ExportMissedDay] {
+    public func missedDays(now: Date) async -> [ExportMissedDay] {
+        let recorded = await currentRecordedDays()
         guard deps.protectedData.isAvailable, case let .state(state) = load() else { return [] }
-        return ExportMissedDayPolicy.missedDays(in: state, now: now, calendar: deps.calendar())
+        let calendar = deps.calendar()
+        return ExportMissedDayPolicy.missedDays(
+            in: state, now: now, calendar: calendar,
+            settled: ExportOlderDayPolicy.settledRecent(state, recorded: recorded, includingHandSent: false, now: now, calendar: calendar)
+        )
     }
 
     /// What the status screen and the alerts say, read locally with no request.
-    public func assessment(now: Date, remembered: [ExportFileKind: Date] = [:]) -> ExportAssessmentReading {
+    public func assessment(now: Date, remembered: [ExportFileKind: Date] = [:]) async -> ExportAssessmentReading {
         guard deps.protectedData.isAvailable else { return .unreadable }
+        let recorded = await currentRecordedDays()
         switch load() {
         case let .state(state):
-            return ExportAlertPolicy.assess(state, now: now, calendar: deps.calendar(), remembered: remembered).map(ExportAssessmentReading.on) ?? .off
+            return ExportAlertPolicy.assess(state, now: now, calendar: deps.calendar(), remembered: remembered, recorded: recorded)
+                .map(ExportAssessmentReading.on) ?? .off
         case .stop(.queueNeedsAttention): return .queueNeedsAttention
         case .stop(.off): return .off
         case .stop: return .unreadable
@@ -674,7 +788,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
 
     // MARK: Reads
 
-    private func dueWork(calendar: Calendar) -> [ExportDueWork] {
+    private func dueWork(calendar: Calendar) async -> [ExportDueWork] {
+        let recorded = await currentRecordedDays()
         guard case let .state(state) = load(), let consent = state.consent else { return [] }
         let stopped = ExportTrackPolicy.stoppedKinds(state.tracks)
         // A queued complete-day item suppresses further finalisation reads of its (date, kind),
@@ -687,9 +802,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             calendar: calendar,
             enabled: consent.enabled,
             interval: consent.interval,
-            kinds: consent.kinds.filter { !stopped.contains($0.kind) }.compactMap { $0.enablement() },
+            kinds: consent.enablements().filter { !stopped.contains($0.kind) },
             reads: state.reads,
             finalised: state.finalisedKeys.union(suppressed)
+                .union(ExportOlderDayPolicy.settledRecent(state, recorded: recorded, now: deps.clock.now(), calendar: calendar))
         ))
     }
 
@@ -719,6 +835,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             consentRevision: consent.revision
         )
         let outcome = await deps.reader.capture(request)
+        waitedForNotes = outcome == .failed(.notesChanged)
 
         if expired {
             // A read in progress at expiration commits nothing; the read is still recorded.
@@ -730,6 +847,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             return .stopRun(.expired)
         }
 
+        let isOlder = ExportOlderDayPolicy.isOlder(work.day, olderBefore: olderBefore(consent))
         let files: [CapturedFile]
         let blocks: [ExportFileKind: CaptureBlock]
         let readOutcome: ExportReadOutcome?
@@ -741,7 +859,8 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         case let .inaccessible(afterQuery):
             files = []; blocks = [:]; readOutcome = afterQuery ? .inaccessibleAfterQuery : .inaccessibleBeforeQuery
         case .failed(.windowChanged):
-            files = []; blocks = [:]; readOutcome = nil
+            // An older day that keeps failing must wait behind the others.
+            files = []; blocks = [:]; readOutcome = isOlder ? .failed : nil
         case .failed:
             files = []; blocks = [:]; readOutcome = .failed
         }
@@ -760,6 +879,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         }
 
         let now = deps.clock.now()
+        let olderBefore = ExportOlderDayPolicy.olderBefore(consent, now: now, calendar: calendar)
         let committed = mutate { state in
             var changes = Changes()
             state.intents.removeAll { $0 == intent }
@@ -799,7 +919,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                     byteCount: file.bytes.count, carriesFailedState: file.carriesFailedState,
                     capturedAt: now, updatedAt: now
                 )
-                switch ExportSupersession.admit(item, into: state.items) {
+                switch ExportSupersession.admit(item, into: state.items, olderBefore: olderBefore) {
                 case let .admitted(items, removed):
                     state.items = items
                     changes.added[item.itemID] = file.bytes
@@ -822,7 +942,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
 
     // MARK: Uploads
 
-    private func upload(_ item: ExportQueueItem, consent: ExportConsentRecord?) async -> UploadStep {
+    private func upload(_ item: ExportQueueItem, consent: ExportConsentRecord?, older: Bool) async -> UploadStep {
         if item.slot == .replaceable, ExportConsentRevisionPolicy.isReconcileOnly(item, consent: consent) {
             guard mutate({ state in Self.remove(item.itemID, from: &state) }) != nil else { return .stopRun(.locked) }
             return .next
@@ -834,7 +954,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 expectedSHA256: item.transportSHA256, orderingToken: item.orderingToken
             )
             if outcome == .blocked(.signInNeeded), generation != signInGeneration { outcome = .notAttempted }
-            return applyReconcile(outcome, to: item)
+            return applyReconcile(outcome, to: item, older: older)
         }
 
         let payload: Data
@@ -924,7 +1044,12 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: .pendingOther)
                 return changes
             case let .blocked(block):
-                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: ExportBlock(block))
+                if older, block == .destination {
+                    // Likely the same for every older day: one a run, and not at once.
+                    step = .stopUploads
+                    self.runWaited = true
+                }
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: Self.trackBlock(block, older: older))
                 return Self.revert(item.itemID, wasUncertain: wasUncertain, in: &state)
             }
         }
@@ -932,7 +1057,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         return step
     }
 
-    private func applyReconcile(_ outcome: ReconcileOutcome, to item: ExportQueueItem) -> UploadStep {
+    private func applyReconcile(_ outcome: ReconcileOutcome, to item: ExportQueueItem, older: Bool) -> UploadStep {
         let now = deps.clock.now()
         let jitter = deps.randomness.unit()
         var step = UploadStep.next
@@ -954,12 +1079,23 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
                 self.notes.waits[item.kind] = wait
                 return Changes()
             case let .blocked(block):
-                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: ExportBlock(block))
+                if older, block == .destination {
+                    // Likely the same for every older day: one a run, and not at once.
+                    step = .stopUploads
+                    self.runWaited = true
+                }
+                state.tracks = ExportTrackPolicy.blocking(state.tracks, key: item.trackKey, block: Self.trackBlock(block, older: older))
                 return Changes()
             }
         }
         guard committed != nil else { return .stopRun(.locked) }
         return step
+    }
+
+    /// A folder or file problem on an older day waits for the person on that day alone, as spent
+    /// retries do; the same problem on a recent day stops the kind (spec 4.1 and 4.7).
+    private static func trackBlock(_ block: TransferBlock, older: Bool) -> ExportBlock {
+        older && (block == .destination || block == .remoteFile) ? .retryLimit : ExportBlock(block)
     }
 
     // MARK: State helpers
@@ -1089,8 +1225,10 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
             state.items[index].submittedOnce = true
         }
         let window = ExportDuePolicy.reportDays(at: now, calendar: calendar)
-        let windowSet = Set(window)
-        var kept = windowSet
+        // Items and tracks live as long as their day may still be sent; the other records are kept
+        // about a week, and the Drive registry answers for older days.
+        let windowSet = Set(ExportDuePolicy.reportDays(at: now, calendar: calendar, previousDays: state.consent?.previousDays ?? ExportDuePolicy.previousDays))
+        var kept = Set(window)
         if let oldest = window.last,
            let start = calendar.date(from: DateComponents(
                year: Int(oldest.date.prefix(4)), month: Int(oldest.date.dropFirst(5).prefix(2)), day: Int(oldest.date.suffix(2))
@@ -1098,7 +1236,16 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
            let before = calendar.date(byAdding: .day, value: -1, to: start) {
             kept.insert(ReportDay(date: ExportDuePolicy.dateString(before, calendar: calendar), timeZoneID: calendar.timeZone.identifier))
         }
-        state.reads.removeAll { !kept.contains($0.day) }
+        // A read of an older day that never came back, because iOS ended the app, counts as failed,
+        // so that day waits behind the others instead of being first every time.
+        for intent in state.intents where !kept.contains(intent.day) && windowSet.contains(intent.day) && intent.window == .completeDay {
+            state.reads.append(ExportReadRecord(day: intent.day, window: intent.window, kinds: intent.kinds, startedAt: intent.startedAt, outcome: .failed))
+        }
+        // Of an older day, only its last read: it spaces the retries.
+        let olderReads = Dictionary(grouping: state.reads.filter {
+            !kept.contains($0.day) && windowSet.contains($0.day) && $0.window == .completeDay && $0.outcome.counts
+        }, by: \.day).values.compactMap { $0.max { $0.startedAt < $1.startedAt } }.sorted { $0.startedAt < $1.startedAt }
+        state.reads = olderReads + state.reads.filter { kept.contains($0.day) }
         state.intents.removeAll { !kept.contains($0.day) }
         state.finalised.removeAll { !kept.contains($0.day) }
         state.lastVerified.removeAll { !kept.contains($0.day) }
@@ -1131,16 +1278,19 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
     }
 
     /// Requests the next opportunities: an upload for remaining work, and the next refresh.
-    private func finish(calendar: Calendar) {
+    private func finish(calendar: Calendar) async {
+        let recorded = await currentRecordedDays()
         guard case let .state(state) = load(), let consent = state.consent, consent.enabled else { return }
         let now = deps.clock.now()
         try? deps.scheduler.requestRefresh(notBefore: now.addingTimeInterval(consent.interval.seconds))
-        // Items that can still upload, by the upload order's own rule (backoff aside).
-        let pending = ExportUploadOrder.eligibleItems(state.items, tracks: state.tracks)
-        guard !pending.isEmpty else { return }
-        // A ready item with no wait (stopped by the deadline or the per-run cap) makes it now.
-        let waits = pending.map { state.track($0.trackKey)?.nextAttemptAt.map { max(now, $0) } ?? now }
-        let earliest = waits.min() ?? now
+        // Items that can still upload, by the upload order's own rule (backoff aside). A ready item
+        // with no wait (stopped by the deadline or the per-run cap) makes it now.
+        var waits = ExportUploadOrder.eligibleItems(state.items, tracks: state.tracks)
+            .map { state.track($0.trackKey)?.nextAttemptAt.map { max(now, $0) } ?? now }
+        if !ExportOlderDayPolicy.due(state, recorded: recorded, now: now, calendar: calendar).isEmpty {
+            waits.append(now.addingTimeInterval(Self.waitingUploadDelay))
+        }
+        guard let earliest = waits.min() else { return }
         try? deps.scheduler.requestUpload(notBefore: runWaited ? max(earliest, now.addingTimeInterval(Self.waitingUploadDelay)) : earliest)
     }
 

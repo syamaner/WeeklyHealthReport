@@ -44,6 +44,15 @@ final class HealthSnapshotReader {
 
     func capture(_ request: CaptureRequest, calendar: Calendar) async -> (SnapshotKindResult, DailyHealthExportEnvelope?) {
         guard status.isReadable else { return (.inaccessible(afterQuery: false), nil) }
+        // An older day is sent once, and its notes belong to the time zone they were saved in. It
+        // waits while they are under another one, rather than going without them.
+        let recent = ExportDuePolicy.reportDays(at: now(), calendar: calendar)
+        if let first = recent.last?.date, request.reportDate < first, let saved = try? notesStore.load(),
+           saved.days.contains(where: {
+               $0.id.reportDate == request.reportDate && $0.id.timeZoneIdentifier != request.timeZoneID && !$0.notes.isEmpty
+           }) {
+            return (.failed(.notesChanged), nil)
+        }
         let lockEventsBefore = status.lockEvents
         let cutoff = RecordedInstant(now)
         let service = DailyHealthExportService(healthData: healthData, notesStore: notesStore, calendar: calendar, now: cutoff.next)
@@ -52,6 +61,7 @@ final class HealthSnapshotReader {
             result = try await service.refresh(
                 nutritionSourceBundleIdentifier: request.healthInclusions.nutritionSourceBundleID,
                 selectedDay: DailyNoteDayID(reportDate: request.reportDate, timeZoneIdentifier: request.timeZoneID),
+                previousDays: ExportDuePolicy.maximumPreviousDays,
                 includeWorkoutEnrichment: true,
                 includeGlucoseReadings: request.healthInclusions.glucoseReadings
             )

@@ -1,11 +1,15 @@
 import Foundation
 
 /// The copy of automatic export's screens (docs/background-export-v1-p3.md D11, D12, D16): the
-/// consent disclosure `background-export-consent-v1`, the Settings row detail and every status
+/// consent disclosure `background-export-consent-v2`, the Settings row detail and every status
 /// line. Pure values; the view model maps the coordinator's closed status onto these cases. A
 /// change of wording that changes meaning bumps `disclosureVersion` (spec 8.2).
 enum AutomaticExportText {
-    static let disclosureVersion = "background-export-consent-v1"
+    static let disclosureVersion = "background-export-consent-v2"
+    static let confirmOlderDays = "Confirm to fill in missing days up to 60 days back"
+    static let changeStart = "Change files or start dates"
+    static let healthStartTitle = "Send health file from"
+    static let foodStartTitle = "Send food file from"
 
     static let rowTitle = "Automatic export"
     static let screenTitle = "Automatic export"
@@ -93,15 +97,17 @@ enum AutomaticExportText {
 
     /// The consent disclosure, with the inclusion lines filled from the persisted Export choices.
     /// `nutritionSource` is the chosen source's name as the Export screen shows it, nil when none
-    /// is chosen, which has its own line (P3 review, invariant I2).
-    static func disclosure(nutritionSource: String?, glucoseReadingsIncluded: Bool, interval: Interval) -> [String] {
+    /// is chosen, which has its own line (P3 review, invariant I2). `from` is the start date shown.
+    static func disclosure(nutritionSource: String?, glucoseReadingsIncluded: Bool, interval: Interval, from: String) -> [String] {
         let contents = nutritionSource.map { "that day’s notes, nutrition from \($0), and workout detail with individual heart-rate readings" }
             ?? "that day’s notes and workout detail with individual heart-rate readings, and no nutrition, because no nutrition source is chosen"
         return [
             "The app will send the files you choose to this Google Drive folder by itself, when iOS lets it run and your iPhone is unlocked. iOS decides when that is, so there is no fixed time and nothing is guaranteed.",
             "The health file always includes \(contents). Individual glucose readings: \(glucoseReadingsIncluded ? "included" : "not included"). These choices are copied from the Export screen now and stay as they are until you change them here.",
             "The food file includes that day’s log entries, their nutrient values with their sources, and daily totals.",
-            "Only days from today onwards are sent automatically. Today’s files are sent at most once every \(interval.phrase), and each day is sent again as a complete day after 10:00 the next morning.",
+            "Days from \(from) onwards are sent automatically, up to 60 days back. You can change this date.",
+            "Missing days are filled in, oldest first, including days when automatic export was off. They are read from Apple Health and your food log when they are sent, with the choices shown here. If individual glucose readings are included, older health files include them too. Older days use the time zone your iPhone is in when they are sent.",
+            "Today’s files are sent at most once every \(interval.phrase), and each day is sent again as a complete day after 10:00 the next morning.",
             "An automatic upload replaces that day’s file in Drive, including one you exported by hand with other choices.",
             "Uploads can use mobile data. While Low Data Mode is on, they wait.",
             "Turning this off stops further automatic reads and uploads. Files already sent stay in Drive until you delete them."
@@ -134,7 +140,7 @@ enum AutomaticExportText {
             case .chooseFolder: "Choose a folder"
             case .retry: "Retry"
             case .tooLarge: "Too large for automatic export; use Export"
-            case .leftToManual: "Left to manual export"
+            case .leftToManual: "Too old to send"
             case .leftToManualTimeZoneChanged: "Left to manual export (time zone changed)"
             case .needsAttention: "Needs attention"
             case .uploadNotConfirmed: "Upload not confirmed yet"
@@ -211,7 +217,11 @@ enum AutomaticExportText {
         /// A delay after a failed try, or one Google asked for, which Fix now keeps.
         static func nextTry(_ date: String) -> String { "Waiting before another try, until \(date)" }
 
-        static func stillToSend(_ days: [String]) -> String { "Still to send: " + days.joined(separator: ", ") }
+        static func stillToSend(_ days: [String]) -> String {
+            // Up to 60 days can be owed; the list names the first few.
+            let named = days.prefix(8).joined(separator: ", ")
+            return "Still to send: " + (days.count > 8 ? "\(named) and \(days.count - 8) more" : named)
+        }
     }
 
     enum Writer: Equatable {

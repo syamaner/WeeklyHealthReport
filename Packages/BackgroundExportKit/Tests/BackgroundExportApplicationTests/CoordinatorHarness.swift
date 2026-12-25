@@ -43,14 +43,15 @@ final class CoordinatorHarness: @unchecked Sendable {
         enabledOn: String = "2026-11-29",
         revision: Int = 1,
         enabled: Bool = true,
-        binding: String = "binding-1"
+        binding: String = "binding-1",
+        disclosure: String = "background-export-consent-v1"
     ) -> ExportConsentRecord {
         ExportConsentRecord(
             revision: revision, enabled: enabled,
             kinds: kinds.map { ExportKindConsent(kind: $0, enabledOn: enabledOn, timeZoneID: Self.zone) },
             interval: .oneHour, bindingRef: binding,
             healthInclusions: HealthInclusions(glucoseReadings: false, nutritionSourceBundleID: "invented.source"),
-            disclosureVersion: "background-export-consent-v1", changedAt: clock.now()
+            disclosureVersion: disclosure, changedAt: clock.now()
         )
     }
 

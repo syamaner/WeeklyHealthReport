@@ -214,6 +214,17 @@ actor DriveExportTransferAdapter: ExportTransferring {
         return outcomes
     }
 
+    func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? {
+        guard let binding = try? bindings.binding(for: bindingRef),
+              let days = try? await lane.coordinator(for: kind).recordedDays(accountID: binding.accountID, folderID: binding.folderID) else {
+            return nil
+        }
+        return days.mapValues { day in
+            if day.heldElsewhere { return .elsewhere }
+            return day.lastVerified.map { .verified(orderingToken: $0.dataAsOf) } ?? .unverified
+        }
+    }
+
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? {
         guard let binding = try? bindings.binding(for: bindingRef),
               let state = try? await lane.coordinator(for: kind).pendingState(

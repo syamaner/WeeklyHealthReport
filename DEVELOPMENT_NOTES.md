@@ -6249,3 +6249,17 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T1
 Excluded: this edit, the final gates, the push and the pull request, hosted checks, and any later review or merge. No route spend: no paid call was made.
 
 Pricing: `claude-opus-5-6` at the official Claude API rates checked on 25 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-EXPORT-2026-12-25b: Claude Code missing days up to 60 back
+
+Claude Code (`claude-opus-5-6`, session `07255d64`) added the owner-approved filling of missing days up to 60 days back to the same pull request:
+- the draft and approved wording for the contracts, the egress document, the consent text and the privacy policy; the rules in `docs/background-export-v1.md` 4.1; `ExportOlderDayPolicy`, the coordinator stage, the start date in the confirmation, and tests; no schema, file name, folder, queue format, client or scope change;
+- a hostile review of the draft, a blind invariant review (NEEDS-WORK), a defect review and its rechecks. Folded: a later complete file could have replaced the only copy of a day's notes, one stopped file held back the other, a read that iOS ended was always first again, and days that can never be queued were read every interval.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Draft, implementation, reviews, folds and checks | 24,029,485 (22,814,141) | 1,215,126 | 184,583 | 24,214,068 | **$16.14** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T17:07:59Z` (UTC, from the end of the row above to the measurement at 2026-12-25T18:53:35Z; exact USD 16.1396662; 612,234 5-minute and 602,892 1-hour cache writes). The window includes the delivery of the first part. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the last recheck, the end of the final gates, the push, hosted checks, and any later review or merge. No route spend. Pricing and its limits are as in the row above.

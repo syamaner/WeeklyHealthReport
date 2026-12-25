@@ -71,14 +71,15 @@ public enum AutomaticExportStatusProjection {
         of state: ExportQueueState,
         notes: AutomaticExportRunNotes,
         now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        recorded: ExportRecordedDays = [:]
     ) -> AutomaticExportStatus {
         guard let consent = state.consent else { return .noRecord }
         let held = state.items.filter { $0.slot == .held }.count
         let kinds = consent.kinds.map(\.kind).sorted().map { kind in
             AutomaticExportKindStatus(
                 kind: kind,
-                line: line(for: kind, consent: consent, state: state, notes: notes, now: now, calendar: calendar),
+                line: line(for: kind, consent: consent, state: state, notes: notes, now: now, calendar: calendar, recorded: recorded),
                 lastWrittenBy: state.lastVerified.filter { $0.kind == kind }.max { $0.verifiedAt < $1.verifiedAt }?.path
             )
         }
@@ -94,7 +95,8 @@ public enum AutomaticExportStatusProjection {
         state: ExportQueueState,
         notes: AutomaticExportRunNotes,
         now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        recorded: ExportRecordedDays = [:]
     ) -> AutomaticExportKindLine {
         let zone = calendar.timeZone.identifier
         let tracks = state.tracks.filter { $0.key.kind == kind }.sorted { $0.key < $1.key }
@@ -116,7 +118,8 @@ public enum AutomaticExportStatusProjection {
         let sent = state.lastVerified
             .filter { $0.kind == kind && $0.path == .automatic && $0.fingerprint != nil }
             .map(\.verifiedAt).max()
-        let reads = state.reads.filter { $0.kinds.contains(kind) }.sorted { $0.startedAt < $1.startedAt }
+        let olderBefore = ExportOlderDayPolicy.olderBefore(consent, now: now, calendar: calendar)
+        let reads = state.reads.filter { $0.kinds.contains(kind) && !ExportOlderDayPolicy.isOlder($0.day, olderBefore: olderBefore) }.sorted { $0.startedAt < $1.startedAt }
         if let latest = reads.last, latest.outcome == .failed || latest.outcome == .inaccessibleAfterQuery,
            sent.map({ latest.startedAt > $0 }) ?? true {
             return .readInterrupted
@@ -140,12 +143,17 @@ public enum AutomaticExportStatusProjection {
 
         // The day that has just left the window, if it was eligible and never finalised (spec 4.2).
         if let enabledOn = consent.kinds.first(where: { $0.kind == kind })?.enabledOn,
-           let oldest = ExportDuePolicy.reportDays(at: now, calendar: calendar).last,
+           let oldest = ExportDuePolicy.reportDays(at: now, calendar: calendar, previousDays: consent.previousDays).last,
            let start = calendar.date(from: DateComponents(
                year: Int(oldest.date.prefix(4)), month: Int(oldest.date.dropFirst(5).prefix(2)), day: Int(oldest.date.suffix(2))
            )),
            let before = calendar.date(byAdding: .day, value: -1, to: start) {
             let left = ReportDay(date: ExportDuePolicy.dateString(before, calendar: calendar), timeZoneID: zone)
+            // The queue remembers about a week, so further back only the registry can say.
+            if consent.fillsOlderDays {
+                guard left.date >= enabledOn, let known = recorded[kind] else { return .notYetSent }
+                return ExportOlderDayPolicy.isSettled(known[left.date], kind: kind, day: left, calendar: calendar) ? .notYetSent : .leftToManual
+            }
             if left.date >= enabledOn, !state.finalisedKeys.contains(ExportFinalisationKey(day: left, kind: kind)) {
                 return .leftToManual
             }
