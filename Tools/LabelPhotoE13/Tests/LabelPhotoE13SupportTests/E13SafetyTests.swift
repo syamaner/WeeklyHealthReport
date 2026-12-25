@@ -132,6 +132,24 @@ final class E13SafetyTests: XCTestCase {
         XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "japan", unknownCharge: 1), Decimal(string: "0.033"))
     }
 
+    func testAReadTheRunWasKilledInIsFoundOnceAndChargedOnce() throws {
+        let limit = Decimal(string: "0.10")!
+        for (name, tag) in [("done", "uk"), ("killed", "uk"), ("settled", "uk"), ("other", "japan")] {
+            try E13Safety.journal(.reserve(name, formatTag: tag, amount: limit, caseID: "uk-021"), in: folder)
+        }
+        try E13Safety.journal(.reserve("old", formatTag: "uk", amount: limit), in: folder)
+        try E13Safety.journal(.settle("settled", formatTag: "uk", charged: Decimal(string: "0.01")!), in: folder)
+        let record = #"{"id":"uk-021","chargedUSD":"0.10","format":"uk","reservation":"NAME"}"#
+        try write("e13-uk-records.jsonl", [record.replacingOccurrences(of: "NAME", with: "done")])
+        let spend = try E13Safety.cumulativeSpend(in: folder, formatTag: "uk", unknownCharge: 1)
+        let found = try E13Safety.unrecordedSends(in: folder, formatTag: "uk")
+        XCTAssertEqual(found, [.init(caseID: "uk-021", reservation: "killed", chargedUSD: "0.1"),
+                               .init(caseID: "uk-021", reservation: "settled", chargedUSD: "0.01")])
+        try write("e13-uk-records.jsonl", ["done", "killed", "settled"].map { record.replacingOccurrences(of: "NAME", with: $0) })
+        XCTAssertEqual(try E13Safety.unrecordedSends(in: folder, formatTag: "uk"), [])
+        XCTAssertEqual(try E13Safety.cumulativeSpend(in: folder, formatTag: "uk", unknownCharge: 1), spend)
+    }
+
     func testABadJournalLineStopsTheRun() throws {
         try "{\"kind\":\"refund\",\"reservation\":\"r\",\"amountUSD\":\"1\"}\n".write(
             to: folder.appendingPathComponent(E13Safety.journalName), atomically: true, encoding: .utf8)

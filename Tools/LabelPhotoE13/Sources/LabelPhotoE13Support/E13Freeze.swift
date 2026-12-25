@@ -43,6 +43,7 @@ public enum E13Freeze {
         "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoReading.swift",
         "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoRetryPolicy.swift",
         "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoSpendPolicy.swift",
+        "Tools/LabelPhotoE13/Sources/LabelPhotoE13Support/E13Safety.swift",
         "Tools/LabelPhotoE13/Sources/label-photo-e13/main.swift",
         "Tools/NutritionLabelCaptureEvaluation/uk_truth.py",
     ]
@@ -222,25 +223,43 @@ public enum E13Freeze {
         return cases
     }
 
-    public static let droppedLimit = 3
+    /// How many reads that may have sent a UK photo a case can have before the last one stands.
+    public static let sentLimit = 3
+    /// The failure and attempt error of a read the runner was killed in (`E13Safety.unrecordedSends`).
+    public static let interrupted = "interrupted"
+    /// Refused for the key, credit or route, before any model. Not 403, which may be about one photo.
+    public static let noModel: Set<Int> = [401, 402, 404]
 
-    /// Whether a read ended in a transport failure with no reply to any attempt.
-    public static func gotNoReply(failure: String?, statuses: [Int?]) -> Bool {
-        failure == "providerUnavailable" && statuses.allSatisfy { $0 == nil }
+    /// One attempt of a record: its HTTP status, or the transport error when there was no reply.
+    public struct Attempt: Equatable, Sendable {
+        public let status: Int?
+        public let error: String?
+        public init(status: Int?, error: String? = nil) { self.status = status; self.error = error }
+    }
+
+    /// Whether a model may have got the photo in one of these attempts: any but one refused for the
+    /// key, credit or route, or made with no network path.
+    public static func mayHaveBeenSent(_ attempts: [Attempt]) -> Bool {
+        attempts.contains { attempt in attempt.error != "offline" && !(attempt.status.map(noModel.contains) ?? false) }
     }
 
     /// Whether a recorded UK case is finished, so a resumed run skips it. A route or key failure,
-    /// no connection (also a transport failure in which no attempt got any reply), or no credit left (HTTP 402) means the photo was never read, and a sealed run has
-    /// no `--only` to recover it, so the run stops and it is tried again on the next one; its failed
-    /// record stays, and the last record of a case is the one that counts. Other formats
-    /// keep every recorded case finished, as before.
-    /// `dropped` is how many earlier records of the case also got no reply at all: the third one
-    /// stands, so one photo that always drops the connection cannot hold up the run for ever.
-    public static func isFinished(failure: String?, statuses: [Int?] = [], dropped: Int = 0, format: E13Format) -> Bool {
+    /// no connection (also a transport failure in which no attempt got any reply), a catalogue check that
+    /// timed out before any attempt, no credit left (HTTP 402), no route (404) or a killed run means the photo was never read, and a sealed run has no `--only` to recover it, so
+    /// the run stops and it is tried again on the next one; its failed record stays, and the last
+    /// record of a case is the one that counts. Other formats keep every recorded case finished, as
+    /// before. `earlier` is how many earlier records of the case may have sent the photo: the third
+    /// such record stands, so a photo is sent in three reads at most and cannot hold up the run.
+    public static func isFinished(failure: String?, attempts: [Attempt] = [], earlier: Int = 0, format: E13Format) -> Bool {
         guard format == .uk else { return true }
-        if ["routeUnavailable", "keyMissing", "keyRejected", "offline"].contains(failure) { return false }
-        if gotNoReply(failure: failure, statuses: statuses) { return dropped + 1 >= droppedLimit }
-        return !(failure == "failed" && statuses.last == .some(402))
+        let unread = switch failure {
+        case "routeUnavailable", "keyMissing", "keyRejected", "offline", interrupted: true
+        case "providerUnavailable": attempts.allSatisfy { $0.status == nil }
+        case "timedOut": attempts.isEmpty
+        case "failed": [402, 404].contains(attempts.last?.status)
+        default: false
+        }
+        return !unread || (mayHaveBeenSent(attempts) && earlier + 1 >= sentLimit)
     }
 
     /// Admits a run's whole case list before any photo is read, or throws. A run with no sealed case

@@ -5,8 +5,10 @@ Run only on the owner's yes for T3. Each sealed photo, read through the freeze g
 on its zero-data-retention endpoint through OpenRouter: no fallbacks, data collection denied, total
 stop $3. Before anything is sent, two keyless catalogue GETs must list that model with image input on
 that endpoint and the endpoint as ZDR; otherwise T3 stops and the owner chooses. No other model is
-accepted. A photo is sent for one answer only: a transient failure is retried by the shared client, an
-unusable answer is not, and the owner then types that table.
+accepted. A photo is sent for one answer only: a transient failure is retried by the shared client (five
+attempts a run), an unusable answer is not, and the owner then types that table. A photo that may have been
+sent and got no answer is tried in three runs at most, so it is sent 15 times at most. That count and the
+spend stop live in `--out`, so every T3 run, refills included, uses the same folder.
 
 Raw replies and drafts stay in `--out`, a private folder outside every checkout. This prints counts,
 failure kinds and cost, never a value. The key is read into memory only.
@@ -49,6 +51,8 @@ WIRE_SCHEMA = HERE / "openrouter" / "truth-drafting-wire-schema-uk-v1.json"
 CATALOGUE = "https://openrouter.ai/api/v1/"
 DRAFT_SCHEMA = "label-photo-uk-draft-v1"
 LIMITS = {"per_call_usd": "0.05", "total_usd": "3", "unknown_cost_calls_allowed": 3, "sealed_reserved_calls": 0}
+NO_MODEL = (401, 402, 404)  # no key, credit or route: refused before any model
+RUNS_WITHOUT_ANSWER = 3
 FOUND = ("uk_nutrition_table", "other_language_nutrition_table", "no_nutrition_table", "multiple_panels", "illegible")
 
 
@@ -176,6 +180,7 @@ def run(
         append(journal, {"event": "receipt", "case_id": lost, "at": uk_set.now(), "outcome": "interrupted"})
     events = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()] if journal.exists() else []
     outcomes = {e["case_id"]: e["outcome"] for e in events if e["event"] == "receipt" and e["outcome"] != "not_sent"}
+    unanswered = [e["case_id"] for e in events if e.get("unanswered")]
     budget = LedgerBudget(out / "ledger.json", limits=LIMITS)
 
     def ended(why: str) -> tuple[dict[str, int], str]:
@@ -196,21 +201,26 @@ def run(
 
         def record(attempt: openrouter_client.Attempt, case: str = case) -> None:
             cost = openrouter_route.reported_cost(attempt.body)
-            if cost is None and (attempt.status == 200 or (isinstance(attempt.body, dict) and "id" in attempt.body)):
-                cost = budget.per_call_usd  # an answer with no stated cost counts at the per-call limit
+            answered = attempt.status == 200 or (isinstance(attempt.body, dict) and "id" in attempt.body)
+            odd = attempt.status and not attempt.retryable and not 400 <= attempt.status < 500  # a 3xx or a rare 5xx
+            lost = attempt.status == 0 and openrouter_client.cut_stage(attempt.body) is None  # perhaps after sending
+            if cost is None and (answered or odd or lost):
+                cost = budget.per_call_usd  # a model may have run, so an unstated cost counts at the per-call limit
             kind = openrouter_client.attempt_kind(attempt.status, attempt.body, attempt.retryable)
             cost, cut = openrouter_client.charge_for_cut(attempt.body, cost, budget.per_call_usd)
             budget.record_call(
                 MODEL.label, cost, purpose="uk_truth_drafting", case_id=case, at=uk_set.now(), kind=cut or kind, attempt=attempt.number
             )
 
-        stop, cut_off, exhausted = "", False, False
+        stop, cut_off, exhausted, reached, unanswered_now = "", False, False, False, False
         response: dict[str, Any] | None = None
         status = 0
         try:
             result = call(body, ledgered, on_attempt=record)
             response, status, exhausted = result.body, result.status, result.exhausted
             cut_off = any(openrouter_client.cut_stage(a.body) == openrouter_client.CUT_AFTER_SEND for a in result.attempts)
+            before = openrouter_client.CUT_BEFORE_SEND
+            reached = any(a.status not in NO_MODEL and openrouter_client.cut_stage(a.body) != before for a in result.attempts)
             if result.exhausted or status != 200 or result.cause:
                 outcome = "request_failed"
             elif openrouter_route.route_mismatches(response, MODEL):
@@ -228,13 +238,22 @@ def run(
                 outcome = "unusable_answer"
             else:
                 (drafts / f"{case}.json").write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
-        if outcome == "request_failed" and (exhausted or 400 <= status < 500):
-            # The rest would fail alike, so the run stops. An outage, or no key, credit or route (401, 402,
-            # 404), gave no answer: the next run tries the photo again, unless a call was cut off after it
-            # was sent. Any other refusal is final for it.
-            again = (exhausted or status in (401, 402, 404)) and not cut_off
-            stop, outcome = f"HTTP {status}" if status else "no connection", "not_sent" if again else "refused"
-        append(journal, {"event": "receipt", "case_id": case, "at": uk_set.now(), "outcome": outcome})
+        if outcome == "request_failed" and (exhausted or status != 200):
+            # The rest would fail alike, so the run stops. After an outage, or with no key, credit or route,
+            # there is no answer and the next run tries the photo again: in three runs at most when a model
+            # may have got it, and not at all when a call was cut off after it was sent. Any other refusal
+            # (4xx) is final for the photo.
+            stop = f"HTTP {status}" if status else "no connection"
+            if cut_off or (400 <= status < 500 and status not in NO_MODEL and not exhausted):
+                outcome = "refused"
+            else:
+                unanswered_now = reached
+                if reached and unanswered.count(case) + 1 >= RUNS_WITHOUT_ANSWER:
+                    stop = ""  # this photo stands as failed; the next one shows whether the service is back
+                else:
+                    outcome = "not_sent"
+        receipt = {"event": "receipt", "case_id": case, "at": uk_set.now(), "outcome": outcome}
+        append(journal, receipt | ({"unanswered": True} if unanswered_now else {}))
         if outcome != "not_sent":
             outcomes[case] = outcome
         if stop:

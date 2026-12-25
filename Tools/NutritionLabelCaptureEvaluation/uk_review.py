@@ -13,7 +13,7 @@ table. The page makes no network request. No agent opens it, the answers or the 
 on it was ticked and confirmed at least 24 hours after its last change, and writes the private truth. Once
 every exclusion has its refill (T2) it also writes the committed fixture, which holds hashes, statuses and
 coverage tags only; the owner then records its SHA-256 in section 11.3, which the sealed run and its score
-need. Prints counts and case IDs only.
+need. Prints counts, case IDs and the numbers of the rows to look at again, never a value.
 """
 
 from __future__ import annotations

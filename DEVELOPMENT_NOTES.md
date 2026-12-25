@@ -6217,3 +6217,19 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-22T0
 Excluded: this edit, the commit, the push and the pull request, hosted checks, and any later review or merge. No route spend: no paid call was made.
 
 Pricing: `claude-opus-5-6` at the official Claude API rates checked on 22 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-632-2026-12-22-U4L: Claude Code send limits for the sealed UK label photo run (#632)
+
+Claude Code (`claude-opus-5-6`, session `21c1c5c5`) closed the last review findings on the U4 tools before the freeze:
+- a limit on how often one sealed photo can be sent (15 in drafting, nine in the sealed run), a killed read recorded and counted on resume, a missing route or a timed-out route check no longer using up photos, and headings that differ only in a number paired by it; synthetic data only, nothing was frozen, unsealed, downloaded or sent;
+- one blind defect review and one blind invariant review of the first commit (PASS WITH CHANGES, nothing blocking); their findings are folded in the second.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixes, reviews, folds and checks | 5,325,429 (4,646,749) | 678,622 | 46,680 | 5,372,109 | **$5.84** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-22T15:34:48Z` (UTC, from the go-ahead to the measurement before this edit at 2026-12-22T15:42Z; exact USD 5.8362068; 485,317 5-minute and 193,305 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the commit, the final review, the push and the pull request, hosted checks and any merge. No route spend: no paid call was made.
+
+Pricing: `claude-opus-5-6` at the official Claude API rates checked on 22 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

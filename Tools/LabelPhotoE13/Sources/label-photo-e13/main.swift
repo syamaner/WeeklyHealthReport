@@ -491,17 +491,36 @@ do {
 } catch { fail("\(error)") }
 let cases = arguments.only.map { only in allCases.filter { only.contains($0.id) } } ?? allCases
 var done = Set<String>()
-var dropped: [String: Int] = [:]  // earlier records of a case that got no reply at all
+var sentReads: [String: Int] = [:]  // earlier records of a case that may have sent its photo
 var spent = Decimal(0)
+// A UK read the last run was killed in may have sent its photo, so it gets a record of its own: the
+// runner and the scorer both count it towards the reads a photo can have (12.6 of the UK contract).
+if arguments.format == .uk {
+    do {
+        _ = try E13Safety.cumulativeSpend(in: outDirectory, formatTag: formatTag, unknownCharge: LabelPhotoSpendPolicy.perTapLimit)
+        let plain = JSONEncoder()
+        plain.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        for send in try E13Safety.unrecordedSends(in: outDirectory, formatTag: formatTag) {
+            guard let item = allCases.first(where: { $0.id == send.caseID }) else { fail("\(send.caseID): an interrupted read is not of this case list") }
+            var attempt = RecordingTransport.Attempt(seconds: 0)
+            attempt.error = E13Freeze.interrupted
+            var record = Record(id: item.id, split: item.split, sourceSHA256: item.sha256, outcome: "failed", chargedUSD: send.chargedUSD,
+                                attempts: [attempt], format: formatTag)
+            record.failure = E13Freeze.interrupted
+            record.reservation = send.reservation
+            try E13Safety.appendDurably(plain.encode(record), to: recordsURL)
+        }
+    } catch { fail("\(error)") }
+}
 if let existing = try? String(contentsOf: recordsURL, encoding: .utf8) {
     for line in existing.split(whereSeparator: { $0 == "\n" }) {
         guard let record = try? JSONDecoder().decode(Record.self, from: Data(line.utf8)) else { fail("unreadable existing record; refusing to continue") }
         guard record.format == formatTag else { fail("existing records are another format's; refusing to mix formats") }
-        let statuses = record.attempts.map(\.status)
-        if E13Freeze.isFinished(failure: record.failure, statuses: statuses, dropped: dropped[record.id, default: 0], format: arguments.format) {
+        let attempts = record.attempts.map { E13Freeze.Attempt(status: $0.status, error: $0.error) }
+        if E13Freeze.isFinished(failure: record.failure, attempts: attempts, earlier: sentReads[record.id, default: 0], format: arguments.format) {
             done.insert(record.id)
         }
-        if E13Freeze.gotNoReply(failure: record.failure, statuses: statuses) { dropped[record.id, default: 0] += 1 }
+        if E13Freeze.mayHaveBeenSent(attempts) { sentReads[record.id, default: 0] += 1 }
     }
 }
 if separateRecords, let full = try? String(contentsOf: fullRunURL, encoding: .utf8) {
@@ -588,7 +607,8 @@ for item in cases where !done.contains(item.id) {
     // still counts it (J2 review of #593).
     let reservation = UUID().uuidString
     do {
-        try E13Safety.journal(.reserve(reservation, formatTag: formatTag, amount: LabelPhotoSpendPolicy.perTapLimit), in: outDirectory)
+        try E13Safety.journal(.reserve(reservation, formatTag: formatTag, amount: LabelPhotoSpendPolicy.perTapLimit,
+                                       caseID: format == .uk ? item.id : nil), in: outDirectory)
     } catch { fail("\(error)") }
     record.reservation = reservation
     let started = Date()
@@ -620,8 +640,9 @@ for item in cases where !done.contains(item.id) {
     ran += 1
     FileHandle.standardError.write(Data("\(done.count + ran)/\(cases.count) \(record.outcome) \(record.failure ?? "") \(record.japan?.reading ?? record.uk?.reading ?? "") \(String(format: "%.1f", record.tapSeconds ?? 0)) s, spent \(spent) USD\n".utf8))
     if record.failure == "routeUnavailable" || record.failure == "keyMissing" || record.failure == "keyRejected"
-        || !E13Freeze.isFinished(failure: record.failure, statuses: record.attempts.map(\.status), dropped: dropped[record.id, default: 0],
-                                 format: arguments.format) {
+        || !E13Freeze.isFinished(failure: record.failure,
+                                 attempts: record.attempts.map { E13Freeze.Attempt(status: $0.status, error: $0.error) },
+                                 earlier: sentReads[record.id, default: 0], format: arguments.format) {
         stopReason = "route or key failure: \(record.failure!)"
         break
     }

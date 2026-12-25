@@ -61,6 +61,7 @@ REQUIRED_FILES = (
     "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoReading.swift",
     "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoRetryPolicy.swift",
     "Packages/FoodLedgerKit/Sources/FoodLedgerApplication/LabelPhotoSpendPolicy.swift",
+    "Tools/LabelPhotoE13/Sources/LabelPhotoE13Support/E13Safety.swift",
     "Tools/LabelPhotoE13/Sources/label-photo-e13/main.swift",
     "Tools/NutritionLabelCaptureEvaluation/uk_truth.py",
 )
