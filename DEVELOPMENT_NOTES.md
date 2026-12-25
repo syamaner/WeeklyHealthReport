@@ -6233,3 +6233,19 @@ Method: `phase_usage.py --format claude --include-subagents --since 2026-12-22T1
 Excluded: this edit, the commit, the final review, the push and the pull request, hosted checks and any merge. No route spend: no paid call was made.
 
 Pricing: `claude-opus-5-6` at the official Claude API rates checked on 22 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
+
+## WHR-EXPORT-2026-12-25: Claude Code automatic export reliability
+
+Claude Code (`claude-opus-5-6`, session `07255d64`) diagnosed why automatic Drive export stopped silently and fixed the causes in the code:
+- the diagnosis in `docs/export-reliability.md`, the refused-refresh classification, release of parked days after a sign-in or Fix now, the ignored same-destination reconnection, local alerts, the status rows and the run after an update; no schema, file name, folder, queue format, client or scope change;
+- an architecture gate (pass with changes), a blind invariant review (NEEDS-WORK), a blind defect review, one recheck, and two blind reviews of later commits (both NEEDS-WORK). Folded: a possible crash on tapping an alert, a corrupt-queue alert that removed itself, Google's requested delay cut short by Fix now, an unbounded run after an update, and an automatic resume that could have ignored the person's choice (replaced by a confirmation). The last fold was not reviewed again.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Diagnosis, fix, reviews, folds and checks | 22,183,440 (20,313,052) | 1,870,154 | 228,293 | 22,411,733 | **$20.74** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T16:28:39Z` (UTC, from the start of the session to the measurement before this edit at 2026-12-25T17:07Z; exact USD 20.7384214; 950,739 5-minute and 919,415 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the final gates, the push and the pull request, hosted checks, and any later review or merge. No route spend: no paid call was made.
+
+Pricing: `claude-opus-5-6` at the official Claude API rates checked on 25 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.
