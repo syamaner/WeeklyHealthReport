@@ -63,6 +63,11 @@ enum DailyExportStatusCatalogue {
         if let failure = error as? HealthDataError, failure == .unavailable {
             return resolution(for: .healthDataUnavailable)
         }
+        if let problem = error as? UploadedNotesProblem {
+            return DailyExportFailureResolution(
+                presentationState: .needsAttention(.uploadedNotes(problem)), statusOverride: nil, invalidatesPreview: true
+            )
+        }
         if let failure = error as? DailyHealthExportError {
             switch failure {
             case .nutritionSourceRequired:
@@ -156,6 +161,12 @@ enum DailyExportStatusCatalogue {
             "Saved notes are unavailable. No preview or Drive request was created."
         case .notesChanged:
             "Saved notes changed during refresh. Refresh and review a new preview."
+        case .uploadedNotes(.unavailable), .uploadedNotes(.notServed):
+            "The notes in this day's file in Drive could not be read, so nothing was prepared. Check your connection, then retry."
+        case .uploadedNotes(.changed):
+            "This day's file in Drive is not the one this iPhone sent, or it cannot be opened, so it was left alone to protect its notes. To replace it without its notes, move it to the bin in Drive, then retry. If this app wrote it, you can recover it instead."
+        case .uploadedNotes(.tooMany):
+            "The notes in Drive and on this iPhone are too many for one file. Shorten or delete a note for this day, then retry."
         case .canonicalRecovery:
             "Canonical file identity needs contextual recovery before export."
         case .unexpected:

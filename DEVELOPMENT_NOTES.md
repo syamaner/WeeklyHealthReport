@@ -6263,3 +6263,17 @@ Claude Code (`claude-opus-5-6`, session `07255d64`) added the owner-approved fil
 Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T17:07:59Z` (UTC, from the end of the row above to the measurement at 2026-12-25T18:53:35Z; exact USD 16.1396662; 612,234 5-minute and 602,892 1-hour cache writes). The window includes the delivery of the first part. The cache-write tokens are part of the input figure.
 
 Excluded: this edit, the last recheck, the end of the final gates, the push, hosted checks, and any later review or merge. No route spend. Pricing and its limits are as in the row above.
+
+## WHR-EXPORT-2026-12-26: Claude Code keeping notes when a past day is replaced
+
+Claude Code (`claude-opus-5-6`, session `07255d64`) added the owner-approved notes rule to the same pull request:
+- a past day's health file keeps the notes of the file it replaces, automatically and by hand; a digest marker for deleted notes in the local notes file; part-day health files from older days are completed; the approved wording in three documents, and tests; no export schema, file name, folder, client or scope change;
+- a blind invariant review (NEEDS-WORK), a defect review and a recheck. Folded: a shortcut that lost notes after a time zone change, dead ends for a changed or binned file, stalled reads holding up today's file, and markers for duplicate notes.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Design, implementation, reviews, folds and checks | 16,982,205 (15,811,140) | 1,170,917 | 130,245 | 17,112,450 | **$13.28** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T18:53:35Z` (UTC, from the end of the row above to the measurement at 2026-12-26T05:14:19Z; exact USD 13.282922; 617,378 5-minute and 553,539 1-hour cache writes). The window includes the last recheck and delivery of the part above. The cache-write tokens are part of the input figure.
+
+Excluded: this edit, the push, hosted checks, and any later review or merge. No route spend. Pricing and its limits are as in the row above.

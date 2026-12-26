@@ -1,8 +1,16 @@
+import CryptoKit
 import Foundation
 import UIKit
 
 enum DailyNotesStorageError: Error {
     case protectedDataUnavailable
+}
+
+/// Names a removed note without keeping its text.
+enum DailyNoteDigest {
+    static func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 protocol DailyNotesPersisting {

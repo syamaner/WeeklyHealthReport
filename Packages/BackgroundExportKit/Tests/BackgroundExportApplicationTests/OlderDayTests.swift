@@ -68,9 +68,9 @@ final class OlderDayTests: XCTestCase {
         XCTAssertEqual(sent(h, .food).filter { $0 < "2026-12-08" }, ["2026-12-04", "2026-12-06"])
     }
 
-    /// A health file sent by hand lets the phone clear that day's notes. A complete file sent later
-    /// would replace the only copy of them.
-    func testAHealthFileSentByHandIsNeverReplacedForADayBeforeConfirming() async {
+    /// The reader keeps the notes of the file it replaces, so a part-day health file is completed
+    /// like a food file, whoever sent it.
+    func testAPartDayHealthFileIsCompletedWhoeverSentIt() async {
         let h = harness(from: "2026-12-05")
         record(h, "2026-12-06", "2026-12-06T20:00:00.000Z")
         record(h, "2026-12-10", "2026-12-10T20:00:00.000Z")
@@ -79,8 +79,9 @@ final class OlderDayTests: XCTestCase {
             transportSHA256: "sha", orderingToken: "2026-12-10T20:00:00.000Z"
         ))
         await h.run()
-        XCTAssertFalse(sent(h).contains("2026-12-06"))
-        XCTAssertFalse(sent(h).contains("2026-12-10"))
+        XCTAssertTrue(sent(h).contains("2026-12-06"))
+        XCTAssertTrue(sent(h).contains("2026-12-10"))
+        XCTAssertTrue(h.reader.requests.get().allSatisfy { $0.bindingRef == h.state.consent?.bindingRef && $0.bindingRef != nil })
         XCTAssertTrue(sent(h).contains("2026-12-05"))
         XCTAssertTrue(sent(h).contains("2026-12-11"))
     }
@@ -270,7 +271,7 @@ final class OlderDayTests: XCTestCase {
         let key = ExportTrackKey(day: H.day("2026-12-07"), kind: .health)
         var state = h.state
         state.setTrack(ExportTrack(key: key, attempts: 8, block: .retryLimit))
-        let recorded: ExportRecordedDays = [.health: ["2026-12-07": .verified(orderingToken: "2026-12-07T14:00:00.000Z")]]
+        let recorded: ExportRecordedDays = [.health: ["2026-12-07": .verified(orderingToken: "historical-v2|2026-12-08T00:00:00.000Z|2026-12-08T10:00:00.000Z")]]
         func problem() -> ExportProblem? {
             ExportAlertPolicy.assess(state, now: h.clock.now(), calendar: utc, recorded: recorded)?.problem
         }

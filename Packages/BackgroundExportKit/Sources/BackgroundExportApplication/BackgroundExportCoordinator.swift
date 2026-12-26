@@ -549,7 +549,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         let calendar = deps.calendar()
         return ExportMissedDayPolicy.missedDays(
             in: state, now: now, calendar: calendar,
-            settled: ExportOlderDayPolicy.settledRecent(state, recorded: recorded, includingHandSent: false, now: now, calendar: calendar)
+            settled: ExportOlderDayPolicy.settledRecent(state, recorded: recorded, now: now, calendar: calendar)
         )
     }
 
@@ -832,7 +832,7 @@ public actor BackgroundExportCoordinator: ExportOpportunitySink, ManualExportObs
         let request = CaptureRequest(
             reportDate: work.day.date, timeZoneID: work.day.timeZoneID, cutoff: cutoff,
             window: work.window, kinds: work.kinds, healthInclusions: consent.healthInclusions,
-            consentRevision: consent.revision
+            consentRevision: consent.revision, bindingRef: bindingRef
         )
         let outcome = await deps.reader.capture(request)
         waitedForNotes = outcome == .failed(.notesChanged)

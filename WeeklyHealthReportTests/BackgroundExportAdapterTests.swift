@@ -44,12 +44,12 @@ private final class AdapterHarness: ExportTransferContractSubject {
     let adapter: DriveExportTransferAdapter
     let bindingRef: String
 
-    init() throws {
+    init(notesReadLimit: Duration = .seconds(10)) throws {
         bindings = BackgroundExportBindingStore(keychain: lane.secure, newReference: { "binding-1" })
         bindingRef = try bindings.reference(accountID: LaneFixture.accountID, folderID: LaneFixture.folderID)
         adapter = DriveExportTransferAdapter(
             lane: lane.lane, bindings: bindings, protectedData: status, network: network,
-            randomness: AdapterRandomness(), tokenProvider: LaneFixture.tokens
+            randomness: AdapterRandomness(), tokenProvider: LaneFixture.tokens, notesReadLimit: notesReadLimit
         )
     }
 
@@ -123,6 +123,9 @@ private final class ReaderHarness: DailySnapshotReadingContractSubject, @uncheck
     let calendar: Calendar
     private(set) var liveInclusions: HealthInclusions?
     private(set) var combined: BackgroundSnapshotReader!
+    /// What Drive answers for the notes of the file being replaced.
+    var uploaded: Result<[String], UploadedNotesProblem> = .success([])
+    var uploadedReads: [String] = []
 
     @MainActor
     init(instant: String = "2026-09-06T12:10:00") {
@@ -132,7 +135,10 @@ private final class ReaderHarness: DailySnapshotReadingContractSubject, @uncheck
         self.instant = ReaderHarness.date(instant, calendar: calendar)
         ledger = AdapterFoodLedger()
         status = FakeProtectedDataStatus()
-        let healthReader = HealthSnapshotReader(status: status, healthData: health, notesStore: notes, now: { [unowned self] in self.instant })
+        let healthReader = HealthSnapshotReader(status: status, healthData: health, notesStore: notes, uploadedNotes: { [unowned self] date, _ in
+            uploadedReads.append(date)
+            return try uploaded.get()
+        }, now: { [unowned self] in self.instant })
         let foodReader = FoodSnapshotReader(status: status, foodLedger: { [unowned self] in self.ledger }, now: { [unowned self] in self.instant })
         combined = BackgroundSnapshotReader(health: healthReader, food: foodReader, status: status,
                                             calendar: { [unowned self] in self.calendar })
@@ -604,6 +610,92 @@ final class BackgroundExportAdapterTests: XCTestCase {
         let between = await combined.capture(h2.request(kinds: [.health, .food], window: .provisionalToday, date: "2026-09-06"))
         XCTAssertEqual(between, .inaccessible(afterQuery: true))
         XCTAssertTrue(scripted.readableReads >= 3, "the food read saw the lock")
+    }
+
+    /// A past day's file keeps the notes of the one it replaces, and is never made without them.
+    @MainActor
+    func testAPastDayKeepsUploadedNotesOrIsNotPrepared() async throws {
+        let h = ReaderHarness()
+        let past = h.request(kinds: [.health], window: .completeDay, date: "2026-09-05")
+        h.uploaded = .success(["Invented uploaded note"])
+        let kept = await h.capturedFile(.health, past)
+        XCTAssertEqual((json(try XCTUnwrap(kept).bytes)["today"] as? [String: Any])?["notes"] as? [String], ["Invented uploaded note"])
+        XCTAssertEqual(h.uploadedReads, ["2026-09-05"])
+
+        let fetches = h.health.fetchCount
+        h.uploaded = .failure(.unavailable)
+        let offline = await h.combined.capture(past)
+        XCTAssertEqual(offline, .inaccessible(afterQuery: false), "waits, and does not count as a try")
+        let foodDay = h.request(kinds: [.health, .food], window: .completeDay, date: "2026-09-05")
+        let waiting = await h.combined.capture(foodDay)
+        XCTAssertEqual(waiting, .inaccessible(afterQuery: false), "a partial read would count for both kinds")
+        h.uploaded = .failure(.notServed)
+        let failing = await h.combined.capture(past)
+        XCTAssertEqual(failing, .failed(.notesChanged), "counts, so the day waits behind the others")
+        h.uploaded = .failure(.changed)
+        let changed = await h.combined.capture(past)
+        XCTAssertEqual(changed, .failed(.notesChanged))
+        XCTAssertEqual(h.health.fetchCount, fetches, "Apple Health is not read")
+        let both = await h.combined.capture(foodDay)
+        XCTAssertNotNil(file(both, .food), "the food file still goes")
+        XCTAssertNil(file(both, .health))
+
+        h.uploadedReads = []
+        let today = await h.capturedFile(.health, h.request(kinds: [.health], window: .provisionalToday, date: "2026-09-06"))
+        XCTAssertNotNil(today)
+        XCTAssertEqual(h.uploadedReads, [], "today's notes are always on the phone")
+    }
+
+    func testReadingUploadedNotesSendsNothingAndWaitsWhenItCannotRead() async throws {
+        let h = try AdapterHarness()
+        let none = try await h.adapter.uploadedNotes(reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef)
+        XCTAssertEqual(none, [], "no earlier file")
+        try h.lane.seedHealth(lastVerified: 1, pending: nil)
+        await h.lane.transport.putFile(id: "file-1", kind: .health, content: LaneFixture.payload(2), properties: LaneFixture.properties(2))
+        func problem(_ reference: String?) async -> UploadedNotesProblem? {
+            do { _ = try await h.adapter.uploadedNotes(reportDate: LaneFixture.reportDate, bindingRef: reference); return nil }
+            catch { return error as? UploadedNotesProblem }
+        }
+        let changed = await problem(h.bindingRef)
+        XCTAssertEqual(changed, .changed)
+        XCTAssertEqual(UploadedNotes.problem(DailyDriveExportFailure.remoteTrashed), .changed, "automatic export leaves it alone")
+        XCTAssertEqual(UploadedNotes.problem(DailyDriveAPI.Failure.httpStatus(503, nil)), .notServed)
+        await h.lane.transport.fail(.content, with: URLError(.notConnectedToInternet))
+        let failed = await problem(h.bindingRef)
+        XCTAssertEqual(failed, .unavailable)
+        let unbound = await problem(nil)
+        XCTAssertEqual(unbound, .unavailable)
+        let before = await h.lane.transport.log.count
+        await h.arrangeOffline()
+        let offline = await problem(h.bindingRef)
+        XCTAssertEqual(offline, .unavailable)
+        let after = await h.lane.transport.log.count
+        XCTAssertEqual(after, before, "offline makes no request")
+        let submissions = await h.submissionCount()
+        XCTAssertEqual(submissions, 0)
+    }
+
+    /// A stalled read gives up, and the next days of the run do not wait for one each.
+    func testAStalledNotesReadGivesUpAndPausesTheOthers() async throws {
+        let h = try AdapterHarness(notesReadLimit: .milliseconds(50))
+        try h.lane.seedHealth(lastVerified: 1, pending: nil)
+        await h.lane.transport.putFile(id: "file-1", kind: .health, content: LaneFixture.payload(1), properties: LaneFixture.properties(1))
+        await h.lane.transport.arm(.content)
+        let transport = h.lane.transport
+        let opener = Task {
+            await transport.waitUntilGated()
+            try? await Task.sleep(for: .milliseconds(300))
+            await transport.openGate()
+        }
+        for _ in 0..<2 {
+            do {
+                _ = try await h.adapter.uploadedNotes(reportDate: LaneFixture.reportDate, bindingRef: h.bindingRef)
+                XCTFail("no answer in time")
+            } catch { XCTAssertEqual(error as? UploadedNotesProblem, .unavailable) }
+        }
+        await opener.value
+        let reads = await transport.log.filter { $0 == "content" }.count
+        XCTAssertEqual(reads, 1, "the second made no request")
     }
 
     /// An older day is sent once, so it waits while its notes are saved under another time zone.

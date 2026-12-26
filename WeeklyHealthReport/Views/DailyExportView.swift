@@ -556,7 +556,7 @@ struct DailyExportView: View {
                 Button("Recover the file already in Drive") {
                     Task { await session.recoverSelectedFile() }
                 }
-                .disabled(session.busy || !session.isConfigured || session.preview == nil)
+                .disabled(session.busy || !session.isConfigured || !session.canRecoverSelectedFile)
             }
         } footer: {
             Text("Export sends this exact file and checks that Drive saved it unchanged. If it fails, nothing is retried automatically; you choose when to try again.")
@@ -601,7 +601,7 @@ struct DailyExportView: View {
                 Button("Recover the file you selected") {
                     Task { await session.recoverSelectedFile() }
                 }
-                .disabled(session.busy || session.preview == nil || !session.isConfigured)
+                .disabled(session.busy || !session.canRecoverSelectedFile || !session.isConfigured)
             }
             if let reason = session.fileReplacementReason {
                 Button(reason.buttonTitle, role: .destructive) {

@@ -19,6 +19,18 @@ enum DailyNotesError: Error, Equatable {
     case corruptStorage
 }
 
+/// Why the notes in an uploaded file could not be kept, so the file is not replaced.
+enum UploadedNotesProblem: Error, Equatable, Hashable {
+    /// Drive could not be read now.
+    case unavailable
+    /// Drive answered, but failed on this file.
+    case notServed
+    /// The file is not the one this phone last verified.
+    case changed
+    /// Together with the notes held here they exceed what one file may hold.
+    case tooMany
+}
+
 struct DailyNoteDayID: Codable, Equatable, Hashable {
     let reportDate: String
     let timeZoneIdentifier: String
@@ -62,6 +74,9 @@ struct DailyNoteDay: Codable, Equatable {
     var revision: UInt64
     var notes: [DailyNote]
     var verifiedExport: VerifiedDailyNotesExport?
+    /// Digests of notes the person deleted or edited away, so an uploaded copy is not kept when the
+    /// day's file is replaced. Absent when there are none, as in documents written before it existed.
+    var removedNoteDigests: [String]? = nil
 }
 
 struct DailyNotesSnapshot: Equatable {
@@ -98,6 +113,27 @@ struct DailyNotesDocument: Codable, Equatable {
             revision: day.revision,
             notes: day.notes.map(\.text)
         )
+    }
+
+    /// The notes for a file that replaces an uploaded one: the uploaded notes this phone no longer
+    /// holds, unless the person removed them, then the notes held here.
+    func merging(uploaded: [String], into local: [String], reportDate: String,
+                 digest: (String) -> String = DailyNoteDigest.sha256) throws -> [String] {
+        let removed = Set(days.filter { $0.id.reportDate == reportDate }.flatMap { $0.removedNoteDigests ?? [] })
+        var held = local
+        let kept = uploaded.filter { text in
+            if let index = held.firstIndex(of: text) {
+                held.remove(at: index)
+                return false
+            }
+            return !removed.contains(digest(text))
+        }
+        let merged = kept + local
+        guard merged.count <= DailyNotesPolicy.maximumNotesPerDay,
+              merged.reduce(0, { $0 + $1.count }) <= DailyNotesPolicy.maximumCharactersPerDay else {
+            throw UploadedNotesProblem.tooMany
+        }
+        return merged
     }
 
     func savedNotes(for dayID: DailyNoteDayID) -> [DailyNote] {
@@ -154,7 +190,7 @@ struct DailyNotesDocument: Codable, Equatable {
     }
 
     @discardableResult
-    mutating func saveDraft(now: Date) throws -> DailyNotesSnapshot {
+    mutating func saveDraft(now: Date, digest: (String) -> String = DailyNoteDigest.sha256) throws -> DailyNotesSnapshot {
         guard let draft else { throw DailyNotesError.noDraft }
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw DailyNotesError.blankNote }
@@ -173,7 +209,9 @@ struct DailyNotesDocument: Codable, Equatable {
             guard otherCharacters + text.count <= DailyNotesPolicy.maximumCharactersPerDay else {
                 throw DailyNotesError.dayTooLong
             }
+            let previous = days[index].notes[noteIndex].text
             days[index].notes[noteIndex].text = text
+            markRemoved(previous, at: index, digest: digest)
             days[index].notes[noteIndex].updatedAt = now
         } else {
             guard days[index].notes.count < DailyNotesPolicy.maximumNotesPerDay else {
@@ -191,18 +229,21 @@ struct DailyNotesDocument: Codable, Equatable {
                 updatedAt: now
             ))
         }
+        unmarkRemoved(text, at: index, digest: digest)
         bumpRevision(at: index)
         self.draft = nil
         return snapshot(for: draft.dayID)
     }
 
     @discardableResult
-    mutating func deleteNote(id: UUID, from dayID: DailyNoteDayID) throws -> DailyNotesSnapshot {
+    mutating func deleteNote(id: UUID, from dayID: DailyNoteDayID,
+                             digest: (String) -> String = DailyNoteDigest.sha256) throws -> DailyNotesSnapshot {
         guard let dayIndex = days.firstIndex(where: { $0.id == dayID }),
               let noteIndex = days[dayIndex].notes.firstIndex(where: { $0.id == id }) else {
             throw DailyNotesError.noteNotFound
         }
-        days[dayIndex].notes.remove(at: noteIndex)
+        let removed = days[dayIndex].notes.remove(at: noteIndex)
+        markRemoved(removed.text, at: dayIndex, digest: digest)
         if draft?.editingNoteID == id {
             draft = nil
         }
@@ -234,6 +275,7 @@ struct DailyNotesDocument: Codable, Equatable {
             guard snapshot.revision == 0 && snapshot.notes.isEmpty else {
                 throw DailyNotesError.staleRevision
             }
+            clearRemoved(on: snapshot.dayID.reportDate)
             return
         }
         guard days[index].revision == snapshot.revision,
@@ -245,6 +287,7 @@ struct DailyNotesDocument: Codable, Equatable {
             payloadSHA256: payloadSHA256,
             verifiedAt: verifiedAt
         )
+        clearRemoved(on: snapshot.dayID.reportDate)
     }
 
     @discardableResult
@@ -258,8 +301,10 @@ struct DailyNotesDocument: Codable, Equatable {
             bumpRevision(at: index)
             cleaned.append(days[index].id)
         }
+        let oldestMarker = Self.dateString(daysBefore: Self.removedNoteRetentionDays, currentDayID)
         days.removeAll { day in
             day.notes.isEmpty && draft?.dayID != day.id
+                && (day.removedNoteDigests == nil || day.id.reportDate < oldestMarker)
         }
         return cleaned
     }
@@ -270,6 +315,41 @@ struct DailyNotesDocument: Codable, Equatable {
         }
         days.append(DailyNoteDay(id: id, revision: 0, notes: [], verifiedExport: nil))
         return days.count - 1
+    }
+
+    /// Longer than the furthest day an export can replace (60 days back).
+    static let removedNoteRetentionDays = 62
+
+    private static func dateString(daysBefore days: Int, _ dayID: DailyNoteDayID) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? calendar.timeZone
+        let parts = dayID.reportDate.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              let earlier = calendar.date(byAdding: .day, value: -days, to: date) else { return "" }
+        return ExportDateText.date(earlier, calendar: calendar)
+    }
+
+    /// Also when an identical note stays: the uploaded copy of the removed one must not return.
+    private mutating func markRemoved(_ text: String, at index: Int, digest: (String) -> String) {
+        let value = digest(text)
+        guard days[index].removedNoteDigests?.contains(value) != true else { return }
+        days[index].removedNoteDigests = (days[index].removedNoteDigests ?? []) + [value]
+    }
+
+    /// The verified file of this date no longer holds the removed notes.
+    private mutating func clearRemoved(on reportDate: String) {
+        for index in days.indices where days[index].id.reportDate == reportDate { days[index].removedNoteDigests = nil }
+    }
+
+    private mutating func unmarkRemoved(_ text: String, at index: Int, digest: (String) -> String) {
+        let value = digest(text)
+        // A file is named by its date alone, so a removal counts for the date under any time zone.
+        for other in days.indices where days[other].id.reportDate == days[index].id.reportDate {
+            guard var digests = days[other].removedNoteDigests else { continue }
+            digests.removeAll { $0 == value }
+            days[other].removedNoteDigests = digests.isEmpty ? nil : digests
+        }
     }
 
     private mutating func bumpRevision(at index: Int) {

@@ -1607,7 +1607,7 @@ enum DailyHealthExportSerializer {
     }
 }
 
-private enum ExportDateText {
+enum ExportDateText {
     static func date(_ date: Date, calendar: Calendar) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar

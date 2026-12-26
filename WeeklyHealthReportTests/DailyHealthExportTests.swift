@@ -3236,6 +3236,11 @@ private actor PreparationDriveTransportFixture: DailyDriveSessionTransporting {
     func removeStoredFiles(prefix: String) {
         storedFiles = storedFiles.filter { !$0.value.descriptor.name.hasPrefix(prefix) }
     }
+    private var storedFilesAreTrashed = false
+    func trashStoredFiles() { storedFilesAreTrashed = true }
+    func replaceStoredContent(prefix: String, with content: Data) {
+        for (id, file) in storedFiles where file.descriptor.name.hasPrefix(prefix) { storedFiles[id]?.content = content }
+    }
     func pauseNextUpload() { pauseUploads = true }
     func isUploadPaused() -> Bool { uploadContinuation != nil }
     func resumeUpload() { uploadContinuation?.resume(); uploadContinuation = nil }
@@ -3373,7 +3378,7 @@ private actor PreparationDriveTransportFixture: DailyDriveSessionTransporting {
             guard let file = storedFiles[id] else { throw DailyDriveAPI.Failure.httpStatus(404, nil) }
             return DailyDriveFileMetadata(
                 id: id, name: file.descriptor.name, mimeType: "application/json",
-                parents: [file.descriptor.parentID], trashed: false, driveID: nil,
+                parents: [file.descriptor.parentID], trashed: storedFilesAreTrashed, driveID: nil,
                 isAppAuthorized: true, canEdit: true, appProperties: file.descriptor.appProperties
             )
         }
@@ -4337,7 +4342,8 @@ extension DailyHealthExportTests {
         identityStore: ControllerMemoryDailyIdentityStore = ControllerMemoryDailyIdentityStore(),
         foodIdentityStore: ControllerMemoryDailyIdentityStore = ControllerMemoryDailyIdentityStore(),
         foodLog: MemoryDailyFoodLogPreference = MemoryDailyFoodLogPreference(),
-        withNote: Bool = false
+        withNote: Bool = false,
+        now: (() -> Date)? = nil
     ) async throws -> (session: DailyDriveSessionController, notesStore: MutableDailyNotesStore) {
         let store = MemoryDailySessionStore()
         try store.save(
@@ -4346,8 +4352,9 @@ extension DailyHealthExportTests {
         )
         let calendar = londonCalendar()
         let cutoff = date(2026, 9, 6, 8, calendar: calendar)
+        let now = now ?? { cutoff }
         let notesStore = MutableDailyNotesStore()
-        let notes = DailyNotesController(store: notesStore, calendar: calendar, now: { cutoff })
+        let notes = DailyNotesController(store: notesStore, calendar: calendar, now: now)
         if withNote {
             XCTAssertTrue(notes.beginNewDraft())
             XCTAssertTrue(notes.updateDraftText("Invented note"))
@@ -4360,7 +4367,7 @@ extension DailyHealthExportTests {
                 healthData: RecordingDailyProvider { self.emptyInputs(window: $0) },
                 notesStore: notesStore,
                 calendar: calendar,
-                now: { cutoff }
+                now: now
             ),
             identityStore: identityStore,
             nutritionSourceSelection: FixedNutritionSourceSelection(
@@ -4493,6 +4500,61 @@ extension DailyHealthExportTests {
         if case .verified = session.lastFoodExportOfSelectedDay?.state {} else {
             XCTFail("the food registry records the verified food export")
         }
+    }
+
+    /// Export by hand, let the phone clear the notes, then export the same day again.
+    @MainActor
+    func testExportingAPastDayAgainKeepsTheNotesAlreadyInDrive() async throws {
+        let calendar = londonCalendar()
+        var instant = date(2026, 9, 6, 8, calendar: calendar)
+        let drive = PreparationDriveTransportFixture(createOutcomes: [], fileOutcome: .stores(failingPrefix: nil))
+        let (session, notesStore) = try await makeFoodSession(drive: drive, withNote: true, now: { instant })
+        await session.exportPreview()
+        XCTAssertEqual(session.lastExportOutcome?.kind, .verified)
+
+        instant = date(2026, 9, 7, 12, calendar: calendar)
+        session.selectReportDay(session.availableReportDays[1])
+        XCTAssertEqual(notesStore.document?.days, [], "the phone cleared the exported notes")
+        await session.refreshPreview()
+        XCTAssertEqual(session.preview?.envelope.reportDate, "2026-09-06")
+        XCTAssertEqual(session.preview?.envelope.today.notes, ["Invented note"], "shown before sending")
+        await session.exportPreview()
+        XCTAssertEqual(session.lastExportOutcome?.kind, .verified)
+        await session.refreshPreview()
+        XCTAssertEqual(session.preview?.envelope.today.notes, ["Invented note"], "and still there after replacing the file")
+
+        // A file changed elsewhere is left alone: no preview, so nothing can be sent.
+        await drive.replaceStoredContent(prefix: "health-daily", with: Data("{}".utf8))
+        await session.refreshPreview()
+        XCTAssertNil(session.preview)
+        XCTAssertEqual(session.presentationState, .needsAttention(.uploadedNotes(.changed)))
+        XCTAssertTrue(session.presentationState.actions.isSuperset(of: [.recoverCanonicalFile, .retry]))
+        XCTAssertTrue(session.canRecoverSelectedFile, "recovery needs no preview here")
+
+        // Moving it to the bin, then retrying, is the way to replace it without its notes.
+        await drive.trashStoredFiles()
+        await session.refreshPreview()
+        XCTAssertEqual(session.preview?.envelope.today.notes, [])
+    }
+
+    /// The phone's clearing is per time zone and the file is not, so a note saved on the day itself
+    /// proves nothing about the notes saved under another zone.
+    func testAPastDayReadsItsFileEvenWhenItHoldsANoteSavedOnTheDay() async throws {
+        let calendar = londonCalendar()
+        let now = date(2026, 9, 10, 15, calendar: calendar)
+        let day = DailyExportWindow.availableDays(at: now, calendar: calendar)[1]
+        var document = DailyNotesDocument()
+        let onTheDay = date(2026, 9, 9, 10, calendar: calendar)
+        try document.beginDraft(for: day, now: onTheDay)
+        try document.updateDraft(text: "Here", now: onTheDay)
+        try document.saveDraft(now: onTheDay)
+        let store = MutableDailyNotesStore()
+        store.document = document
+        let service = DailyHealthExportService(healthData: RecordingDailyProvider { self.emptyInputs(window: $0) },
+                                               notesStore: store, calendar: calendar, now: { now })
+        let result = try await service.refresh(nutritionSourceBundleIdentifier: fixtureNutritionSource.bundleIdentifier,
+                                               selectedDay: day, uploadedNotes: { _ in ["Elsewhere", "Here"] })
+        XCTAssertEqual(result.envelope.today.notes, ["Elsewhere", "Here"])
     }
 
     @MainActor

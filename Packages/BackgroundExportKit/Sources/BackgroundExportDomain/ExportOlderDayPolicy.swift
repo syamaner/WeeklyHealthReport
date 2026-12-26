@@ -57,15 +57,11 @@ public enum ExportOlderDayPolicy {
     /// Whether the registry says nothing more is to be sent for the day: a complete file, in
     /// whatever time zone; a file whose cutoff is later than a complete day's now, which a new
     /// file could never replace; or a file under another account or folder.
-    ///
-    /// For health, any verified file settles the day. A health file sent by hand lets the phone clear
-    /// that day's notes, so a later file could replace the only copy of them with none.
     public static func isSettled(_ recorded: ExportRecordedDay?, kind: ExportFileKind, day: ReportDay, calendar: Calendar) -> Bool {
         switch recorded {
         case nil, .unverified: return false
         case .elsewhere: return true
         case let .verified(token):
-            if kind == .health { return true }
             if ExportFinalisationPolicy.isCompleteDayTokenInAnyZone(token, kind: kind, day: day) { return true }
             guard let cutoff = ExportFinalisationPolicy.dataAsOf(token),
                   let end = ExportDuePolicy.endOfDay(day, calendar: calendar) else { return true }
@@ -141,11 +137,8 @@ public enum ExportOlderDayPolicy {
     /// automatic export did not own: from before the confirmation and complete in the registry
     /// with no trace in the queue, or, on any day, held under another account or folder, where
     /// sending would stop the whole kind.
-    ///
-    /// `includingHandSent` adds the health days left alone because of their notes. They may still be
-    /// incomplete, so the missed-day notice leaves them out.
     public static func settledRecent(
-        _ state: ExportQueueState, recorded: ExportRecordedDays, includingHandSent: Bool = true, now: Date, calendar: Calendar
+        _ state: ExportQueueState, recorded: ExportRecordedDays, now: Date, calendar: Calendar
     ) -> Set<ExportFinalisationKey> {
         guard state.consent?.fillsOlderDays == true else { return [] }
         var result: Set<ExportFinalisationKey> = []
@@ -154,15 +147,6 @@ public enum ExportOlderDayPolicy {
             for (kind, known) in recorded {
                 let entry = known[day.date]
                 guard entry == .elsewhere || day.date < confirmedOn else { continue }
-                // A day from before the confirmation whose health file was last sent by hand: its
-                // notes may be gone from the phone (see `isSettled`).
-                if kind == .health, case .verified = entry,
-                   state.lastVerified.last(where: { $0.day.date == day.date && $0.kind == kind })?.path != .automatic {
-                    if includingHandSent || isComplete(entry, kind: kind, day: day) {
-                        result.insert(ExportFinalisationKey(day: day, kind: kind))
-                    }
-                    continue
-                }
                 guard entry == .elsewhere || !isKnown(day.date, kind: kind, in: state) else { continue }
                 if isSettled(entry, kind: kind, day: day, calendar: calendar) {
                     result.insert(ExportFinalisationKey(day: day, kind: kind))
@@ -170,11 +154,6 @@ public enum ExportOlderDayPolicy {
             }
         }
         return result
-    }
-
-    private static func isComplete(_ entry: ExportRecordedDay?, kind: ExportFileKind, day: ReportDay) -> Bool {
-        guard case let .verified(token) = entry else { return false }
-        return ExportFinalisationPolicy.isCompleteDayTokenInAnyZone(token, kind: kind, day: day)
     }
 
     private static func isKnown(_ date: String, kind: ExportFileKind, in state: ExportQueueState) -> Bool {

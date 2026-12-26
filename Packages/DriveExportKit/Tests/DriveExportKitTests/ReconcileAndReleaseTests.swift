@@ -5,6 +5,83 @@ import XCTest
 /// Additions 1, 2 and 5 (spec section 2; P2 gate D2, D3, D7): reconcile by hash with no local
 /// bytes, release only after `notCommitted`, and the read-only accessor.
 final class ReconcileAndReleaseTests: XCTestCase {
+    // MARK: currentContent
+
+    private func content(_ h: Harness) async throws -> Data? {
+        try await h.coordinator.currentContent(reportDate: Fixture.reportDate, accountID: Fixture.accountID,
+                                               folderID: Fixture.folderID, tokenProvider: Fixture.tokens)
+    }
+
+    func testCurrentContentReturnsOnlyTheFileThisIPhoneWrote() async throws {
+        let none = Harness()
+        let absent = try await content(none)
+        XCTAssertNil(absent)
+        let quiet = await none.transport.log
+        XCTAssertEqual(quiet, [], "no known file makes no request")
+
+        let h = Harness()
+        try h.seed(lastVerified: Fixture.verified(1), pending: nil)
+        await h.transport.putFile(id: "file-1", content: Fixture.payload(1), appProperties: Fixture.properties(for: 1))
+        let before = try h.identity()
+        let saves = h.secure.saveCount
+        let found = try await content(h)
+        XCTAssertEqual(found, Fixture.payload(1))
+        XCTAssertEqual(try h.identity(), before)
+        XCTAssertEqual(h.secure.saveCount, saves, "it writes nothing")
+        let submissions = await h.transport.submissions
+        XCTAssertEqual(submissions, [])
+
+        await h.transport.putFile(id: "file-1", content: Fixture.payload(3), appProperties: Fixture.properties(for: 3))
+        do {
+            _ = try await content(h)
+            XCTFail("a file changed elsewhere is not trusted")
+        } catch DailyDriveExportFailure.remoteMetadataMismatch {}
+    }
+
+    func testCurrentContentAcceptsAnUnresolvedUploadARemovedFileAndAnExpiredToken() async throws {
+        let h = Harness()
+        try h.seed(lastVerified: Fixture.verified(1), pending: Fixture.pending(2, kind: .update, phase: .uncertain))
+        await h.transport.putFile(id: "file-1", content: Fixture.payload(2), appProperties: Fixture.properties(for: 2))
+        await h.transport.failContent(with: DailyDriveAPI.Failure.httpStatus(401, nil))
+        let found = try await content(h)
+        XCTAssertEqual(found, Fixture.payload(2))
+
+        let gone = Harness()
+        try gone.seed(lastVerified: Fixture.verified(1), pending: nil)
+        let missing = try await content(gone)
+        XCTAssertNil(missing)
+
+        await h.transport.failContent(with: URLError(.notConnectedToInternet))
+        do {
+            _ = try await content(h)
+            XCTFail("offline")
+        } catch DailyDriveExportFailure.transportFailure {}
+    }
+
+    func testAChangedFileInTheBinAndAServerErrorAreReportedAsSuch() async throws {
+        let h = Harness()
+        try h.seed(lastVerified: Fixture.verified(1), pending: nil)
+        await h.transport.putFile(id: "file-1", content: Fixture.payload(3), appProperties: Fixture.properties(for: 3), trashed: true)
+        do {
+            _ = try await content(h)
+            XCTFail("a changed file in the bin")
+        } catch DailyDriveExportFailure.remoteTrashed {}
+        await h.transport.putFile(id: "file-1", content: Fixture.payload(1), appProperties: Fixture.properties(for: 1), trashed: true)
+        let kept = try await content(h)
+        XCTAssertEqual(kept, Fixture.payload(1), "its own notes are still kept")
+
+        await h.transport.failContent(with: DailyDriveAPI.Failure.httpStatus(503, nil))
+        do {
+            _ = try await content(h)
+            XCTFail("a server error")
+        } catch DailyDriveAPI.Failure.httpStatus(503, _) {}
+        await h.transport.failContent(with: DailyDriveAPI.Failure.httpStatus(403, "rateLimitExceeded"))
+        do {
+            _ = try await content(h)
+            XCTFail("a rate limit")
+        } catch DailyDriveExportFailure.rateLimited {}
+    }
+
     // MARK: reconcilePending
 
     func testCommittedFinalisesFromRemoteBytesWithoutSubmitting() async throws {

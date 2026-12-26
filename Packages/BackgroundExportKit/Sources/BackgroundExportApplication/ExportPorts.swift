@@ -87,8 +87,10 @@ public struct CaptureRequest: Sendable, Equatable {
     /// From the consent record, never the live Export screen.
     public let healthInclusions: HealthInclusions
     public let consentRevision: Int
+    /// The account and folder the files will go to, whose current file may hold notes to keep.
+    public let bindingRef: String?
 
-    public init(reportDate: String, timeZoneID: String, cutoff: Date, window: ExportWindowKind, kinds: Set<ExportFileKind>, healthInclusions: HealthInclusions, consentRevision: Int) {
+    public init(reportDate: String, timeZoneID: String, cutoff: Date, window: ExportWindowKind, kinds: Set<ExportFileKind>, healthInclusions: HealthInclusions, consentRevision: Int, bindingRef: String? = nil) {
         self.reportDate = reportDate
         self.timeZoneID = timeZoneID
         self.cutoff = cutoff
@@ -96,6 +98,7 @@ public struct CaptureRequest: Sendable, Equatable {
         self.kinds = kinds
         self.healthInclusions = healthInclusions
         self.consentRevision = consentRevision
+        self.bindingRef = bindingRef
     }
 }
 

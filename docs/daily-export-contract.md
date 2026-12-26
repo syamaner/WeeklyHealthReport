@@ -137,6 +137,15 @@ never enter this projection. Schema v4 does not itself authorise Drive transport
   date. Cleanup is lazy, never background work, and never removes an unfinished draft.
 - Failed, cancelled-before-submission, uncertain or stale exports cannot authorize
   cleanup. A post-export note change is a new unsent revision and must be retained.
+- For a past day, the phone may no longer hold every note once it has cleaned up, under
+  whichever time zone it was saved in, so the file being replaced is always read. Its notes
+  that are not held here come first, then those held here. Notes the person deleted or
+  edited away stay out: the notes document keeps a digest of each, never its text, until a
+  file without it is verified by hand or the day is more than 62 days old. If the result
+  exceeds the note limits, the file is not replaced. A changed file is replaced
+  without its notes only by hand, once the person has moved it to the bin in Drive. Today's
+  file takes only the notes held here for today's date and time zone: after travelling west,
+  notes already cleaned up for that date under the earlier zone are not read back.
 
 `today` contains daily metric summaries and agreed detail. `app_context` contains existing app-derived summaries/trends with their own windows, coverage, calculation policy identifier and availability. Do not add a blanket previous-seven-days raw-data bundle or ask Cowork to reconstruct established app calculations.
 
@@ -192,7 +201,7 @@ ending at the captured refresh time.
 - One export operation at a time; an older attempt cannot overwrite a newer snapshot.
 - Repeating a save of the same snapshot must leave one canonical daily artifact.
 - A newer schema-v2 snapshot for the same reporting date replaces a verified schema-v1 canonical file under the same persisted Drive file ID. Version evolution does not relax stale-cutoff rejection, exact-byte readback or one-file-per-day identity.
-- A schema-v3 snapshot likewise replaces a verified schema-v1 or schema-v2 canonical file under the same persisted Drive file ID. It never patches notes into already reviewed bytes.
+- A schema-v3 snapshot likewise replaces a verified schema-v1 or schema-v2 canonical file under the same persisted Drive file ID. When the phone no longer holds a past day's notes, a new snapshot takes them unchanged from the verified file it replaces, before review or sending. If that file cannot be read or verified, it is not replaced.
 - A failed refresh, cancellation or failed write must preserve the prior good file. Never delete the prior file first to simulate replacement.
 - Validate the complete JSON before handing it to storage. Keep temporary data only as long as needed and clean it up after completion/cancellation where possible.
 - Treat HTTP upload response separately from verified remote content. Verify the expected account/folder/file ID and JSON bytes through the Drive API before reporting verified upload. Independent Drive web verification remains an acceptance check; this does not prove Cowork fetched the file.
