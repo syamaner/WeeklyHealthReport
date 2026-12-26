@@ -61,7 +61,8 @@ public enum ExportRetryPolicy {
         next.attempts += 1
         if next.attempts >= maxAttempts {
             next.block = .retryLimit
-            next.nextAttemptAt = nil
+            // Google's own delay is kept, so releasing the limit early does not cut it short.
+            next.nextAttemptAt = retryAfter.flatMap { $0 > 0 ? now.addingTimeInterval(min($0, retryAfterCap)) : nil }
         } else {
             next.nextAttemptAt = now.addingTimeInterval(
                 delay(beforeAttempt: next.attempts + 1, jitterUnit: jitterUnit, retryAfter: retryAfter)
@@ -97,6 +98,14 @@ public enum ExportRetryPolicy {
         next.attempts = 0
         next.nextAttemptAt = nil
         if next.block == .retryLimit { next.block = nil }
+        return next
+    }
+
+    /// A sign-in or Fix now, for every track at once: attempts reset and a retry limit clears, but a
+    /// delay still running stays, because it may be Google's own `Retry-After`.
+    public static func personReleasedAll(_ track: ExportTrack) -> ExportTrack {
+        var next = personRetry(track)
+        next.nextAttemptAt = track.nextAttemptAt
         return next
     }
 
@@ -163,7 +172,8 @@ public enum ExportTrackPolicy {
 public enum ExportConsentRevisionPolicy {
     /// Whether `proposed` needs a new revision over `current`: chosen kinds, the binding
     /// (account or folder), a health inclusion, the disclosure version or turning it on or off.
-    /// The interval alone never does.
+    /// So does another start date, so that nothing queued for a day before it is sent. The interval
+    /// alone never does.
     public static func needsNewRevision(from current: ExportConsentRecord?, to proposed: ExportConsentRecord) -> Bool {
         guard let current else { return true }
         return current.chosenKinds != proposed.chosenKinds
@@ -171,6 +181,7 @@ public enum ExportConsentRevisionPolicy {
             || current.healthInclusions != proposed.healthInclusions
             || current.disclosureVersion != proposed.disclosureVersion
             || current.enabled != proposed.enabled
+            || (proposed.fillsOlderDays && current.enablements().map(\.firstDate) != proposed.enablements().map(\.firstDate))
     }
 
     /// The items left after a change to `revision`: replaceable-slot items of an older

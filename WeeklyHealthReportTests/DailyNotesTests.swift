@@ -2,6 +2,107 @@ import XCTest
 @testable import WeeklyHealthReport
 
 final class DailyNotesTests: XCTestCase {
+    // MARK: Keeping uploaded notes
+
+    /// Months after the notes' day.
+    private let afterwards = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func merged(_ document: DailyNotesDocument, _ uploaded: [String]) throws -> [String] {
+        try document.merging(uploaded: uploaded, into: document.snapshot(for: londonDay).notes, reportDate: londonDay.reportDate)
+    }
+
+    private func clearing(_ document: inout DailyNotesDocument) throws {
+        try document.markVerified(snapshot: document.snapshot(for: londonDay), payloadSHA256: "invented", verifiedAt: time(20))
+        document.cleanupVerifiedNotes(before: nextLondonDay)
+    }
+
+    func testClearedNotesAreKeptFromTheUploadedFile() throws {
+        var document = try documentWithNotes(["First", "Second"])
+        try clearing(&document)
+        XCTAssertEqual(try merged(document, ["First", "Second"]), ["First", "Second"])
+
+        // A note added on a later day joins the cleared ones; editing it replaces only itself.
+        try document.beginDraft(for: londonDay, now: afterwards)
+        try document.updateDraft(text: "Late", now: afterwards)
+        try document.saveDraft(now: afterwards)
+        XCTAssertEqual(try merged(document, ["First", "Second"]), ["First", "Second", "Late"])
+        XCTAssertEqual(try merged(document, ["First", "Second", "Late"]), ["First", "Second", "Late"])
+        let late = try XCTUnwrap(document.savedNotes(for: londonDay).first)
+        try document.beginDraft(for: londonDay, editing: late.id, now: afterwards)
+        try document.updateDraft(text: "Later", now: afterwards)
+        try document.saveDraft(now: afterwards)
+        XCTAssertEqual(try merged(document, ["First", "Second", "Late"]), ["First", "Second", "Later"])
+    }
+
+    func testARemovedNoteStaysRemovedUntilItIsWrittenAgain() throws {
+        var document = try documentWithNotes(["Only"])
+        try document.markVerified(snapshot: document.snapshot(for: londonDay), payloadSHA256: "invented", verifiedAt: time(20))
+        try document.deleteNote(id: document.savedNotes(for: londonDay)[0].id, from: londonDay)
+        document.cleanupVerifiedNotes(before: nextLondonDay)
+        XCTAssertEqual(try merged(document, ["Only", "Other"]), ["Other"])
+
+        let encoded = try JSONEncoder().encode(document)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("Only"), "the marker holds no note text")
+        XCTAssertEqual(try JSONDecoder().decode(DailyNotesDocument.self, from: encoded), document)
+
+        // A deletion made under one time zone counts for the date under any.
+        let tokyo = DailyNoteDayID(reportDate: londonDay.reportDate, timeZoneIdentifier: "Asia/Tokyo")
+        XCTAssertEqual(try document.merging(uploaded: ["Only"], into: document.snapshot(for: tokyo).notes, reportDate: tokyo.reportDate), [])
+
+        try document.beginDraft(for: londonDay, now: afterwards)
+        try document.updateDraft(text: "Only", now: afterwards)
+        try document.saveDraft(now: afterwards)
+        XCTAssertNil(document.days.first?.removedNoteDigests)
+
+        // Once a file without it is verified, and after the days an export can reach, it goes.
+        var expired = try documentWithNotes(["Old"])
+        try expired.deleteNote(id: expired.savedNotes(for: londonDay)[0].id, from: londonDay)
+        expired.cleanupVerifiedNotes(before: DailyNoteDayID(reportDate: "2099-01-01", timeZoneIdentifier: "Europe/London"))
+        XCTAssertTrue(expired.days.isEmpty)
+    }
+
+    func testRemovingOneOfTwoIdenticalNotesRemovesOneUploadedCopy() throws {
+        var document = try documentWithNotes(["Same", "Same"])
+        try document.deleteNote(id: document.savedNotes(for: londonDay)[0].id, from: londonDay)
+        XCTAssertEqual(try merged(document, ["Same", "Same"]), ["Same"])
+    }
+
+    func testANoteWrittenAgainUnderAnotherTimeZoneIsKept() throws {
+        var document = try documentWithNotes(["Again"])
+        try document.deleteNote(id: document.savedNotes(for: londonDay)[0].id, from: londonDay)
+        let tokyo = DailyNoteDayID(reportDate: londonDay.reportDate, timeZoneIdentifier: "Asia/Tokyo")
+        try document.beginDraft(for: tokyo, now: afterwards)
+        try document.updateDraft(text: "Again", now: afterwards)
+        try document.saveDraft(now: afterwards)
+        XCTAssertTrue(document.days.allSatisfy { $0.removedNoteDigests == nil })
+        XCTAssertEqual(try merged(document, ["Again"]), ["Again"])
+    }
+
+    func testTodayIsReadOnlyWhenItsNotesMayBeMissingHere() throws {
+        XCTAssertFalse(DailyNotesDocument().todayMayLackUploadedNotes(for: londonDay))
+        var document = try documentWithNotes(["Here"])
+        XCTAssertFalse(document.todayMayLackUploadedNotes(for: londonDay))
+        let west = DailyNoteDayID(reportDate: londonDay.reportDate, timeZoneIdentifier: "America/Los_Angeles")
+        XCTAssertTrue(document.todayMayLackUploadedNotes(for: west), "held under another time zone")
+        try clearing(&document)
+        XCTAssertTrue(document.todayMayLackUploadedNotes(for: west), "cleared")
+        XCTAssertTrue(document.todayMayLackUploadedNotes(for: londonDay))
+        document.cleanupVerifiedNotes(before: DailyNoteDayID(reportDate: "2099-01-01", timeZoneIdentifier: "Europe/London"))
+        XCTAssertTrue(document.days.isEmpty)
+    }
+
+    func testADocumentWithoutTheMarkerEncodesAsBefore() throws {
+        let text = String(decoding: try JSONEncoder().encode(try documentWithNotes(["First"])), as: UTF8.self)
+        XCTAssertFalse(text.contains("removedNoteDigests"))
+    }
+
+    func testMergedNotesNeverExceedAFilesLimit() throws {
+        let document = try documentWithNotes(["Mine"])
+        XCTAssertThrowsError(try merged(document, (1...20).map { "Uploaded \($0)" })) {
+            XCTAssertEqual($0 as? UploadedNotesProblem, .tooMany)
+        }
+    }
+
     func testSaveTrimsEdgesPreservesUnicodeAndLineBreaksAndAllowsDuplicates() throws {
         var document = DailyNotesDocument()
         let firstID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!

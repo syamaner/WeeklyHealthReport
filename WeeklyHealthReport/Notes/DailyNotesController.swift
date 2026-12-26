@@ -389,8 +389,8 @@ final class DailyNotesController: ObservableObject {
     private func cleanUpVerifiedPriorDays() {
         guard storageAvailable else { return }
         var candidate = document
-        let cleaned = candidate.cleanupVerifiedNotes(before: Self.dayID(at: now(), calendar: calendar))
-        guard !cleaned.isEmpty else { return }
+        candidate.cleanupVerifiedNotes(before: Self.dayID(at: now(), calendar: calendar))
+        guard candidate != document else { return }
         do {
             try store.save(candidate)
             document = candidate

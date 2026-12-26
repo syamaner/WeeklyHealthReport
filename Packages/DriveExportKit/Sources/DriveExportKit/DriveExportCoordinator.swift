@@ -331,6 +331,92 @@ public actor DailyDriveExportCoordinator {
         return (registry.identities[index].lastVerified, registry.identities[index].pending)
     }
 
+    /// Every date the registry holds, for one destination: its last verified snapshot, if any, and
+    /// whether another destination holds the date too. Writes nothing and makes no request.
+    public func recordedDays(
+        accountID: String, folderID: String
+    ) throws -> [String: (lastVerified: VerifiedDailyDriveSnapshot?, heldElsewhere: Bool)] {
+        guard let registry = try loadRegistryForReading() else { return [:] }
+        var days: [String: (lastVerified: VerifiedDailyDriveSnapshot?, heldElsewhere: Bool)] = [:]
+        for identity in registry.identities {
+            let here = identity.accountID == accountID && identity.folderID == folderID
+            var day = days[identity.reportDate] ?? (nil, false)
+            if here { day.lastVerified = identity.lastVerified } else { day.heldElsewhere = true }
+            days[identity.reportDate] = day
+        }
+        return days
+    }
+
+    /// The bytes of the file this iPhone last wrote for a date, read back so a replacement can keep
+    /// part of it. Nil when there is no such file, or when it no longer exists. Bytes that match
+    /// neither the last verified snapshot nor an unresolved upload throw `remoteMetadataMismatch`,
+    /// or `remoteTrashed` when that file is in the bin.
+    /// It writes nothing, here or in Drive.
+    public func currentContent(
+        reportDate: String,
+        accountID: String,
+        folderID: String,
+        operationToken: String = UUID().uuidString,
+        tokenProvider: @escaping TokenProvider
+    ) async throws -> Data? {
+        guard activeOperationID == nil else { throw DailyDriveExportFailure.busy }
+        if cancelledOperationTokens.contains(operationToken) { throw CancellationError() }
+        guard let registry = try loadRegistryForReading(),
+              let index = registry.exactIndex(accountID: accountID, folderID: folderID, reportDate: reportDate) else {
+            return nil
+        }
+        let identity = registry.identities[index]
+        let unresolved = identity.pending.flatMap { $0.phase == .reserved ? nil : $0.payloadSHA256 }
+        let known = [identity.lastVerified?.payloadSHA256, unresolved].compactMap { $0 }
+        guard !known.isEmpty else { return nil }
+
+        let operationID = UUID().uuidString
+        activeOperationID = operationID
+        activeOperationToken = operationToken
+        cancellationRequested = false
+        defer {
+            if activeOperationID == operationID {
+                activeOperationID = nil
+                activeOperationToken = nil
+            }
+            cancellationRequested = false
+        }
+
+        var token = try await validatedToken(forceRefresh: false, expectedAccountID: accountID, tokenProvider: tokenProvider)
+        try ensureActive(operationID)
+        if cancellationRequested || Task.isCancelled { throw CancellationError() }
+        let content: Data
+        do {
+            do {
+                content = try await transport.fileContent(id: identity.fileID, accessToken: token)
+            } catch DailyDriveAPI.Failure.httpStatus(401, _) {
+                token = try await validatedToken(forceRefresh: true, expectedAccountID: accountID, tokenProvider: tokenProvider)
+                content = try await transport.fileContent(id: identity.fileID, accessToken: token)
+            }
+        } catch let failure as DailyDriveExportFailure {
+            throw failure
+        } catch {
+            switch DailyDriveAPI.Failure.unwrapped(error) {
+            case .httpStatus(404, _)?: return nil
+            // Kept as it is: Drive answered and failed on this file, which is not being offline.
+            case let .httpStatus(code, reason)? where code >= 400 && ![401, 403, 408, 429].contains(code):
+                throw DailyDriveAPI.Failure.httpStatus(code, reason)
+            default: throw map(error)
+            }
+        }
+        try ensureActive(operationID)
+        if cancellationRequested || Task.isCancelled { throw CancellationError() }
+        if known.contains(Self.sha256(content)) { return content }
+        // Drive still serves a file in the bin, and only the person can say that it was given up.
+        let trashed: Bool
+        do {
+            trashed = try await transport.fileMetadata(id: identity.fileID, accessToken: token).trashed
+        } catch {
+            throw map(error)
+        }
+        throw trashed ? DailyDriveExportFailure.remoteTrashed : DailyDriveExportFailure.remoteMetadataMismatch
+    }
+
     public func abandonDestination(accountID: String, folderID: String) throws {
         try abandonIdentities {
             $0.accountID == accountID && $0.folderID == folderID
@@ -1224,7 +1310,7 @@ public actor DailyDriveExportCoordinator {
         guard case let .httpStatus(code, reason)? = DailyDriveAPI.Failure.unwrapped(error) else {
             return false
         }
-        if code == 403, reason == "userRateLimitExceeded" { return false }
+        if code == 403, reason == "userRateLimitExceeded" || reason == "rateLimitExceeded" { return false }
         return code == 400 || code == 401 || code == 403 || code == 404
     }
 
@@ -1236,7 +1322,7 @@ public actor DailyDriveExportCoordinator {
         switch code {
         case 401: return .credentialsRejected
         case 403 where reason == "storageQuotaExceeded": return .quotaExceeded
-        case 403 where reason == "userRateLimitExceeded": return .rateLimited
+        case 403 where reason == "userRateLimitExceeded" || reason == "rateLimitExceeded": return .rateLimited
         case 403: return .permissionDenied
         case 404: return .remoteMissing
         case 429: return .rateLimited

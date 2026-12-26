@@ -16,6 +16,8 @@ enum DailyExportAttention: Equatable {
     case healthDataUnavailable
     case notesUnavailable
     case notesChanged
+    /// The notes in the file that would be replaced could not be kept.
+    case uploadedNotes(UploadedNotesProblem)
     case canonicalRecovery
     case unexpected
 }
@@ -69,7 +71,9 @@ enum DailyExportPresentationState: Equatable {
                 [.forgetTrashedDestination, .manageAccount, .retry]
             case .nutritionSourceUnavailable:
                 [.authorizeNutrition, .selectNutritionSource, .manageAccount]
-            case .healthDataUnavailable, .notesUnavailable, .notesChanged, .unexpected:
+            case .uploadedNotes(.changed):
+                [.recoverCanonicalFile, .retry, .manageAccount]
+            case .healthDataUnavailable, .notesUnavailable, .notesChanged, .uploadedNotes, .unexpected:
                 [.retry, .manageAccount]
             case .canonicalRecovery:
                 [.recoverCanonicalFile, .refreshPreview, .manageAccount]
@@ -382,6 +386,10 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     private let preparationOrchestrator = DailyExportPreparationOrchestrator()
     private var account: DailyDriveAccount?
     private var identityRecoveryRequired = false
+    /// The destination whose file the preview's kept notes came from; nil when none was set.
+    private var uploadedNotesDestination: DailyDestinationBinding?
+    /// Whether the last `connect()` ended with Google accepting the sign-in.
+    private var googleAccepted = false
 
     private var activeDestination: DailyDestinationBinding? {
         destinationCoordinator.activeDestination(for: account?.id)
@@ -525,13 +533,18 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
     func connect() async {
         // Connecting another account changes the bound pair: automatic export asks for consent
         // again (P3 invariant review question).
+        googleAccepted = false
         await noticingRebinding { await performConnect() }
+        // Only once a rebinding has been noticed, so nothing runs under a consent for another
+        // account or folder.
+        if googleAccepted { await automaticExportHooks?.reconnected() }
     }
 
     private func performConnect() async {
         await run("Opening Google consent…") {
             let result = try await self.authorize(.connect)
             self.accept(account: result.account)
+            self.googleAccepted = true
             await self.automaticExportHooks?.signedIn()
             let state = await self.preparationOrchestrator.prepareAfterGoogleConnection(
                 context: DailyExportGoogleContext(
@@ -969,12 +982,23 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         Task { await services.lane.cancel(request) }
     }
 
+    /// The day whose file can be recovered: the previewed one, or the selected one when its file in
+    /// Drive is what stopped the preview.
+    private var recoverableReportDate: String? {
+        if let preview { return preview.envelope.reportDate }
+        switch presentationState {
+        case .needsAttention(.uploadedNotes(.changed)), .needsAttention(.canonicalRecovery): return selectedReportDay?.reportDate
+        default: return nil
+        }
+    }
+    var canRecoverSelectedFile: Bool { recoverableReportDate != nil }
+
     func recoverSelectedFile(documentType: DailyExportDocumentType = .health) async {
         if documentType == .food {
             await recoverSelectedFoodFile()
             return
         }
-        guard let preview, let destination = activeDestination else {
+        guard let reportDate = recoverableReportDate, let destination = activeDestination else {
             status = "Refresh the matching report date and validate a destination before recovery."
             return
         }
@@ -989,7 +1013,7 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             let recovery = try await self.services.lane.recover(
                 kind: .health,
                 selectedFileID: selectedFileID,
-                reportDate: preview.envelope.reportDate,
+                reportDate: reportDate,
                 accountID: result.account.id,
                 folderID: destination.folderID,
                 tokenProvider: { forceRefresh in
@@ -999,13 +1023,20 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             self.destinationCoordinator.clearFileReplacementCandidate(
                 accountID: result.account.id,
                 folderID: destination.folderID,
-                reportDate: preview.envelope.reportDate,
+                reportDate: reportDate,
                 documentType: .health
             )
             self.mirrorDestinationState()
             self.lastVerifiedLabel = recovery.verifiedLabel
             self.identityRecoveryRequired = false
             self.refreshLastExportOfSelectedDay()
+            if self.preview?.usesUploadedNotes != false {
+                // The preview was prepared before this file was known, so without its notes.
+                self.preview = nil
+                self.presentationState = .needsAttention(.notesChanged)
+                self.status = "\(recovery.userFacingLabel) Retry preparation so the new file keeps its notes."
+                return
+            }
             self.presentationState = .readyToExport
             self.status = recovery.userFacingLabel
         }
@@ -1210,7 +1241,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
             let result = try await exportService.refresh(
                 nutritionSourceBundleIdentifier: bundleIdentifier,
                 selectedDay: selectedReportDay,
-                includeGlucoseReadings: glucoseReadingsEnabled
+                includeGlucoseReadings: glucoseReadingsEnabled,
+                uploadedNotes: { [weak self] in try await self?.uploadedNotes(for: $0) ?? [] }
             )
             destinationCoordinator.clearFileReplacementCandidate(
                 unlessReportDate: result.envelope.reportDate
@@ -1233,7 +1265,42 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         } catch DailyHealthExportError.notesUnavailable {
             preview = nil
             throw DailyExportPreparationFailure.notesUnavailable
+        } catch let problem as UploadedNotesProblem {
+            preview = nil
+            throw problem
         }
+    }
+
+    /// The notes in the selected day's file in the connected folder, read so the new file keeps
+    /// them. With no folder yet there is nothing to read, and the preview is not current once
+    /// there is one.
+    private func uploadedNotes(for reportDate: String) async throws -> [String] {
+        let destination = activeDestination
+        uploadedNotesDestination = destination
+        guard let account, let destination else { return [] }
+        let lane = services.lane
+        let token = UUID().uuidString
+        let content: Data?
+        do {
+            content = try await lane.perform(.manual, kind: .health, operationToken: token) {
+                try await lane.health.currentContent(
+                    reportDate: reportDate, accountID: account.id, folderID: destination.folderID, operationToken: token,
+                    tokenProvider: { forceRefresh in try await self.freshAccessToken(forceRefresh: forceRefresh) }
+                )
+            }
+        } catch let failure as DailyDriveExportFailure {
+            switch failure {
+            case .credentials, .credentialsRejected, .accountMismatch: throw failure
+            // The export itself refuses until the file is recovered, and recovery drops this preview.
+            case .identityRecoveryAmbiguous: return []
+            // The person moved a changed file to the bin, as the message suggests, to replace it.
+            case .remoteTrashed: return []
+            default: throw UploadedNotes.problem(failure)
+            }
+        } catch {
+            throw UploadedNotes.problem(error)
+        }
+        return try content.map(UploadedNotes.texts(in:)) ?? []
     }
 
     private func currentContext() async throws -> (token: String, account: DailyDriveAccount) {
@@ -1485,6 +1552,8 @@ final class DailyDriveSessionController: NSObject, ObservableObject, DailyExport
         guard notes.storageAvailable, let preview else { return false }
         guard preview.notesSnapshot.dayID == (selectedReportDay ?? availableReportDays.first) else { return false }
         // A preview prepared under the other Glucose readings choice is never current (#469).
+        // Notes kept from one folder's file never go to another's.
+        guard !preview.usesUploadedNotes || uploadedNotesDestination == activeDestination else { return false }
         guard (preview.envelope.today.glucoseReadings != nil) == glucoseReadingsEnabled else { return false }
         return notes.document.snapshot(for: preview.notesSnapshot.dayID) == preview.notesSnapshot
     }
@@ -1630,4 +1699,6 @@ struct AutomaticExportSessionHooks {
     var turnOff: @MainActor () async -> Void
     var destinationRebound: @MainActor () async -> Void
     var signedIn: @MainActor () async -> Void
+    /// After `signedIn`, once any rebinding has been noticed.
+    var reconnected: @MainActor () async -> Void = {}
 }

@@ -14,9 +14,11 @@ enum DailyHealthExportError: Error, Equatable {
 struct DailyExportWindow: Equatable {
     static let retrospectiveDayLimit = 7
 
-    static func availableDays(at now: Date, calendar: Calendar) -> [DailyNoteDayID] {
+    /// The days a person can choose by hand. Only automatic export passes a longer reach
+    /// (docs/background-export-v1.md 4.1).
+    static func availableDays(at now: Date, calendar: Calendar, previousDays: Int = retrospectiveDayLimit) -> [DailyNoteDayID] {
         let today = calendar.startOfDay(for: now)
-        return (0...retrospectiveDayLimit).compactMap { offset in
+        return (0...previousDays).compactMap { offset in
             calendar.date(byAdding: .day, value: -offset, to: today).map {
                 DailyNoteDayID(reportDate: ExportDateText.date($0, calendar: calendar),
                                timeZoneIdentifier: calendar.timeZone.identifier)
@@ -35,7 +37,8 @@ struct DailyExportWindow: Equatable {
     static func capture(
         at cutoff: Date,
         calendar suppliedCalendar: Calendar,
-        selectedDay: DailyNoteDayID? = nil
+        selectedDay: DailyNoteDayID? = nil,
+        previousDays: Int = retrospectiveDayLimit
     ) throws -> DailyExportWindow {
         var calendar = Calendar(identifier: suppliedCalendar.identifier)
         calendar.timeZone = suppliedCalendar.timeZone
@@ -50,7 +53,7 @@ struct DailyExportWindow: Equatable {
         var start = today
         var cutoff = cutoff
         if let selectedDay {
-            guard let offset = availableDays(at: cutoff, calendar: calendar).firstIndex(of: selectedDay),
+            guard let offset = availableDays(at: cutoff, calendar: calendar, previousDays: previousDays).firstIndex(of: selectedDay),
                   let selectedStart = calendar.date(byAdding: .day, value: -offset, to: today)
             else { throw DailyHealthExportError.invalidWindow }
             start = selectedStart
@@ -1604,7 +1607,7 @@ enum DailyHealthExportSerializer {
     }
 }
 
-private enum ExportDateText {
+enum ExportDateText {
     static func date(_ date: Date, calendar: Calendar) -> String {
         let formatter = DateFormatter()
         formatter.calendar = calendar

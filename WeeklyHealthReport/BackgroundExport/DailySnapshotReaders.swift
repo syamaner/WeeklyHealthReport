@@ -16,7 +16,12 @@ enum SnapshotKindResult {
     /// Protected data or a store was unavailable; `afterQuery` when a store query had run.
     case inaccessible(afterQuery: Bool)
     case failed(CaptureFailureCategory)
+    /// Drive could not be reached for the notes of the file being replaced.
+    case awaitingUploadedNotes
 }
+
+/// The notes in the health file in Drive for a report date, for the run's account and folder.
+typealias UploadedNotesProviding = @Sendable (_ reportDate: String, _ bindingRef: String?) async throws -> [String]
 
 /// The health file: `DailyHealthExportService.refresh` built per capture with the request's
 /// inclusions and workout enrichment on, then the window check and the identity validation.
@@ -26,6 +31,7 @@ final class HealthSnapshotReader {
     private let notesStore: any DailyNotesPersisting
     private let status: any ExportProtectedDataStatus
     private let hashing: any ExportHashing
+    private let uploadedNotes: UploadedNotesProviding?
     private let now: () -> Date
 
     init(
@@ -33,17 +39,28 @@ final class HealthSnapshotReader {
         healthData: (any DailyHealthExportDataProviding)? = nil,
         notesStore: any DailyNotesPersisting = FileDailyNotesStore(),
         hashing: any ExportHashing = CryptoExportHashing(),
+        uploadedNotes: UploadedNotesProviding? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.status = status
         self.healthData = healthData ?? HealthKitClient(store: HealthStoreProvider.shared, dailyBucketReadLog: DailyBucketReadLog())
         self.notesStore = notesStore
         self.hashing = hashing
+        self.uploadedNotes = uploadedNotes
         self.now = now
     }
 
     func capture(_ request: CaptureRequest, calendar: Calendar) async -> (SnapshotKindResult, DailyHealthExportEnvelope?) {
         guard status.isReadable else { return (.inaccessible(afterQuery: false), nil) }
+        // An older day is sent once, and its notes belong to the time zone they were saved in. It
+        // waits while they are under another one, rather than going without them.
+        let recent = ExportDuePolicy.reportDays(at: now(), calendar: calendar)
+        if let first = recent.last?.date, request.reportDate < first, let saved = try? notesStore.load(),
+           saved.days.contains(where: {
+               $0.id.reportDate == request.reportDate && $0.id.timeZoneIdentifier != request.timeZoneID && !$0.notes.isEmpty
+           }) {
+            return (.failed(.notesChanged), nil)
+        }
         let lockEventsBefore = status.lockEvents
         let cutoff = RecordedInstant(now)
         let service = DailyHealthExportService(healthData: healthData, notesStore: notesStore, calendar: calendar, now: cutoff.next)
@@ -52,8 +69,10 @@ final class HealthSnapshotReader {
             result = try await service.refresh(
                 nutritionSourceBundleIdentifier: request.healthInclusions.nutritionSourceBundleID,
                 selectedDay: DailyNoteDayID(reportDate: request.reportDate, timeZoneIdentifier: request.timeZoneID),
+                previousDays: ExportDuePolicy.maximumPreviousDays,
                 includeWorkoutEnrichment: true,
-                includeGlucoseReadings: request.healthInclusions.glucoseReadings
+                includeGlucoseReadings: request.healthInclusions.glucoseReadings,
+                uploadedNotes: uploadedNotes.map { read in { try await read($0, request.bindingRef) } }
             )
         } catch {
             let mapped = Self.result(for: error)
@@ -88,6 +107,11 @@ final class HealthSnapshotReader {
     /// Spec 3.2's health error mapping.
     nonisolated static func result(for error: Error) -> SnapshotKindResult {
         if error is CancellationError { return .failed(.cancelled) }
+        if let problem = error as? UploadedNotesProblem {
+            // Nothing was read from Apple Health. Only a problem of this day's own file counts as a
+            // try, so being offline delays no day, and one bad file never holds the others back.
+            return problem == .unavailable ? .awaitingUploadedNotes : .failed(.notesChanged)
+        }
         if let error = error as? DailyHealthExportError {
             switch error {
             case .nutritionSourceRequired, .nutritionSourceUnavailable: return .blocked(.nutritionSourceMissing)
@@ -225,6 +249,9 @@ final class BackgroundSnapshotReader: DailySnapshotReading {
         var envelope: DailyHealthExportEnvelope?
         if request.kinds.contains(.health) {
             let (result, healthEnvelope) = await health.capture(request, calendar: calendar)
+            // Drive cannot be reached, so the day's food file could not be sent either. The whole
+            // day waits: one read is recorded for both kinds, and this one must not count.
+            if case .awaitingUploadedNotes = result { return .inaccessible(afterQuery: false) }
             results[.health] = result
             envelope = healthEnvelope
         }
@@ -246,6 +273,7 @@ final class BackgroundSnapshotReader: DailySnapshotReading {
             case let .blocked(block)?: blocks[kind] = block
             case let .inaccessible(afterQuery)?: inaccessible = (inaccessible ?? false) || afterQuery
             case let .failed(category)?: failure = failure ?? category
+            case .awaitingUploadedNotes?: return .inaccessible(afterQuery: false)
             case nil: break
             }
         }

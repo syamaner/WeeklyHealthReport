@@ -32,6 +32,9 @@
 #   (GoogleDrive/AutomaticExportUITestFixture.swift) constructs an offered value, it is wholly
 #   inside `#if DEBUG` and names no Drive adapter, services or API type; and the fixture's launch
 #   argument is read at most once, in WeeklyHealthReportApp.swift, inside `#if DEBUG`.
+# - Alerts stay local (docs/export-reliability.md 5.2): under WeeklyHealthReport only
+#   BackgroundExport/ExportAlerts.swift imports UserNotifications, and no file registers for
+#   remote notifications.
 # - The Debug route is contained (#560 P2 D15): no other file under WeeklyHealthReport names
 #   `SyntheticTransferCheck`, and both route files are wholly inside `#if DEBUG`.
 # Every rule has fixture self-tests, run before the real tree (set
@@ -121,7 +124,8 @@ self_test_background_export() {
     xcconfig_env_workflow xcconfig_flag_workflow xcconfig_env_ci_script xcconfig_flag_tools_script \
     plist_value_changed plist_key_missing offer_static_var offer_process_info offer_command_line \
     offered_elsewhere fixture_argument_second_site fixture_argument_not_debug fixture_not_debug \
-    fixture_names_adapter fixture_names_services fixture_names_api; do
+    fixture_names_adapter fixture_names_services fixture_names_api \
+    notifications_elsewhere remote_notifications; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
@@ -130,6 +134,8 @@ self_test_background_export() {
     local root="$scratch/$fixture"
     local pbxproj="$root/WeeklyHealthReport.xcodeproj/project.pbxproj"
     case "$fixture" in
+      notifications_elsewhere) printf 'import UserNotifications\n' >> "$view" ;;
+      remote_notifications) printf 'let r = application.registerForRemoteNotifications()\n' >> "$platform" ;;
       network_import) printf 'import Network\n' >> "$platform" ;;
       drive_import) printf 'import DriveExportKit\n' >> "$platform" ;;
       oauth_import) printf '@_implementationOnly import DriveExportOAuth\n' >> "$platform" ;;
@@ -362,6 +368,23 @@ done < <(swift_files "$app_sources")
 if [[ -n "$tokenless_cancel" ]]; then
   echo "WeeklyHealthReport may not call the tokenless requestCancellation(); pass the operation token:" >&2
   printf '%s' "$tokenless_cancel" >&2
+  exit 1
+fi
+
+alert_leaks=""
+while IFS= read -r -d '' file; do
+  pattern='(^|[^A-Za-z0-9_])registerForRemoteNotifications'
+  if [[ "$file" != "$app_sources/BackgroundExport/ExportAlerts.swift" ]]; then
+    pattern+='|^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+UserNotifications'
+  fi
+  while IFS= read -r line; do
+    alert_leaks+="$file:$line"$'\n'
+  done < <(grep -nE "$pattern" "$file" || true)
+done < <(swift_files "$app_sources")
+
+if [[ -n "$alert_leaks" ]]; then
+  echo "Only BackgroundExport/ExportAlerts.swift may import UserNotifications, and nothing may register for remote notifications:" >&2
+  printf '%s' "$alert_leaks" >&2
   exit 1
 fi
 

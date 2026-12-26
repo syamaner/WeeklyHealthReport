@@ -34,6 +34,7 @@ final class AutomaticExportCompositionTests: XCTestCase {
             note("reconcileOnly")
             return .unknown
         }
+        func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? { [:] }
         func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? {
             note("lastVerified")
             return nil

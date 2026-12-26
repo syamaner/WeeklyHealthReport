@@ -226,10 +226,28 @@ final class ExportQueuePolicyTests: XCTestCase {
                 items.append(item("\(date)-\(kind)-h", date: date, kind: kind, state: .uncertain, submittedOnce: true))
             }
         }
-        XCTAssertEqual(items.count, 32)
+        for day in 1...4 {
+            for kind in ExportFileKind.allCases {
+                let date = "2026-10-0\(day)"
+                items.append(item("\(date)-\(kind)-r", date: date, kind: kind))
+                items.append(item("\(date)-\(kind)-h", date: date, kind: kind, state: .uncertain, submittedOnce: true))
+            }
+        }
+        XCTAssertEqual(items.count, 48)
         XCTAssertNil(ExportQueueLimits.violation(items: items))
         let pastWindow = item("old-held", date: "2026-11-01", state: .uncertain, submittedOnce: true)
         XCTAssertEqual(ExportQueueLimits.violation(items: items + [pastWindow]), .totalItems, "held items past the window count")
+    }
+
+    func testOlderDaysLeaveRoomForRecentOnes() {
+        let before = "2026-11-22"
+        let half = (0..<2).map { item("f\($0)", date: "2026-11-2\($0 + 5)", bytes: 24 * 1_024 * 1_024) }
+        XCTAssertEqual(ExportSupersession.admit(item("old", date: "2026-11-01", bytes: 10), into: half, olderBefore: before), .refused(.totalBytes))
+        guard case .admitted = ExportSupersession.admit(item("new", date: "2026-11-28", bytes: 10), into: half, olderBefore: before) else {
+            return XCTFail("a recent day still has room")
+        }
+        let old = (1...16).map { item("o\($0)", date: String(format: "2026-10-%02d", $0), bytes: 1) }
+        XCTAssertEqual(ExportSupersession.admit(item("more", date: "2026-11-01", bytes: 1), into: old, olderBefore: before), .refused(.totalItems))
     }
 
     func testIntentsAndNoEviction() {

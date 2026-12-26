@@ -7,7 +7,7 @@ struct WeeklyHealthReportApp: App {
     /// graph is built only while protected data is readable, so a background launch on a locked
     /// phone opens no protected store.
     private let appRoot: AppRoot<AppGraph>
-    @StateObject private var navigation = AppNavigationCoordinator()
+    @StateObject private var navigation: AppNavigationCoordinator
 
     init() {
         let status = LiveExportProtectedDataStatus()
@@ -32,13 +32,23 @@ struct WeeklyHealthReportApp: App {
         #endif
         let screenComposition = screens
         var automatic: AutomaticExportOpportunities?
+        let navigation = AppNavigationCoordinator()
+        _navigation = StateObject(wrappedValue: navigation)
+        // Set before launch finishes, so a tap that launches the app is delivered.
+        let alerts = BackgroundExportHostEnvironment.isHostedUnitTest ? nil : ExportAlertCenter(
+            notifier: SystemExportAlertNotifier { navigation.openExportFromAlert() },
+            isOn: { offer.isOffered && (mirror.isEnabled || mirror.stoppedByQueue) },
+            read: { now, remembered in await composition.assessment(now: now, remembered: remembered) }
+        )
         appRoot = AppRoot(
             factory: { latch in
                 AppGraph(launchLatch: latch, localDataChanged: { automatic?.localDataChanged() },
                          automaticExport: composition, automaticExportScreens: screenComposition,
                          automaticExportMechanisms: { on in
                              if on { automatic?.startMechanisms() } else { automatic?.stopMechanisms() }
-                         })
+                         },
+                         automaticExportAlerts: alerts,
+                         automaticExportRunNow: { await automatic?.personAskedToRun() })
             },
             status: status,
             startProtectedData: { ProtectedDataAvailability.start() },
@@ -77,7 +87,9 @@ struct WeeklyHealthReportApp: App {
                     diagnosticMayBeOn: { diagnosticSettings.isEnabled || !status.isReadable },
                     prepareGraph: { [weak root] in root?.prepareGraph() },
                     isActive: { UIApplication.shared.applicationState == .active },
-                    settleSubmissions: { await composition.settleSubmissions() }
+                    settleSubmissions: { await composition.settleSubmissions() },
+                    updateCheck: .current(),
+                    runFinished: { await alerts?.evaluate() }
                 )
                 platform.automaticExport = opportunities
                 automatic = opportunities

@@ -242,6 +242,8 @@ final class FakeReader: DailySnapshotReading, DailySnapshotReadingContractSubjec
     let requests = Locked<[CaptureRequest]>([])
     /// Scripted outcomes, used in order; when empty every requested kind is captured.
     let scripted = Locked<[CaptureOutcome]>([])
+    /// Outcomes by request, before the scripted ones; nil captures as usual.
+    var onRequest: (@Sendable (CaptureRequest) -> CaptureOutcome?)?
     let content = Locked<[ExportFileKind: Int]>([.health: 1, .food: 1])
     let failedState = Locked(false)
     let protectedData: TestProtectedData?
@@ -260,6 +262,7 @@ final class FakeReader: DailySnapshotReading, DailySnapshotReadingContractSubjec
 
     func capture(_ request: CaptureRequest) async -> CaptureOutcome {
         requests.update { $0.append(request) }
+        if let outcome = onRequest?(request) { return outcome }
         if let hook = onRead.get() {
             onRead.set(nil)
             await hook()
@@ -353,6 +356,20 @@ final class FakeTransfer: ExportTransferring, ExportTransferContractSubject, Ret
         submissions.update { $0.append(key) }
         remote.update { $0[key] = Remote(verified: RemoteVerifiedRecord(orderingToken: token, payloadSHA256: sha)) }
         return .verified(orderingToken: token, created: true)
+    }
+
+    /// Dates held under another folder, and whether the registry can be read at all.
+    let elsewhere = Locked<Set<Key>>([])
+    let registryUnreadable = Locked(false)
+
+    func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? {
+        guard !registryUnreadable.get() else { return nil }
+        var days: [String: ExportRecordedDay] = [:]
+        for (key, remote) in remote.get() where key.kind == kind {
+            days[key.date] = remote.verified.map { .verified(orderingToken: $0.orderingToken) } ?? .unverified
+        }
+        for key in elsewhere.get() where key.kind == kind { days[key.date] = .elsewhere }
+        return days
     }
 
     func reconcileOnly(kind: ExportFileKind, reportDate: String, bindingRef: String, expectedSHA256: String,

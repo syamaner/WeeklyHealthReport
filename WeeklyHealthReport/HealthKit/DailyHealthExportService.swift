@@ -1,3 +1,4 @@
+import DriveExportKit
 import Foundation
 
 protocol DailyHealthExportDataProviding {
@@ -18,6 +19,37 @@ struct DailyHealthExportResult: Equatable {
     let envelope: DailyHealthExportEnvelope
     let bytes: Data
     let notesSnapshot: DailyNotesSnapshot
+    /// The notes depend on the file in Drive that this one replaces.
+    var usesUploadedNotes = false
+}
+
+/// The notes in the verified file that a new one would replace, or none when there is no such file
+/// (the daily export contract, note lifecycle). Throws `UploadedNotesProblem`.
+typealias UploadedNotesReading = @Sendable (_ reportDate: String) async throws -> [String]
+
+enum UploadedNotes {
+    private struct File: Decodable {
+        struct Today: Decodable { let notes: [String]? }
+        let today: Today
+    }
+
+    /// The notes of a health file whose hash was checked; files before schema 3 have none.
+    static func texts(in file: Data) throws -> [String] {
+        do {
+            return try JSONDecoder().decode(File.self, from: file).today.notes ?? []
+        } catch {
+            throw UploadedNotesProblem.changed
+        }
+    }
+
+    /// A problem of this one file, or one that a later try can get past.
+    static func problem(_ error: Error) -> UploadedNotesProblem {
+        if case .httpStatus? = DailyDriveAPI.Failure.unwrapped(error) { return .notServed }
+        switch error as? DailyDriveExportFailure {
+        case .remoteMetadataMismatch, .remoteTrashed, .permissionDenied, .identityRecoveryAmbiguous: return .changed
+        default: return (error as? UploadedNotesProblem) ?? .unavailable
+        }
+    }
 }
 
 struct DailyHealthExportService {
@@ -60,15 +92,21 @@ struct DailyHealthExportService {
     func refresh(
         nutritionSourceBundleIdentifier: String?,
         selectedDay: DailyNoteDayID? = nil,
+        previousDays: Int = DailyExportWindow.retrospectiveDayLimit,
         includeWorkoutEnrichment: Bool = true,
-        includeGlucoseReadings: Bool = false
+        includeGlucoseReadings: Bool = false,
+        uploadedNotes: UploadedNotesReading? = nil
     ) async throws -> DailyHealthExportResult {
         try Task.checkCancellation()
         let cutoff = now()
-        let window = try DailyExportWindow.capture(at: cutoff, calendar: calendar, selectedDay: selectedDay)
+        let window = try DailyExportWindow.capture(at: cutoff, calendar: calendar, selectedDay: selectedDay, previousDays: previousDays)
+        let dayID = DailyNoteDayID(window: window)
+        let notesDocument: DailyNotesDocument
         let notesSnapshot: DailyNotesSnapshot
         do {
-            notesSnapshot = try notesStore.snapshot(for: DailyNoteDayID(window: window))
+            notesDocument = try notesStore.load() ?? DailyNotesDocument()
+            guard notesDocument.version == DailyNotesDocument.formatVersion else { throw DailyNotesError.corruptStorage }
+            notesSnapshot = notesDocument.snapshot(for: dayID)
         } catch {
             throw DailyHealthExportError.notesUnavailable
         }
@@ -78,6 +116,19 @@ struct DailyHealthExportService {
         guard let nutritionSourceBundleIdentifier,
               !nutritionSourceBundleIdentifier.isEmpty else {
             throw DailyHealthExportError.nutritionSourceRequired
+        }
+
+        // A past day's notes are cleared here once exported, under whichever time zone they were
+        // saved in, so the file being replaced may hold the only copy. Always read, and before
+        // Apple Health: without them nothing is prepared. Today's is read only when the records
+        // here show that notes may be missing, so being offline does not hold up an ordinary day.
+        let isPastDay = window.reportDate < ExportDateText.date(cutoff, calendar: window.calendar)
+        var notes = notesSnapshot.notes
+        var usesUploadedNotes = false
+        if let uploadedNotes, isPastDay || notesDocument.todayMayLackUploadedNotes(for: dayID) {
+            let uploaded = try await uploadedNotes(window.reportDate)
+            notes = try notesDocument.merging(uploaded: uploaded, into: notes, reportDate: window.reportDate)
+            usesUploadedNotes = true
         }
 
         let sources = try await healthData.fetchVisibleNutritionSources()
@@ -108,7 +159,7 @@ struct DailyHealthExportService {
             window: window,
             exportedAt: now(),
             inputs: inputs,
-            notes: notesSnapshot.notes,
+            notes: notes,
             includeWorkoutEnrichment: includeWorkoutEnrichment,
             includeGlucoseReadings: includeGlucoseReadings
         )
@@ -117,7 +168,8 @@ struct DailyHealthExportService {
         return DailyHealthExportResult(
             envelope: envelope,
             bytes: bytes,
-            notesSnapshot: notesSnapshot
+            notesSnapshot: notesSnapshot,
+            usesUploadedNotes: usesUploadedNotes
         )
     }
 }

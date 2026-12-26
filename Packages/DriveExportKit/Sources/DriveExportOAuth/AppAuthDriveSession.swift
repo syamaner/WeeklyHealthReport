@@ -20,6 +20,7 @@ public final class AppAuthDriveSession: NSObject, DriveOAuthSessionProviding {
 
     nonisolated private static let tokenRefreshErrorCode = -11
     nonisolated private static let accessDeniedErrorCode = -4
+    nonisolated private static let invalidGrantErrorCode = -10
 
     private let secureStore: any DailyDriveSecurePersisting
     private let authKey: String
@@ -148,6 +149,12 @@ public final class AppAuthDriveSession: NSObject, DriveOAuthSessionProviding {
         if appAuthError.domain == OIDOAuthAuthorizationErrorDomain,
            appAuthError.code == accessDeniedErrorCode {
             return .denied
+        }
+        // Google refused the saved grant (`invalid_grant`): expired or revoked, and only a new
+        // sign-in helps, so it is never retried as a passing fault (docs/export-reliability.md).
+        if appAuthError.domain == OIDOAuthTokenErrorDomain,
+           appAuthError.code == invalidGrantErrorCode {
+            return .expired
         }
         return .indeterminate
     }

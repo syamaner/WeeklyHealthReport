@@ -111,7 +111,7 @@ An entry "includes estimates" for a reader exactly when `is_estimate` is true, o
 ## 5. Versioning and compatibility
 
 - **Schema line.** `food_daily_schema_version` becomes `2` because the file shape changes (a new key inside `quantity` and inside `notes`). Under the v1 versioning rule (24 October 2026, #304) `summary_version` changes only when day-total semantics change, which v2 does not do, so it stays `food-intake-summary-v6`.
-- **Writers.** From the writer PR (section 10, PR 3) the app emits only schema 2. Nothing rewrites a file already on Drive except a fresh, reviewed export of that day, which can only happen inside the existing seven-day selection window. Older days keep their v1 files indefinitely, and those files keep the meaning they were written with.
+- **Writers.** From the writer PR (section 10, PR 3) the app emits only schema 2. Nothing rewrites a file already on Drive except a fresh, reviewed export of that day, which can only happen inside the existing seven-day selection window. Older days keep their v1 files indefinitely, and those files keep the meaning they were written with. Automatic export may also send an older day, up to 60 complete days back, when that day has no verified complete file; such a file uses the current schema. An older day that already has a complete file keeps it.
 - **Validators.** `DailyFoodExportIdentityPolicy.validate`, including reconcile and recovery reads, accepts schema 1 and schema 2, each with its own admitted summary versions:
 
   | `food_daily_schema_version` | Accepted `summary_version` | `amount_method` | `notes.quantity_estimates` |

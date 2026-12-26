@@ -39,6 +39,7 @@ final class AutomaticExportComposition {
     var pendingHashesOverride: (@MainActor () async -> Set<String>)?
     /// Whether the real Drive adapter was constructed (tests).
     private(set) var constructedDriveAdapter = false
+    private var driveAdapter: DriveExportTransferAdapter?
     /// The shared platform's scheduling adapter, when there is a platform.
     let scheduling: any ExportRunScheduling
 
@@ -88,11 +89,13 @@ final class AutomaticExportComposition {
         guard transferFactory == nil else { return }
         let session = services.oauthSession
         constructedDriveAdapter = true
-        transfer.attach(DriveExportTransferAdapter(
+        let adapter = DriveExportTransferAdapter(
             lane: services.lane, bindings: bindings, protectedData: protectedData, network: ExportNetworkPathMonitor(),
             randomness: SystemExportRandomness(),
             tokenProvider: Self.tokenProvider(for: session)
-        ))
+        )
+        driveAdapter = adapter
+        transfer.attach(adapter)
     }
 
     /// The token provider `attach` gives the Drive adapter; tests exercise this same closure.
@@ -129,10 +132,29 @@ final class AutomaticExportComposition {
     /// Late food ledger: the graph's ledger, once it exists.
     func attachFoodLedger(_ foodLedger: @escaping @MainActor () -> (any DailyFoodLedgerSnapshotReading)?) {
         reader.attach(BackgroundSnapshotReader(
-            health: HealthSnapshotReader(status: status),
+            health: HealthSnapshotReader(status: status, uploadedNotes: { [weak self] in
+                guard let self else { throw UploadedNotesProblem.unavailable }
+                return try await self.uploadedNotes($0, $1)
+            }),
             food: FoodSnapshotReader(status: status, foodLedger: foodLedger),
             status: status
         ))
+    }
+
+    /// An injected transfer (tests, the Debug UI fixture) has no Drive file to read.
+    private func uploadedNotes(_ reportDate: String, _ bindingRef: String?) async throws -> [String] {
+        guard transferFactory == nil else { return [] }
+        guard let driveAdapter else { throw UploadedNotesProblem.unavailable }
+        return try await driveAdapter.uploadedNotes(reportDate: reportDate, bindingRef: bindingRef)
+    }
+
+    /// The coordinator's assessment, with a switch the queue problem turned off as the problem once
+    /// the queue reads again.
+    func assessment(now: Date, remembered: [ExportFileKind: Date]) async -> ExportAssessmentReading {
+        refreshProtectedData()
+        let reading = await coordinator.assessment(now: now, remembered: remembered)
+        guard mirror.stoppedByQueue, case let .on(assessment) = reading else { return reading }
+        return .on(assessment.stopped())
     }
 
     /// The coordinator's protected-data port keeps the last value read on the main actor.
@@ -248,6 +270,11 @@ final class AutomaticExportTransferForwarder: ExportTransferring, @unchecked Sen
         guard let current else { return .waiting(.locked) }
         return await current.reconcileOnly(kind: kind, reportDate: reportDate, bindingRef: bindingRef,
                                            expectedSHA256: expectedSHA256, orderingToken: orderingToken)
+    }
+
+    func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? {
+        guard let current else { return nil }
+        return await current.recordedDays(kind: kind, bindingRef: bindingRef)
     }
 
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? {

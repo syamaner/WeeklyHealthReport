@@ -20,6 +20,10 @@ actor DriveExportTransferAdapter: ExportTransferring {
     /// True while a session restore requested on unlock has not finished (D18).
     private let sessionRestorePending: @Sendable () async -> Bool
     private var activeTokens: Set<String> = []
+    /// One read of uploaded notes, well inside an observer's 20 seconds.
+    private let notesReadLimit: Duration
+    /// After a read that got no answer, the other days of the same run do not wait for one each.
+    private var notesReadsPausedUntil: ContinuousClock.Instant?
 
     init(
         lane: DailyExportLane,
@@ -28,8 +32,10 @@ actor DriveExportTransferAdapter: ExportTransferring {
         network: any NetworkPathObserving,
         randomness: any ExportRandomness,
         tokenProvider: @escaping TokenProvider,
-        sessionRestorePending: @escaping @Sendable () async -> Bool = { false }
+        sessionRestorePending: @escaping @Sendable () async -> Bool = { false },
+        notesReadLimit: Duration = .seconds(10)
     ) {
+        self.notesReadLimit = notesReadLimit
         self.lane = lane
         self.bindings = bindings
         self.protectedData = protectedData
@@ -212,6 +218,59 @@ actor DriveExportTransferAdapter: ExportTransferring {
             if let outcome { outcomes.append(outcome) }
         }
         return outcomes
+    }
+
+    func recordedDays(kind: ExportFileKind, bindingRef: String) async -> [String: ExportRecordedDay]? {
+        guard let binding = try? bindings.binding(for: bindingRef),
+              let days = try? await lane.coordinator(for: kind).recordedDays(accountID: binding.accountID, folderID: binding.folderID) else {
+            return nil
+        }
+        return days.mapValues { day in
+            if day.heldElsewhere { return .elsewhere }
+            return day.lastVerified.map { .verified(orderingToken: $0.dataAsOf) } ?? .unverified
+        }
+    }
+
+    /// The notes in the health file a capture would replace. Reads one file and sends nothing.
+    func uploadedNotes(reportDate: String, bindingRef: String?) async throws -> [String] {
+        guard preCheck() == nil, let bindingRef, let binding = try? bindings.binding(for: bindingRef) else {
+            throw UploadedNotesProblem.unavailable
+        }
+        if let paused = notesReadsPausedUntil, ContinuousClock.now < paused { throw UploadedNotesProblem.unavailable }
+        let limit = notesReadLimit
+        let token = randomness.identifier()
+        activeTokens.insert(token)
+        let coordinator = lane.health
+        let provider = tokenProvider
+        let result: Result<Data?, Error> = await lane.perform(.automatic, kind: .health, operationToken: token) {
+            do {
+                return .success(try await withThrowingTaskGroup(of: Data?.self) { group in
+                    group.addTask {
+                        try await coordinator.currentContent(
+                            reportDate: reportDate, accountID: binding.accountID, folderID: binding.folderID,
+                            operationToken: token, tokenProvider: provider
+                        )
+                    }
+                    group.addTask {
+                        try await Task.sleep(for: limit)
+                        throw UploadedNotesProblem.unavailable
+                    }
+                    defer { group.cancelAll() }
+                    return try await group.next() ?? nil
+                })
+            } catch {
+                return .failure(error)
+            }
+        }
+        activeTokens.remove(token)
+        await forget(token)
+        switch result {
+        case let .success(content): return try content.map(UploadedNotes.texts(in:)) ?? []
+        case let .failure(error):
+            let problem = UploadedNotes.problem(error)
+            if problem == .unavailable || problem == .notServed { notesReadsPausedUntil = ContinuousClock.now + .seconds(30) }
+            throw problem
+        }
     }
 
     func lastVerified(kind: ExportFileKind, reportDate: String, bindingRef: String) async -> RemoteVerifiedRecord? {
