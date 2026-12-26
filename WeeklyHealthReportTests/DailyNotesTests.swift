@@ -78,6 +78,19 @@ final class DailyNotesTests: XCTestCase {
         XCTAssertEqual(try merged(document, ["Again"]), ["Again"])
     }
 
+    func testTodayIsReadOnlyWhenItsNotesMayBeMissingHere() throws {
+        XCTAssertFalse(DailyNotesDocument().todayMayLackUploadedNotes(for: londonDay))
+        var document = try documentWithNotes(["Here"])
+        XCTAssertFalse(document.todayMayLackUploadedNotes(for: londonDay))
+        let west = DailyNoteDayID(reportDate: londonDay.reportDate, timeZoneIdentifier: "America/Los_Angeles")
+        XCTAssertTrue(document.todayMayLackUploadedNotes(for: west), "held under another time zone")
+        try clearing(&document)
+        XCTAssertTrue(document.todayMayLackUploadedNotes(for: west), "cleared")
+        XCTAssertTrue(document.todayMayLackUploadedNotes(for: londonDay))
+        document.cleanupVerifiedNotes(before: DailyNoteDayID(reportDate: "2099-01-01", timeZoneIdentifier: "Europe/London"))
+        XCTAssertTrue(document.days.isEmpty)
+    }
+
     func testADocumentWithoutTheMarkerEncodesAsBefore() throws {
         let text = String(decoding: try JSONEncoder().encode(try documentWithNotes(["First"])), as: UTF8.self)
         XCTAssertFalse(text.contains("removedNoteDigests"))

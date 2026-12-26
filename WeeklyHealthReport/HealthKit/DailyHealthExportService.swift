@@ -24,7 +24,7 @@ struct DailyHealthExportResult: Equatable {
 }
 
 /// The notes in the verified file that a new one would replace, or none when there is no such file
-/// (docs/daily-export-contract.md, note lifecycle). Throws `UploadedNotesProblem`.
+/// (the daily export contract, note lifecycle). Throws `UploadedNotesProblem`.
 typealias UploadedNotesReading = @Sendable (_ reportDate: String) async throws -> [String]
 
 enum UploadedNotes {
@@ -120,11 +120,12 @@ struct DailyHealthExportService {
 
         // A past day's notes are cleared here once exported, under whichever time zone they were
         // saved in, so the file being replaced may hold the only copy. Always read, and before
-        // Apple Health: without them nothing is prepared.
+        // Apple Health: without them nothing is prepared. Today's is read only when the records
+        // here show that notes may be missing, so being offline does not hold up an ordinary day.
         let isPastDay = window.reportDate < ExportDateText.date(cutoff, calendar: window.calendar)
         var notes = notesSnapshot.notes
         var usesUploadedNotes = false
-        if isPastDay, let uploadedNotes {
+        if let uploadedNotes, isPastDay || notesDocument.todayMayLackUploadedNotes(for: dayID) {
             let uploaded = try await uploadedNotes(window.reportDate)
             notes = try notesDocument.merging(uploaded: uploaded, into: notes, reportDate: window.reportDate)
             usesUploadedNotes = true

@@ -115,6 +115,13 @@ struct DailyNotesDocument: Codable, Equatable {
         )
     }
 
+    /// Whether the file of a day that is still today may hold notes that this day's own record does
+    /// not: they were cleaned up here, or they are under another time zone. After travelling west,
+    /// today can be a date that had already ended.
+    func todayMayLackUploadedNotes(for dayID: DailyNoteDayID) -> Bool {
+        days.contains { $0.id.reportDate == dayID.reportDate && ($0.id != dayID || $0.notes.isEmpty) }
+    }
+
     /// The notes for a file that replaces an uploaded one: the uploaded notes this phone no longer
     /// holds, unless the person removed them, then the notes held here.
     func merging(uploaded: [String], into local: [String], reportDate: String,
@@ -302,8 +309,10 @@ struct DailyNotesDocument: Codable, Equatable {
             cleaned.append(days[index].id)
         }
         let oldestMarker = Self.dateString(daysBefore: Self.removedNoteRetentionDays, currentDayID)
+        // An emptied record stays while its date can still be today in some time zone.
+        let oldestToday = Self.dateString(daysBefore: 2, currentDayID)
         days.removeAll { day in
-            day.notes.isEmpty && draft?.dayID != day.id
+            day.notes.isEmpty && draft?.dayID != day.id && day.id.reportDate < oldestToday
                 && (day.removedNoteDigests == nil || day.id.reportDate < oldestMarker)
         }
         return cleaned

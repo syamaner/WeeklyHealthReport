@@ -4514,7 +4514,7 @@ extension DailyHealthExportTests {
 
         instant = date(2026, 9, 7, 12, calendar: calendar)
         session.selectReportDay(session.availableReportDays[1])
-        XCTAssertEqual(notesStore.document?.days, [], "the phone cleared the exported notes")
+        XCTAssertEqual(notesStore.document?.days.flatMap(\.notes), [], "the phone cleared the exported notes")
         await session.refreshPreview()
         XCTAssertEqual(session.preview?.envelope.reportDate, "2026-09-06")
         XCTAssertEqual(session.preview?.envelope.today.notes, ["Invented note"], "shown before sending")
@@ -4535,6 +4535,36 @@ extension DailyHealthExportTests {
         await drive.trashStoredFiles()
         await session.refreshPreview()
         XCTAssertEqual(session.preview?.envelope.today.notes, [])
+    }
+
+    /// Tokyo's day ended and its notes were cleared; in Los Angeles the same date is today again.
+    func testTodayKeepsNotesClearedUnderAnEarlierTimeZone() async throws {
+        var west = londonCalendar()
+        west.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let now = date(2026, 9, 9, 15, calendar: west)
+        let store = MutableDailyNotesStore()
+        let service = DailyHealthExportService(healthData: RecordingDailyProvider { self.emptyInputs(window: $0) },
+                                               notesStore: store, calendar: west, now: { now })
+        func notes(_ read: @escaping UploadedNotesReading) async throws -> [String]? {
+            try await service.refresh(nutritionSourceBundleIdentifier: fixtureNutritionSource.bundleIdentifier,
+                                      uploadedNotes: read).envelope.today.notes
+        }
+        let ordinary = try await notes { _ in throw UploadedNotesProblem.unavailable }
+        XCTAssertEqual(ordinary ?? [], [], "an ordinary day makes no read, so it does not wait for Drive")
+
+        let tokyo = DailyNoteDayID(reportDate: "2026-09-09", timeZoneIdentifier: "Asia/Tokyo")
+        var document = DailyNotesDocument()
+        try document.beginDraft(for: tokyo, now: now)
+        try document.updateDraft(text: "Tokyo", now: now)
+        try document.markVerified(snapshot: document.saveDraft(now: now), payloadSHA256: "invented", verifiedAt: now)
+        document.cleanupVerifiedNotes(before: DailyNoteDayID(reportDate: "2026-09-10", timeZoneIdentifier: "Asia/Tokyo"))
+        store.document = document
+        let kept = try await notes { _ in ["Tokyo"] }
+        XCTAssertEqual(kept, ["Tokyo"])
+        do {
+            _ = try await notes { _ in throw UploadedNotesProblem.unavailable }
+            XCTFail("without them nothing is prepared")
+        } catch UploadedNotesProblem.unavailable {}
     }
 
     /// The phone's clearing is per time zone and the file is not, so a note saved on the day itself

@@ -6273,7 +6273,8 @@ Claude Code (`claude-opus-5-6`, session `07255d64`) added the owner-approved not
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Design, implementation, reviews, folds and checks | 16,982,205 (15,811,140) | 1,170,917 | 130,245 | 17,112,450 | **$13.28** |
+| Today's file after a time zone change, and a CI guard fix | 3,652,523 (3,476,361) | 176,130 | 18,326 | 3,670,849 | **$2.02** |
 
-Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T18:53:35Z` (UTC, from the end of the row above to the measurement at 2026-12-26T05:14:19Z; exact USD 13.282922; 617,378 5-minute and 553,539 1-hour cache writes). The window includes the last recheck and delivery of the part above. The cache-write tokens are part of the input figure.
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T18:53:35Z` (UTC, from the end of the row above to the measurement at 2026-12-26T05:14:19Z; exact USD 13.282922; 617,378 5-minute and 553,539 1-hour cache writes). The second row runs from there to 2026-12-26T05:56:27Z (exact USD 2.0205162; 150,148 5-minute and 25,982 1-hour cache writes) and includes the delivery of the first. The first window includes the last recheck and delivery of the part above. The cache-write tokens are part of the input figure.
 
 Excluded: this edit, the push, hosted checks, and any later review or merge. No route spend. Pricing and its limits are as in the row above.
