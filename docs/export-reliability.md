@@ -95,7 +95,7 @@ The app has no notifications. A stopped export shows only on the Export and Sett
 
 ### 5.3 Status and Fix now
 
-The Export screen shows the problem in words, the last successful upload of each file, the days still to send, and **Fix now**. Fix now signs in again when that is the problem, and otherwise resets attempts, keeps any delay still running (it may be Google's `Retry-After`) and shows when it ends, and clears Drive, file and app blocks for every day, then runs. It never confirms a destination. A changed folder, a missing nutrition source and an unconfirmed upload each have their own action on the Automatic export screen; Fix now is offered only when it has something to do. Confirming automatic export again also clears a missing nutrition source.
+The Export screen shows the problem in words, the last successful upload of each file, the days still to send, and **Fix now**. Each file has one row: its last upload, then its automatic status when that adds something, then what wrote the Drive file. "Not sent automatically yet", or a "Sent automatically" that is the last upload itself, is left out beside the last upload, and a status time from another day carries its date. Fix now signs in again when that is the problem, and otherwise resets attempts, keeps any delay still running (it may be Google's `Retry-After`) and shows when it ends, and clears Drive, file and app blocks for every day, then runs. It never confirms a destination. A changed folder, a missing nutrition source and an unconfirmed upload each have their own action on the Automatic export screen; Fix now is offered only when it has something to do. Confirming automatic export again also clears a missing nutrition source.
 
 ### 5.4 After an update
 

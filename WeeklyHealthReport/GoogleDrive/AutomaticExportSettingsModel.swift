@@ -200,6 +200,42 @@ final class AutomaticExportSettingsModel: ObservableObject {
         }
     }
 
+    /// The Export screen's one row per file.
+    struct FileRow: Identifiable, Equatable {
+        let kind: ExportFileKind
+        /// Whether the last upload is known here; its date is nil when none is recorded.
+        let showsLastUpload: Bool
+        let lastUpload: Date?
+        let line: AutomaticExportText.KindLine?
+        let writer: AutomaticExportText.Writer?
+        let retryTrack: ExportTrackKey?
+        var id: String { kind.rawValue }
+    }
+
+    var fileRows: [FileRow] { Self.fileRows(kindRows, chosen: record?.kinds.map(\.kind) ?? [], assessment: assessment) }
+
+    /// Beside the last upload, a status line that only repeats it, or seems to deny it, is left out.
+    static func fileRows(_ rows: [KindRow], chosen: [ExportFileKind], assessment: ExportAssessment?) -> [FileRow] {
+        let kinds = Set(rows.map(\.kind)).union(assessment == nil ? [] : chosen)
+        return kinds.sorted().map { kind in
+            let row = rows.first { $0.kind == kind }
+            let last = assessment?.lastSuccess[kind]
+            var line = row?.line
+            if assessment != nil {
+                switch line {
+                case .notYetSent: line = nil
+                case let .sentAutomatically(date): if let last, date >= last { line = nil }
+                default: break
+                }
+            }
+            return FileRow(kind: kind, showsLastUpload: assessment != nil, lastUpload: last, line: line,
+                           writer: row?.writer, retryTrack: row?.retryTrack)
+        }
+    }
+
+    /// The confirmed start dates, health first as everywhere else; the record keeps its own order.
+    var startDates: [ExportKindConsent] { (record?.kinds ?? []).sorted { $0.kind < $1.kind } }
+
     static func line(for line: AutomaticExportKindLine) -> (AutomaticExportText.KindLine, ExportTrackKey?) {
         switch line {
         case let .sentAutomatically(date): (.sentAutomatically(date), nil)

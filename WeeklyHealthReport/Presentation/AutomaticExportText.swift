@@ -19,6 +19,9 @@ enum AutomaticExportText {
     static let foodFileTitle = "Food file"
     static let intervalTitle = "Send today’s files at most every"
     static let turnOn = "Turn on"
+    /// The confirmation's button when it was opened to change what is already on.
+    static let save = "Save"
+    static func confirm(editing: Bool) -> String { editing ? save : turnOn }
     static let cancel = "Cancel"
     static let unlockAndRetry = "Unlock your iPhone and try again"
     static let queueNeedsAttention = "Automatic export stopped: its local queue needs attention"
@@ -148,6 +151,13 @@ enum AutomaticExportText {
             case .notYetSent: "Not sent automatically yet"
             }
         }
+    }
+
+    /// A status line's time. Another day's carries its date, so it never reads as later than the
+    /// dated last upload above it.
+    static func statusTime(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return calendar.isDate(date, inSameDayAs: now) ? time : "\(time), \(date.formatted(date: .abbreviated, time: .omitted))"
     }
 
     /// The missed-day notice on the Export screen. "May be": the app knows only what this iPhone

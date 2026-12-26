@@ -55,7 +55,7 @@ struct AutomaticExportSettingsView: View {
                 }
                 if record.fillsOlderDays {
                     Section {
-                        ForEach(record.kinds, id: \.kind) { kind in
+                        ForEach(model.startDates, id: \.kind) { kind in
                             LabeledContent(kind.kind == .health ? AutomaticExportText.healthStartTitle : AutomaticExportText.foodStartTitle,
                                            value: AutomaticExportConsentView.day(kind.enabledOn))
                         }
@@ -105,7 +105,8 @@ struct AutomaticExportSettingsView: View {
 }
 
 /// The consent confirmation (D12): the bound account and folder, two file choices off by default,
-/// the interval and the disclosure. "Turn on" is disabled until a file is chosen.
+/// the interval and the disclosure. "Turn on" ("Save" when changing what is already on) is disabled
+/// until a file is chosen.
 struct AutomaticExportConsentView: View {
     @ObservedObject var model: AutomaticExportSettingsModel
     /// Opened to change what is already confirmed, so the chosen files start on. A binding,
@@ -199,7 +200,7 @@ struct AutomaticExportConsentView: View {
                     Button(AutomaticExportText.cancel, action: close)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(AutomaticExportText.turnOn) {
+                    Button(AutomaticExportText.confirm(editing: editing)) {
                         saving = true
                         Task {
                             var kinds: Set<ExportFileKind> = []
@@ -235,27 +236,45 @@ struct AutomaticExportStatusSection: View {
             if model.hasRecord {
                 Section("Automatic export") {
                     LabeledContent("Status", value: model.isOn ? "On" : "Off")
-                    if model.isOn { AutomaticExportHealthRows(model: model) }
-                    ForEach(model.kindRows) { row in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(row.kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle)
-                            Text(row.line.text(time: { $0.formatted(date: .omitted, time: .shortened) }))
-                                .foregroundStyle(.secondary)
-                            if let writer = row.writer {
-                                Text(writer.text).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        // The Retry button stays its own accessibility element, outside the
-                        // combined row, so VoiceOver can activate it (journey-qa D6).
-                        if let track = row.retryTrack, row.line == .retry {
-                            Button(AutomaticExportText.KindLine.retry.text(time: { _ in "" })) {
-                                Task { await model.retry(track) }
-                            }
-                            .accessibilityLabel(row.kind == .health ? "Retry health file" : "Retry food file")
-                        }
+                    if model.isOn {
+                        AutomaticExportHealthRows(model: model)
+                    } else {
+                        AutomaticExportFileRows(model: model)
                     }
                 }
+            }
+        }
+    }
+}
+
+/// One row per file on the Export screen: its last upload, its status and what wrote the Drive file.
+private struct AutomaticExportFileRows: View {
+    @ObservedObject var model: AutomaticExportSettingsModel
+
+    var body: some View {
+        ForEach(model.fileRows) { row in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle)
+                if row.showsLastUpload {
+                    Text(AutomaticExportText.Alert.lastUpload(row.lastUpload?.formatted(date: .abbreviated, time: .shortened)))
+                        .foregroundStyle(.secondary)
+                }
+                if let line = row.line {
+                    Text(line.text(time: { AutomaticExportText.statusTime($0, now: Date()) }))
+                        .foregroundStyle(.secondary)
+                }
+                if let writer = row.writer {
+                    Text(writer.text).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            // The Retry button stays its own accessibility element, outside the
+            // combined row, so VoiceOver can activate it (journey-qa D6).
+            if let track = row.retryTrack, row.line == .retry {
+                Button(AutomaticExportText.KindLine.retry.text(time: { _ in "" })) {
+                    Task { await model.retry(track) }
+                }
+                .accessibilityLabel(row.kind == .health ? "Retry health file" : "Retry food file")
             }
         }
     }
@@ -269,10 +288,12 @@ struct AutomaticExportHealthRows: View {
     var linksToSettings = true
 
     var body: some View {
-        if let assessment = model.assessment {
-            if let problem = assessment.problem {
-                Label(AutomaticExportText.Alert.problem(problem.rawValue), systemImage: "exclamationmark.triangle")
-            }
+        if let problem = model.assessment?.problem {
+            Label(AutomaticExportText.Alert.problem(problem.rawValue), systemImage: "exclamationmark.triangle")
+        }
+        if linksToSettings {
+            AutomaticExportFileRows(model: model)
+        } else if let assessment = model.assessment {
             ForEach((model.record?.kinds.map(\.kind) ?? []).sorted(), id: \.self) { kind in
                 LabeledContent(
                     kind == .health ? AutomaticExportText.healthFileTitle : AutomaticExportText.foodFileTitle,
@@ -280,6 +301,8 @@ struct AutomaticExportHealthRows: View {
                         assessment.lastSuccess[kind]?.formatted(date: .abbreviated, time: .shortened))
                 )
             }
+        }
+        if let assessment = model.assessment {
             if !assessment.unsentDays.isEmpty {
                 Text(AutomaticExportText.Alert.stillToSend(assessment.unsentDays.map {
                     DailyExportDayLabel.previousDay(reportDate: $0.day.date, locale: .autoupdatingCurrent)

@@ -502,6 +502,56 @@ final class AutomaticExportSettingsTests: XCTestCase {
         XCTAssertEqual(model.kindRows, [], "while off, nothing promises a send")
     }
 
+    /// Each file has one row, and no status line denies or repeats the last upload beside it.
+    func testEachFileHasOneRowThatDoesNotContradictItsLastUpload() async {
+        let early = Date(timeIntervalSince1970: 1_795_990_000), late = early.addingTimeInterval(3_600)
+        let track = ExportTrackKey(day: ReportDay(date: "2026-11-28", timeZoneID: "Europe/London"), kind: .food)
+        func rows(_ line: AutomaticExportText.KindLine, last: Date?) -> [AutomaticExportSettingsModel.FileRow] {
+            AutomaticExportSettingsModel.fileRows(
+                [.init(kind: .food, line: line, writer: .export, retryTrack: track)], chosen: [.food, .health],
+                assessment: ExportAssessment(problem: nil, lastSuccess: last.map { [.food: $0] } ?? [:], unsentDays: [], overdueAt: late)
+            )
+        }
+        for (line, last, expected) in [
+            (AutomaticExportText.KindLine.notYetSent, late, nil), (.notYetSent, nil, nil),
+            (.sentAutomatically(late), late, nil), (.sentAutomatically(early), late, .sentAutomatically(early)),
+            (.checkedUnchanged(late), early, .checkedUnchanged(late)), (.retry, late, .retry), (.waitingNetwork, nil, .waitingNetwork)
+        ] as [(AutomaticExportText.KindLine, Date?, AutomaticExportText.KindLine?)] {
+            let result = rows(line, last: last)
+            XCTAssertEqual(result.map(\.kind), [.health, .food])
+            XCTAssertEqual(result.map(\.line), [nil, expected], "\(line)")
+            XCTAssertEqual(result.map(\.lastUpload), [nil, last])
+            XCTAssertEqual(result.map(\.writer), [nil, .export])
+            XCTAssertEqual(result.map(\.retryTrack), [nil, track], "Retry keeps its day")
+            XCTAssertTrue(result.allSatisfy(\.showsLastUpload))
+        }
+        // Without an assessment (off, or unreadable) the status line stands alone.
+        let alone = AutomaticExportSettingsModel.fileRows([.init(kind: .food, line: .notYetSent, writer: nil, retryTrack: nil)],
+                                                          chosen: [.food, .health], assessment: nil)
+        XCTAssertEqual(alone.map(\.kind), [.food])
+        XCTAssertEqual(alone.first?.line, .notYetSent)
+        XCTAssertEqual(alone.first?.showsLastUpload, false)
+
+        let model = make()
+        await model.turnOn(kinds: [.food, .health], interval: .oneHour)
+        XCTAssertEqual(model.fileRows.map(\.kind), [.health, .food])
+        XCTAssertEqual(model.startDates.map(\.kind), [.health, .food], "health first, whatever order the record holds")
+        await model.turnOff()
+        XCTAssertEqual(model.fileRows, [], "while off, nothing promises a send")
+    }
+
+    func testAStatusTimeFromAnotherDayCarriesItsDate() {
+        let now = Date(timeIntervalSince1970: 1_796_000_000), earlier = now.addingTimeInterval(-86_400)
+        XCTAssertEqual(AutomaticExportText.statusTime(now, now: now), now.formatted(date: .omitted, time: .shortened))
+        XCTAssertEqual(AutomaticExportText.statusTime(earlier, now: now),
+                       "\(earlier.formatted(date: .omitted, time: .shortened)), \(earlier.formatted(date: .abbreviated, time: .omitted))")
+    }
+
+    func testTheConfirmationSaysSaveOnlyWhenChangingWhatIsOn() {
+        XCTAssertEqual(AutomaticExportText.confirm(editing: true), "Save")
+        XCTAssertEqual(AutomaticExportText.confirm(editing: false), "Turn on")
+    }
+
     /// journey-qa: the Debug fixture's screens show the row without OAuth configuration.
     func testTheFixtureRowShowsWithoutDriveConfiguration() {
         let model = make()

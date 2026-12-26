@@ -315,14 +315,14 @@ offer on; Release builds from `main` offer it and Debug builds do not (#587, 1 D
 Turning it on needs a bound account and folder and opens a confirmation that names them,
 offers the Health file and the Food file as separate choices (both off), the interval (1
 hour, 4 hours or daily) and what each file contains. Nothing is written until you tap
-**Turn on**. The health file's glucose readings and nutrition source are copied from the
+**Turn on** (**Save** when you change the files or start dates while it is on). The health file's glucose readings and nutrition source are copied from the
 Export screen at that moment; if you later change them on the Export screen, the setting
 shows "Export screen choices differ; review" until you confirm or keep the earlier ones.
 While it is on, the app sends today's chosen files at most once per interval and each day
 once more as a complete day after 10:00 the next morning, when iOS lets it run and the
-iPhone is unlocked; nothing is guaranteed. It also fills missing days from the start date you confirm, up to 60 days back. The Export screen shows one status line per
-chosen file, such as "Sent automatically at 10:42", "Waiting for a network" or "Too old to
-send", and which path wrote the current Drive file. **Days to check**, under the day
+iPhone is unlocked; nothing is guaranteed. It also fills missing days from the start date you confirm, up to 60 days back. The Export screen shows one row per
+chosen file: its last upload, a status when it adds something, such as "Waiting for a network"
+or "Too old to send", and which path wrote the current Drive file. **Days to check**, under the day
 picker, lists earlier days whose full-day file was not confirmed, such as "Monday 7 December
 may be incomplete in Drive (health and food files)", with the last day you can still export
 them; **Select** only changes the day, and nothing is sent until you choose **Export**. A
