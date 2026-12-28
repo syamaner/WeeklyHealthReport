@@ -77,11 +77,13 @@ the documentation-only gate below.
 
 ## Documentation-only gate
 
-The `main required CI` ruleset requires `Build and test`, the two DriveExportKit
-checks and the four Synthetic Drive checks, and requires branches to be up to
-date. Workflow-level `paths` filters would leave those checks unreported and
-block every documentation pull request, so selection happens inside the
-workflow instead.
+The `main required CI` ruleset used to require `Build and test`, the two
+DriveExportKit checks and the four Synthetic Drive checks, and branches that
+were up to date. On 28 December 2026 it held no rules, so GitHub requires no
+check. Workflow-level `paths` filters would leave required checks unreported and
+block every documentation pull request, so selection happens inside the workflow
+instead. If required checks are restored, use the job names in "Hosted macOS
+runners" below; a required check whose job no longer exists never reports.
 
 A first `Classify changes` job runs `.github/scripts/ci_changes.py` on the
 changed paths (three-dot diff for pull requests, `before..after` for `main`
@@ -150,6 +152,25 @@ The trim landed in #405. The slowest independent cases (the ranked retrieval rep
 They did. Passing `main` runs from 10 to 13 November 2026 took 20m09s to 29m39s (the slowest, 43317163232 on 12 November, 21 seconds under the limit), and run 43485455316 on 13 November took 25m00s: a 183 s build, then 1,269 s of serial XCTest over 2,184 cases, with the Swift Testing cases and the retrieval scorers taking seconds. Against the 9 November `main` run 42601426163 (1,980 cases, 1,038 s) the growth was spread over the search suites rather than one new case: `CocoaAwareSearchTests` +53 s, `CiqualCompositeContractTests` +38 s, `RankedRetrievalDevelopmentTests` +20 s and `SearchQualityDevelopmentTests` +16 s among them. The `FoodGenericSearchTests` target alone was 806 s of the 1,269 s; the other ten targets were 463 s.
 
 The suite is therefore split across two parallel jobs on separate runners. "FoodLedgerKit build and contracts" keeps its name and runs `swift test --skip '^FoodGenericSearchTests\.'`; "FoodLedgerKit search and retrieval replay" runs `swift test --filter '^FoodGenericSearchTests\.'`, the FoodSearchQuality unit tests and the six retrieval scorers. The two patterns are complements, so every case still runs exactly once, nothing is skipped or loosened, and a new test target lands in the first job by default. If the filter ever matched nothing, the replay reports would not be written and the first scorer would fail. Locally (16-core Mac, serial XCTest, 13 November 2026) `swift test list` gives 2,329 cases, 306 in `FoodGenericSearchTests` and 2,023 elsewhere, and the two filtered runs executed exactly those (search: 301 passed, 5 skipped, 9m04s of XCTest; the rest: 1,873 XCTest passed, 5 skipped and 145 Swift Testing passed, 6m02s). From the 13 November hosted figures the search job should take about 17 minutes and the other about 11; both keep the 30-minute limit until a hosted run measures them. Each job builds the package itself, which adds about three minutes of runner time in total. Neither job is a required check.
+
+## Hosted macOS runners
+
+Each run used to start 14 macOS jobs. In the five `main` runs from 17 to 26 December 2026, 37 of those 70 jobs were cancelled because no hosted macOS runner picked them up, so none of the five runs finished; no test failed in them. Nine of the 14 jobs took 0.2 to 4 minutes, and each needed its own Mac.
+
+Since #648 a run starts five macOS jobs, and every check still runs once:
+
+| Job | Runner | Checks |
+| --- | --- | --- |
+| Build and test | macOS | unchanged |
+| FoodLedgerKit build and contracts | macOS | unchanged |
+| FoodLedgerKit search and retrieval replay | macOS | unchanged |
+| Export packages and Synthetic Drive checks | macOS | the DriveExportKit and BackgroundExportKit tests, the Synthetic Drive policy, API and coordinator checks, and the harness build and analysis |
+| AI evaluation tool contracts | macOS | the pasted label tool's tests and statistics, and the Confirm enrichment tool's tests |
+| DriveExportKit isolation, Generic-food matching evaluation, FoodLedgerKit boundaries | Linux | unchanged; text searches and standard-library Python |
+
+In the two combined jobs each check is its own step with `if: ${{ !cancelled() }}`, so one failure does not hide the others and still fails the job. The boundary scripts run their self-tests, which plant violations and expect them to be refused, before checking the repository, so a difference between the macOS and Linux text tools that hid one of those violations would fail the job.
+
+This lowers the number of runners a run needs; it does not remove the shortage. A job that never got a runner is cancelled with "The job was not acquired by Runner", which is not a test failure: re-run the failed jobs.
 
 ## Codecov disclosure boundary
 
