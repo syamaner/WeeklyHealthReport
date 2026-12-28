@@ -46,7 +46,7 @@ repo_root="${CHECK_APP_BOUNDARIES_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 presentation="$repo_root/WeeklyHealthReport/Presentation"
 models="$repo_root/WeeklyHealthReport/Models"
 
-# Read every file as text. Otherwise a file holding a NUL byte gives "Binary file matches" in place
+# Have grep read every file as text. Otherwise a file holding a NUL byte gives "Binary file matches" in place
 # of its lines (on stderr with GNU grep), which would hide a violation (#648).
 grep() {
   command grep -a "$@"
@@ -432,7 +432,9 @@ while IFS= read -r -d '' file; do
 done < <(swift_files "$app_sources")
 for file in "${route_files[@]}"; do
   [[ -f "$file" ]] || continue
-  first="$(grep -v '^[[:space:]]*$' "$file" | head -n 1)"
+  # `sed -n 1p` reads to the end. `head -n 1` can close the pipe while grep still writes, which
+  # ends the script through pipefail; Linux hit this at random (#648).
+  first="$(grep -v '^[[:space:]]*$' "$file" | sed -n 1p)"
   last="$(grep -v '^[[:space:]]*$' "$file" | tail -n 1)"
   if [[ "$first" != "#if DEBUG" || "$last" != "#endif" ]]; then
     route_leaks+="$file: must be wholly inside #if DEBUG"$'\n'
@@ -558,7 +560,7 @@ if [[ -f "$app_entry" ]]; then
   ' "$app_entry")
 fi
 if [[ -f "$ui_fixture" ]]; then
-  first="$(grep -v '^[[:space:]]*$' "$ui_fixture" | head -n 1)"
+  first="$(grep -v '^[[:space:]]*$' "$ui_fixture" | sed -n 1p)"
   last="$(grep -v '^[[:space:]]*$' "$ui_fixture" | tail -n 1)"
   if [[ "$first" != "#if DEBUG" || "$last" != "#endif" ]]; then
     offer_leaks+="$ui_fixture: must be wholly inside #if DEBUG"$'\n'

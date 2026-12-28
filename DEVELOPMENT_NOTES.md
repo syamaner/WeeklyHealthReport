@@ -6282,14 +6282,15 @@ Excluded: this edit, the push, hosted checks, and any later review or merge. No 
 ## WHR-648-2026-12-28: Claude Code fewer macOS CI jobs (#648)
 
 Claude Code (`claude-opus-5-6`, session `92848e5e`) regrouped the CI workflow so a run needs five hosted macOS runners instead of 14:
-- six export and Synthetic Drive jobs in one, two evaluation tool jobs in one, three text and Python jobs on Linux; every command still runs once, as its own step with its own time limit;
-- one blind invariant review (PASS) and one blind defect review (three Low). Folded: a wrong job count, step time limits so a hang cannot stop later checks, and a NUL byte that could hide a violation from the app boundary script, with two new self-test cases. The folds were not reviewed again.
+- six export and Synthetic Drive jobs in one, two evaluation tool jobs in one, three text and Python jobs on Linux; every command still runs once, and each step of the two combined jobs has its own time limit;
+- one blind invariant review (PASS) and one blind defect review (three Low). Folded: a wrong job count, step time limits so a hang cannot stop later checks, and a NUL byte that could hide a violation from the app boundary script, with two new self-test cases. A second pair of blind reviews covered the folds (invariants PASS; defects one Medium). Folded: `head -n 1` closing a pipe early could fail the app boundary script at random on Linux. That last fix was not reviewed again.
 
 | Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Workflow, docs, reviews, folds and checks | 3,929,534 (3,578,155) | 351,321 | 36,052 | 3,965,586 | **$3.36** |
+| CI checks, second reviews and the pipe fix | 8,293,375 (8,064,048) | 229,221 | 32,888 | 8,326,263 | **$3.52** |
 
-Method: `phase_usage.py --format claude --include-subagents --since 2026-12-28T09:08:48Z` (UTC, from the start of the work to the measurement before this edit at 2026-12-28T09:16:07Z; exact USD 3.361589; 295,294 5-minute and 56,027 1-hour cache writes). The cache-write tokens are part of the input figure.
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-28T09:08:48Z` (UTC, from the start of the work to the measurement before this edit at 2026-12-28T09:16:07Z; exact USD 3.361589; 295,294 5-minute and 56,027 1-hour cache writes). The second row runs from there to 2026-12-28T13:11:29Z (exact USD 3.5164796; 196,094 5-minute and 33,127 1-hour cache writes) and includes the delivery of the first. The cache-write tokens are part of the input figure.
 
 Excluded: the investigation and proposal before the window, this edit, the final push, hosted checks, and any later review or merge. No route spend: no paid call was made.
 
