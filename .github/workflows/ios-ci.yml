@@ -339,9 +339,10 @@ jobs:
     # Fail closed: only an explicit documentation-only decision skips this job.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # One job, not six, so a run needs fewer hosted macOS runners (#648). Each check is its own
-    # step and runs even when an earlier one failed; any failed step fails the job. The six jobs
-    # took about 5 minutes in all in December 2026.
-    timeout-minutes: 20
+    # step and runs even when an earlier one failed; any failed step fails the job. Each step
+    # keeps its old job's limit, so a hang cannot stop the later checks from running; the job limit
+    # is above their sum. The six jobs took about 5 minutes in all in December 2026.
+    timeout-minutes: 45
 
     steps:
       - name: Check out repository
@@ -349,14 +350,17 @@ jobs:
 
       - name: Build and test HealthKit-free DriveExportKit
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: swift test --package-path Packages/DriveExportKit
 
       - name: Build and test the pure background export domain (#560)
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: swift test --package-path Packages/BackgroundExportKit
 
       - name: Run synthetic consent and policy checks
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: |
           xcrun swiftc -module-cache-path "$RUNNER_TEMP/whr-consent-swift-module-cache" \
             Packages/DriveExportKit/Sources/DriveExportKit/*.swift \
@@ -368,6 +372,7 @@ jobs:
 
       - name: Run synthetic Drive API checks
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: |
           xcrun swiftc -module-cache-path "$RUNNER_TEMP/whr-consent-swift-module-cache" \
             Packages/DriveExportKit/Sources/DriveExportKit/*.swift \
@@ -380,6 +385,7 @@ jobs:
 
       - name: Run shipping coordinator against synthetic fixtures
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: |
           xcrun swiftc -module-cache-path "$RUNNER_TEMP/whr-consent-swift-module-cache" \
             Packages/DriveExportKit/Sources/DriveExportKit/*.swift \
@@ -393,6 +399,7 @@ jobs:
 
       - name: Build and analyze synthetic harness
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: |
           xcodebuild \
             -project Tools/SyntheticDriveExport/SyntheticDriveExport.xcodeproj \
@@ -409,9 +416,10 @@ jobs:
     needs: changes
     # Fail closed: only an explicit documentation-only decision skips this job.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # One job, not two (#648); each check runs even when an earlier one failed. Both tools build
-    # the FoodLedgerKit modules they run. Together they took about 7 minutes in December 2026.
-    timeout-minutes: 25
+    # One job, not two (#648); each check runs even when an earlier one failed or hit its own
+    # limit. Both tools build the FoodLedgerKit modules they run. Together they took about 7 minutes
+    # in December 2026.
+    timeout-minutes: 35
 
     steps:
       - name: Check out repository
@@ -421,17 +429,20 @@ jobs:
       # the fake transport, on synthetic fixtures. No network beyond the package checkout.
       - name: Verify converters, the committed held-out bar and the harness
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: swift test --package-path Tools/PastedLabelAITextEval
 
       # #416 A2: the statistics script on synthetic results (standard library only, isolated mode).
       - name: Verify the evaluation statistics
         if: ${{ !cancelled() }}
+        timeout-minutes: 2
         run: python3 -I -m unittest discover -s Tools/PastedLabelAITextEval/statistics/tests
 
       # #549 PR 3: the case format, hashes, the 11.1a preflight, the CE-T15 ledger and send over the fake
       # transport, on synthetic fixtures. No network beyond the package checkout.
       - name: Verify the Confirm enrichment evaluation core and harness
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: swift test --package-path Tools/ConfirmEnrichmentEval
 
   drive-export-kit-isolation:

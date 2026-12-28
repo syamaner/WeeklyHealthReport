@@ -6278,3 +6278,19 @@ Claude Code (`claude-opus-5-6`, session `07255d64`) added the owner-approved not
 Method: `phase_usage.py --format claude --include-subagents --since 2026-12-25T18:53:35Z` (UTC, from the end of the row above to the measurement at 2026-12-26T05:14:19Z; exact USD 13.282922; 617,378 5-minute and 553,539 1-hour cache writes). The second row runs from there to 2026-12-26T05:56:27Z (exact USD 2.0205162; 150,148 5-minute and 25,982 1-hour cache writes) and includes the delivery of the first. The first window includes the last recheck and delivery of the part above. The cache-write tokens are part of the input figure.
 
 Excluded: this edit, the push, hosted checks, and any later review or merge. No route spend. Pricing and its limits are as in the row above.
+
+## WHR-648-2026-12-28: Claude Code fewer macOS CI jobs (#648)
+
+Claude Code (`claude-opus-5-6`, session `92848e5e`) regrouped the CI workflow so a run needs five hosted macOS runners instead of 14:
+- six export and Synthetic Drive jobs in one, two evaluation tool jobs in one, three text and Python jobs on Linux; every command still runs once, as its own step with its own time limit;
+- one blind invariant review (PASS) and one blind defect review (three Low). Folded: a wrong job count, step time limits so a hang cannot stop later checks, and a NUL byte that could hide a violation from the app boundary script, with two new self-test cases. The folds were not reviewed again.
+
+| Phase | Input (cached) | Cache-write | Output | Total | API-equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Workflow, docs, reviews, folds and checks | 3,929,534 (3,578,155) | 351,321 | 36,052 | 3,965,586 | **$3.36** |
+
+Method: `phase_usage.py --format claude --include-subagents --since 2026-12-28T09:08:48Z` (UTC, from the start of the work to the measurement before this edit at 2026-12-28T09:16:07Z; exact USD 3.361589; 295,294 5-minute and 56,027 1-hour cache writes). The cache-write tokens are part of the input figure.
+
+Excluded: the investigation and proposal before the window, this edit, the final push, hosted checks, and any later review or merge. No route spend: no paid call was made.
+
+Pricing: `claude-opus-5-6` at the official Claude API rates checked on 28 December 2026 (USD 4/M base input, 5/M 5-minute cache write, 8/M 1-hour cache write, 0.20/M cache read, 20/M output). This is an API-equivalent comparison under a Claude subscription, not a bill, and not evidence of productivity or quality.

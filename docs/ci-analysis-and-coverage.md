@@ -155,7 +155,7 @@ The suite is therefore split across two parallel jobs on separate runners. "Food
 
 ## Hosted macOS runners
 
-Each run used to start 14 macOS jobs. In the five `main` runs from 17 to 26 December 2026, 37 of those 70 jobs were cancelled because no hosted macOS runner picked them up, so none of the five runs finished; no test failed in them. Nine of the 14 jobs took 0.2 to 4 minutes, and each needed its own Mac.
+Each run used to start 14 macOS jobs. In the five `main` runs from 17 to 26 December 2026, 37 of those 70 jobs were cancelled because no hosted macOS runner picked them up, so none of the five runs finished; no test failed in them. Eleven of the 14 jobs took 0.2 to 4 minutes, and each needed its own Mac.
 
 Since #648 a run starts five macOS jobs, and every check still runs once:
 
@@ -168,7 +168,7 @@ Since #648 a run starts five macOS jobs, and every check still runs once:
 | AI evaluation tool contracts | macOS | the pasted label tool's tests and statistics, and the Confirm enrichment tool's tests |
 | DriveExportKit isolation, Generic-food matching evaluation, FoodLedgerKit boundaries | Linux | unchanged; text searches and standard-library Python |
 
-In the two combined jobs each check is its own step with `if: ${{ !cancelled() }}`, so one failure does not hide the others and still fails the job. The boundary scripts run their self-tests, which plant violations and expect them to be refused, before checking the repository, so a difference between the macOS and Linux text tools that hid one of those violations would fail the job.
+In the two combined jobs each check is its own step with `if: ${{ !cancelled() }}` and its own time limit, so one failure or hang does not hide the others and still fails the job. The boundary scripts run their self-tests, which plant violations and expect them to be refused, before checking the repository, so a difference between the macOS and Linux text tools that hid one of those violations would fail the job. Some plain import checks have no planted violation, so this does not cover them.
 
 This lowers the number of runners a run needs; it does not remove the shortage. A job that never got a runner is cancelled with "The job was not acquired by Runner", which is not a test failure: re-run the failed jobs.
 

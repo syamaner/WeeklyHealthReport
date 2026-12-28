@@ -46,6 +46,12 @@ repo_root="${CHECK_APP_BOUNDARIES_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 presentation="$repo_root/WeeklyHealthReport/Presentation"
 models="$repo_root/WeeklyHealthReport/Models"
 
+# Read every file as text. Otherwise a file holding a NUL byte gives "Binary file matches" in place
+# of its lines (on stderr with GNU grep), which would hide a violation (#648).
+grep() {
+  command grep -a "$@"
+}
+
 swift_files() {
   find "$1" -type f -name '*.swift' -print0 | sort -z
 }
@@ -125,7 +131,7 @@ self_test_background_export() {
     plist_value_changed plist_key_missing offer_static_var offer_process_info offer_command_line \
     offered_elsewhere fixture_argument_second_site fixture_argument_not_debug fixture_not_debug \
     fixture_names_adapter fixture_names_services fixture_names_api \
-    notifications_elsewhere remote_notifications; do
+    notifications_elsewhere remote_notifications nul_model_import nul_workflow_offer; do
     cp -R "$base" "$scratch/$fixture"
     local app="$scratch/$fixture/WeeklyHealthReport"
     local platform="$app/BackgroundExport/BackgroundExportPlatform.swift"
@@ -134,6 +140,8 @@ self_test_background_export() {
     local root="$scratch/$fixture"
     local pbxproj="$root/WeeklyHealthReport.xcodeproj/project.pbxproj"
     case "$fixture" in
+      nul_model_import) printf 'let nul = "\0"\nimport HealthKit\n' >> "$app/Models/Model.swift" ;;
+      nul_workflow_offer) printf '# \0\n  - run: xcodebuild build %s=YES\n' "$offer_setting" >> "$root/.github/workflows/ci.yml" ;;
       notifications_elsewhere) printf 'import UserNotifications\n' >> "$view" ;;
       remote_notifications) printf 'let r = application.registerForRemoteNotifications()\n' >> "$platform" ;;
       network_import) printf 'import Network\n' >> "$platform" ;;
